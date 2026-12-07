@@ -156,6 +156,32 @@ class AmxdTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ba.with_ports(ba.LISTEN_MAXPAT.read_bytes(), device_port=39114)
 
+    def test_builds_the_pilot_patch_as_an_audio_effect_unchanged(self) -> None:
+        # #289: no network box, so no port to rewrite; the JSON goes in as it is.
+        patch = ba.PILOT_MAXPAT.read_bytes()
+        self.assertTrue(ba.is_pilot(patch))
+        for other in (ba.MAXPAT, ba.METER_MAXPAT, ba.LISTEN_MAXPAT, ba.CLAPS_MAXPAT):
+            self.assertFalse(ba.is_pilot(other.read_bytes()), other.name)
+        self.assertNotIn(b"udpsend", patch)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "p.amxd"
+            self.assertEqual(ba.main(["--patch", str(ba.PILOT_MAXPAT), "--out", str(out)]), 0)
+            device = out.read_bytes()
+        self.assertEqual(device[8:12], b"aaaa")
+        self.assertEqual(ba.patch_of(device), patch)
+        self.assertEqual(ba.with_ports(patch), patch)
+
+    def test_a_port_for_the_pilot_is_refused(self) -> None:
+        patch = ba.PILOT_MAXPAT.read_bytes()
+        for port, device_port in ((39110, None), (None, 39114)):
+            with self.assertRaises(ValueError):
+                ba.with_ports(patch, port, device_port=device_port)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "p.amxd"
+            with self.assertRaises(ValueError):
+                ba.main(["--patch", str(ba.PILOT_MAXPAT), "--port", "40000", "--out", str(out)])
+            self.assertFalse(out.exists())
+
     def test_text_that_is_no_patcher_is_refused(self) -> None:
         with self.assertRaises(ValueError):
             ba.amxd(b'{"box": {}}')

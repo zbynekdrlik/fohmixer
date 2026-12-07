@@ -22,13 +22,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CRATES = ["fohmixer-proto", "fohmixer-hub", "fohmixer-ui", "fohmixer-tray"]
 SCRIPT_VERSION = Path("live-script") / "FohMixer" / "version.py"
-# The FohMixer LUFS and Meter devices' versions (#151, spec §4.2): one line each, the
-# workspace version.
+# The FohMixer devices' versions (#151, spec §4.2; Listen #210, Claps #220, Pilot
+# #289): one line each, the workspace version.
 DEVICE_VERSIONS = (
     Path("live-device") / "FohMixer-LUFS" / "version.txt",
     Path("live-device") / "FohMixer-Meter" / "version.txt",
     Path("live-device") / "FohMixer-Listen" / "version.txt",
     Path("live-device") / "FohMixer-Claps" / "version.txt",
+    Path("live-device") / "FohMixer-Pilot" / "version.txt",
 )
 MISSING_BASE_VERSION = "0.0.0"
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$")

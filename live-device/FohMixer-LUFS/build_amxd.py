@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write a device's .amxd from its .maxpat (#151, spec §4.2; #210; #220): `FohMixer LUFS`, `FohMixer Meter`, `FohMixer Listen` or `FohMixer Claps`.
+"""Write a device's .amxd from its .maxpat (#151, spec §4.2; #210; #220; #289): `FohMixer LUFS`, `FohMixer Meter`, `FohMixer Listen`, `FohMixer Claps` or `FohMixer Pilot`.
 
 An unfrozen Max device is the patcher JSON behind a small header (read
 from a real Live 12 .amxd):
@@ -14,7 +14,9 @@ the Claps device, `--device-port`) ask for others than the hub's defaults
 (the device cannot read the hub's config; README.md): the `udpsend` box's
 port, the Listen device's `jit.net.send` box, the Claps device's
 `udpreceive` box. (The Listen device asks the hub nothing since #264: the
-hub polls it on a port it draws at load.)
+hub polls it on a port it draws at load.) The Pilot device (#289) sends
+nothing: it has no port, its JSON is copied as it is, and a port asked for
+it is refused.
 The .amxd is never committed (.gitignore): the main session builds it here
 and installs it on the PC, where Max can freeze it (README.md).
 
@@ -39,6 +41,7 @@ MAXPAT = HERE / "FohMixer LUFS.maxpat"
 METER_MAXPAT = HERE.parent / "FohMixer-Meter" / "FohMixer Meter.maxpat"
 LISTEN_MAXPAT = HERE.parent / "FohMixer-Listen" / "FohMixer Listen.maxpat"
 CLAPS_MAXPAT = HERE.parent / "FohMixer-Claps" / "FohMixer Claps.maxpat"
+PILOT_MAXPAT = HERE.parent / "FohMixer-Pilot" / "FohMixer Pilot.maxpat"
 KIND_AUDIO_EFFECT = b"aaaa"
 KIND_MIDI_EFFECT = b"mmmm"
 KINDS = (KIND_AUDIO_EFFECT, KIND_MIDI_EFFECT)
@@ -112,6 +115,12 @@ def is_claps(patch: bytes) -> bool:
     return b'"midiin"' in patch
 
 
+def is_pilot(patch: bytes) -> bool:
+    """The Pilot device's patch (#289): its tone box, which none of the other
+    four patches holds (`test_builds_the_pilot_patch_as_an_audio_effect_unchanged`)."""
+    return b'"cycle~ 440"' in patch
+
+
 def with_ports(
     patch: bytes,
     port: int | None = None,
@@ -119,7 +128,12 @@ def with_ports(
 ) -> bytes:
     """The patch sending to `port` (its `udpsend`, and the Listen device's
     `jit.net.send`) and, for the Claps device, taking the hub's words on
-    `device_port`; none keeps the default."""
+    `device_port`; none keeps the default. The Pilot device has no port: it
+    comes back as it is, a port for it is refused."""
+    if is_pilot(patch):
+        if port is not None or device_port is not None:
+            raise ValueError("the Pilot device sends nothing: it takes no port")
+        return patch
     listen = is_listen(patch)
     claps = is_claps(patch)
     default = LISTEN_PORT if listen else CLAPS_PORT if claps else DEFAULT_PORT
@@ -160,6 +174,9 @@ def main(argv: list[str] | None = None) -> int:
     patch = args.patch.read_bytes()
     device = amxd(with_ports(patch, args.port, args.device_port))
     out.write_bytes(device)
+    if is_pilot(patch):
+        print(f"wrote {out.name}: {len(device)} bytes (no port)")
+        return 0
     default = LISTEN_PORT if is_listen(patch) else CLAPS_PORT if is_claps(patch) else DEFAULT_PORT
     port = args.port or default
     print(f"wrote {out.name}: {len(device)} bytes (port {port})")

@@ -194,8 +194,12 @@ def line_errors(where: str, patcher: dict) -> list[str]:
     own = {item.get("box", {}).get("id"): item.get("box", {}) for item in patcher["boxes"]}
     errors = []
     for item in patcher.get("lines", []):
-        line = item.get("patchline", {})
-        (src, out), (dst, inlet) = line.get("source"), line.get("destination")
+        line = item.get("patchline", {}) if isinstance(item, dict) else {}
+        ends = (line.get("source"), line.get("destination"))
+        if not all(isinstance(end, list) and len(end) == 2 for end in ends):
+            errors.append(f"{where}: a line that is no patchline: {item}")
+            continue
+        (src, out), (dst, inlet) = ends
         if src not in own or dst not in own:
             errors.append(f"{where}: a line joins a box that is not there: {src} -> {dst}")
         elif out >= own[src].get("numoutlets", 0) or inlet >= own[dst].get("numinlets", 0):
