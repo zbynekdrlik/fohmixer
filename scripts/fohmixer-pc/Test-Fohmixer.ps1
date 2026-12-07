@@ -53,7 +53,8 @@
 #   PATH, as in the CI jobs) into the bundle's live-device\, refused when
 #   missing or not a device, installed into each user's User Library at
 #   Presets\Audio Effects\Max Audio Effect equal to the bundle's (the Claps
-#   MIDI effect at Presets\MIDI Effects\Max MIDI Effect, #220), a second
+#   MIDI effect at Presets\MIDI Effects\Max MIDI Effect, #220; the Pilot
+#   audio effect beside the audio ones, #289), a second
 #   run writing nothing, a changed one written again;
 # - the MBC PC's install and the FOH install's link (#184 PR D): see
 #   Test-FohmixerMbc.ps1, dot-sourced here.
@@ -639,12 +640,13 @@ try {
     # ---- the bundle ----
     $out = Join-Path $base 'out'
     New-Item -ItemType Directory -Force -Path $out | Out-Null
-    # The Max for Live devices (#151; #210 Listen; #220 Claps), built as the bundle job builds them.
+    # The Max for Live devices (#151; #210 Listen; #220 Claps; #289 Pilot), built as the bundle job builds them.
     $deviceDir = Join-Path $base 'devices'
     New-Item -ItemType Directory -Force -Path $deviceDir | Out-Null
     $buildAmxd = Join-Path $repo 'live-device\FohMixer-LUFS\build_amxd.py'
     foreach ($patch in @('live-device\FohMixer-LUFS\FohMixer LUFS.maxpat', 'live-device\FohMixer-Meter\FohMixer Meter.maxpat',
-            'live-device\FohMixer-Listen\FohMixer Listen.maxpat', 'live-device\FohMixer-Claps\FohMixer Claps.maxpat')) {
+            'live-device\FohMixer-Listen\FohMixer Listen.maxpat', 'live-device\FohMixer-Claps\FohMixer Claps.maxpat',
+            'live-device\FohMixer-Pilot\FohMixer Pilot.maxpat')) {
         $name = [IO.Path]::GetFileNameWithoutExtension($patch) + '.amxd'
         & python $buildAmxd --patch (Join-Path $repo $patch) --out (Join-Path $deviceDir $name)
         if ($LASTEXITCODE -ne 0) { throw "build_amxd.py failed for $patch ($LASTEXITCODE)" }
@@ -666,6 +668,11 @@ try {
     $e = ErrorOf { Test-FohAmxd -Path (Join-Path $wrongKind 'FohMixer Claps.amxd') }
     Assert ($e -like '*not a Max device of its kind*FohMixer Claps.amxd*') "a-claps-device-with-an-audio-header-is-refused ($e)"
     Test-FohAmxd -Path (Join-Path $deviceDir 'FohMixer Claps.amxd')
+    # (#289) The Pilot device is an audio effect: a MIDI effect's header under its name is refused.
+    Copy-Item -LiteralPath (Join-Path $deviceDir 'FohMixer Claps.amxd') -Destination (Join-Path $wrongKind 'FohMixer Pilot.amxd')
+    $e = ErrorOf { Test-FohAmxd -Path (Join-Path $wrongKind 'FohMixer Pilot.amxd') }
+    Assert ($e -like '*not a Max device of its kind*FohMixer Pilot.amxd*') "a-pilot-device-with-a-midi-header-is-refused ($e)"
+    Test-FohAmxd -Path (Join-Path $deviceDir 'FohMixer Pilot.amxd')
     $b1 = New-FohBundle -RepoRoot $repo -HubExe $HubExe -TrayExe $TrayExe -DeviceDir $deviceDir -OutDir $out -Sha $sha
     Assert ((Get-FohSha256 (Join-Path $b1.stage 'fohmixer-tray.exe')) -ceq (Get-FohSha256 $TrayExe)) 'bundle-holds-the-built-tray'
     $v1 = $b1.version
@@ -677,10 +684,10 @@ try {
             'Stop-FohmixerHub.ps1', 'FohMixer/__init__.py', 'FohMixer/Config.py', 'FohMixer/version.py', 'FohMixer/transport/server.py',
             'fohmixer-tray.exe', 'FohmixerTray.ps1', 'FohmixerHubProcess.ps1', 'FohmixerTasks.ps1', 'FohmixerHeld.ps1', 'THIRD-PARTY-NOTICES.md',
             'live-device/FohMixer LUFS.amxd', 'live-device/FohMixer Meter.amxd', 'live-device/FohMixer Listen.amxd',
-            'live-device/FohMixer Claps.amxd')) {
+            'live-device/FohMixer Claps.amxd', 'live-device/FohMixer Pilot.amxd')) {
         Assert ($entries -ccontains $n) "bundle-holds-$n"
     }
-    foreach ($d in @('FohMixer LUFS.amxd', 'FohMixer Meter.amxd', 'FohMixer Listen.amxd', 'FohMixer Claps.amxd')) {
+    foreach ($d in @('FohMixer LUFS.amxd', 'FohMixer Meter.amxd', 'FohMixer Listen.amxd', 'FohMixer Claps.amxd', 'FohMixer Pilot.amxd')) {
         Assert ((Get-FohSha256 (Join-Path $b1.stage "live-device\$d")) -ceq (Get-FohSha256 (Join-Path $deviceDir $d))) "bundle-holds-the-built-$d"
     }
     # The IJG credit jpeg-encoder's licence asks of the shipped hub's documentation (#71).
@@ -749,16 +756,16 @@ try {
     $masterCopy = Join-Path $masterLib 'Remote Scripts\FohMixer'
     Assert-Copy -Copy $bandCopy -Bundle (Join-Path $appV1 'FohMixer') -Instance 'band' -Port 39181 -What 'install-1-band'
     Assert-Copy -Copy $masterCopy -Bundle (Join-Path $appV1 'FohMixer') -Instance 'master' -Port 39182 -What 'install-1-master'
-    # (#151) Both devices in each user's User Library, where Live's browser lists them.
+    # (#151) The audio effects in each user's User Library, where Live's browser lists them (#289: the Pilot too).
     $bandDevices = Join-Path $bandLib 'Presets\Audio Effects\Max Audio Effect'
     $masterDevices = Join-Path $masterLib 'Presets\Audio Effects\Max Audio Effect'
     foreach ($lib in @($bandDevices, $masterDevices)) {
-        foreach ($d in @('FohMixer LUFS.amxd', 'FohMixer Meter.amxd', 'FohMixer Listen.amxd')) {
+        foreach ($d in @('FohMixer LUFS.amxd', 'FohMixer Meter.amxd', 'FohMixer Listen.amxd', 'FohMixer Pilot.amxd')) {
             $installed = Join-Path $lib $d
             Assert ((Test-Path -LiteralPath $installed -PathType Leaf) -and
                 (Get-FohSha256 $installed) -ceq (Get-FohSha256 (Join-Path $appV1 "live-device\$d"))) "install-1-puts-$d-into-each-user-library"
         }
-        Assert (@(Get-ChildItem -LiteralPath $lib -File).Count -eq 3) 'install-1-leaves-no-temp-file-beside-the-devices'
+        Assert (@(Get-ChildItem -LiteralPath $lib -File).Count -eq 4) 'install-1-leaves-no-temp-file-beside-the-devices'
     }
     # (#220) The Claps MIDI effect in each user's MIDI effects, alone there.
     foreach ($lib in @($bandLib, $masterLib)) {
@@ -768,14 +775,15 @@ try {
             (Get-FohSha256 $installed) -ceq (Get-FohSha256 (Join-Path $appV1 'live-device\FohMixer Claps.amxd'))) 'install-1-puts-the-claps-device-into-the-midi-effects'
         Assert (@(Get-ChildItem -LiteralPath $midi -File).Count -eq 1) 'install-1-leaves-no-temp-file-beside-the-claps-device'
     }
-    Assert ($r1.out -like "*the band user's Max devices in Presets\Audio Effects\Max Audio Effect and Presets\MIDI Effects\Max MIDI Effect (written: FohMixer LUFS.amxd, FohMixer Meter.amxd, FohMixer Listen.amxd, FohMixer Claps.amxd)*") 'install-1-says-which-devices-it-wrote'
+    Assert ($r1.out -like "*the band user's Max devices in Presets\Audio Effects\Max Audio Effect and Presets\MIDI Effects\Max MIDI Effect (written: FohMixer LUFS.amxd, FohMixer Meter.amxd, FohMixer Listen.amxd, FohMixer Claps.amxd, FohMixer Pilot.amxd)*") 'install-1-says-which-devices-it-wrote'
     # In-process on a library of its own: a changed device is written again, an equal one never, a missing library refused.
     $devLib = Join-Path $base 'devices-lib'
     New-Item -ItemType Directory -Force -Path $devLib | Out-Null
     $w = @(Install-FohUserDevices -Source (Join-Path $appV1 'live-device') -UserLibrary $devLib)
-    Assert ($w.Count -eq 4) 'devices-first-run-writes-all-four'
+    Assert ($w.Count -eq 5) 'devices-first-run-writes-all-five'
     Assert ((Get-FohDevicePresets -Name 'FohMixer Claps.amxd') -ceq 'Presets\MIDI Effects\Max MIDI Effect' -and
-        (Get-FohDevicePresets -Name 'FohMixer Listen.amxd') -ceq 'Presets\Audio Effects\Max Audio Effect') 'devices-a-midi-effect-goes-to-the-midi-effects'
+        (Get-FohDevicePresets -Name 'FohMixer Listen.amxd') -ceq 'Presets\Audio Effects\Max Audio Effect' -and
+        (Get-FohDevicePresets -Name 'FohMixer Pilot.amxd') -ceq 'Presets\Audio Effects\Max Audio Effect') 'devices-a-midi-effect-goes-to-the-midi-effects'
     Assert (@(Install-FohUserDevices -Source (Join-Path $appV1 'live-device') -UserLibrary $devLib).Count -eq 0) 'devices-second-run-writes-nothing'
     [IO.File]::WriteAllText((Join-Path $devLib 'Presets\Audio Effects\Max Audio Effect\FohMixer Meter.amxd'), 'frozen by hand')
     $w = @(Install-FohUserDevices -Source (Join-Path $appV1 'live-device') -UserLibrary $devLib)

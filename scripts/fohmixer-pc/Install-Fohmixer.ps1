@@ -28,8 +28,9 @@ to make in Live (it never edits Live's preferences). Then, in order:
   4. copies -Layout (the import's output) to <DataDir>\layout.json;
   5. installs FohMixer into each Live user's User Library\Remote Scripts with
      that user's INSTANCE and PORT in Config.py (replaced only when version.py
-     differs), and the four Max for Live devices (#151, FohMixer LUFS.amxd
-     and FohMixer Meter.amxd; #210, FohMixer Listen.amxd) into each User
+     differs), and the five Max for Live devices (#151, FohMixer LUFS.amxd
+     and FohMixer Meter.amxd; #210, FohMixer Listen.amxd; #289, FohMixer
+     Pilot.amxd, the master set's pilot tone) into each User
      Library\Presets\Audio Effects\Max Audio Effect (#220, the MIDI effect
      FohMixer Claps.amxd into Presets\MIDI Effects\Max MIDI Effect;
      written only when they differ); Live's
