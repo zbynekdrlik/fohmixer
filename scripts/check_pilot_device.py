@@ -63,6 +63,9 @@ WIRING = {
     (("obj-gain", 0), ("obj-plugout", 0)),
     (("obj-gain", 0), ("obj-plugout", 1)),
 }
+# A line's keys: its two ends only (no `disabled`, `hidden` or the like: a
+# disabled line would silence the tone while the check still saw it).
+LINE_KEYS = {"source", "destination"}
 # Kinds with no place in the device: its input, a clock or the scheduler,
 # the network; and any `live.*` object (Live's object model: `live.path`,
 # `live.object`, `live.thisdevice`, ...).
@@ -102,6 +105,10 @@ def patch_errors(where: str, text: str, version: str) -> list[str]:
     ]
     errors += lufs.line_errors(where, patcher)
     ids = {b.get("id"): b for b in every}
+    if len(ids) != len(every):
+        seen = [b.get("id") for b in every]
+        twice = sorted({str(i) for i in seen if seen.count(i) > 1})
+        errors.append(f"{where}: boxes share an id (each id names one box): {twice}")
     objects = {i for i, b in ids.items() if b.get("maxclass") != "comment"}
     comments = {i for i, b in ids.items() if b.get("maxclass") == "comment"}
     extra = sorted(str(i) for i in objects - set(BOXES))
@@ -122,10 +129,18 @@ def patch_errors(where: str, text: str, version: str) -> list[str]:
         for box, wanted in COMMENTS.items()
         if box in ids and ids[box].get("text") != wanted
     ]
+    errors += [
+        f"{where}: a line with more than its two ends ({sorted(set(ln['patchline']) - LINE_KEYS)}): "
+        f"{ln['patchline'].get('source')} -> {ln['patchline'].get('destination')}"
+        for ln in patcher.get("lines", [])
+        if isinstance(ln.get("patchline"), dict) and set(ln["patchline"]) - LINE_KEYS
+    ]
     lines = {
         (tuple(ln["patchline"]["source"]), tuple(ln["patchline"]["destination"]))
         for ln in patcher.get("lines", [])
-        if "patchline" in ln
+        if isinstance(ln.get("patchline"), dict)
+        and isinstance(ln["patchline"].get("source"), list)
+        and isinstance(ln["patchline"].get("destination"), list)
     }
     errors += [
         f"{where}: the line {src[0]}:{src[1]} -> {dst[0]}:{dst[1]} is missing"
@@ -143,7 +158,8 @@ def patch_errors(where: str, text: str, version: str) -> list[str]:
 
 
 def level_errors(where: str, gain: dict) -> list[str]:
-    """The gain box's factor lies within TOLERANCE_DB of GAIN_DB."""
+    """The gain box's factor lies within TOLERANCE_DB of GAIN_DB (a second
+    guard on the -70 dB maths: `BOXES` already pins the exact text)."""
     found = lufs.words(gain)
     try:
         factor = float(found[1]) if len(found) == 2 else math.nan

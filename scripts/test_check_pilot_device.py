@@ -185,6 +185,43 @@ class PilotDeviceTests(unittest.TestCase):
             "p: obj-tone must be 'cycle~ 440', has ['cycle~', '440']", errors(edited(message))
         )
 
+    def test_a_box_that_reuses_an_id_is_named(self) -> None:
+        # The review's mutations: a box ahead of the real one under its id.
+        for box_id, text, maxclass in (
+            ("obj-tone", "noise~", "newobj"),
+            ("obj-gain", "*~ 1.", "newobj"),
+            ("obj-title", "FohMixer Pilot", "comment"),
+        ):
+
+            def twin(p: dict, box_id: str = box_id, text: str = text, cls: str = maxclass) -> None:
+                add_box(p, text, box_id, cls)
+                p["boxes"].insert(0, p["boxes"].pop())
+
+            self.assertIn(
+                f"p: boxes share an id (each id names one box): ['{box_id}']",
+                errors(edited(twin)),
+            )
+
+    def test_a_disabled_or_hidden_line_is_named(self) -> None:
+        for key in ("disabled", "hidden"):
+
+            def mark(p: dict, key: str = key) -> None:
+                p["lines"][1]["patchline"][key] = 1
+
+            self.assertEqual(
+                errors(edited(mark)),
+                [
+                    f"p: a line with more than its two ends (['{key}']): "
+                    "['obj-gain', 0] -> ['obj-plugout', 0]"
+                ],
+            )
+
+    def test_a_line_that_is_no_patchline_is_named(self) -> None:
+        def broken(p: dict) -> None:
+            p["lines"].append({"line": 1})
+
+        self.assertIn("p: a line that is no patchline: {'line': 1}", errors(edited(broken)))
+
     def test_the_version_must_match(self) -> None:
         found = errors(TEXT, version="9.9.9")
         self.assertEqual(

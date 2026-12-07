@@ -116,7 +116,8 @@ def is_claps(patch: bytes) -> bool:
 
 
 def is_pilot(patch: bytes) -> bool:
-    """The Pilot device's patch (#289: its tone, no network box)."""
+    """The Pilot device's patch (#289): its tone box, which none of the other
+    four patches holds (`test_builds_the_pilot_patch_as_an_audio_effect_unchanged`)."""
     return b'"cycle~ 440"' in patch
 
 
