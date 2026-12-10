@@ -310,3 +310,56 @@ fn the_wait_doubles_with_each_failure_up_to_a_minute() {
     assert_eq!(queue.next_ms(true), Some(BACKLOG_MS));
     assert_eq!(queue.next_ms(false), Some(SEND_AFTER_MS));
 }
+
+/// A use whose text in a batch is exactly `len` bytes long (at `at` 0,
+/// taken at 0).
+fn sized(len: usize) -> Pending {
+    let text = |p: &Pending| {
+        serde_json::to_string(&Use {
+            page: p.page.clone(),
+            control: p.control.clone(),
+            label: p.label.clone(),
+            action: p.action,
+            age_ms: 0.0,
+            live: p.live,
+        })
+        .unwrap()
+        .len()
+    };
+    let mut used = pending("", 0.0);
+    used.page = String::new();
+    used.label = Some(String::new());
+    let extra = len - text(&used);
+    // Up to 128 bytes a field: two-byte characters past 64.
+    let fill = |bytes: usize| {
+        let wide = bytes.saturating_sub(64);
+        format!("{}{}", "é".repeat(wide), "x".repeat(bytes - 2 * wide))
+    };
+    let parts = [extra / 3, extra / 3, extra - 2 * (extra / 3)];
+    used.page = fill(parts[0]);
+    used.control = fill(parts[1]);
+    used.label = Some(fill(parts[2]));
+    assert_eq!(text(&used), len);
+    used
+}
+
+/// How many uses of `len` bytes a batch takes from a full queue.
+fn batch_of(len: usize) -> usize {
+    let mut queue = Queue::default();
+    for _ in 0..MAX_USES {
+        queue.push(sized(len));
+    }
+    queue.take(0.0, false).unwrap().uses.len()
+}
+
+#[test]
+fn a_batch_counts_each_uses_text_and_its_comma_up_to_exactly_its_bound() {
+    // 128 uses of 382 bytes and their commas fill the bound exactly
+    // (128 + 128 × 383 = 49 152): the last one still fits.
+    assert_eq!(ENVELOPE_BYTES + 128 * 383, BATCH_MAX_BYTES);
+    assert_eq!(batch_of(382), 128);
+    // With 256 bytes a use and its comma, 191 fit (without the comma 192).
+    assert_eq!(batch_of(255), 191);
+    // Short uses: 200 at most.
+    assert_eq!(batch_of(100), MAX_USES);
+}
