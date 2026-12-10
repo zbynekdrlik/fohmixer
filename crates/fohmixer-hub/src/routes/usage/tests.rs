@@ -1,6 +1,6 @@
 //! Tests of `routes/usage.rs` in front of the real router: the open post,
 //! the engineer's summary, automation left out unless asked, the days, the
-//! body limit and the budget.
+//! body limit, a body that does not read and the budget.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -147,17 +147,50 @@ async fn the_summary_is_the_engineers_and_asks_for_one_to_400_days() {
 }
 
 #[tokio::test]
-async fn a_batch_over_64_kib_is_refused_and_one_under_it_taken() {
+async fn a_batch_over_64_kib_or_one_that_does_not_read_is_answered_204_and_kept_nowhere() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
-    let pad = |len: usize| {
-        let body = json!({"uses": [], "pad": ""}).to_string();
-        let fill = "x".repeat(len - body.len());
-        json!({"uses": [], "pad": fill}).to_string()
+    // A batch of one use padded to exactly `len` bytes.
+    let padded = |control: &str, len: usize| {
+        let body = |pad: &str| {
+            json!({
+                "uses": [{"page": "/", "control": control, "action": "press"}],
+                "pad": pad,
+            })
+            .to_string()
+        };
+        let fill = "x".repeat(len - body("").len());
+        body(&fill)
     };
-    assert_eq!(pad(65_536).len(), 65_536);
-    assert_eq!(post(&hub, pad(65_536)).await, StatusCode::NO_CONTENT);
-    assert_eq!(post(&hub, pad(65_537)).await, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(padded("fits", 65_536).len(), 65_536);
+    assert_eq!(
+        post(&hub, padded("fits", 65_536)).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        post(&hub, padded("over", 65_537)).await,
+        StatusCode::NO_CONTENT
+    );
+    let unknown = json!({"uses": [{"page": "/", "control": "hover", "action": "hover"}]});
+    assert_eq!(
+        post(&hub, unknown.to_string()).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(post(&hub, "not json".into()).await, StatusCode::NO_CONTENT);
+    // Then a marker batch: once it is counted, every batch before it was
+    // handled (one peer's requests, in order).
+    assert_eq!(
+        post(&hub, batch(false, "marker")).await,
+        StatusCode::NO_CONTENT
+    );
+    let summary = summary_with(&hub, "/api/ui-usage/summary", 2).await;
+    let controls: Vec<&str> = summary["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["control"].as_str().unwrap())
+        .collect();
+    assert_eq!(controls, vec!["marker", "fits"]);
     hub.stop();
 }
 

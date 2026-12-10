@@ -54,15 +54,15 @@ test.describe("The UI usage log", () => {
       webdriver: navigator.webdriver,
     }));
     expect(where.webdriver).toBe(true);
-    const before = countOf(await summary(bearer, "?automation=1&days=1"), where.page, "detail-key", where.label);
+    const before = countOf(await summary(bearer, "?automation=1&days=2"), where.page, "detail-key", where.label);
     // A tap (shorter than SEL's hold): no detail opens, the use is recorded.
     await dispatchPointer(sel, [{ type: "pointerdown" }, { wait: 30 }, { type: "pointerup" }]);
     await expect
-      .poll(async () => countOf(await summary(bearer, "?automation=1&days=1"), where.page, "detail-key", where.label), {
+      .poll(async () => countOf(await summary(bearer, "?automation=1&days=2"), where.page, "detail-key", where.label), {
         timeout: 15_000,
       })
       .toBe(before + 1);
-    const all = await summary(bearer, "?automation=1&days=1");
+    const all = await summary(bearer, "?automation=1&days=2");
     expect(all.automation).toBe(true);
     const used = all.controls.find((c: any) => c.page === where.page && c.control === "detail-key" && c.label === where.label);
     expect(used.days).toBe(1);

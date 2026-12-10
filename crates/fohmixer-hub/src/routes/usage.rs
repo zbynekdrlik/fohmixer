@@ -5,7 +5,8 @@
 //!   (the login page's keys are controls too; on the internet path the
 //!   Access check guards every route anyway), its body capped at 64 KiB, a
 //!   peer's batches on the client reports' budget; the answer is 204 also
-//!   over the budget (a 429 would be a console error on the page).
+//!   over the budget and for a body that does not read (a 4xx would be a
+//!   console error on the page).
 //! - `GET /api/ui-usage/summary?days=&automation=`: the engineer's login
 //!   (`routes/role.rs`); `UsageSummary` of the last `days` days (1 to 400,
 //!   default 400; 400 `BAD_DAYS` otherwise), automation's uses only with
@@ -16,7 +17,7 @@ use std::time::Instant;
 
 use axum::{
     Json,
-    extract::{ConnectInfo, Query, State},
+    extract::{ConnectInfo, Query, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
 };
 use fohmixer_proto::usage::{UsageBatch, UsageSummary};
@@ -38,11 +39,25 @@ pub struct SummaryQuery {
 pub async fn post_usage(
     State(hub): State<Hub>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    Json(batch): Json<UsageBatch>,
+    body: Result<Json<UsageBatch>, JsonRejection>,
 ) -> StatusCode {
     let key = crate::login_guard::client_key(peer.ip());
     match hub.usage.admit(key, Instant::now()) {
         Admit::Keep => {
+            // A body that does not read is answered 204 too (the page does
+            // nothing with the answer); its words go to the log, quoted.
+            let batch = match body {
+                Ok(Json(batch)) => batch,
+                Err(rejection) => {
+                    tracing::warn!(
+                        target: "fohmixer_hub::usage",
+                        peer = %peer.ip(),
+                        why = ?crate::client_report::clean(&rejection.body_text(), 300),
+                        "ui usage: a batch that does not read was dropped",
+                    );
+                    return StatusCode::NO_CONTENT;
+                }
+            };
             let (sent, automation) = (batch.uses.len(), batch.automation);
             let lines = lines_of(batch, crate::events::now_ms());
             tracing::debug!(

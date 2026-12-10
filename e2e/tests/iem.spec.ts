@@ -321,7 +321,7 @@ test.describe("A hub without [iem] and then with it", () => {
     serviceWorkers: "block",
     allowedConsole: [
       [
-        { text: /^Failed to load resource: /, url: /\/api\/(layout|client-report)$/ },
+        { text: /^Failed to load resource: /, url: /\/api\/(layout|client-report|ui-usage)$/ },
         /^WebSocket connection to 'wss:\/\/[^']+\/ws\?[^']*' failed/,
         /^Service Worker registration blocked by Playwright$/,
       ],

@@ -325,3 +325,32 @@ fn the_writer_keeps_each_use_in_its_days_file_and_the_summary_reads_them_back() 
     drop(log);
     writer.join().unwrap();
 }
+
+#[test]
+fn the_writer_sweeps_day_files_past_400_days_at_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let usage = dir.path().join(FOLDER);
+    std::fs::create_dir_all(&usage).unwrap();
+    // The writer sweeps with the real clock's today.
+    let today = day_files::today();
+    let day = |back: i64| {
+        let date = today.checked_sub(time::Duration::days(back)).unwrap();
+        usage.join(day_files::file_name(STEM, date))
+    };
+    let (old, kept) = (day(401), day(399));
+    std::fs::write(&old, "x\n").unwrap();
+    std::fs::write(&kept, "x\n").unwrap();
+    let (log, writer) = UsageLog::start_with(usage.clone(), LIMITS).unwrap();
+    drop(log);
+    writer.join().unwrap();
+    assert!(!old.exists(), "past 400 days: swept at start");
+    assert!(kept.exists(), "within 400 days: kept");
+}
+
+#[test]
+fn start_keeps_its_files_in_the_data_folders_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = UsageLog::start(dir.path()).unwrap();
+    assert_eq!(log.dir.as_deref(), Some(dir.path().join("usage").as_path()));
+    assert_eq!(UsageLog::default().dir, None);
+}
