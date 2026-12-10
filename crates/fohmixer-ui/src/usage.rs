@@ -24,10 +24,13 @@
 //! the hub answers 2xx, and a send that fails (the hub restarting, a Wi-Fi
 //! blip, the tunnel down, an expired token) puts it back at the front and
 //! is tried again later ([`Queue::sent`], [`Queue::retry_ms`]); the next
-//! batch tells the hub the failed sends and the dropped uses. When the
-//! page is hidden or left at most one batch goes, `keepalive` (a browser
-//! keeps at most 64 KiB of keepalive bodies in flight, every page's
-//! together). Each use says whether the band Live set played then (the FOH
+//! batch tells the hub the failed sends and the dropped uses. One send is
+//! armed at a time ([`Queue::arm`]). Every send is `keepalive`, so the one
+//! on its way survives the page being left, within [`BATCH_MAX_BYTES`]
+//! (a browser keeps at most 64 KiB of keepalive bodies in flight, every
+//! request of the page together; each field is [`cut`] to the hub's 64
+//! characters), and aborted after [`SEND_DEADLINE_MS`]; when the page is
+//! hidden or left at most one batch goes. Each use says whether the band Live set played then (the FOH
 //! hub's `ServerMsg::Rec` `playing`, the store calls [`note_live`]; the MBC
 //! hub's pages hear none, so their uses carry none); a page under
 //! automation (`navigator.webdriver`) marks its batches, which the hub
@@ -36,7 +39,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 
-use fohmixer_proto::usage::{Action, MAX_USES, USAGE_PATH, UsageBatch, Use};
+use fohmixer_proto::usage::{Action, FIELD_MAX_CHARS, MAX_USES, USAGE_PATH, UsageBatch, Use};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 
@@ -55,6 +58,21 @@ pub const RETRY_MAX_MS: u32 = 60_000;
 /// The wait before the next batch when more waits after one the hub took,
 /// in ms: 200 uses per 20 s is the hub's budget of 600 a minute.
 pub const BACKLOG_MS: u32 = 20_000;
+/// The longest a send may take before it counts as failed, in ms (a
+/// half-open connection after a Wi-Fi drop never answers).
+pub const SEND_DEADLINE_MS: u32 = 20_000;
+/// The most bytes a batch's body holds: every send is `keepalive`, and a
+/// browser keeps at most 64 KiB of keepalive bodies in flight, the
+/// page's diagnostic reports' too; the hub takes 64 KiB.
+pub const BATCH_MAX_BYTES: usize = 48 * 1024;
+/// Room kept in [`BATCH_MAX_BYTES`] for the batch's own fields.
+const ENVELOPE_BYTES: usize = 128;
+
+/// A use's field as the page keeps it: at most [`FIELD_MAX_CHARS`]
+/// characters (the hub keeps no more).
+pub fn cut(text: &str) -> String {
+    text.chars().take(FIELD_MAX_CHARS).collect()
+}
 
 /// What an event is as a use; none for any other event.
 pub fn action_of(event: &str) -> Option<Action> {
@@ -160,18 +178,38 @@ pub struct Queue {
     unreported_dropped: u64,
     /// Sends that failed in a row.
     failures: u32,
+    /// A send is armed (one timer at a time).
+    armed: bool,
 }
 
 impl Queue {
-    /// Holds a use; whether it is the first unsent one (the send is to be
-    /// armed). Past [`MAX_PENDING`] it is dropped and counted.
+    /// Holds a use, its fields [`cut`]; whether it is the first unsent one
+    /// while none is on its way (the send is to be armed: an answer arms
+    /// the next itself). Past [`MAX_PENDING`] it is dropped and counted.
     pub fn push(&mut self, used: Pending) -> bool {
         if self.pending.len() >= MAX_PENDING {
             self.drop_uses(1);
             return false;
         }
-        self.pending.push(used);
-        self.pending.len() == 1
+        self.pending.push(Pending {
+            page: cut(&used.page),
+            control: cut(&used.control),
+            label: used.label.as_deref().map(cut),
+            action: used.action,
+            live: used.live,
+            at: used.at,
+        });
+        self.pending.len() == 1 && self.flying.is_empty()
+    }
+
+    /// Whether a send is to be armed now: not when one is armed already.
+    pub fn arm(&mut self) -> bool {
+        !std::mem::replace(&mut self.armed, true)
+    }
+
+    /// The armed send fired: another may be armed.
+    pub fn fired(&mut self) {
+        self.armed = false;
     }
 
     fn drop_uses(&mut self, n: u64) {
@@ -179,29 +217,36 @@ impl Queue {
         self.unreported_dropped += n;
     }
 
-    /// The batch to send at `now` (page clock): the oldest [`MAX_USES`]
-    /// uses, each with its age, and the losses not reported yet; the batch
-    /// stays the queue's until [`Queue::sent`]. None when nothing waits or
-    /// a batch is still on its way.
+    /// The batch to send at `now` (page clock): the oldest uses, at most
+    /// [`MAX_USES`] and at least one, while its body stays within
+    /// [`BATCH_MAX_BYTES`], each with its age, and the losses not reported
+    /// yet; the batch stays the queue's until [`Queue::sent`]. None when
+    /// nothing waits or a batch is still on its way.
     pub fn take(&mut self, now: f64, automation: bool) -> Option<UsageBatch> {
         if self.pending.is_empty() || !self.flying.is_empty() {
             return None;
         }
-        let n = self.pending.len().min(MAX_USES);
-        self.flying = self.pending.drain(..n).collect();
-        self.flying_report = (self.unreported_failed, self.unreported_dropped);
-        let uses = self
-            .flying
-            .iter()
-            .map(|p| Use {
+        let mut uses = Vec::new();
+        let mut bytes = ENVELOPE_BYTES;
+        for p in self.pending.iter().take(MAX_USES) {
+            let used = Use {
                 page: p.page.clone(),
                 control: p.control.clone(),
                 label: p.label.clone(),
                 action: p.action,
                 age_ms: (now - p.at).max(0.0),
                 live: p.live,
-            })
-            .collect();
+            };
+            // Its text and a comma.
+            let size = serde_json::to_string(&used).map_or(0, |t| t.len()) + 1;
+            if !uses.is_empty() && bytes + size > BATCH_MAX_BYTES {
+                break;
+            }
+            bytes += size;
+            uses.push(used);
+        }
+        self.flying = self.pending.drain(..uses.len()).collect();
+        self.flying_report = (self.unreported_failed, self.unreported_dropped);
         Some(UsageBatch {
             automation,
             uses,
@@ -393,12 +438,19 @@ fn warn_missing(id: &str, class: &str) {
     }
 }
 
-/// Sends what waits `ms` from now.
+/// Sends what waits `ms` from now, unless a send is armed already.
 fn arm(ms: u32) {
+    let due = QUEUE.try_with(|q| q.borrow_mut().arm()).unwrap_or(false);
+    if !due {
+        return;
+    }
     let Some(window) = web_sys::window() else {
         return;
     };
-    let send = Closure::once_into_js(|| flush(false));
+    let send = Closure::once_into_js(|| {
+        let _ = QUEUE.try_with(|q| q.borrow_mut().fired());
+        flush(false);
+    });
     let _ = window
         .set_timeout_with_callback_and_timeout_and_arguments_0(send.unchecked_ref(), ms as i32);
 }
@@ -412,8 +464,8 @@ fn automation() -> bool {
 }
 
 /// Sends the next batch with the page's token (`leaving`: the page is
-/// hidden or left, `keepalive`); without a token the uses wait for the
-/// login (armed again, unless leaving).
+/// hidden or left, so at most this one batch goes); without a token the
+/// uses wait for the login (armed again, unless leaving).
 fn flush(leaving: bool) {
     let Some(token) = crate::auth::stored_token() else {
         if !leaving {
@@ -430,33 +482,34 @@ fn flush(leaving: bool) {
     let Some(batch) = batch else {
         return;
     };
-    post(
-        &serde_json::to_string(&batch).unwrap_or_default(),
-        &token,
-        leaving,
-    );
+    post(&serde_json::to_string(&batch).unwrap_or_default(), &token);
 }
 
-/// POSTs a batch (`keepalive` when the page is leaving: it survives the
-/// page), then tells the queue whether the hub took it (a 2xx) and arms
-/// the next send when more waits.
-fn post(body: &str, token: &str, keepalive: bool) {
+/// POSTs a batch, `keepalive` (one batch in flight, within
+/// [`BATCH_MAX_BYTES`]: it survives the page being left), aborted after
+/// [`SEND_DEADLINE_MS`]; then tells the queue whether the hub took it (a
+/// 2xx) and arms the next send when more waits.
+fn post(body: &str, token: &str) {
     let request = web_sys::window().and_then(|window| {
         let init = web_sys::RequestInit::new();
         init.set_method("POST");
         init.set_body(&wasm_bindgen::JsValue::from_str(body));
-        if keepalive {
-            // web-sys 0.3.91's RequestInit has no keepalive setter.
-            let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &true.into());
-        }
+        // web-sys 0.3.91's RequestInit has no keepalive setter.
+        let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &true.into());
+        let abort = web_sys::AbortController::new().ok()?;
+        init.set_signal(Some(&abort.signal()));
         let headers = web_sys::Headers::new().ok()?;
         let _ = headers.set("content-type", "application/json");
         let _ = headers.set("authorization", &format!("Bearer {token}"));
         init.set_headers(&headers);
         let request = web_sys::Request::new_with_str_and_init(USAGE_PATH, &init).ok()?;
-        Some(wasm_bindgen_futures::JsFuture::from(
-            window.fetch_with_request(&request),
-        ))
+        let answer = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request));
+        let deadline = Closure::once_into_js(move || abort.abort());
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            deadline.unchecked_ref(),
+            SEND_DEADLINE_MS as i32,
+        );
+        Some(answer)
     });
     let Some(answer) = request else {
         answered(false);

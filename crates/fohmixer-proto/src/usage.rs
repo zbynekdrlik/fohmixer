@@ -147,6 +147,10 @@ pub struct UsageSummary {
     /// [`REPORT_MAX`] a batch).
     pub page_failed: u64,
     pub page_dropped: u64,
+    /// Batches whose body did not read (over 64 KiB, not JSON), since the
+    /// hub started: their uses are lost (the page cuts a batch's fields and
+    /// size, so it sends none).
+    pub unreadable: u64,
 }
 
 #[cfg(test)]

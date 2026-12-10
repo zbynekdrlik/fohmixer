@@ -24,16 +24,16 @@
 //!   (`auto`) and counted only when asked.
 //! - Only a logged-in page sends (`POST /api/ui-usage` takes any login's
 //!   token: the login page's uses wait in the page until it has one), and
-//!   a peer may send [`budget::USES_MAX`] uses per [`budget::USES_WINDOW`]
-//!   ([`budget::UseBudget`], counted in uses): a looping page cannot fill
-//!   the files; what passes it is counted (`over_budget`).
+//!   a peer may send [`USES_MAX`] uses per [`USES_WINDOW`] (the shared
+//!   `peer_budget::PeerBudget`, counted in uses; a batch with no use costs
+//!   one): a looping page cannot fill the files; what passes it is counted
+//!   (`over_budget`), and only a batch within the budget has its report of
+//!   the page's losses counted.
 //! - A page reports with each batch the sends that failed and the uses it
 //!   dropped since its last batch the hub took ([`UsageLog::reported`]):
 //!   the summary's `page_failed` and `page_dropped`, since the hub started.
 //! - A summary holds at most [`MAX_CONTROLS`] controls; the uses of any
 //!   more are counted in its `overflow`.
-
-pub mod budget;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use fohmixer_proto::usage::{
     Action, ControlUsage, FIELD_MAX_CHARS, MAX_AGE_MS, MAX_DAYS, MAX_USES, REPORT_MAX, UsageBatch,
@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::client_report::clean;
 use crate::day_files::{self, Appended, DayFiles, Limits, Sink, UtcDate};
-use budget::{Grant, UseBudget};
+use crate::peer_budget::{Grant, PeerBudget};
 
 /// The day files' folder in the data folder, and their stem.
 pub const FOLDER: &str = "usage";
@@ -69,6 +69,11 @@ pub const LIMITS: Limits = Limits {
     keep_days: KEEP_DAYS,
     day_cap: DAY_CAP,
 };
+/// The window of a peer's budget of uses.
+pub const USES_WINDOW: Duration = Duration::from_secs(60);
+/// The uses a peer may send per [`USES_WINDOW`] (ten a second on average,
+/// a tablet's tab and its Home Screen app behind one address included).
+pub const USES_MAX: u32 = 600;
 /// The most controls (distinct page, control and label) a summary counts.
 pub const MAX_CONTROLS: usize = 10_000;
 /// A day in ms.
@@ -314,6 +319,13 @@ struct Counts {
     /// The pages' reports: failed sends, dropped uses.
     page_failed: AtomicU64,
     page_dropped: AtomicU64,
+    /// Batches whose body did not read.
+    unreadable: AtomicU64,
+}
+
+/// A fresh budget of [`USES_MAX`] uses per [`USES_WINDOW`] for each peer.
+fn uses_budget() -> Arc<Mutex<PeerBudget>> {
+    Arc::new(Mutex::new(PeerBudget::new(USES_MAX, USES_WINDOW)))
 }
 
 /// The usage log: cheap to clone, one per hub.
@@ -323,7 +335,7 @@ pub struct UsageLog {
     counts: Arc<Counts>,
     /// The day files' folder; none: nothing is kept.
     dir: Option<PathBuf>,
-    budget: Arc<Mutex<UseBudget>>,
+    budget: Arc<Mutex<PeerBudget>>,
 }
 
 impl Default for UsageLog {
@@ -339,7 +351,7 @@ impl UsageLog {
             tx: None,
             counts: Arc::default(),
             dir: None,
-            budget: Arc::default(),
+            budget: uses_budget(),
         }
     }
 
@@ -370,33 +382,43 @@ impl UsageLog {
             tx: Some(tx),
             counts: Arc::default(),
             dir,
-            budget: Arc::default(),
+            budget: uses_budget(),
         };
         (log, rx)
     }
 
-    /// The `lines` of peer `key` at `now` within the peer's budget (the
-    /// first ones); the rest is refused and counted.
-    pub fn admit(&self, key: IpAddr, now: Instant, mut lines: Vec<UsageLine>) -> Vec<UsageLine> {
+    /// The `lines` of a batch of peer `key` at `now` within the peer's
+    /// budget (the first ones; a batch with no line costs one use), the
+    /// rest refused and counted; the batch's `report` of the page's losses
+    /// is counted only when the budget took the batch.
+    pub fn admit(
+        &self,
+        key: IpAddr,
+        now: Instant,
+        mut lines: Vec<UsageLine>,
+        report: (u64, u64),
+    ) -> Vec<UsageLine> {
         let grant = {
             let mut budget = self.budget.lock().unwrap_or_else(PoisonError::into_inner);
-            budget.admit(key, now, lines.len())
+            budget.admit(key, now, lines.len().max(1))
         };
-        let refused = lines.len() - grant.kept;
+        let refused = lines.len().saturating_sub(grant.kept);
         self.counts
             .over_budget
             .fetch_add(refused as u64, Ordering::Relaxed);
         if let Some(note) = over_note(grant) {
             tracing::warn!(peer = %key, refused, "{note}");
         }
+        if grant.kept > 0 {
+            self.reported(report);
+        }
         lines.truncate(grant.kept);
         lines
     }
 
-    /// Counts a page's report of its own losses (`batch.failed`,
-    /// `batch.dropped`).
-    pub fn reported(&self, batch: &UsageBatch) {
-        let (failed, dropped) = report_of(batch);
+    /// Counts a page's report of its own losses (failed sends, dropped
+    /// uses; [`report_of`]).
+    fn reported(&self, (failed, dropped): (u64, u64)) {
         self.counts.page_failed.fetch_add(failed, Ordering::Relaxed);
         self.counts
             .page_dropped
@@ -404,6 +426,11 @@ impl UsageLog {
         if let Some(note) = report_note(failed, dropped) {
             tracing::warn!("{note}");
         }
+    }
+
+    /// Counts a batch whose body did not read (over 64 KiB, not JSON).
+    pub fn unreadable(&self) {
+        self.counts.unreadable.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Hands `lines` to the writer; a full queue counts each line it
@@ -456,6 +483,7 @@ impl UsageLog {
             over_budget: self.counts.over_budget.load(Ordering::Relaxed),
             page_failed: self.counts.page_failed.load(Ordering::Relaxed),
             page_dropped: self.counts.page_dropped.load(Ordering::Relaxed),
+            unreadable: self.counts.unreadable.load(Ordering::Relaxed),
         }
     }
 }

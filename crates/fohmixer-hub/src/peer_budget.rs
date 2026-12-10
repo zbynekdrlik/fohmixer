@@ -1,26 +1,22 @@
-//! A peer's budget of UI uses (#291): at most [`USES_MAX`] uses per
-//! [`USES_WINDOW`] for each peer, counted in uses, never in batches (a
-//! batch carries up to 200 uses, so a budget of batches let one page write
-//! about 1200 uses a second). A person taps a few times a second at most;
-//! a page that sends more loops, and what passes its budget is refused and
-//! counted (the summary's `over_budget`).
+//! A per-peer budget (#26, #291): at most `max` units per `window` for
+//! each peer, a request weighing what it carries. The client reports
+//! weigh one a report (`client_report::Budget`), the UI usage log one a
+//! use (`usage::USES_MAX`): a batch of 200 uses is 200, never 1, so a page
+//! cannot write about 1200 uses a second through a budget of batches.
+//! What passes the budget is refused and its caller counts it; the first
+//! refusal of a window is told apart, so it is logged once.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use crate::client_report::MAX_PEERS;
+/// Peers whose budget is tracked at once (a memory bound under a flood).
+pub const MAX_PEERS: usize = 256;
 
-/// The window of a peer's budget.
-pub const USES_WINDOW: Duration = Duration::from_secs(60);
-/// The uses a peer may send per [`USES_WINDOW`] (ten a second on average,
-/// a tablet's tab and its Home Screen app behind one address included).
-pub const USES_MAX: u32 = 600;
-
-/// What a batch of uses got.
+/// What a request got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Grant {
-    /// The batch's first uses that are kept (the rest is refused).
+    /// The request's first units that are kept (the rest is refused).
     pub kept: usize,
     /// The first refusal in this peer's window (logged once).
     pub first_over: bool,
@@ -35,36 +31,44 @@ struct Window {
     refused: bool,
 }
 
-/// Whether `now` is past a window that started at `start`.
-fn expired(start: Instant, now: Instant) -> bool {
-    now.saturating_duration_since(start) >= USES_WINDOW
-}
-
-/// The peers' budgets of uses (clock injected).
-#[derive(Debug, Default)]
-pub struct UseBudget {
+/// The peers' budgets (clock injected).
+#[derive(Debug)]
+pub struct PeerBudget {
+    /// The units a peer may send per window.
+    max: u32,
+    window: Duration,
     windows: HashMap<IpAddr, Window>,
 }
 
-impl UseBudget {
-    /// A batch of `uses` uses of peer `key` at `now`: how many of them fit
-    /// the peer's window. A new peer first clears the windows that ended
-    /// (and the oldest, when [`MAX_PEERS`] are live).
+impl PeerBudget {
+    /// A budget of `max` units per `window` for each peer.
+    pub fn new(max: u32, window: Duration) -> Self {
+        Self {
+            max,
+            window,
+            windows: HashMap::new(),
+        }
+    }
+
+    /// A request of `uses` units of peer `key` at `now`: how many of them
+    /// fit the peer's window. A new peer first clears the windows that
+    /// ended (and the oldest, when [`MAX_PEERS`] are live).
     pub fn admit(&mut self, key: IpAddr, now: Instant, uses: usize) -> Grant {
         if !self.windows.contains_key(&key) {
             self.make_room(now);
         }
+        let length = self.window;
         let window = self.windows.entry(key).or_insert(Window {
             start: now,
             used: 0,
             refused: false,
         });
-        if expired(window.start, now) {
+        if now.saturating_duration_since(window.start) >= length {
             window.start = now;
             window.used = 0;
             window.refused = false;
         }
-        let room = USES_MAX.saturating_sub(window.used) as usize;
+        let room = self.max.saturating_sub(window.used) as usize;
         let kept = uses.min(room);
         // Never past the bound: a refused use takes no room.
         window.used = window.used.saturating_add(kept as u32);
@@ -77,7 +81,9 @@ impl UseBudget {
     /// Room for one more peer: the windows that ended go, and the oldest
     /// one when [`MAX_PEERS`] are still live.
     fn make_room(&mut self, now: Instant) {
-        self.windows.retain(|_, w| !expired(w.start, now));
+        let length = self.window;
+        self.windows
+            .retain(|_, w| now.saturating_duration_since(w.start) < length);
         if self.windows.len() < MAX_PEERS {
             return;
         }
@@ -106,15 +112,21 @@ mod tests {
         IpAddr::V4(Ipv4Addr::new(10, 0, 0, n))
     }
 
+    const USES_MAX: u32 = 600;
+    const USES_WINDOW: Duration = Duration::from_secs(60);
+
+    fn uses() -> PeerBudget {
+        PeerBudget::new(USES_MAX, USES_WINDOW)
+    }
+
     #[test]
-    fn the_budget_is_600_uses_a_minute() {
-        assert_eq!(USES_MAX, 600);
-        assert_eq!(USES_WINDOW, Duration::from_secs(60));
+    fn the_peers_are_bounded_at_256() {
+        assert_eq!(MAX_PEERS, 256);
     }
 
     #[test]
     fn a_peer_gets_600_uses_a_window_counted_in_uses() {
-        let mut budget = UseBudget::default();
+        let mut budget = uses();
         let t0 = Instant::now();
         let a = peer(1);
         // Three batches of 200 fill the window exactly.
@@ -156,7 +168,7 @@ mod tests {
 
     #[test]
     fn a_batch_past_the_room_keeps_its_first_uses() {
-        let mut budget = UseBudget::default();
+        let mut budget = uses();
         let t0 = Instant::now();
         assert_eq!(budget.admit(peer(1), t0, 550).kept, 550);
         assert_eq!(
@@ -186,7 +198,7 @@ mod tests {
 
     #[test]
     fn a_window_ends_exactly_at_its_length() {
-        let mut budget = UseBudget::default();
+        let mut budget = uses();
         let t0 = Instant::now();
         assert_eq!(budget.admit(peer(1), t0, 600).kept, 600);
         let just_before = t0 + USES_WINDOW - Duration::from_nanos(1);
@@ -196,7 +208,7 @@ mod tests {
 
     #[test]
     fn the_peers_tracked_are_bounded_and_ended_windows_go() {
-        let mut budget = UseBudget::default();
+        let mut budget = uses();
         let t0 = Instant::now();
         for i in 0..MAX_PEERS {
             let key = IpAddr::V4(Ipv4Addr::from(i as u32 + 1));

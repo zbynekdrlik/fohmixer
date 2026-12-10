@@ -6,9 +6,9 @@
 //!   the summary; the login page's uses wait in the page until its login
 //!   and go with its token, so no open route is needed); 401 without one.
 //!   Its body capped at 64 KiB; a peer's uses on their budget
-//!   (`usage::budget`, counted in uses); the answer is 204 also over the
-//!   budget and for a body that does not read (the page puts a batch back
-//!   only when its send failed: a 204 is taken).
+//!   (`usage::USES_MAX`, counted in uses); the answer is 204 also over the
+//!   budget and for a body that does not read, counted `unreadable` (the
+//!   page puts a batch back only when its send failed: a 204 is taken).
 //! - `GET /api/ui-usage/summary?days=&automation=`: the engineer's login
 //!   (`routes/role.rs`); `UsageSummary` of the last `days` days (1 to 400,
 //!   default 400; 400 `BAD_DAYS` otherwise), automation's uses only with
@@ -27,7 +27,7 @@ use serde::Deserialize;
 
 use crate::Hub;
 use crate::auth::{Rejection, error_response};
-use crate::usage::{days_of, lines_of, wants_automation};
+use crate::usage::{days_of, lines_of, report_of, wants_automation};
 
 /// The query of `GET /api/ui-usage/summary`.
 #[derive(Debug, Deserialize)]
@@ -55,16 +55,18 @@ pub async fn post_usage(
                 why = ?crate::client_report::clean(&rejection.body_text(), 300),
                 "ui usage: a batch that does not read was dropped",
             );
+            hub.usage.unreadable();
             return Ok(StatusCode::NO_CONTENT);
         }
     };
-    hub.usage.reported(&batch);
+    let report = report_of(&batch);
     let (sent, automation) = (batch.uses.len(), batch.automation);
     let key = crate::login_guard::client_key(peer.ip());
     let lines = hub.usage.admit(
         key,
         Instant::now(),
         lines_of(batch, crate::events::now_ms()),
+        report,
     );
     tracing::debug!(
         target: "fohmixer_hub::usage",

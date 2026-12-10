@@ -92,6 +92,7 @@ pub mod lufs_udp;
 pub mod mute_alarms;
 pub mod mute_guards;
 pub mod outbox;
+pub mod peer_budget;
 pub mod pepper;
 pub mod pin_hash;
 pub mod pin_store;
