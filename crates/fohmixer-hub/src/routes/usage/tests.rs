@@ -204,6 +204,8 @@ async fn a_batch_over_64_kib_or_one_that_does_not_read_is_answered_204_and_kept_
         .map(|c| c["control"].as_str().unwrap())
         .collect();
     assert_eq!(controls, vec!["marker", "fits"]);
+    // The over-limit body, the unknown action and the text did not read.
+    assert_eq!(summary["unreadable"], 3);
     hub.stop();
 }
 

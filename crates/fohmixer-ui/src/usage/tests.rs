@@ -86,6 +86,76 @@ fn the_selector_takes_every_kind_of_control() {
     assert_eq!(MAX_PENDING, 1000);
     assert_eq!(RETRY_MAX_MS, 60_000);
     assert_eq!(BACKLOG_MS, 20_000);
+    assert_eq!(SEND_DEADLINE_MS, 20_000);
+    assert_eq!(BATCH_MAX_BYTES, 49_152);
+}
+
+#[test]
+fn a_uses_fields_are_cut_to_64_characters() {
+    let long = "ž".repeat(100);
+    assert_eq!(cut(&long).chars().count(), 64);
+    assert_eq!(cut("mute"), "mute");
+    assert_eq!(cut(&"x".repeat(64)), "x".repeat(64));
+    let mut queue = Queue::default();
+    let mut used = pending(&long, 0.0);
+    used.page = long.clone();
+    used.label = Some(long.clone());
+    used.action = Action::Change;
+    used.live = None;
+    queue.push(used);
+    let batch = queue.take(7.0, false).unwrap();
+    let one = &batch.uses[0];
+    assert_eq!(one.control.chars().count(), 64);
+    assert_eq!(one.page.chars().count(), 64);
+    assert_eq!(one.label.as_deref().map(|l| l.chars().count()), Some(64));
+    assert_eq!(one.action, Action::Change);
+    assert_eq!(one.live, None);
+    assert_eq!(one.age_ms, 7.0);
+}
+
+#[test]
+fn a_batch_of_long_uses_stays_within_its_byte_bound() {
+    let mut queue = Queue::default();
+    let long = "😀".repeat(64);
+    for i in 0..MAX_USES {
+        let mut used = pending(&format!("{i}{long}"), 0.0);
+        used.page = long.clone();
+        used.label = Some(long.clone());
+        queue.push(used);
+    }
+    let batch = queue.take(0.0, false).unwrap();
+    let body = serde_json::to_string(&batch).unwrap();
+    assert!(body.len() <= BATCH_MAX_BYTES, "{}", body.len());
+    // Near the bound: one more use would pass it.
+    let one = serde_json::to_string(&batch.uses[0]).unwrap().len();
+    assert!(
+        body.len() + one + 1 > BATCH_MAX_BYTES - 128,
+        "{}",
+        body.len()
+    );
+    let n = batch.uses.len();
+    assert!(n > 1 && n < MAX_USES, "{n}");
+    assert_eq!(queue.len(), MAX_USES - n);
+    // The rest goes next, in order.
+    assert!(queue.sent(true));
+    let next = queue.take(0.0, false).unwrap();
+    assert!(next.uses[0].control.starts_with(&format!("{n}")));
+}
+
+#[test]
+fn one_send_is_armed_at_a_time_and_none_while_a_batch_flies() {
+    let mut queue = Queue::default();
+    assert!(queue.arm());
+    assert!(!queue.arm());
+    queue.fired();
+    assert!(queue.arm());
+    queue.fired();
+    assert!(queue.push(pending("a", 0.0)));
+    queue.take(0.0, false).unwrap();
+    // A use while the batch flies arms nothing: the answer arms the next.
+    assert!(!queue.push(pending("b", 0.0)));
+    assert!(queue.sent(false));
+    assert!(!queue.push(pending("c", 0.0)));
 }
 
 #[test]
@@ -128,8 +198,9 @@ fn the_first_unsent_use_arms_the_send_and_a_batch_carries_each_age() {
     assert_eq!((batch.failed, batch.dropped), (0, 0));
     assert!(queue.is_empty());
     assert!(queue.flying());
-    // Nothing more goes while it is on its way.
-    assert!(queue.push(pending("next", 1200.0)));
+    // Nothing more goes while it is on its way, and a use then arms
+    // nothing (the answer arms the next send).
+    assert!(!queue.push(pending("next", 1200.0)));
     assert_eq!(queue.take(1300.0, false), None);
     assert!(queue.sent(true));
     assert!(!queue.flying());

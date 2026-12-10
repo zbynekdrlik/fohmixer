@@ -247,6 +247,8 @@ fn a_full_queue_counts_its_uses_dropped_and_an_off_log_keeps_none() {
 
 #[test]
 fn a_peers_uses_past_its_budget_are_refused_and_counted() {
+    assert_eq!(USES_MAX, 600);
+    assert_eq!(USES_WINDOW, Duration::from_secs(60));
     let log = UsageLog::default();
     let key: IpAddr = "10.0.0.5".parse().unwrap();
     let now = Instant::now();
@@ -255,19 +257,38 @@ fn a_peers_uses_past_its_budget_are_refused_and_counted() {
             .map(|i| line(T0, &format!("c{i}"), None, None, false))
             .collect()
     };
-    assert_eq!(log.admit(key, now, lines(500)).len(), 500);
-    let kept = log.admit(key, now, lines(200));
+    assert_eq!(log.admit(key, now, lines(500), (0, 0)).len(), 500);
+    let kept = log.admit(key, now, lines(200), (0, 0));
     assert_eq!(kept.len(), 100);
     // The first ones are kept.
     assert_eq!(kept[0].control, "c0");
     assert_eq!(kept[99].control, "c99");
-    assert_eq!(log.admit(key, now, lines(3)).len(), 0);
+    assert_eq!(log.admit(key, now, lines(3), (0, 0)).len(), 0);
     let summary = log.summary(1, false, T0);
     assert_eq!(summary.over_budget, 103);
-    // Another peer has room of its own.
+    // Another peer has room of its own; a window over, room again.
     let other: IpAddr = "10.0.0.6".parse().unwrap();
-    assert_eq!(log.admit(other, now, lines(2)).len(), 2);
+    assert_eq!(log.admit(other, now, lines(2), (0, 0)).len(), 2);
+    assert_eq!(log.admit(key, now + USES_WINDOW, lines(1), (0, 0)).len(), 1);
     assert_eq!(log.summary(1, false, T0).over_budget, 103);
+}
+
+#[test]
+fn a_batch_with_no_use_costs_one_and_its_report_counts_only_within_the_budget() {
+    let log = UsageLog::default();
+    let key: IpAddr = "10.0.0.7".parse().unwrap();
+    let now = Instant::now();
+    // 600 empty batches fill the window, their reports counted.
+    for _ in 0..USES_MAX {
+        assert!(log.admit(key, now, Vec::new(), (1, 2)).is_empty());
+    }
+    let summary = log.summary(1, false, T0);
+    assert_eq!((summary.page_failed, summary.page_dropped), (600, 1200));
+    // Past the budget a report is not counted, and no use is refused.
+    log.admit(key, now, Vec::new(), (5, 5));
+    let summary = log.summary(1, false, T0);
+    assert_eq!((summary.page_failed, summary.page_dropped), (600, 1200));
+    assert_eq!(summary.over_budget, 0);
 }
 
 #[test]
@@ -312,11 +333,18 @@ fn a_pages_reported_losses_are_counted_each_cut_to_a_bound() {
     );
     assert_eq!(report_of(&batch(REPORT_MAX, 0)), (REPORT_MAX, 0));
     let log = UsageLog::default();
-    log.reported(&batch(3, 4));
-    log.reported(&batch(1, u64::MAX));
+    let key: IpAddr = "10.0.0.8".parse().unwrap();
+    let now = Instant::now();
+    let one = vec![line(T0, "a", None, None, false)];
+    log.admit(key, now, one.clone(), report_of(&batch(3, 4)));
+    log.admit(key, now, one, report_of(&batch(1, u64::MAX)));
     let summary = log.summary(1, false, T0);
     assert_eq!(summary.page_failed, 4);
     assert_eq!(summary.page_dropped, 4 + REPORT_MAX);
+    // A batch that does not read is counted.
+    assert_eq!(summary.unreadable, 0);
+    log.unreadable();
+    assert_eq!(log.summary(1, false, T0).unreadable, 1);
 }
 
 #[test]
