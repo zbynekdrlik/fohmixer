@@ -84,6 +84,27 @@ fn the_selector_takes_every_kind_of_control() {
     }
     assert_eq!(SEND_AFTER_MS, 2000);
     assert_eq!(MAX_PENDING, 1000);
+    assert_eq!(RETRY_MAX_MS, 60_000);
+    assert_eq!(BACKLOG_MS, 20_000);
+}
+
+#[test]
+fn a_form_field_counts_its_change_only() {
+    for tag in ["INPUT", "SELECT", "TEXTAREA", "select"] {
+        assert!(!counts(Action::Press, tag, None), "{tag}");
+        assert!(counts(Action::Change, tag, None), "{tag}");
+        assert!(counts(Action::Submit, tag, None), "{tag}");
+    }
+    assert!(!counts(Action::Press, "INPUT", Some("text")));
+    assert!(!counts(Action::Press, "INPUT", Some("checkbox")));
+    // An input that fires no change counts its press.
+    for kind in ["button", "SUBMIT", "reset", "image"] {
+        assert!(counts(Action::Press, "INPUT", Some(kind)), "{kind}");
+    }
+    for tag in ["BUTTON", "DIV", "A"] {
+        assert!(counts(Action::Press, tag, None), "{tag}");
+        assert!(counts(Action::Change, tag, None), "{tag}");
+    }
 }
 
 #[test]
@@ -102,22 +123,53 @@ fn the_first_unsent_use_arms_the_send_and_a_batch_carries_each_age() {
     assert_eq!(batch.uses[1].age_ms, 950.0);
     assert_eq!(batch.uses[0].live, Some(true));
     assert_eq!(batch.uses[0].page, "/");
+    assert_eq!(batch.uses[0].label, None);
     assert_eq!(batch.uses[0].action, Action::Press);
+    assert_eq!((batch.failed, batch.dropped), (0, 0));
     assert!(queue.is_empty());
+    assert!(queue.flying());
+    // Nothing more goes while it is on its way.
+    assert!(queue.push(pending("next", 1200.0)));
+    assert_eq!(queue.take(1300.0, false), None);
+    assert!(queue.sent(true));
+    assert!(!queue.flying());
     // A clock that went back never gives a negative age.
-    assert!(queue.push(pending("mute", 500.0)));
     assert_eq!(queue.take(400.0, false).unwrap().uses[0].age_ms, 0.0);
+    assert!(!queue.sent(true));
+    assert_eq!(queue.take(500.0, false), None);
 }
 
 #[test]
-fn a_batch_takes_the_oldest_200_and_a_full_queue_drops_and_counts() {
+fn a_failed_send_puts_its_batch_back_first_and_the_next_batch_reports_it() {
     let mut queue = Queue::default();
-    for i in 0..MAX_PENDING + 3 {
+    queue.push(pending("a", 0.0));
+    queue.push(pending("b", 1.0));
+    assert_eq!(queue.take(10.0, false).unwrap().uses.len(), 2);
+    queue.push(pending("c", 2.0));
+    // Failed: back in front of the newer one, in order.
+    assert!(queue.sent(false));
+    assert!(!queue.flying());
+    assert_eq!(queue.len(), 3);
+    assert_eq!(queue.dropped(), 0);
+    let again = queue.take(20.0, false).unwrap();
+    let ids: Vec<&str> = again.uses.iter().map(|u| u.control.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "c"]);
+    assert_eq!((again.failed, again.dropped), (1, 0));
+    // Failed again: the report grows until a batch is taken.
+    assert!(queue.sent(false));
+    assert_eq!(queue.take(30.0, false).unwrap().failed, 2);
+    // A failure while it flies is the next batch's.
+    assert!(!queue.sent(true));
+    queue.push(pending("d", 40.0));
+    assert_eq!(queue.take(50.0, false).unwrap().failed, 0);
+}
+
+#[test]
+fn a_failed_send_keeps_at_most_1000_and_counts_the_newest_dropped() {
+    let mut queue = Queue::default();
+    for i in 0..MAX_PENDING {
         queue.push(pending(&format!("c{i}"), i as f64));
     }
-    assert_eq!(queue.len(), MAX_PENDING);
-    assert!(!queue.is_empty());
-    assert_eq!(queue.dropped(), 3);
     let first = queue.take(5000.0, false).unwrap();
     assert_eq!(first.uses.len(), MAX_USES);
     assert_eq!(first.uses[0].control, "c0");
@@ -125,8 +177,65 @@ fn a_batch_takes_the_oldest_200_and_a_full_queue_drops_and_counts() {
         first.uses[MAX_USES - 1].control,
         format!("c{}", MAX_USES - 1)
     );
+    // Room again while it flies.
+    for i in 0..MAX_USES {
+        queue.push(pending(&format!("n{i}"), 0.0));
+    }
+    assert_eq!(queue.len(), MAX_PENDING);
+    assert_eq!(queue.dropped(), 0);
+    assert!(queue.sent(false));
+    assert_eq!(queue.len(), MAX_PENDING);
+    assert_eq!(queue.dropped(), MAX_USES as u64);
+    let again = queue.take(6000.0, false).unwrap();
+    assert_eq!(again.uses[0].control, "c0");
+    assert_eq!((again.failed, again.dropped), (1, MAX_USES as u64));
+    // Taken: the report is done.
+    assert!(queue.sent(true));
+    assert_eq!(queue.take(7000.0, false).unwrap().dropped, 0);
+}
+
+#[test]
+fn a_full_queue_drops_the_newer_uses_and_counts_them() {
+    let mut queue = Queue::default();
+    for i in 0..MAX_PENDING + 3 {
+        queue.push(pending(&format!("c{i}"), i as f64));
+    }
+    assert_eq!(queue.len(), MAX_PENDING);
+    assert!(!queue.is_empty());
+    assert_eq!(queue.dropped(), 3);
+    let batch = queue.take(5000.0, false).unwrap();
+    assert_eq!(batch.dropped, 3);
+    assert_eq!(batch.uses[0].control, "c0");
     assert_eq!(queue.len(), MAX_PENDING - MAX_USES);
     // Room again: the next use is held (not the first unsent one).
     assert!(!queue.push(pending("next", 1.0)));
     assert_eq!(queue.dropped(), 3);
+}
+
+#[test]
+fn the_wait_doubles_with_each_failure_up_to_a_minute() {
+    let mut queue = Queue::default();
+    assert_eq!(queue.retry_ms(), SEND_AFTER_MS);
+    assert_eq!(queue.next_ms(true), None);
+    assert_eq!(queue.next_ms(false), None);
+    queue.push(pending("a", 0.0));
+    let mut waits = Vec::new();
+    for _ in 0..8 {
+        queue.take(0.0, false).unwrap();
+        queue.sent(false);
+        waits.push(queue.next_ms(false).unwrap());
+    }
+    assert_eq!(
+        waits,
+        [2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000, 60_000]
+    );
+    assert_eq!(queue.retry_ms(), 60_000);
+    // A batch taken starts the count over; more waiting goes at the
+    // backlog's pace.
+    queue.take(0.0, false).unwrap();
+    queue.push(pending("b", 0.0));
+    assert!(queue.sent(true));
+    assert_eq!(queue.retry_ms(), SEND_AFTER_MS);
+    assert_eq!(queue.next_ms(true), Some(BACKLOG_MS));
+    assert_eq!(queue.next_ms(false), Some(SEND_AFTER_MS));
 }
