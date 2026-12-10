@@ -84,7 +84,17 @@ pub struct UsageBatch {
     /// a test): kept, marked, and left out of the summary unless asked.
     pub automation: bool,
     pub uses: Vec<Use>,
+    /// The page's sends that failed (no answer, or not a 2xx) since its
+    /// last batch the hub took: their uses were put back and come again.
+    pub failed: u64,
+    /// The uses the page dropped since its last batch the hub took (more
+    /// than it holds waited).
+    pub dropped: u64,
 }
+
+/// The most a batch's `failed` or `dropped` counts in the hub's totals (a
+/// page holds at most a thousand uses; a larger number is no page's).
+pub const REPORT_MAX: u64 = 1_000_000;
 
 /// One control's usage over the summary's days.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,12 +104,17 @@ pub struct ControlUsage {
     pub label: Option<String>,
     /// Its uses.
     pub count: u64,
-    /// The distinct UTC days it was used on.
+    /// The distinct UTC days it was used on (a day is a UTC day, as the
+    /// day files are: a use between midnight Europe/Bratislava time and
+    /// midnight UTC counts on the previous day).
     pub days: u32,
     /// Its first and last use (hub UTC ms).
     pub first_ms: i64,
     pub last_ms: i64,
-    /// Its uses while the band Live set played (the live window).
+    /// Its uses while the band Live set played (the live window): the
+    /// transport of the FOH hub's band set as the page last heard it
+    /// (`ServerMsg::Rec`'s `playing`); a page that never heard it (the MBC
+    /// pages, a page offline) says nothing, so its uses are never live.
     pub live: u64,
     /// Its uses per [`Action::name`].
     pub actions: BTreeMap<String, u64>,
@@ -122,6 +137,16 @@ pub struct UsageSummary {
     pub dropped: u64,
     /// Lines of the day files that did not read (a torn write).
     pub skipped_lines: u64,
+    /// Uses in the window not counted because the summary already held
+    /// its most controls (`MAX_CONTROLS` distinct page, control and label).
+    pub overflow: u64,
+    /// Uses the hub refused since it started: over a peer's budget.
+    pub over_budget: u64,
+    /// Since the hub started: the failed sends and the dropped uses the
+    /// pages reported with their batches (each counted at most
+    /// [`REPORT_MAX`] a batch).
+    pub page_failed: u64,
+    pub page_dropped: u64,
 }
 
 #[cfg(test)]
@@ -150,6 +175,10 @@ mod tests {
         // An empty body is an empty batch of a person's page.
         let empty: UsageBatch = serde_json::from_value(json!({})).unwrap();
         assert_eq!(empty, UsageBatch::default());
+        assert_eq!((empty.failed, empty.dropped), (0, 0));
+        let reported: UsageBatch =
+            serde_json::from_value(json!({"uses": [], "failed": 3, "dropped": 7})).unwrap();
+        assert_eq!((reported.failed, reported.dropped), (3, 7));
     }
 
     #[test]
@@ -176,6 +205,7 @@ mod tests {
         assert_eq!(MAX_AGE_MS, 600_000);
         assert_eq!(FIELD_MAX_CHARS, 64);
         assert_eq!(MAX_DAYS, 400);
+        assert_eq!(REPORT_MAX, 1_000_000);
         assert_eq!(USAGE_PATH, "/api/ui-usage");
         assert_eq!(SUMMARY_PATH, "/api/ui-usage/summary");
     }

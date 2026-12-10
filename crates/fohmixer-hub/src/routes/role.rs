@@ -57,13 +57,13 @@ pub const API_PATHS: &[&str] = &[
 /// which [`role_gate`] refuses to everyone).
 pub fn route_role(path: &str) -> Option<RouteAccess> {
     match path {
-        // The pages' uses (#291) are sent before a login too.
-        "/api/version" | "/api/client-error" | "/api/client-report" | "/api/auth"
-        | "/api/ui-usage" => Some(RouteAccess::Open),
+        "/api/version" | "/api/client-error" | "/api/client-report" | "/api/auth" => {
+            Some(RouteAccess::Open)
+        }
         // The LUFS history (#219): the handler serves a role its own Live
-        // set's points.
+        // set's points. The pages' uses (#291): a logged-in page's only.
         "/api/layout" | "/api/status" | "/api/lufs/history" | "/api/lufs/days" | "/ws"
-        | "/ws/audio" => Some(RouteAccess::AnyRole),
+        | "/ws/audio" | "/api/ui-usage" => Some(RouteAccess::AnyRole),
         // The UI usage's summary (#291): every page's uses.
         "/api/markers/migration" | "/api/eq/picture" | "/api/songmap" | "/api/ui-usage/summary" => {
             Some(RouteAccess::EngineerOnly)

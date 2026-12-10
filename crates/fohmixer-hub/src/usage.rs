@@ -6,7 +6,11 @@
 //!   cut as a client report's (`client_report::clean`), stamped with the
 //!   hub's clock minus the use's age ([`stamp`]), so a page's clock never
 //!   matters.
-//! - `<data>/usage/usage-YYYY-MM-DD.jsonl` (the UTC date of each use), one
+//! - `<data>/usage/usage-YYYY-MM-DD.jsonl` (the UTC date of each use: a
+//!   day is a UTC day everywhere here, the files', the window's and the
+//!   summary's `days`; decided on #291 to keep the day files' machinery,
+//!   whose files are UTC, so a use between midnight Bratislava time and
+//!   midnight UTC counts on the previous day), one
 //!   [`UsageLine`] each, written by a thread of its own through the event
 //!   log's machinery (`day_files.rs`): [`KEEP_DAYS`] days kept, a day file
 //!   capped at [`DAY_CAP`] (past it nothing more that day, one warn line).
@@ -18,8 +22,18 @@
 //!   and last use, uses while the band Live set played and per action.
 //!   Automation's uses (`navigator.webdriver`: Playwright) are kept marked
 //!   (`auto`) and counted only when asked.
-//! - A peer's batches share the client reports' budget shape
-//!   (`client_report::Budget`): a looping page cannot fill the files.
+//! - Only a logged-in page sends (`POST /api/ui-usage` takes any login's
+//!   token: the login page's uses wait in the page until it has one), and
+//!   a peer may send [`budget::USES_MAX`] uses per [`budget::USES_WINDOW`]
+//!   ([`budget::UseBudget`], counted in uses): a looping page cannot fill
+//!   the files; what passes it is counted (`over_budget`).
+//! - A page reports with each batch the sends that failed and the uses it
+//!   dropped since its last batch the hub took ([`UsageLog::reported`]):
+//!   the summary's `page_failed` and `page_dropped`, since the hub started.
+//! - A summary holds at most [`MAX_CONTROLS`] controls; the uses of any
+//!   more are counted in its `overflow`.
+
+pub mod budget;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
@@ -31,13 +45,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use fohmixer_proto::usage::{
-    Action, ControlUsage, FIELD_MAX_CHARS, MAX_AGE_MS, MAX_DAYS, MAX_USES, UsageBatch,
+    Action, ControlUsage, FIELD_MAX_CHARS, MAX_AGE_MS, MAX_DAYS, MAX_USES, REPORT_MAX, UsageBatch,
     UsageSummary, Use,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::client_report::{Admit, Budget, clean};
+use crate::client_report::clean;
 use crate::day_files::{self, Appended, DayFiles, Limits, Sink, UtcDate};
+use budget::{Grant, UseBudget};
 
 /// The day files' folder in the data folder, and their stem.
 pub const FOLDER: &str = "usage";
@@ -54,6 +69,8 @@ pub const LIMITS: Limits = Limits {
     keep_days: KEEP_DAYS,
     day_cap: DAY_CAP,
 };
+/// The most controls (distinct page, control and label) a summary counts.
+pub const MAX_CONTROLS: usize = 10_000;
 /// A day in ms.
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -149,8 +166,8 @@ pub fn wants_automation(asked: Option<&str>) -> bool {
     matches!(asked, Some("1" | "true"))
 }
 
-/// The window of `days` days ending at `now_ms`: from the start of the
-/// first UTC day (today counts as one) to `now_ms`.
+/// The window of `days` days ending at `now_ms`: from the start (UTC
+/// midnight) of the first UTC day (today counts as one) to `now_ms`.
 pub fn window(days: u32, now_ms: i64) -> (i64, i64) {
     let today = now_ms.div_euclid(DAY_MS) * DAY_MS;
     (today - (i64::from(days) - 1) * DAY_MS, now_ms)
@@ -174,6 +191,7 @@ pub struct Tally {
     to: i64,
     automation: bool,
     controls: BTreeMap<(String, String, Option<String>), Acc>,
+    overflow: u64,
 }
 
 impl Tally {
@@ -185,16 +203,22 @@ impl Tally {
             to,
             automation,
             controls: BTreeMap::new(),
+            overflow: 0,
         }
     }
 
     /// Counts `line` when it lies in the window and is not automation's
-    /// (unless asked).
+    /// (unless asked); a use of a control past [`MAX_CONTROLS`] counts in
+    /// [`Tally::overflow`] only.
     pub fn add(&mut self, line: &UsageLine) {
         if line.ts < self.from || line.ts > self.to || (line.auto && !self.automation) {
             return;
         }
         let key = (line.page.clone(), line.control.clone(), line.label.clone());
+        if self.controls.len() >= MAX_CONTROLS && !self.controls.contains_key(&key) {
+            self.overflow += 1;
+            return;
+        }
         let acc = self.controls.entry(key).or_insert_with(|| Acc {
             count: 0,
             days: BTreeSet::new(),
@@ -213,6 +237,11 @@ impl Tally {
         *acc.actions
             .entry(line.action.name().to_string())
             .or_insert(0) += 1;
+    }
+
+    /// The uses not counted: their control came past [`MAX_CONTROLS`].
+    pub fn overflow(&self) -> u64 {
+        self.overflow
     }
 
     /// Every control counted, the most used first (then by page, control
@@ -255,14 +284,46 @@ pub fn drop_note(dropped_before: u64) -> Option<&'static str> {
     (dropped_before == 0).then_some("UI usage: the writer's queue is full; uses are dropped")
 }
 
+/// The hub log's note when a peer's uses first pass its budget in a
+/// window (none for a later refusal in it: the summary counts them).
+pub fn over_note(grant: Grant) -> Option<&'static str> {
+    grant
+        .first_over
+        .then_some("UI usage: a peer's uses are over its budget; refused until its window ends")
+}
+
+/// A batch's report of the page's own losses, each cut to [`REPORT_MAX`].
+pub fn report_of(batch: &UsageBatch) -> (u64, u64) {
+    (batch.failed.min(REPORT_MAX), batch.dropped.min(REPORT_MAX))
+}
+
+/// The hub log's note on a page's losses (none when it lost nothing).
+pub fn report_note(failed: u64, dropped: u64) -> Option<String> {
+    (failed > 0 || dropped > 0).then(|| {
+        format!("UI usage: a page reports {failed} failed sends and {dropped} dropped uses")
+    })
+}
+
+/// What the hub counted since it started, besides the files.
+#[derive(Debug, Default)]
+struct Counts {
+    /// Uses its full queue could not hand the writer.
+    dropped: AtomicU64,
+    /// Uses refused over a peer's budget.
+    over_budget: AtomicU64,
+    /// The pages' reports: failed sends, dropped uses.
+    page_failed: AtomicU64,
+    page_dropped: AtomicU64,
+}
+
 /// The usage log: cheap to clone, one per hub.
 #[derive(Debug, Clone)]
 pub struct UsageLog {
     tx: Option<SyncSender<UsageLine>>,
-    dropped: Arc<AtomicU64>,
+    counts: Arc<Counts>,
     /// The day files' folder; none: nothing is kept.
     dir: Option<PathBuf>,
-    budget: Arc<Mutex<Budget>>,
+    budget: Arc<Mutex<UseBudget>>,
 }
 
 impl Default for UsageLog {
@@ -276,7 +337,7 @@ impl UsageLog {
     pub fn off() -> Self {
         Self {
             tx: None,
-            dropped: Arc::new(AtomicU64::new(0)),
+            counts: Arc::default(),
             dir: None,
             budget: Arc::default(),
         }
@@ -307,17 +368,42 @@ impl UsageLog {
         let (tx, rx) = sync_channel(capacity);
         let log = Self {
             tx: Some(tx),
-            dropped: Arc::new(AtomicU64::new(0)),
+            counts: Arc::default(),
             dir,
             budget: Arc::default(),
         };
         (log, rx)
     }
 
-    /// A batch of peer `key` at `now`: within the peer's budget or not.
-    pub fn admit(&self, key: IpAddr, now: Instant) -> Admit {
-        let mut budget = self.budget.lock().unwrap_or_else(PoisonError::into_inner);
-        budget.admit(key, now)
+    /// The `lines` of peer `key` at `now` within the peer's budget (the
+    /// first ones); the rest is refused and counted.
+    pub fn admit(&self, key: IpAddr, now: Instant, mut lines: Vec<UsageLine>) -> Vec<UsageLine> {
+        let grant = {
+            let mut budget = self.budget.lock().unwrap_or_else(PoisonError::into_inner);
+            budget.admit(key, now, lines.len())
+        };
+        let refused = lines.len() - grant.kept;
+        self.counts
+            .over_budget
+            .fetch_add(refused as u64, Ordering::Relaxed);
+        if let Some(note) = over_note(grant) {
+            tracing::warn!(peer = %key, refused, "{note}");
+        }
+        lines.truncate(grant.kept);
+        lines
+    }
+
+    /// Counts a page's report of its own losses (`batch.failed`,
+    /// `batch.dropped`).
+    pub fn reported(&self, batch: &UsageBatch) {
+        let (failed, dropped) = report_of(batch);
+        self.counts.page_failed.fetch_add(failed, Ordering::Relaxed);
+        self.counts
+            .page_dropped
+            .fetch_add(dropped, Ordering::Relaxed);
+        if let Some(note) = report_note(failed, dropped) {
+            tracing::warn!("{note}");
+        }
     }
 
     /// Hands `lines` to the writer; a full queue counts each line it
@@ -328,7 +414,7 @@ impl UsageLog {
         };
         for line in lines {
             if let Err(TrySendError::Full(_)) = tx.try_send(line) {
-                let before = self.dropped.fetch_add(1, Ordering::Relaxed);
+                let before = self.counts.dropped.fetch_add(1, Ordering::Relaxed);
                 if let Some(note) = drop_note(before) {
                     tracing::warn!("{note}");
                 }
@@ -338,7 +424,7 @@ impl UsageLog {
 
     /// The uses dropped since the start.
     pub fn dropped(&self) -> u64 {
-        self.dropped.load(Ordering::Relaxed)
+        self.counts.dropped.load(Ordering::Relaxed)
     }
 
     /// The summary of the last `days` days at `now_ms`. Reads files: call
@@ -357,6 +443,7 @@ impl UsageLog {
                 skipped += each_line(&path, |line| tally.add(&line));
             }
         }
+        let overflow = tally.overflow();
         UsageSummary {
             from_ms: from,
             to_ms: to,
@@ -365,6 +452,10 @@ impl UsageLog {
             controls: tally.controls(),
             dropped: self.dropped(),
             skipped_lines: skipped,
+            overflow,
+            over_budget: self.counts.over_budget.load(Ordering::Relaxed),
+            page_failed: self.counts.page_failed.load(Ordering::Relaxed),
+            page_dropped: self.counts.page_dropped.load(Ordering::Relaxed),
         }
     }
 }

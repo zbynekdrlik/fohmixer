@@ -106,6 +106,8 @@ fn a_batch_keeps_its_first_200_uses_marked_as_its_page_runs() {
         UsageBatch {
             automation: true,
             uses,
+            failed: 0,
+            dropped: 0,
         },
         T0,
     );
@@ -244,17 +246,101 @@ fn a_full_queue_counts_its_uses_dropped_and_an_off_log_keeps_none() {
 }
 
 #[test]
-fn a_peer_gets_the_client_reports_budget() {
+fn a_peers_uses_past_its_budget_are_refused_and_counted() {
     let log = UsageLog::default();
     let key: IpAddr = "10.0.0.5".parse().unwrap();
     let now = Instant::now();
-    for _ in 0..crate::client_report::RATE_MAX {
-        assert_eq!(log.admit(key, now), Admit::Keep);
+    let lines = |n: usize| -> Vec<UsageLine> {
+        (0..n)
+            .map(|i| line(T0, &format!("c{i}"), None, None, false))
+            .collect()
+    };
+    assert_eq!(log.admit(key, now, lines(500)).len(), 500);
+    let kept = log.admit(key, now, lines(200));
+    assert_eq!(kept.len(), 100);
+    // The first ones are kept.
+    assert_eq!(kept[0].control, "c0");
+    assert_eq!(kept[99].control, "c99");
+    assert_eq!(log.admit(key, now, lines(3)).len(), 0);
+    let summary = log.summary(1, false, T0);
+    assert_eq!(summary.over_budget, 103);
+    // Another peer has room of its own.
+    let other: IpAddr = "10.0.0.6".parse().unwrap();
+    assert_eq!(log.admit(other, now, lines(2)).len(), 2);
+    assert_eq!(log.summary(1, false, T0).over_budget, 103);
+}
+
+#[test]
+fn the_notes_say_the_first_refusal_and_a_pages_losses() {
+    assert_eq!(
+        over_note(Grant {
+            kept: 0,
+            first_over: true
+        }),
+        Some("UI usage: a peer's uses are over its budget; refused until its window ends")
+    );
+    assert_eq!(
+        over_note(Grant {
+            kept: 0,
+            first_over: false
+        }),
+        None
+    );
+    assert_eq!(report_note(0, 0), None);
+    assert_eq!(
+        report_note(2, 0).as_deref(),
+        Some("UI usage: a page reports 2 failed sends and 0 dropped uses")
+    );
+    assert_eq!(
+        report_note(0, 5).as_deref(),
+        Some("UI usage: a page reports 0 failed sends and 5 dropped uses")
+    );
+}
+
+#[test]
+fn a_pages_reported_losses_are_counted_each_cut_to_a_bound() {
+    let batch = |failed: u64, dropped: u64| UsageBatch {
+        automation: false,
+        uses: Vec::new(),
+        failed,
+        dropped,
+    };
+    assert_eq!(report_of(&batch(3, 4)), (3, 4));
+    assert_eq!(
+        report_of(&batch(u64::MAX, REPORT_MAX + 1)),
+        (REPORT_MAX, REPORT_MAX)
+    );
+    assert_eq!(report_of(&batch(REPORT_MAX, 0)), (REPORT_MAX, 0));
+    let log = UsageLog::default();
+    log.reported(&batch(3, 4));
+    log.reported(&batch(1, u64::MAX));
+    let summary = log.summary(1, false, T0);
+    assert_eq!(summary.page_failed, 4);
+    assert_eq!(summary.page_dropped, 4 + REPORT_MAX);
+}
+
+#[test]
+fn a_tally_counts_at_most_10000_controls_and_the_rest_as_overflow() {
+    assert_eq!(MAX_CONTROLS, 10_000);
+    let mut tally = Tally::new(T0, T0 + DAY, false);
+    for i in 0..MAX_CONTROLS {
+        tally.add(&line(T0, &format!("c{i}"), None, None, false));
     }
-    assert_eq!(log.admit(key, now), Admit::DropFirst);
-    assert_eq!(log.admit(key, now), Admit::Drop);
-    let later = now + crate::client_report::RATE_WINDOW;
-    assert_eq!(log.admit(key, later), Admit::Keep);
+    assert_eq!(tally.overflow(), 0);
+    // A control already counted still counts past the cap.
+    tally.add(&line(T0, "c0", None, None, false));
+    assert_eq!(tally.overflow(), 0);
+    // New ones only overflow, each use once.
+    tally.add(&line(T0, "new", None, None, false));
+    tally.add(&line(T0, "new", None, None, false));
+    // A use outside the window or automation's is no overflow.
+    tally.add(&line(T0 - 1, "old", None, None, false));
+    tally.add(&line(T0, "auto", None, None, true));
+    assert_eq!(tally.overflow(), 2);
+    let controls = tally.controls();
+    assert_eq!(controls.len(), MAX_CONTROLS);
+    assert_eq!(controls[0].control, "c0");
+    assert_eq!(controls[0].count, 2);
 }
 
 /// Waits until the writer wrote `n` lines into `dir`'s files.
