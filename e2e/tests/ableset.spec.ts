@@ -44,7 +44,7 @@ const PROBE_URL = new RegExp(`^${ABLESET.origin.replace(/[.*+?^${}()|[\]\\]/g, "
 const isProbe = (url: URL) => PROBE_URL.test(url.href);
 /** The page's own requests a hub restart under it fails (#90): its layout fetch and its reports, on fohmixer's https page. */
 const PAGE_API = new RegExp(
-  `^${new URL(HTTPS).origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/api/(layout|client-report)$`,
+  `^${new URL(HTTPS).origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/api/(layout|client-report|ui-usage)$`,
 );
 /** The hub's page on AbleSet's name that stores AbleSet's lock, then opens AbleSet (#90, `ableset::LOCKED`). */
 const LOCKED = "/.fohmixer/locked";

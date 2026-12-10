@@ -566,6 +566,8 @@ impl LiveStore {
         if closed.lost {
             diag::disconnected();
         }
+        // The usage log's live window is unknown until the next `rec` (#291).
+        crate::usage::note_live(None);
         let _ = self.connected.try_set(false);
         let _ = self.hub.try_update(HubValues::closed);
         let _ = self.reverb.try_update(HubReverb::closed);
@@ -696,6 +698,8 @@ impl LiveStore {
             }
             // The recording watch (#172): the ARM keys and the foot read it.
             ServerMsg::Rec(state) => {
+                // The usage log's live window (#291).
+                crate::usage::note_live(state.playing);
                 let _ = self.rec.try_update(|rec| rec.put(state));
             }
             // Claps from the surface (#220): the Claps strip reads it.

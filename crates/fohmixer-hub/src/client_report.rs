@@ -20,7 +20,7 @@
 //! most [`RATE_MAX`] reports per [`RATE_WINDOW`] (a looping page cannot
 //! fill the log).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -32,6 +32,7 @@ use fohmixer_proto::client::{ClientReport, REPORT_ERROR_MAX_CHARS, ReportFields}
 
 use crate::Hub;
 use crate::access::{self, Origin};
+use crate::peer_budget::{Grant, PeerBudget};
 
 /// The longest user agent kept, in characters (an iPad's is about 150).
 /// The error keeps [`REPORT_ERROR_MAX_CHARS`], the page's own limit (#43).
@@ -50,7 +51,7 @@ pub const RATE_WINDOW: Duration = Duration::from_secs(10);
 /// E2E suite's pages) — a flood gets 6 a second into the log.
 pub const RATE_MAX: u32 = 60;
 /// Peers whose budget is tracked at once (a memory bound under a flood).
-pub const MAX_PEERS: usize = 256;
+pub use crate::peer_budget::MAX_PEERS;
 
 /// `value` fit for one log line: control characters (line breaks, escape
 /// sequences) dropped, then cut to `max` characters, a cut marked with an
@@ -122,69 +123,39 @@ pub enum Admit {
     Drop,
 }
 
-/// One peer's current window.
-#[derive(Debug, Clone, Copy)]
-struct Window {
-    start: Instant,
-    count: u32,
-}
+/// The per-peer report budgets (clock injected): [`RATE_MAX`] reports
+/// per [`RATE_WINDOW`], each report one unit of the shared
+/// [`PeerBudget`].
+#[derive(Debug)]
+pub struct Budget(PeerBudget);
 
-/// Whether `now` is past a window that started at `start`.
-fn expired(start: Instant, now: Instant) -> bool {
-    now.saturating_duration_since(start) >= RATE_WINDOW
-}
-
-/// The per-peer report budgets (clock injected).
-#[derive(Debug, Default)]
-pub struct Budget {
-    windows: HashMap<IpAddr, Window>,
+impl Default for Budget {
+    fn default() -> Self {
+        Self(PeerBudget::new(RATE_MAX, RATE_WINDOW))
+    }
 }
 
 impl Budget {
     /// A report of peer `key` at `now`. A new peer first clears the
     /// windows that ended (and the oldest, when [`MAX_PEERS`] are live).
     pub fn admit(&mut self, key: IpAddr, now: Instant) -> Admit {
-        if !self.windows.contains_key(&key) {
-            self.make_room(now);
-        }
-        let window = self.windows.entry(key).or_insert(Window {
-            start: now,
-            count: 0,
-        });
-        if expired(window.start, now) {
-            window.start = now;
-            window.count = 0;
-        }
-        window.count = window.count.saturating_add(1);
-        if window.count <= RATE_MAX {
-            Admit::Keep
-        } else if window.count == RATE_MAX + 1 {
-            Admit::DropFirst
-        } else {
-            Admit::Drop
-        }
-    }
-
-    /// Room for one more peer: the windows that ended go, and the oldest
-    /// one when [`MAX_PEERS`] are still live.
-    fn make_room(&mut self, now: Instant) {
-        self.windows.retain(|_, w| !expired(w.start, now));
-        if self.windows.len() < MAX_PEERS {
-            return;
-        }
-        if let Some(oldest) = self
-            .windows
-            .iter()
-            .min_by_key(|(_, w)| w.start)
-            .map(|(key, _)| *key)
-        {
-            self.windows.remove(&oldest);
-        }
+        admit_of(self.0.admit(key, now, 1))
     }
 
     /// Peers tracked.
     pub fn peers(&self) -> usize {
-        self.windows.len()
+        self.0.peers()
+    }
+}
+
+/// A report's fate from its grant.
+fn admit_of(grant: Grant) -> Admit {
+    if grant.kept == 1 {
+        Admit::Keep
+    } else if grant.first_over {
+        Admit::DropFirst
+    } else {
+        Admit::Drop
     }
 }
 

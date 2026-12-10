@@ -63,7 +63,7 @@ fn build_overlay_html(summary: &str, version: &str) -> String {
                 font-family:monospace;font-size:13px;word-break:break-word;">
                 {}
             </p>
-            <button id="fohmixer-panic-reload" style="
+            <button id="fohmixer-panic-reload" data-testid="panic-reload" style="
                 padding:14px 32px;font-size:16px;
                 background:#ff4444;color:#fff;border:0;border-radius:8px;
                 cursor:pointer;">
@@ -220,6 +220,8 @@ mod tests {
         let html = build_overlay_html("some panic", "v0.1.0");
         assert!(html.contains("fohmixer encountered an error"), "{html}");
         assert!(html.contains(r#"id="fohmixer-panic-reload""#), "{html}");
+        // The usage log names the button by its id (#291).
+        assert!(html.contains(r#"data-testid="panic-reload""#), "{html}");
         assert!(html.contains(r#"id="fohmixer-panic-overlay""#), "{html}");
         assert!(html.contains("Reload"), "{html}");
     }

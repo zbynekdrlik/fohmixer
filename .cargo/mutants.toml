@@ -629,4 +629,19 @@ exclude_re = [
   # after its lift left out, a real tap on a fader leaving none, a zoom to 2
   # and back in Chromium).
   "fohmixer-ui/src/diag\\.rs.*(replace|in) (listen_gestures|gesture|control_of|zoomed)( |$)",
+  # usage.rs (#291), the usage log's glue, one browser call each: install
+  # (the window's capture-phase pointerdown, change and submit listeners,
+  # the visibilitychange and pagehide sends), control_of and used
+  # (Element.closest for the control, its data-testid, tag, the nearest
+  # data-label / data-track / data-page and location.pathname into the
+  # tested control_id, label_of, page_of and Queue::push), warn_missing (one
+  # console.warn per id, its text the tested missing_text), note_live (the
+  # store's Rec into a thread-local cell), arm (a setTimeout), automation
+  # (navigator.webdriver through js_sys::Reflect), flush (the stored token,
+  # then the tested Queue::take into post), post (the fetch with the token,
+  # keepalive only when the page leaves, its Response.ok) and answered (the
+  # tested Queue::sent and Queue::next_ms into arm).
+  # e2e/tests/ui-usage.spec.ts drives the glue: a tapped control reaches the
+  # hub's summary under its id and label, marked as automation's.
+  "fohmixer-ui/src/usage\\.rs.*(replace|in) (install|control_of|used|warn_missing|note_live|arm|automation|flush|post|answered)( |$)",
 ]
