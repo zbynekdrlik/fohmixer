@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
-import { BASE, dispatchPointer, openDetail, openSurface, strip, token } from "./support/live";
+import { BASE, dispatchPointer, openDeck, openDetail, openSurface, selectPage, strip, token } from "./support/live";
 
 // The per-control UI usage log (#291, the fleet rule of airuleset#1450):
 // every control the page's user touches goes to the hub, generically by its
@@ -68,21 +68,45 @@ test.describe("The UI usage log", () => {
     expect(used.days).toBe(1);
     expect(used.actions.press).toBeGreaterThanOrEqual(1);
     expect(Date.now() - used.last_ms).toBeLessThan(60_000);
-    // The plain summary leaves out automation's uses: nothing of the suite.
+    // The plain summary leaves out automation's uses: this test's tap is
+    // not counted there (other specs' taps are automation's too, but a
+    // test asserts only its own).
     const people = await summary(bearer);
     expect(people.automation).toBe(false);
     expect(people.days).toBe(400);
-    expect(people.controls).toEqual([]);
+    expect(countOf(people, where.page, "detail-key", where.label)).toBe(0);
   });
 
-  test("every control on the surface, in a channel detail and on the login page has an id", async ({ page }) => {
+  test("every control on the login page, every page of the surface, the deck, the manual and a channel detail has an id", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await expect(page.getByTestId("pin-key").first()).toBeVisible();
     expect(await withoutId(page)).toEqual([]);
     await openSurface(page);
     expect(await page.locator(CONTROL).count()).toBeGreaterThan(20);
     expect(await withoutId(page)).toEqual([]);
+    // Every page of the layout (its strips, rail and pager).
+    const pages = await page
+      .locator('[data-testid="tab"][data-page]')
+      .evaluateAll((tabs) => tabs.map((t) => t.getAttribute("data-page") ?? ""));
+    expect(pages.length).toBeGreaterThan(1);
+    for (const id of pages) {
+      await selectPage(page, id);
+      expect(await withoutId(page), id).toEqual([]);
+    }
+    await selectPage(page, pages[0]);
+    // The Stream Deck tab (the harness's fake Companion).
+    await openDeck(page);
+    expect(await withoutId(page), "deck").toEqual([]);
+    await selectPage(page, pages[0]);
+    // The tag manual.
+    await page.getByTestId("manual-open").click();
+    await expect(page.getByTestId("manual")).toBeVisible();
+    expect(await withoutId(page), "manual").toEqual([]);
+    await page.getByTestId("manual-close").click();
+    await expect(page.getByTestId("manual")).toHaveCount(0);
     await openDetail(page, "Hand2 #");
-    expect(await withoutId(page)).toEqual([]);
+    expect(await withoutId(page), "detail").toEqual([]);
   });
 });
