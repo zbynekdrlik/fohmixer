@@ -9,7 +9,8 @@
 //! - `components`, `pages`: the view; `raf`: the shared animation loop;
 //!   `dom`, `auth`: browser helpers; `listen`: a track's sound in the
 //!   browser (#210, its glue);
-//! - `diag`: the page's diagnostic reports to the hub (#26).
+//! - `diag`: the page's diagnostic reports to the hub (#26);
+//! - `usage`: every control's use, sent to the hub (#291).
 
 pub mod app;
 pub mod arrange;
@@ -27,6 +28,7 @@ pub mod net;
 pub mod pages;
 pub mod raf;
 pub mod store;
+pub mod usage;
 
 use wasm_bindgen::prelude::*;
 
@@ -50,4 +52,7 @@ pub fn main() {
     // The page reports itself to the hub (#26): the load now, then its
     // socket, visibility, service worker, wake lock and errors.
     diag::install();
+
+    // Every control's use goes to the hub (#291).
+    usage::install();
 }

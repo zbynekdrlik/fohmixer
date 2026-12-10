@@ -696,6 +696,8 @@ impl LiveStore {
             }
             // The recording watch (#172): the ARM keys and the foot read it.
             ServerMsg::Rec(state) => {
+                // The usage log's live window (#291).
+                crate::usage::note_live(state.playing);
                 let _ = self.rec.try_update(|rec| rec.put(state));
             }
             // Claps from the surface (#220): the Claps strip reads it.
