@@ -95,7 +95,15 @@ test.describe("The UI usage log", () => {
         .evaluateAll((tabs) =>
           tabs.filter((t) => (t as HTMLElement).offsetParent !== null).map((t) => t.getAttribute("data-page") ?? ""),
         );
-    const first = (await shownTabs())[0];
+    // The tabs selected at the start (a page and its sub-page), selected
+    // again after the scan: the strip the detail opens lies there.
+    const selected = await page
+      .locator('[data-testid="tab"][data-page][data-selected="true"]')
+      .evaluateAll((tabs) => tabs.map((t) => t.getAttribute("data-page") ?? ""));
+    expect(selected.length).toBeGreaterThan(0);
+    const back = async () => {
+      for (const id of selected) await selectPage(page, id);
+    };
     const seen = new Set<string>();
     for (let n = 0; n < 50; n++) {
       const next = (await shownTabs()).find((id) => !seen.has(id));
@@ -105,11 +113,11 @@ test.describe("The UI usage log", () => {
       expect(await withoutId(page), next).toEqual([]);
     }
     expect(seen.size).toBeGreaterThan(1);
-    await selectPage(page, first);
+    await back();
     // The Stream Deck tab (the harness's fake Companion).
     await openDeck(page);
     expect(await withoutId(page), "deck").toEqual([]);
-    await selectPage(page, first);
+    await back();
     // The tag manual, once its fetched text is in.
     await page.getByTestId("manual-open").click();
     await expect(page.getByTestId("manual")).toBeVisible();
