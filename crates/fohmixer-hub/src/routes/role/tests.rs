@@ -20,7 +20,14 @@ fn every_api_route_has_a_role_decision() {
     // #219: the handler checks the point's Live set.
     assert_eq!(route_role("/api/lufs/history"), Some(RouteAccess::AnyRole));
     assert_eq!(route_role("/api/lufs/days"), Some(RouteAccess::AnyRole));
-    for path in ["/api/markers/migration", "/api/eq/picture", "/api/songmap"] {
+    // #291: a logged-in page's uses; the summary is the engineer's.
+    assert_eq!(route_role("/api/ui-usage"), Some(RouteAccess::AnyRole));
+    for path in [
+        "/api/markers/migration",
+        "/api/eq/picture",
+        "/api/songmap",
+        "/api/ui-usage/summary",
+    ] {
         assert_eq!(route_role(path), Some(RouteAccess::EngineerOnly), "{path}");
     }
     // #207: the automation token, checked by the handler.

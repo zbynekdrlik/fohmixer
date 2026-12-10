@@ -1,6 +1,7 @@
-//! Tests of `routes/usage.rs` in front of the real router: the open post,
-//! the engineer's summary, automation left out unless asked, the days, the
-//! body limit, a body that does not read and the budget.
+//! Tests of `routes/usage.rs` in front of the real router: the post of a
+//! logged-in page only, the engineer's summary, automation left out unless
+//! asked, the days, the body limit, a body that does not read, the budget
+//! counted in uses and a page's reported losses.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -21,14 +22,21 @@ fn lan(router: axum::Router) -> axum::Router {
     router.layer(axum::Extension(ConnectInfo(SocketAddr::from(LAN_PEER))))
 }
 
+/// `POST /api/ui-usage` with an engineer's token.
 async fn post(hub: &Hub, body: String) -> StatusCode {
+    post_as(hub, Some(Role::Engineer), body).await
+}
+
+/// `POST /api/ui-usage` with a token of `role` (none: no token).
+async fn post_as(hub: &Hub, role: Option<Role>, body: String) -> StatusCode {
+    let mut request =
+        Request::post("/api/ui-usage").header(header::CONTENT_TYPE, "application/json");
+    if let Some(role) = role {
+        let token = hub.auth.issue(role).unwrap();
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
     lan(crate::app_router(hub.clone()))
-        .oneshot(
-            Request::post("/api/ui-usage")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-        )
+        .oneshot(request.body(Body::from(body)).unwrap())
         .await
         .unwrap()
         .status()
@@ -79,11 +87,16 @@ fn batch(automation: bool, control: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_persons_uses_need_no_token_and_the_summary_counts_them() {
+async fn a_logged_in_persons_uses_are_counted_and_a_post_without_a_login_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
     assert_eq!(
-        post(&hub, batch(false, "mute")).await,
+        post_as(&hub, None, batch(false, "nobody")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // An MBC login's page sends its uses too.
+    assert_eq!(
+        post_as(&hub, Some(Role::Mbc), batch(false, "mute")).await,
         StatusCode::NO_CONTENT
     );
     let summary = summary_with(&hub, "/api/ui-usage/summary", 1).await;
@@ -195,23 +208,49 @@ async fn a_batch_over_64_kib_or_one_that_does_not_read_is_answered_204_and_kept_
 }
 
 #[tokio::test]
-async fn a_looping_page_is_answered_204_and_kept_within_its_budget() {
+async fn a_looping_page_is_answered_204_and_kept_within_its_budget_of_uses() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
-    let max = crate::client_report::RATE_MAX as usize;
-    for i in 0..max + 5 {
+    // A batch of 200 uses of one control, `control`.
+    let full = |control: &str| {
+        let uses: Vec<Value> = (0..200)
+            .map(|_| json!({"page": "/", "control": control, "action": "press"}))
+            .collect();
+        json!({"uses": uses}).to_string()
+    };
+    for i in 0..4 {
         assert_eq!(
-            post(&hub, batch(false, &format!("c{i}"))).await,
+            post(&hub, full(&format!("c{i}"))).await,
             StatusCode::NO_CONTENT
         );
     }
-    let summary = summary_with(&hub, "/api/ui-usage/summary", max).await;
-    assert!(
-        summary["controls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|c| c["count"] == 2)
-    );
+    let summary = summary_with(&hub, "/api/ui-usage/summary", 3).await;
+    let counts: Vec<u64> = summary["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["count"].as_u64().unwrap())
+        .collect();
+    // 600 uses a minute: three batches whole, the fourth refused.
+    assert_eq!(counts, vec![200, 200, 200]);
+    assert_eq!(summary["over_budget"], 200);
+    hub.stop();
+}
+
+#[tokio::test]
+async fn a_pages_reported_losses_reach_the_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = crate::test_hub(dir.path());
+    let body = json!({
+        "uses": [{"page": "/", "control": "mute", "action": "press"}],
+        "failed": 2,
+        "dropped": 5,
+    });
+    assert_eq!(post(&hub, body.to_string()).await, StatusCode::NO_CONTENT);
+    let summary = summary_with(&hub, "/api/ui-usage/summary", 1).await;
+    assert_eq!(summary["page_failed"], 2);
+    assert_eq!(summary["page_dropped"], 5);
+    assert_eq!(summary["over_budget"], 0);
+    assert_eq!(summary["overflow"], 0);
     hub.stop();
 }
