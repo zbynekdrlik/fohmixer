@@ -10,8 +10,8 @@ import { BASE, dispatchPointer, openDeck, openDetail, openSurface, selectPage, s
 // automation's: the hub keeps them marked and leaves them out of the
 // summary unless asked (`automation=1`). So this spec proves both the path
 // (a tap here reaches the summary with `automation=1`) and the exclusion
-// (the plain summary counts nothing of the whole suite's taps). A person's
-// use, counted by default, is the hub tests' (`routes/usage/tests.rs`).
+// (the plain summary does not count that tap). A person's use, counted by
+// default, is the hub tests' (`routes/usage/tests.rs`).
 
 /** The elements the page takes as controls (`fohmixer-ui` `usage::CONTROL`). */
 const CONTROL =
@@ -86,23 +86,34 @@ test.describe("The UI usage log", () => {
     await openSurface(page);
     expect(await page.locator(CONTROL).count()).toBeGreaterThan(20);
     expect(await withoutId(page)).toEqual([]);
-    // Every page of the layout (its strips, rail and pager).
-    const pages = await page
-      .locator('[data-testid="tab"][data-page]')
-      .evaluateAll((tabs) => tabs.map((t) => t.getAttribute("data-page") ?? ""));
-    expect(pages.length).toBeGreaterThan(1);
-    for (const id of pages) {
-      await selectPage(page, id);
-      expect(await withoutId(page), id).toEqual([]);
+    // Every page of the layout (its strips, rail and pager): the tabs are
+    // read again after each selection, since a pager's tabs show only on
+    // its own page.
+    const shownTabs = () =>
+      page
+        .locator('[data-testid="tab"][data-page]')
+        .evaluateAll((tabs) =>
+          tabs.filter((t) => (t as HTMLElement).offsetParent !== null).map((t) => t.getAttribute("data-page") ?? ""),
+        );
+    const first = (await shownTabs())[0];
+    const seen = new Set<string>();
+    for (let n = 0; n < 50; n++) {
+      const next = (await shownTabs()).find((id) => !seen.has(id));
+      if (next === undefined) break;
+      seen.add(next);
+      await selectPage(page, next);
+      expect(await withoutId(page), next).toEqual([]);
     }
-    await selectPage(page, pages[0]);
+    expect(seen.size).toBeGreaterThan(1);
+    await selectPage(page, first);
     // The Stream Deck tab (the harness's fake Companion).
     await openDeck(page);
     expect(await withoutId(page), "deck").toEqual([]);
-    await selectPage(page, pages[0]);
-    // The tag manual.
+    await selectPage(page, first);
+    // The tag manual, once its fetched text is in.
     await page.getByTestId("manual-open").click();
     await expect(page.getByTestId("manual")).toBeVisible();
+    await expect(page.getByTestId("znacky")).toBeVisible();
     expect(await withoutId(page), "manual").toEqual([]);
     await page.getByTestId("manual-close").click();
     await expect(page.getByTestId("manual")).toHaveCount(0);
