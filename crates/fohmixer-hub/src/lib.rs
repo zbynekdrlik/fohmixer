@@ -116,6 +116,7 @@ pub(crate) mod test_keys;
 pub mod tls;
 pub mod tunnel;
 pub mod udp_table;
+pub mod usage;
 pub mod ws;
 
 use access::AccessGate;
@@ -232,6 +233,9 @@ pub struct HubInner {
     /// The LUFS history (#219, `<data>/lufs/`): the API reads it, the
     /// router samples it.
     pub lufs_history: lufs_history::LufsHistory,
+    /// The per-control UI usage log (#291, `<data>/usage/`): the pages'
+    /// uses, `POST /api/ui-usage`, and their summary.
+    pub usage: usage::UsageLog,
     /// The instance link this hub serves (#184, `[link]`).
     pub link: Option<Arc<link::server::LinkState>>,
     /// Listen (#210, `[listen]`); none with `port = 0`.
@@ -529,6 +533,8 @@ impl Hub {
             EventLog::start(config.data_dir.join("logs")).context("starting the event log")?;
         let lufs_history = lufs_history::LufsHistory::start(&config.data_dir, events.clone())
             .context("starting the LUFS history")?;
+        let usage =
+            usage::UsageLog::start(&config.data_dir).context("starting the UI usage log")?;
         let (router_tx, router_rx) = mpsc::unbounded_channel();
         let mut tasks = Vec::new();
         let remote = Arc::new(RemoteState::default());
@@ -821,6 +827,7 @@ impl Hub {
             reports: client_report::Reports::default(),
             events,
             lufs_history,
+            usage,
             companion,
             companion_task: Mutex::new(companion_task),
             pictures,

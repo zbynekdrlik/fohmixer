@@ -1,0 +1,327 @@
+use super::*;
+use std::time::Duration;
+
+/// 2026-12-10 10:00:00 UTC.
+const T0: i64 = 1_796_896_800_000;
+const DAY: i64 = 86_400_000;
+
+fn used(page: &str, control: &str, label: Option<&str>, action: Action) -> Use {
+    Use {
+        page: page.into(),
+        control: control.into(),
+        label: label.map(str::to_string),
+        action,
+        age_ms: 0.0,
+        live: None,
+    }
+}
+
+fn line(ts: i64, control: &str, label: Option<&str>, live: Option<bool>, auto: bool) -> UsageLine {
+    UsageLine {
+        ts,
+        page: "/".into(),
+        control: control.into(),
+        label: label.map(str::to_string),
+        action: Action::Press,
+        live,
+        auto,
+    }
+}
+
+#[test]
+fn the_limits_are_400_days_16_mb_and_a_queue_of_4096() {
+    assert_eq!(KEEP_DAYS, 400);
+    assert_eq!(DAY_CAP, 16_777_216);
+    assert_eq!(QUEUE, 4096);
+    assert_eq!(FOLDER, "usage");
+    assert_eq!(STEM, "usage");
+    assert_eq!(
+        LIMITS,
+        Limits {
+            keep_days: 400,
+            day_cap: 16_777_216
+        }
+    );
+    assert_eq!(DAY_MS, DAY);
+}
+
+#[test]
+fn a_use_is_stamped_with_the_hubs_clock_minus_its_age() {
+    assert_eq!(stamp(T0, 0.0), T0);
+    assert_eq!(stamp(T0, 1500.7), T0 - 1500);
+    // Never in the future, never older than the bound.
+    assert_eq!(stamp(T0, -50.0), T0);
+    assert_eq!(stamp(T0, 600_000.0), T0 - 600_000);
+    assert_eq!(stamp(T0, 9e12), T0 - 600_000);
+    assert_eq!(stamp(T0, f64::NAN), T0);
+    assert_eq!(stamp(T0, f64::INFINITY), T0);
+}
+
+#[test]
+fn a_use_keeps_its_fields_cleaned_and_cut() {
+    let mut u = used(" /#drums ", "mu\nte", Some("Vox\u{1b} 1"), Action::Change);
+    u.age_ms = 20.0;
+    u.live = Some(true);
+    assert_eq!(
+        line_of(u, true, T0),
+        Some(UsageLine {
+            ts: T0 - 20,
+            page: "/#drums".into(),
+            control: "mute".into(),
+            label: Some("Vox 1".into()),
+            action: Action::Change,
+            live: Some(true),
+            auto: true,
+        })
+    );
+    let long = "x".repeat(100);
+    let cut = line_of(used(&long, &long, Some(&long), Action::Press), false, T0).unwrap();
+    assert_eq!(cut.page.chars().count(), 65);
+    assert!(cut.control.ends_with('…'));
+    assert_eq!(cut.label.as_ref().unwrap().chars().count(), 65);
+    assert!(!cut.auto);
+}
+
+#[test]
+fn a_use_without_a_page_or_a_control_is_not_kept_and_an_empty_label_is_none() {
+    assert_eq!(
+        line_of(used(" ", "mute", None, Action::Press), false, T0),
+        None
+    );
+    assert_eq!(
+        line_of(used("/", "\n", None, Action::Press), false, T0),
+        None
+    );
+    let blank = line_of(used("/", "mute", Some("  "), Action::Press), false, T0).unwrap();
+    assert_eq!(blank.label, None);
+}
+
+#[test]
+fn a_batch_keeps_its_first_200_uses_marked_as_its_page_runs() {
+    let mut uses: Vec<Use> = (0..250)
+        .map(|i| used("/", &format!("c{i}"), None, Action::Press))
+        .collect();
+    uses[0].control = String::new();
+    let lines = lines_of(
+        UsageBatch {
+            automation: true,
+            uses,
+        },
+        T0,
+    );
+    // The first 200, the one without an id left out.
+    assert_eq!(lines.len(), 199);
+    assert_eq!(lines[0].control, "c1");
+    assert_eq!(lines.last().unwrap().control, "c199");
+    assert!(lines.iter().all(|l| l.auto));
+}
+
+#[test]
+fn a_summary_asks_for_one_to_400_days() {
+    assert_eq!(days_of(None), Some(400));
+    assert_eq!(days_of(Some(1)), Some(1));
+    assert_eq!(days_of(Some(400)), Some(400));
+    assert_eq!(days_of(Some(0)), None);
+    assert_eq!(days_of(Some(401)), None);
+    assert!(wants_automation(Some("1")));
+    assert!(wants_automation(Some("true")));
+    assert!(!wants_automation(Some("0")));
+    assert!(!wants_automation(Some("yes")));
+    assert!(!wants_automation(None));
+}
+
+#[test]
+fn a_window_starts_at_its_first_days_midnight() {
+    let midnight = T0 - 10 * 3_600_000;
+    assert_eq!(window(1, T0), (midnight, T0));
+    assert_eq!(window(3, T0), (midnight - 2 * DAY, T0));
+    assert_eq!(window(1, midnight), (midnight, midnight));
+}
+
+#[test]
+fn a_tally_counts_each_control_its_days_its_ends_its_live_uses_and_actions() {
+    let mut tally = Tally::new(T0 - 5 * DAY, T0, false);
+    tally.add(&line(
+        T0 - 2 * DAY,
+        "mute",
+        Some("Vox 1"),
+        Some(true),
+        false,
+    ));
+    tally.add(&line(
+        T0 - 2 * DAY + 10,
+        "mute",
+        Some("Vox 1"),
+        Some(false),
+        false,
+    ));
+    let mut changed = line(T0 - 3 * DAY, "mute", Some("Vox 1"), None, false);
+    changed.action = Action::Change;
+    tally.add(&changed);
+    tally.add(&line(T0, "mute", Some("Vox 2"), Some(true), false));
+    tally.add(&line(T0 - 1, "solo", None, None, false));
+    tally.add(&line(T0 - 1, "solo", None, None, false));
+    let controls = tally.controls();
+    assert_eq!(controls.len(), 3);
+    let vox1 = &controls[0];
+    assert_eq!(
+        (vox1.control.as_str(), vox1.label.as_deref()),
+        ("mute", Some("Vox 1"))
+    );
+    assert_eq!(vox1.page, "/");
+    assert_eq!(vox1.count, 3);
+    assert_eq!(vox1.days, 2);
+    assert_eq!(vox1.first_ms, T0 - 3 * DAY);
+    assert_eq!(vox1.last_ms, T0 - 2 * DAY + 10);
+    assert_eq!(vox1.live, 1);
+    assert_eq!(vox1.actions.get("press"), Some(&2));
+    assert_eq!(vox1.actions.get("change"), Some(&1));
+    // The most used first; an equal count by key.
+    assert_eq!(controls[1].control, "solo");
+    assert_eq!(controls[1].count, 2);
+    assert_eq!(controls[1].days, 1);
+    assert_eq!(controls[2].label.as_deref(), Some("Vox 2"));
+    assert_eq!(controls[2].live, 1);
+}
+
+#[test]
+fn a_tally_leaves_out_uses_outside_its_window_and_automations_unless_asked() {
+    let edge = |automation| {
+        let mut tally = Tally::new(T0 - DAY, T0, automation);
+        tally.add(&line(T0 - DAY - 1, "early", None, None, false));
+        tally.add(&line(T0 + 1, "late", None, None, false));
+        tally.add(&line(T0 - DAY, "first", None, None, false));
+        tally.add(&line(T0, "last", None, None, false));
+        tally.add(&line(T0 - 5, "test", None, None, true));
+        tally
+            .controls()
+            .into_iter()
+            .map(|c| c.control)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(edge(false), vec!["first", "last"]);
+    assert_eq!(edge(true), vec!["first", "last", "test"]);
+}
+
+#[test]
+fn a_line_reads_back_as_written_and_a_torn_one_does_not() {
+    let l = line(T0, "mute", Some("Vox 1"), Some(true), true);
+    let text = l.text();
+    assert!(text.contains(r#""action":"press""#), "{text}");
+    assert!(text.contains(r#""auto":true"#), "{text}");
+    assert_eq!(UsageLine::parse(&text), Some(l));
+    assert_eq!(UsageLine::parse(&text[..text.len() - 3]), None);
+}
+
+#[test]
+fn the_notes_say_a_cap_and_the_first_drop_only() {
+    let date = day_files::date_of(T0);
+    assert_eq!(
+        cap_note(Appended::CapReached, date).as_deref(),
+        Some("UI usage: the day file of 2026-12-10 reached its cap; nothing more is kept that day")
+    );
+    for other in [Appended::Written, Appended::Capped, Appended::Failed] {
+        assert_eq!(cap_note(other, date), None);
+    }
+    assert!(drop_note(0).is_some());
+    assert_eq!(drop_note(1), None);
+}
+
+#[test]
+fn a_full_queue_counts_its_uses_dropped_and_an_off_log_keeps_none() {
+    let (log, rx) = UsageLog::channel(None, 2);
+    log.record(vec![
+        line(T0, "a", None, None, false),
+        line(T0, "b", None, None, false),
+        line(T0, "c", None, None, false),
+    ]);
+    assert_eq!(log.dropped(), 1);
+    assert_eq!(rx.try_iter().count(), 2);
+    let off = UsageLog::off();
+    off.record(vec![line(T0, "a", None, None, false)]);
+    assert_eq!(off.dropped(), 0);
+    assert!(off.summary(1, true, T0).controls.is_empty());
+}
+
+#[test]
+fn a_peer_gets_the_client_reports_budget() {
+    let log = UsageLog::default();
+    let key: IpAddr = "10.0.0.5".parse().unwrap();
+    let now = Instant::now();
+    for _ in 0..crate::client_report::RATE_MAX {
+        assert_eq!(log.admit(key, now), Admit::Keep);
+    }
+    assert_eq!(log.admit(key, now), Admit::DropFirst);
+    assert_eq!(log.admit(key, now), Admit::Drop);
+    let later = now + crate::client_report::RATE_WINDOW;
+    assert_eq!(log.admit(key, later), Admit::Keep);
+}
+
+/// Waits until the writer wrote `n` lines into `dir`'s files.
+fn written(dir: &Path, n: usize) {
+    for _ in 0..200 {
+        let lines: usize = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| {
+                        std::fs::read_to_string(e.path())
+                            .map(|t| t.lines().count())
+                            .unwrap_or(0)
+                    })
+                    .sum()
+            })
+            .unwrap_or(0);
+        if lines >= n {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the writer never wrote {n} lines");
+}
+
+#[test]
+fn the_writer_keeps_each_use_in_its_days_file_and_the_summary_reads_them_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let usage = dir.path().join(FOLDER);
+    let (log, writer) = UsageLog::start_with(usage.clone(), LIMITS).unwrap();
+    log.record(vec![
+        line(T0 - 2 * DAY, "mute", Some("Vox 1"), Some(true), false),
+        line(T0 - DAY, "mute", Some("Vox 1"), None, false),
+        line(T0, "solo", None, None, true),
+    ]);
+    written(&usage, 3);
+    for (date, count) in [("2026-12-08", 1), ("2026-12-09", 1), ("2026-12-10", 1)] {
+        let text = std::fs::read_to_string(usage.join(format!("usage-{date}.jsonl"))).unwrap();
+        assert_eq!(text.lines().count(), count, "{date}");
+    }
+    // A torn line is skipped and counted, never the rest of the file.
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(usage.join("usage-2026-12-09.jsonl"))
+        .unwrap();
+    std::io::Write::write_all(&mut file, b"{\"ts\":1\n").unwrap();
+    drop(file);
+    let people = log.summary(3, false, T0);
+    assert_eq!(people.from_ms, T0 - 2 * DAY - 10 * 3_600_000);
+    assert_eq!(people.to_ms, T0);
+    assert_eq!(people.days, 3);
+    assert!(!people.automation);
+    assert_eq!(people.skipped_lines, 1);
+    assert_eq!(people.dropped, 0);
+    assert_eq!(people.controls.len(), 1);
+    assert_eq!(people.controls[0].control, "mute");
+    assert_eq!(people.controls[0].count, 2);
+    assert_eq!(people.controls[0].days, 2);
+    assert_eq!(people.controls[0].live, 1);
+    let all = log.summary(3, true, T0);
+    assert_eq!(all.controls.len(), 2);
+    assert!(all.automation);
+    // A window of today only reads today's file.
+    let today = log.summary(1, true, T0);
+    assert_eq!(today.controls.len(), 1);
+    assert_eq!(today.controls[0].control, "solo");
+    assert_eq!(today.skipped_lines, 0);
+    drop(log);
+    writer.join().unwrap();
+}

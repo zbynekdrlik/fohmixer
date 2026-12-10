@@ -37,6 +37,7 @@ pub mod lufs;
 pub mod role;
 pub mod scene;
 pub mod stream_proof;
+pub mod usage;
 
 pub use role::{API_PATHS, RouteAccess, route_role};
 use role::{role_gate, status_for};
@@ -394,6 +395,13 @@ pub fn api_routes(hub: Hub) -> Router<Hub> {
             post(scene::post_scene).layer(DefaultBodyLimit::max(1_024)),
         )
         .route(stream_proof::PATH, get(stream_proof::get_stream_proof))
+        .route(
+            fohmixer_proto::usage::USAGE_PATH,
+            // 64 KiB, a literal for cargo-mutants: 200 uses of about 200
+            // bytes each; pinned by the router tests.
+            post(usage::post_usage).layer(DefaultBodyLimit::max(65_536)),
+        )
+        .route(fohmixer_proto::usage::SUMMARY_PATH, get(usage::get_summary))
         .route("/ws", get(crate::ws::ws_handler))
         .route("/ws/audio", get(crate::listen::session::ws_audio))
         .route_layer(axum::middleware::from_fn_with_state(hub, role_gate))
@@ -934,7 +942,7 @@ mod tests {
             .copied()
             .filter(|p| route_role(p) == Some(RouteAccess::EngineerOnly))
             .collect();
-        assert_eq!(engineer_only.len(), 3);
+        assert_eq!(engineer_only.len(), 4);
         for path in engineer_only {
             for request in [Request::get(path), Request::post(path)] {
                 let response = send_as(&hub, Role::Mbc, request).await;
