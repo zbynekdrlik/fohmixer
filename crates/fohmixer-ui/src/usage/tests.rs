@@ -116,6 +116,7 @@ fn a_batch_takes_the_oldest_200_and_a_full_queue_drops_and_counts() {
         queue.push(pending(&format!("c{i}"), i as f64));
     }
     assert_eq!(queue.len(), MAX_PENDING);
+    assert!(!queue.is_empty());
     assert_eq!(queue.dropped(), 3);
     let first = queue.take(5000.0, false).unwrap();
     assert_eq!(first.uses.len(), MAX_USES);
