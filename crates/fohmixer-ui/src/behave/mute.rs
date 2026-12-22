@@ -3,13 +3,14 @@
 //!
 //! A guarded strip's mute (its name button and the channel detail's MUTE)
 //! acts by a hold (#162, the owner's request of 2026-10-29: nobody knew a
-//! double tap was needed): the press is `behave::hold::Hold` in its lift
-//! mode, the rail buttons' `RAIL_HOLD_MS` of 1000 ms ([`mute_press`]). The
-//! fill grows across the button while held; at full the line says what the
-//! lift will do ([`full_text`]) and the lift mutes or unmutes, the only
-//! write. A lift before full shows a short hint ([`HOLD_HINT`]) and writes
-//! nothing; a slide, a cancel, a lost capture, a hidden page or a stale
-//! press write nothing either. An unguarded mute stays one tap.
+//! double tap was needed): the press is `behave::hold::Hold` with its own
+//! [`MUTE_HOLD_MS`] ([`mute_press`]). The fill grows across the button while
+//! held, the line says what the hold will do, and at 0.5 s, with the finger
+//! still down, it mutes or unmutes (#298, the owner's ruling of 2026-12-22;
+//! at the lift of a 1 s hold before), the press's only write. A lift before
+//! that shows a short hint ([`HOLD_HINT`]) and writes nothing; a slide, a
+//! cancel, a lost capture, a hidden page or a stale press before it write
+//! nothing either. An unguarded mute stays one tap.
 //!
 //! A guarded TechAlert keeps the double tap ([`MuteGuard`]): the first tap
 //! arms (the button pulses) and changes nothing, a second within 500 ms
@@ -21,19 +22,22 @@
 //! a link of one.
 
 use super::hold::Hold;
-use super::rail::{Fill, RAIL_HOLD_MS};
+use super::rail::{Fill, press_fill};
 
-/// A guarded mute's press (#162): full at `RAIL_HOLD_MS` (1000 ms), acting
-/// at its lift, as a rail button's.
+/// How long a guarded mute is held before it acts (#298: half of the 1 s it
+/// had).
+pub const MUTE_HOLD_MS: f64 = 500.0;
+
+/// A guarded mute's press (#162, #298): it acts once at `MUTE_HOLD_MS`.
 pub fn mute_press() -> Hold {
-    Hold::lifted(RAIL_HOLD_MS)
+    Hold::with(MUTE_HOLD_MS)
 }
 
-/// The hint a lift before full shows (#162): the mute must be held.
+/// The hint a lift before the hold's end shows (#162): the mute must be held.
 pub const HOLD_HINT: &str = "hold";
 
 /// The line while a hold fills a guarded mute: what it will do (`mute`:
-/// the lift mutes; else it unmutes).
+/// it mutes; else it unmutes).
 pub fn hold_text(mute: bool) -> &'static str {
     if mute {
         "hold… mute"
@@ -42,30 +46,18 @@ pub fn hold_text(mute: bool) -> &'static str {
     }
 }
 
-/// The line while a guarded mute's press is full: what its lift does.
-pub fn full_text(mute: bool) -> &'static str {
-    if mute { "lift: mute" } else { "lift: unmute" }
-}
-
-/// The fill of a guarded mute's press `filling` (down, before its hold) or
-/// `full` (past it): only a press that can act shows one, `to` the mute
-/// its lift would write (none: the strip's own track has no value).
-pub fn mute_fill(filling: bool, full: bool, to: Option<bool>) -> Fill {
-    match (to, full, filling) {
-        (None, _, _) => Fill::None,
-        (Some(_), true, _) => Fill::Full,
-        (Some(_), false, true) => Fill::Filling,
-        (Some(_), false, false) => Fill::None,
-    }
+/// The fill of a guarded mute's press (`filling`: down, not acted yet):
+/// only a press that can act shows one, `to` the mute it would write (none:
+/// the strip's own track has no value).
+pub fn mute_fill(filling: bool, to: Option<bool>) -> Fill {
+    press_fill(filling, to.is_some())
 }
 
 /// The guarded mute's line (#162; on a strip it takes the marks line's
 /// place, on the detail's MUTE the label's): the hold's words while it
-/// fills or is full, the hint after a lift before full (`hint`), else
-/// none.
+/// fills, the hint after a lift before its end (`hint`), else none.
 pub fn hold_line(fill: Fill, to: Option<bool>, hint: bool) -> Option<&'static str> {
     match fill {
-        Fill::Full => to.map(full_text),
         Fill::Filling => to.map(hold_text),
         Fill::None => hint.then_some(HOLD_HINT),
     }
@@ -280,7 +272,7 @@ mod tests {
                 assert!(!h.moved(1, 50.0, 50.0), "the anchor");
                 assert!(h.moved(1, 50.0, 61.0), "a slide");
             },
-            |h| h.cancel(1),
+            |h| assert!(h.cancel(1)),
             |h| assert_eq!(h.leave(), Some(1), "a hidden page, a stale press"),
             |h| assert_eq!(h.up(1, 300.0), Lift::Tap),
         ];
@@ -294,25 +286,26 @@ mod tests {
     }
 
     #[test]
-    fn a_guarded_mute_fills_only_while_its_lift_can_write() {
-        for to in [Some(true), Some(false)] {
-            assert_eq!(mute_fill(false, false, to), Fill::None, "no press");
-            assert_eq!(mute_fill(true, false, to), Fill::Filling);
-            assert_eq!(mute_fill(false, true, to), Fill::Full);
-            assert_eq!(mute_fill(true, true, to), Fill::Full);
-        }
-        // The strip's own track without a value: no fill, however pressed.
-        for (filling, full) in [(false, false), (true, false), (false, true), (true, true)] {
-            assert_eq!(mute_fill(filling, full, None), Fill::None);
-        }
+    fn a_guarded_mute_holds_for_half_a_second() {
+        assert_eq!(MUTE_HOLD_MS, 500.0);
+        assert_eq!(mute_press(), Hold::with(500.0));
     }
 
     #[test]
-    fn a_guarded_mutes_line_says_the_hold_the_lift_or_the_hint() {
+    fn a_guarded_mute_fills_only_while_its_hold_can_write() {
+        for to in [Some(true), Some(false)] {
+            assert_eq!(mute_fill(false, to), Fill::None, "no press, or it acted");
+            assert_eq!(mute_fill(true, to), Fill::Filling);
+        }
+        // The strip's own track without a value: no fill, however pressed.
+        assert_eq!(mute_fill(false, None), Fill::None);
+        assert_eq!(mute_fill(true, None), Fill::None);
+    }
+
+    #[test]
+    fn a_guarded_mutes_line_says_the_hold_or_the_hint() {
         assert_eq!(hold_text(true), "hold… mute");
         assert_eq!(hold_text(false), "hold… unmute");
-        assert_eq!(full_text(true), "lift: mute");
-        assert_eq!(full_text(false), "lift: unmute");
         assert_eq!(HOLD_HINT, "hold");
         assert_eq!(
             hold_line(Fill::Filling, Some(true), false),
@@ -322,16 +315,10 @@ mod tests {
             hold_line(Fill::Filling, Some(false), true),
             Some("hold… unmute")
         );
-        assert_eq!(hold_line(Fill::Full, Some(true), false), Some("lift: mute"));
-        assert_eq!(
-            hold_line(Fill::Full, Some(false), true),
-            Some("lift: unmute")
-        );
         assert_eq!(hold_line(Fill::None, Some(true), true), Some("hold"));
         assert_eq!(hold_line(Fill::None, None, true), Some("hold"));
         assert_eq!(hold_line(Fill::None, Some(true), false), None);
         assert_eq!(hold_line(Fill::None, None, false), None);
-        assert_eq!(hold_line(Fill::Full, None, false), None);
         assert_eq!(hold_line(Fill::Filling, None, true), None);
     }
 

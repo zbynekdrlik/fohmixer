@@ -9,7 +9,6 @@
 //! last move.
 
 use super::hold::{Hold, Lift};
-use super::rail::RAIL_HOLD_MS;
 
 /// The press of a sheet's key and of a LAYOUTS row's ✕ (the #208 review;
 /// AUTOTUNE's singer switch's, PR #150 review M1): it acts at the lift of
@@ -17,7 +16,7 @@ use super::rail::RAIL_HOLD_MS;
 /// or a lost capture ends it with nothing done, so a finger that scrolls
 /// the list or lands on a key on its way somewhere else changes nothing.
 pub fn key_press() -> Hold {
-    Hold::lifted(RAIL_HOLD_MS)
+    Hold::tap_only()
 }
 
 /// Pointer `pointer` went down on a key at `x`, `y` (`now`, `primary`
@@ -37,7 +36,7 @@ pub fn key_down(key: &mut Hold, pointer: i32, primary: bool, now: f64, x: f64, y
 
 /// Whether a key's lift acts.
 pub fn key_acts(lift: Lift) -> bool {
-    matches!(lift, Lift::Tap | Lift::Open)
+    lift == Lift::Tap
 }
 
 /// A finger scrolling a sheet's list: the pointer that drives it and where
@@ -107,14 +106,13 @@ mod tests {
         assert!(!key_acts(key.up(8, 80.0)));
         assert!(!key_acts(Lift::Nothing));
         assert!(key_acts(Lift::Tap));
-        assert!(key_acts(Lift::Open));
-        // A press a hold's check found full (1 s) still acts at its lift,
-        // never at the check: the key is a lifted press, not SEL's.
+        // Held past 1 s it still acts at its lift, never under the finger:
+        // a finger resting before it scrolls the list picks nothing.
         let mut key = key_press();
         assert!(key.down(7, true, 0.0));
-        assert!(!key.open(999.0));
-        assert!(key.open(1020.0));
-        assert!(key_acts(key.up(7, 1100.0)));
+        assert!(!key.open(1020.0));
+        assert!(!key.open(60_000.0));
+        assert!(key_acts(key.up(7, 60_001.0)));
     }
 
     /// A press down at (100, 100) whose first move lands at `first`, then
