@@ -31,7 +31,7 @@ def take(start=100.0, beats=16.5, slot=0, name=None, **fields):
         f"{SONG} @{start}" if name is None else name,
         audio=fields.pop("audio", True),
         recording=fields.pop("recording", False),
-        end_marker=beats,
+        end=beats,
         **fields,
     )
 

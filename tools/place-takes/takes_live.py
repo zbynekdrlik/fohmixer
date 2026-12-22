@@ -1,6 +1,6 @@
 """The set as the placing sees it, over the FohMixer script (#299): one of the
 four files of ``place_takes.py`` (see its docstring). The reads, and the only
-four writes: a take's loop off, its end marker, the copy, the slot emptied.
+four writes: a take's loop off, its end, the copy, the slot emptied.
 
 Every object is named by the script's ``$ref`` with its class, never by its
 index: a track moved meanwhile cannot send a write to another one.
@@ -123,9 +123,14 @@ class Script:
         )
         if not audio:
             return Take(index, slot, clip, name, False, recording)
-        props = ("warping", "looping", "start_marker", "end_marker", "file_path")
-        values = self._values([_get(clip, prop) for prop in props])
-        return Take(index, slot, clip, name, True, recording, *values)
+        props = ("warping", "looping", "start_marker", "end_marker", "loop_end", "file_path")
+        warping, looping, start, marker, end, file = self._values(
+            [_get(clip, prop) for prop in props]
+        )
+        # Without a loop `loop_end` is the clip's end, and a copy ends there;
+        # with one it is the loop's, and the marker says how much is recorded.
+        end = marker if looping else end
+        return Take(index, slot, clip, name, True, recording, warping, looping, start, end, file)
 
     def laid(self, vocal):
         """The clips in the arrangement of the track ``vocal``, by their
@@ -147,8 +152,9 @@ class Script:
         self._do(_set(take.ref, "looping", False))
 
     def cut(self, take, beats):
-        """The take's end marker at ``beats``; where the clip ends then."""
-        self._do(_set(take.ref, "end_marker", beats))
+        """The end of the take (its loop is off) at ``beats``; where it ends
+        then. Its end marker would not shorten a copy."""
+        self._do(_set(take.ref, "loop_end", beats))
         return self._do(_get(take.ref, "loop_end"))
 
     def copy(self, vocal, take, start):
