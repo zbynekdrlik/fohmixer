@@ -45,18 +45,12 @@ def ends(*records):
 
 class Ends(unittest.TestCase):
     def test_a_stopped_take_has_no_jump(self):
-        self.assertEqual(ends(fire(), measured(), ended()), {KEY: End(None, 8.0, None, 1)})
-
-    def test_a_take_is_over_at_the_time_of_its_closing_record(self):
-        early = takes("early_end", track=HELPER, slot=0, song=SONG, why="", beats=1.5)
-        for closing in (early, ended()):
-            got = ends(fire(), measured(), closing | {"ts": 7})
-            self.assertEqual(got[KEY].closed, 7)
+        self.assertEqual(ends(fire(), measured(), ended()), {KEY: End(None, 8.0, None)})
 
     def test_the_first_jump_of_a_run_counts_also_when_a_stop_ended_it(self):
         for why in ("jump", "stop"):
             got = ends(fire(), measured(), jump(20.0), jump(50.0), ended(why=why))
-            self.assertEqual(got, {KEY: End(20.0, 8.0, None, 1)}, why)
+            self.assertEqual(got, {KEY: End(20.0, 8.0, None)}, why)
 
     def test_a_jump_heard_before_the_measure_was_told_counts(self):
         self.assertEqual(ends(fire(), jump(12.0), measured(), ended())[KEY].jump, 12.0)
@@ -74,7 +68,7 @@ class Ends(unittest.TestCase):
         other = "Vox 2 REC take"
         early = takes("early_end", track=HELPER, slot=0, song=SONG, why="", beats=1.5)
         got = ends(fire(), measured(), measured(track=other), early, jump(20.0), ended(track=other))
-        self.assertEqual(got[KEY], End(None, 1.5, None, 1))
+        self.assertEqual(got[KEY], End(None, 1.5, None))
         self.assertEqual(got[(other, 0, SONG, 10.5)].jump, 20.0)
 
     def test_a_take_the_hub_lost_has_no_end(self):
@@ -94,14 +88,14 @@ class Ends(unittest.TestCase):
         lost = {"ev": "dropped", "ts": 1, "n": 3}
         for why, records in (("jump", ()), ("stop", ()), ("stop", (lost,))):
             got = ends(fire(), measured(), *records, ended(why=why) | {"jump": 20.0})
-            self.assertEqual(got, {KEY: End(20.0, 8.0, None, 1)}, (why, records))
+            self.assertEqual(got, {KEY: End(20.0, 8.0, None)}, (why, records))
         early = takes("early_end", track=HELPER, slot=0, song=SONG, why="", beats=1.5, jump=11.5)
-        self.assertEqual(ends(fire(), measured(), early), {KEY: End(11.5, 1.5, None, 1)})
+        self.assertEqual(ends(fire(), measured(), early), {KEY: End(11.5, 1.5, None)})
 
     def test_a_closing_record_that_heard_no_jump_is_enough_when_records_were_lost(self):
         lost = {"ev": "dropped", "ts": 1, "n": 3}
         got = ends(fire(), measured(), lost, ended() | {"jump": None})
-        self.assertEqual(got, {KEY: End(None, 8.0, None, 1)})
+        self.assertEqual(got, {KEY: End(None, 8.0, None)})
         # A jump of an older run, whose fire was lost with others.
         got = ends(fire(), jump(5.0), measured(), ended() | {"jump": None})
         self.assertIsNone(got[KEY].jump)
@@ -142,7 +136,7 @@ class Files(unittest.TestCase):
                 "hub.out.log": ['"takes" {'],
             }
         )
-        self.assertEqual(found, ({KEY: End(14.0, 8.0, None, 1)}, 0))
+        self.assertEqual(found, ({KEY: End(14.0, 8.0, None)}, 0))
 
     def test_a_line_that_does_not_read_puts_the_running_take_in_doubt(self):
         for line in ('{"ev":"takes","step":', takes("jump")):

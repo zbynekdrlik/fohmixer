@@ -36,8 +36,6 @@ class End(typing.NamedTuple):
     beats: float
     # Why its start or end must not be trusted, or None.
     doubt: str | None
-    # When it was over (the record's ``ts``, ms): the order of the takes.
-    closed: float = 0.0
 
 
 def key_of(helper, slot, song, start):
@@ -109,7 +107,7 @@ class Follower:
             doubt = "the hub's log lost records while it ran"
         elif closing.get("why") == "jump" and jump is None:
             doubt = "a jump ended it, and the hub's log does not say where"
-        self.ends[found.key] = End(jump, take["beats"], doubt, closing["ts"])
+        self.ends[found.key] = End(jump, take["beats"], doubt)
 
 
 def read_ends(folder):

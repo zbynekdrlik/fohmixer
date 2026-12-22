@@ -10,7 +10,8 @@ of tracks and the instance from the hub's own config (``[takes]``), that
 instance's port too, reads the hub's event log beside it (``logs``), and works
 as one more localhost client of the FohMixer script, next to the hub.
 
-For each take, in the order of their starts:
+For each take, in the order of their starts (with ``--replace-old``: as they
+were recorded):
 
 - it goes to the start in its name on the vocal track, with its loop off (a
   copy is cut to the loop) and its end cut at the first jump of the playhead;
@@ -31,7 +32,9 @@ For each take, in the order of their starts:
 arrangement record does: a clip inside it goes, one that reaches in keeps its
 part outside. Of several takes of one place (a rehearsal, then the event) the
 later one replaces the earlier in the same way, and an earlier one never goes
-over a later one that lies there. Every other reason to leave a take stays one. The plan names
+over a later one that lies there. The time of the audio file says which is the
+later one, so that also holds for a clip laid by hand; a clip whose file is
+missing is not replaced. Every other reason to leave a take stays one. The plan names
 each clip that is replaced, with its range before and after; a take that would
 replace something else than that when its turn comes is left (its real length
 is known only once its loop is off: start again, the plan is right then).

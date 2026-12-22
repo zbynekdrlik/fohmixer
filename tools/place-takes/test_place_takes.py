@@ -559,6 +559,8 @@ class Placing(unittest.TestCase):
         self.record(0, 100.0, 16.5, sure=False)
         self.record(1, 200.0, 8.5)
         self.record(2, 204.0, 8.5)
+        for slot in (1, 2):
+            os.utime(self.helper.clip_slots[slot].clip.file_path, (2000.0, 2000.0))
         self.lay(0.0, 300.0)
         self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([(0.0, 300.0)], [0, 1, 2]))
@@ -787,28 +789,23 @@ class Command(unittest.TestCase):
         self.folder = folder.name
         self.logs = os.path.join(self.folder, "logs")
         os.mkdir(self.logs)
-        take = {"slot": 2, "name": "001 One @100.5", "beats": 16.25, "file": "/takes/a.wav"}
+        a_file, old_file = (os.path.join(self.folder, name) for name in ("a.wav", "o.wav"))
+        for path, made in ((a_file, 20.0), (old_file, 10.0)):
+            with open(path, "wb"):
+                pass
+            os.utime(path, (made, made))
+        take = {"slot": 2, "name": "001 One @100.5", "beats": 16.25, "file": a_file}
         # More clips than one message holds commands.
-        old = [
-            {"name": f"old {i}", "start_time": 1000 + i, "end_time": 1000.5 + i, "file": "/o.wav"}
+        self.old = [
+            {"name": f"old {i}", "start_time": 1000 + i, "end_time": 1000.5 + i, "file": old_file}
             for i in range(120)
         ]
         self.set = os.path.join(self.folder, "Takes Site.als")
         with open(self.set, "w", encoding="utf-8") as f:
             f.write("set")
-        site = {
-            "name": "Takes Site",
-            "file_path": self.set,
-            "scenes": 4,
-            "tracks": [
-                {"name": "Vox 1", "arrangement_clips": old},
-                {"name": "Vox 1 REC take", "clip_slots": [take]},
-            ],
-        }
-        self.host = Host(self.folder, site)
-        self.addCleanup(self.host.stop)
+        self.take = take
         self.config = os.path.join(self.folder, "fohmixer-hub.toml")
-        self.configure("band", self.host.port)
+        self.serve(self.old)
         records = [
             {"step": "fire"},
             {"step": "measured", "track": "Vox 1 REC take", "slot": 2, "song": "001 One",
@@ -818,6 +815,21 @@ class Command(unittest.TestCase):
         ]  # fmt: skip
         with open(os.path.join(self.logs, "events-2026-12-24.jsonl"), "w", encoding="utf-8") as f:
             f.writelines(json.dumps({"ev": "takes", "ts": 1, **r}) + "\n" for r in records)
+
+    def serve(self, clips):
+        """Live with ``clips`` on the vocal track and the take in its slot."""
+        site = {
+            "name": "Takes Site",
+            "file_path": self.set,
+            "scenes": 4,
+            "tracks": [
+                {"name": "Vox 1", "arrangement_clips": clips},
+                {"name": "Vox 1 REC take", "clip_slots": [self.take]},
+            ],
+        }
+        self.host = Host(self.folder, site)
+        self.addCleanup(self.host.stop)
+        self.configure("band", self.host.port)
 
     def configure(self, instance, port):
         with open(self.config, "w", encoding="utf-8") as f:
@@ -864,7 +876,9 @@ class Command(unittest.TestCase):
         self.assertEqual(self.clips(), 120)
 
     def test_replacing_asks_for_a_copy_of_the_set_before_it_writes(self):
-        self.assertEqual(self.host.control("clip add 0 101 102 there"), "CLIP 121")
+        self.host.stop()
+        there = {"name": "there", "start_time": 101.0, "end_time": 102.0}
+        self.serve([there | {"file": self.old[0]["file"]}, *self.old])
         code, out = self.main("--replace-old")
         self.assertEqual(code, place_takes.DONE, out)
         self.assertIn("REPLACES 'there' 101.000 to 102.000: nothing stays", out)

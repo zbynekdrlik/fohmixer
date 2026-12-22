@@ -39,6 +39,8 @@ class Take:
     start_marker: float = 0.0
     end: float = 0.0
     file: str | None = None
+    # When its recording was finished (the time of its file), if known.
+    made: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -50,6 +52,8 @@ class Laid:
     start: float
     end: float
     file: str | None
+    # As a take's; a copy and the parts of a cut clip keep the file.
+    made: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -186,27 +190,14 @@ def _after(laid, take, start, end, changes):
     return sorted([*clips, *rests, copy], key=lambda clip: clip.start)
 
 
-def _closed(helper, clip, ends):
-    """When the take was over that ``clip`` on the vocal track is a copy of,
-    by its name (a copy keeps it; the slot it came from is not known); 0.0
-    for any other clip."""
-    named = NAME.fullmatch(clip.name)
-    if named is None or named["unsure"] or named["at"] == "?":
-        return 0.0
-    song, at = named["song"], float(named["at"])
-    return max(
-        (end.closed for key, end in ends.items() if (key[0], key[2], key[3]) == (helper, song, at)),
-        default=0.0,
-    )
-
-
 def decide(helper, takes, laid, ends, replace=False):
     """The verdicts of one helper track's takes over the clips ``laid`` on
     its vocal track, in the order of their starts; the ones left come last.
     With ``replace`` a take that can be placed replaces what lies in its
-    range; ``changes`` then counts on the ones before it being placed. Takes
-    of one place then go in the order they were recorded, the later one over
-    the earlier, as arrangement record did (the verdicts are in that order)."""
+    range; ``changes`` then counts on the ones before it being placed. They
+    then go in the order they were recorded (``made``), the later one over
+    the earlier, as arrangement record did, and none goes over a clip that is
+    not known to be older."""
     spans, left = {}, []
     for i, take in enumerate(takes):
         span = span_of(helper, take, ends)
@@ -219,16 +210,13 @@ def decide(helper, takes, laid, ends, replace=False):
         for i, span in spans.items()
     }
     starts = {i: span[0] for i, span in spans.items()}
-    keys = {
-        i: key_of(helper, takes[i].slot, NAME.fullmatch(takes[i].name)["song"], span[0])
-        for i, span in spans.items()
-    }
     looped = set()
     for i, span in spans.items():
         others = [s for j, s in starts.items() if j != i]
         others += [c.start for c in laid if c not in copies[i]]
         spans[i] = _joined(span, others)
-        ended = ends[keys[i]]
+        named = NAME.fullmatch(takes[i].name)
+        ended = ends[key_of(helper, takes[i].slot, named["song"], span[0])]
         stops = others if ended.jump is None else [*others, ended.jump]
         if _at_loop_end(takes[i], spans[i][1], stops):
             looped.add(i)
@@ -237,7 +225,11 @@ def decide(helper, takes, laid, ends, replace=False):
 
     def turn(item):
         i, (start, _, _) = item
-        return (ends[keys[i]].closed if replace else 0.0, start)
+        return ((takes[i].made or 0.0) if replace else 0.0, start)
+
+    def ordered(a, b):
+        """Whether it is known which of the two is the later one."""
+        return replace and None not in (a.made, b.made) and a.made != b.made
 
     for i, (start, end, cut) in sorted(spans.items(), key=turn):
         take = takes[i]
@@ -255,15 +247,13 @@ def decide(helper, takes, laid, ends, replace=False):
             else:
                 leave("a copy of it lies there with another end")
             continue
-        closed = ends[keys[i]].closed
         rivals = [
             takes[j]
             for j, (s, e, _) in spans.items()
-            if j != i
-            and _meets(start, end, s, e)
-            and not (replace and ends[keys[j]].closed != closed)
+            if j != i and _meets(start, end, s, e) and not ordered(takes[j], take)
         ]
-        later = [c for c in clips if _closed(helper, c, ends) > closed]
+        unknown = [c for c in clips if not ordered(c, take)]
+        later = [c for c in clips if ordered(c, take) and c.made > take.made]
         if clips and not replace:
             more = f" and {len(clips) - 1} more" if len(clips) > 1 else ""
             first = clips[0]
@@ -272,7 +262,13 @@ def decide(helper, takes, laid, ends, replace=False):
             slots = ", ".join(str(rival.slot + 1) for rival in rivals)
             leave(f"it overlaps the take in slot {slots}: keep one of them")
         elif later:
-            leave(f"a later take lies there ({later[0].start:.3f} to {later[0].end:.3f})")
+            leave(f"a later recording lies there ({later[0].start:.3f} to {later[0].end:.3f})")
+        elif unknown:
+            first = unknown[0]
+            leave(
+                f"{first.name!r} lies there ({first.start:.3f} to {first.end:.3f}): "
+                "which of the two is the later one cannot be told from their files"
+            )
         elif i in looped:
             leave("it ends on a whole beat: that may be its old loop's end, not the recording's")
         else:

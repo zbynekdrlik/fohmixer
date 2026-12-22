@@ -130,7 +130,20 @@ class Script:
         # Without a loop `loop_end` is the clip's end, and a copy ends there;
         # with one it is the loop's, and the marker says how much is recorded.
         end = marker if looping else end
-        return Take(index, slot, clip, name, True, recording, warping, looping, start, end, file)
+        return Take(
+            index,
+            slot,
+            clip,
+            name,
+            True,
+            recording,
+            warping,
+            looping,
+            start,
+            end,
+            file,
+            _made(file),
+        )
 
     def laid(self, vocal):
         """The clips in the arrangement of the track ``vocal``, by their
@@ -143,7 +156,8 @@ class Script:
             name, start, end, file = slots[i * len(props) : (i + 1) * len(props)]
             # A MIDI clip has no file.
             path = file["data"] if file.get("ok") else None
-            laid.append(Laid(clip["$ref"], _value(name), _value(start), _value(end), path))
+            places = _value(name), _value(start), _value(end)
+            laid.append(Laid(clip["$ref"], *places, path, _made(path)))
         return sorted(laid, key=lambda clip: clip.start)
 
     # --- writes ---
@@ -173,6 +187,15 @@ class Script:
             raise Refused("the slot holds another clip now")
         self._do({"target": take.slot_ref, "name": "delete_clip", "args": []})
         return self._do(_get(take.slot_ref, "has_clip")) is False
+
+
+def _made(path):
+    """When the recording in the file ``path`` was finished: Live writes it
+    once. None without a file."""
+    try:
+        return os.stat(path).st_mtime if path else None
+    except OSError:
+        return None
 
 
 def _value(slot):
