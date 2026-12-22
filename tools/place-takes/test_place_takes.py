@@ -1,0 +1,467 @@
+"""The placing of the vocal takes (#299) on SimLive: whole runs through the
+script's own commands (``FohMixer.lom.ops``) with faults put between them,
+and the command itself against ``sim/host.py``. Names are invented."""
+
+import contextlib
+import io
+import json
+import os
+import queue
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+HOST = os.path.join(REPO, "sim", "host.py")
+for _dir in (HERE, os.path.join(REPO, "live-script"), os.path.join(REPO, "sim")):
+    if _dir not in sys.path:
+        sys.path.insert(0, _dir)
+
+import Live  # noqa: E402
+import place_takes  # noqa: E402
+import site_builder  # noqa: E402
+from FohMixer.lom import ops  # noqa: E402
+from FohMixer.lom.errors import FohError  # noqa: E402
+from FohMixer.lom.registry import Registry  # noqa: E402
+from probe import ProbeError  # noqa: E402
+from takes_live import Script  # noqa: E402
+from takes_log import End  # noqa: E402
+
+READY_S = 20.0
+STOP_S = 10.0
+NO_Q = Live.Song.Quantization.q_no_q
+PAIRS = [("Vox 1", "Vox 1 REC take"), ("Vox 2", "Vox 2 REC take")]
+COPY = "duplicate_clip_to_arrangement"
+
+
+class Conn:
+    """``probe.Connection``'s send and receive, with the script's commands run
+    here. ``on[name]`` is called before the command ``name`` (``set_prop``:
+    also ``set_prop <prop>``); it may change the set or raise."""
+
+    def __init__(self, song):
+        self._song = song
+        self._registry = Registry()
+        self._results = []
+        self.on = {}
+        self.names = []
+
+    def send(self, message):
+        slots = [self._run(command) for command in message["commands"]]
+        # As over the wire: a heartbeat may come between.
+        self._results += [{"event": "heartbeat"}] + [
+            json.loads(json.dumps({"event": "result", "uuid": message["uuid"], "data": slots}))
+        ]
+
+    def receive(self, _timeout):
+        return self._results.pop(0) if self._results else None
+
+    def _run(self, command):
+        name = command["name"]
+        words = [name]
+        if name in ("set_prop", "get_prop"):
+            words.append(f"{name} {command['args']['prop']}")
+        self.names.append(words[-1])
+        try:
+            for word in words:
+                if word in self.on:
+                    self.on[word]()
+            context = ops.Context(self._song, None, self._registry, None, None)
+            return {"ok": True, "data": ops.execute(command, context)}
+        except FohError as e:
+            return {"ok": False, "error": str(e), "errorType": e.error_type}
+        except RuntimeError as e:
+            return {"ok": False, "error": str(e), "errorType": "RuntimeError"}
+
+    def writes(self):
+        return [n for n in self.names if not n.startswith("get_prop")]
+
+
+class Placing(unittest.TestCase):
+    """Two pairs; takes are recorded by SimLive as Live records them."""
+
+    def setUp(self):
+        tracks = [{"name": name} for pair in PAIRS for name in pair]
+        for track in tracks:
+            track["arm"] = track["name"].endswith("take")
+        spec = {"name": "Takes Site", "scenes": 6, "tracks": tracks}
+        self.song = site_builder.build_from_spec(spec)
+        self.vocal, self.helper, self.vocal_2, self.helper_2 = self.song.tracks
+        self.ends = {}
+        self.lines = []
+        self.conn = Conn(self.song)
+
+    def record(self, slot, start, beats, helper=None, jump=None, sure=True):
+        """A take of ``beats`` at ``start``, named and closed as by the hub."""
+        helper = helper or self.helper
+        self.song.current_song_time = start
+        self.song.start_playing()
+        helper.clip_slots[slot].fire(launch_quantization=NO_Q, force_legato=False)
+        self.song._sim_play(beats)
+        self.song.stop_playing()
+        helper.stop_all_clips(False)
+        clip = helper.clip_slots[slot].clip
+        clip.name = f"001 One @{start}" + ("" if sure else " unsure")
+        self.ends[(helper.name, slot, "001 One", start)] = End(jump, beats, None)
+        return clip
+
+    def lay(self, start, end, name="old"):
+        clip = Live.Clip.Clip(name, start, end, file=f"/{name}.wav")
+        self.vocal._sim_lay(clip)
+        return clip
+
+    def run_it(self, write=True, pairs=None):
+        self.lines = []
+        return place_takes.place(
+            Script(self.conn, 0.1), pairs or PAIRS, self.ends, write, self.lines.append
+        )
+
+    def spans(self, track=None):
+        return [(c.start_time, c.end_time) for c in (track or self.vocal).arrangement_clips]
+
+    def filled(self, helper=None):
+        return [i for i, s in enumerate((helper or self.helper).clip_slots) if s.has_clip]
+
+    def said(self):
+        return "\n".join(self.lines)
+
+    # --- the cases ---
+
+    def test_the_takes_go_to_their_place_and_their_slots_are_emptied(self):
+        self.record(0, 100.6869, 16.3125)
+        self.record(1, 200.25, 8.5)
+        self.record(0, 100.6869, 16.3125, self.helper_2)
+        self.lay(0.0, 50.0)
+        self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+        self.assertEqual(
+            self.spans(), [(0.0, 50.0), (100.6869, 100.6869 + 16.3125), (200.25, 208.75)]
+        )
+        self.assertEqual(self.spans(self.vocal_2), [(100.6869, 100.6869 + 16.3125)])
+        self.assertEqual(self.filled() + self.filled(self.helper_2), [])
+        self.assertIn("placed 3, already there 0, left 0", self.said())
+        self.assertFalse(self.song.is_playing)
+        self.assertEqual(self.run_it(), place_takes.DONE, "nothing is left to do")
+
+    def test_a_dry_run_writes_nothing_and_shows_the_plan(self):
+        self.record(0, 100.0, 16.5)
+        self.assertEqual(self.run_it(write=False), place_takes.DONE)
+        self.assertEqual(self.conn.writes(), [])
+        self.assertIn("PLACE: slot 1 '001 One @100.0': 100.000 to 116.500", self.said())
+        self.assertIn("Nothing was changed", self.said())
+        self.record(1, 300.0, 4.0, sure=False)
+        self.assertEqual(self.run_it(write=False), place_takes.LEFT)
+
+    def test_an_unsure_take_stays_and_is_named(self):
+        self.record(0, 100.0, 16.0, sure=False)
+        self.record(1, 200.0, 8.0)
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(200.0, 208.0)], [0]))
+        self.assertIn("LEFT: 'Vox 1 REC take' slot 1 '001 One @100.0 unsure'", self.said())
+
+    def test_a_jumps_tail_does_not_reach_the_arrangement(self):
+        self.record(0, 100.0, 16.5, jump=112.25)
+        self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+        self.assertEqual(self.spans(), [(100.0, 112.25)])
+        self.assertIn("cut at the jump", self.said())
+
+    def test_what_lies_there_stays_as_it_is(self):
+        self.record(0, 100.0, 16.0)
+        self.lay(110.0, 130.0)
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(110.0, 130.0)], [0]))
+        self.assertEqual(self.conn.writes(), [])
+        self.assertIn("'old' lies there", self.said())
+
+    def test_the_length_without_the_loop_decides(self):
+        # The markers said less while it looped: SimLive's stand-in for a Live
+        # whose end marker of a looped take is the loop's.
+        clip = self.record(0, 100.0, 16.5)
+        self.lay(116.2, 130.0)
+        clip._v["end_marker"] = 16.0
+        real = clip._sim_set
+
+        def unloop(name, value):
+            if name == "looping" and value is False:
+                clip._v["end_marker"] = 16.5
+            real(name, value)
+
+        object.__setattr__(clip, "_sim_set", unloop)
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(116.2, 130.0)], [0]))
+
+    def test_while_live_plays_nothing_is_done(self):
+        self.record(0, 100.0, 16.0)
+        self.song.start_playing()
+        self.assertEqual(self.run_it(), place_takes.NOTHING)
+        self.assertEqual(self.conn.names, ["get_prop is_playing"])
+        self.assertIn("Live plays", self.said())
+
+    def test_a_start_of_live_ends_the_run(self):
+        self.record(0, 100.0, 16.0)
+        self.record(1, 200.0, 8.0)
+        self.conn.on["delete_clip"] = self.song.start_playing
+        self.assertEqual(self.run_it(), place_takes.ENDED)
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 116.0)], [1]))
+        self.assertIn("STOPPED at 'Vox 1 REC take' slot 2", self.said())
+        self.assertIn("Live plays", self.said())
+
+    def test_a_read_back_that_differs_ends_the_run_with_the_slot_full(self):
+        self.record(0, 100.0, 16.0)
+        self.record(1, 200.0, 8.0)
+        self.record(2, 300.0, 8.0)
+        real = self.vocal._sim_lay
+
+        def shifted(clip):
+            clip._v["start_time"] += 0.001
+            real(clip)
+
+        object.__setattr__(self.vocal, "_sim_lay", shifted)
+        self.assertEqual(self.run_it(), place_takes.ENDED)
+        self.assertEqual(self.filled(), [0, 1, 2])
+        self.assertEqual(len(self.spans()), 1, "the first one ended it")
+        self.assertNotIn("delete_clip", self.conn.names)
+        self.assertIn("STOPPED at 'Vox 1 REC take' slot 1", self.said())
+        self.assertIn("the read-back differs", self.said())
+        self.assertIn("not tried: 'Vox 1 REC take' slot 3", self.said())
+
+    def test_a_clip_that_comes_after_the_plan_is_seen(self):
+        self.record(0, 100.0, 16.0)
+        self.conn.on["set_prop looping"] = lambda: self.lay(105.0, 106.0, "new")
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(105.0, 106.0)], [0]))
+
+    def test_a_run_cut_after_the_copy_goes_on_without_a_second_one(self):
+        self.record(0, 100.0, 16.5, jump=112.25)
+        self.record(1, 200.0, 8.0)
+
+        def gone():
+            raise ProbeError("the script closed the connection")
+
+        self.conn.on["delete_clip"] = gone
+        self.assertEqual(self.run_it(), place_takes.ENDED)
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.25)], [0, 1]))
+        self.conn.on.clear()
+        self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.25), (200.0, 208.0)], []))
+        self.assertIn("placed 1, already there 1, left 0", self.said())
+
+    def test_a_run_cut_before_or_in_the_copy_starts_again(self):
+        for word in ("set_prop looping", "set_prop end_marker", COPY):
+            with self.subTest(word=word):
+                self.setUp()
+                self.record(0, 100.0, 16.5, jump=112.25)
+
+                def gone():
+                    raise KeyboardInterrupt
+
+                self.conn.on[word] = gone
+                self.assertEqual(self.run_it(), place_takes.ENDED)
+                self.conn.on.clear()
+                self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+                self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.25)], []))
+
+    def test_a_copy_live_refuses_leaves_the_take_and_goes_on(self):
+        self.record(0, 100.0, 16.0)
+        self.record(1, 200.0, 8.0)
+        refusals = [RuntimeError("Track is frozen")]
+
+        def refuse():
+            if refusals:
+                raise refusals.pop()
+
+        self.conn.on[COPY] = refuse
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(200.0, 208.0)], [0]))
+        self.assertIn("Track is frozen", self.said())
+
+    def test_a_slot_that_holds_another_clip_now_is_not_emptied(self):
+        self.record(0, 100.0, 16.0)
+        slot = self.helper.clip_slots[0]
+
+        def swap():
+            if self.spans() and slot.clip.name:
+                slot._sim_fill("")
+
+        self.conn.on["get_prop clip"] = swap
+        self.assertEqual(self.run_it(), place_takes.ENDED)
+        self.assertEqual(self.filled(), [0])
+        self.assertIn("another clip", self.said())
+
+    def test_a_missing_track_is_named_and_the_other_pairs_go_on(self):
+        self.record(0, 100.0, 16.0)
+        pairs = [("Vox 9", "Vox 2 REC take"), ("Vox 1", "Vox 1 REC take")]
+        self.assertEqual(self.run_it(pairs=pairs), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 116.0)], []))
+        self.assertIn("the set has 0 tracks named 'Vox 9'", self.said())
+        self.vocal_2._sim_set("name", "Vox 1")
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertIn("the set has 2 tracks named 'Vox 1'", self.said())
+
+    def test_no_answer_does_nothing_more(self):
+        self.record(0, 100.0, 16.0)
+        self.conn.send = lambda _message: None
+        self.assertEqual(self.run_it(), place_takes.NOTHING)
+        self.assertIn("no answer from the script", self.said())
+
+
+class Config(unittest.TestCase):
+    def read(self, text):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "fohmixer-hub.toml")
+            with open(path, "w", encoding="utf-8-sig") as f:
+                f.write(text)
+            return place_takes.read_config(path)
+
+    TAKES = (
+        '[takes]\ninstance = "band"\nswitch = "TAKES #"\n'
+        'pairs = [{ vocal = "Vox 1", helper = "Vox 1 REC take" }]\n'
+    )
+    BAND = '[[instances]]\nname = "band"\nport = 39101\n'
+
+    def test_the_hubs_config_gives_the_pairs_and_the_port(self):
+        got = self.read(self.BAND + self.TAKES)
+        self.assertEqual(got, ("band", 39101, PAIRS[:1]))
+
+    def test_what_is_missing_is_said(self):
+        for text, word in (
+            (self.BAND, "no [takes]"),
+            (self.TAKES, "no port"),
+            (self.BAND.replace("39101", "0") + self.TAKES, "no port"),
+            (self.BAND + '[takes]\ninstance = "band"\n', "does not read"),
+            ("= =", "cannot read the config"),
+        ):
+            with self.subTest(word=word), self.assertRaises(place_takes.SetupError) as caught:
+                self.read(text)
+            self.assertIn(word, str(caught.exception))
+
+
+class Host:
+    """``sim/host.py`` on a free port with ``site``."""
+
+    def __init__(self, folder, site):
+        path = os.path.join(folder, "site.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(site, f)
+        command = [sys.executable, HOST, "--port", "0", "--site", path, "--log-dir", folder]
+        self.proc = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        self._lines = queue.Queue()
+        self._pump = threading.Thread(target=self._read, daemon=True)
+        self._pump.start()
+        self.port = int(self.line().split()[1])
+
+    def _read(self):
+        for line in self.proc.stdout:
+            self._lines.put(line)
+
+    def line(self):
+        return self._lines.get(timeout=READY_S)
+
+    def control(self, line):
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+        return self.line().strip()
+
+    def stop(self):
+        self.proc.send_signal(signal.SIGTERM)
+        self.proc.wait(STOP_S)
+        self._pump.join(5)
+        self.proc.stdin.close()
+        self.proc.stdout.close()
+
+
+class Command(unittest.TestCase):
+    """The command over the socket, against the real script on SimLive."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.logs = os.path.join(self.folder, "logs")
+        os.mkdir(self.logs)
+        take = {"slot": 2, "name": "001 One @100.5", "beats": 16.25, "file": "/takes/a.wav"}
+        # More clips than one message holds commands.
+        old = [
+            {"name": f"old {i}", "start_time": 1000 + i, "end_time": 1000.5 + i, "file": "/o.wav"}
+            for i in range(120)
+        ]
+        site = {
+            "name": "Takes Site",
+            "scenes": 4,
+            "tracks": [
+                {"name": "Vox 1", "arrangement_clips": old},
+                {"name": "Vox 1 REC take", "clip_slots": [take]},
+            ],
+        }
+        self.host = Host(self.folder, site)
+        self.addCleanup(self.host.stop)
+        self.config = os.path.join(self.folder, "fohmixer-hub.toml")
+        self.configure("band", self.host.port)
+        records = [
+            {"step": "fire"},
+            {"step": "measured", "track": "Vox 1 REC take", "slot": 2, "song": "001 One",
+             "start": 100.5},
+            {"step": "ended", "why": "stop", "takes": [
+                {"track": "Vox 1 REC take", "slot": 2, "beats": 15.0}]},
+        ]  # fmt: skip
+        with open(os.path.join(self.logs, "events-2026-12-24.jsonl"), "w", encoding="utf-8") as f:
+            f.writelines(json.dumps({"ev": "takes", "ts": 1, **r}) + "\n" for r in records)
+
+    def configure(self, instance, port):
+        with open(self.config, "w", encoding="utf-8") as f:
+            f.write(f'[[instances]]\nname = "{instance}"\nport = {port}\n')
+            f.write(Config.TAKES.replace("band", instance))
+
+    def main(self, *args):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        with contextlib.redirect_stdout(out):
+            code = place_takes.main(["--config", self.config, *args])
+            out.flush()
+        return code, out.buffer.getvalue().decode("cp1252")
+
+    def clips(self):
+        return int(self.host.control("clip rename 0 0 old").split()[1])
+
+    def test_dry_then_write_then_nothing_left(self):
+        code, out = self.main()
+        self.assertEqual(code, place_takes.DONE, out)
+        self.assertIn("PLACE: slot 3 '001 One @100.5': 100.500 to 116.750", out)
+        self.assertEqual(self.clips(), 120)
+        code, out = self.main("--write")
+        self.assertEqual(code, place_takes.DONE, out)
+        self.assertIn("placed 1, already there 0, left 0", out)
+        self.assertEqual(self.clips(), 121)
+        code, out = self.main("--write")
+        self.assertIn("0 takes, 121 clips", out)
+        self.assertEqual(self.clips(), 121)
+        logs = sorted(n for n in os.listdir(self.logs) if n.startswith("place-takes-"))
+        self.assertEqual(len(logs), 3)
+        with open(os.path.join(self.logs, logs[1]), encoding="utf-8") as f:
+            self.assertIn("PLACED: 'Vox 1 REC take' slot 3", f.read())
+
+    def test_a_playing_live_another_instance_and_no_script_do_nothing(self):
+        self.host.control("song play")
+        code, out = self.main("--write")
+        self.assertEqual((code, "Live plays" in out), (place_takes.NOTHING, True), out)
+        self.configure("master", self.host.port)
+        code, out = self.main("--write")
+        self.assertEqual((code, "is 'band', not 'master'" in out), (place_takes.NOTHING, True), out)
+        self.configure("band", 1)
+        code, out = self.main("--write")
+        self.assertEqual((code, "cannot connect" in out), (place_takes.NOTHING, True), out)
+        self.assertEqual(self.clips(), 120)
+
+    def test_without_a_place_for_its_log_it_does_nothing(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = place_takes.main(["--config", "/nowhere/fohmixer-hub.toml", "--write"])
+        self.assertEqual((code, "no log file" in err.getvalue()), (place_takes.NOTHING, True))
+
+
+if __name__ == "__main__":
+    unittest.main()

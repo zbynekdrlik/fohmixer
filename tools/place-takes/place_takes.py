@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Moves the vocal takes from the Session slots to their place in the
+arrangement (#299), after an event, with Live stopped.
+
+    python place_takes.py --config <data folder>/fohmixer-hub.toml [--write]
+
+Without ``--write`` it changes nothing and prints the plan. It takes the pairs
+of tracks and the instance from the hub's own config (``[takes]``), that
+instance's port too, reads the hub's event log beside it (``logs``), and works
+as one more localhost client of the FohMixer script, next to the hub.
+
+For each take, in the order of their starts:
+
+- it goes to the start in its name on the vocal track, with its loop off (a
+  copy is cut to the loop) and its end cut at the first jump of the playhead;
+- **it stays in its slot, and is named with the reason,** when its start is
+  ``unsure``, the hub's log does not say how it ended, something lies in its
+  range already, or another take in the slots overlaps it. Nothing that lies
+  in the arrangement is ever overwritten or shortened;
+- when only its last 0.05 beats run into what comes next, the take is cut
+  there (two songs in a row);
+- the copy is read back: one new clip, the same audio file, start and end
+  within 1e-5 beats, every other clip where it was. Only then its slot is
+  emptied, the one delete there is. A read-back that differs ends the run.
+
+A run that was cut is simply started again: a take whose copy is there
+already only gets its slot emptied. Audio files are never touched. Live does
+not mark the set as changed: save it by hand afterwards (Save As over the
+same file).
+
+Everything printed also goes to ``logs/place-takes-<time>.log``. It holds real
+track names: it stays on the PC.
+
+Exit code: 0 every take placed (without ``--write``: can be placed), 1 a take
+or a pair was left, 2 nothing was done (Live plays, no script, the config), 3
+ended in the middle.
+
+Python 3.11 standard library only. On the Ableton PC these files lie in one
+folder: ``place_takes.py``, ``takes_live.py``, ``takes_log.py``,
+``takes_plan.py`` and the live probe's ``probe.py`` (its WebSocket client).
+"""
+
+import argparse
+import datetime
+import os
+import sys
+import tomllib
+
+from takes_live import Lost, Refused, Script
+from takes_log import read_ends
+from takes_plan import LEAVE, PLACE, decide, misplaced, same
+
+# After takes_live: it puts the probe's folder on the path.
+from probe import Connection, ProbeError, await_connect  # isort: skip
+
+DONE, LEFT, NOTHING, ENDED = 0, 1, 2, 3
+
+
+class SetupError(Exception):
+    """The run cannot start; nothing was changed."""
+
+
+class Halt(Exception):
+    """The run must not go on."""
+
+
+def read_config(path):
+    """``(instance, port, pairs)`` of the hub's config: the vocal track's and
+    the helper track's name of each pair."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            config = tomllib.loads(f.read())
+    except (OSError, ValueError) as e:
+        raise SetupError(f"cannot read the config: {e}") from e
+    takes = config.get("takes")
+    if takes is None:
+        raise SetupError("the config has no [takes] table")
+    try:
+        instance = takes["instance"]
+        pairs = [(pair["vocal"], pair["helper"]) for pair in takes["pairs"]]
+        ports = [i.get("port") for i in config.get("instances", ()) if i["name"] == instance]
+    except (KeyError, TypeError) as e:
+        raise SetupError(f"the config's [takes] or [[instances]] does not read: {e!r}") from e
+    if len(ports) != 1 or not ports[0]:
+        raise SetupError(f"the config gives no port of the instance {instance!r}")
+    return instance, ports[0], pairs
+
+
+def _beats(value):
+    return f"{value:.3f}"
+
+
+def _where(verdict):
+    take = verdict.take
+    text = f"slot {take.slot + 1} {take.name!r}"
+    if verdict.start is not None:
+        text += f": {_beats(verdict.start)} to {_beats(verdict.end)}"
+    return text
+
+
+class Pair:
+    """One vocal track and its helper's takes."""
+
+    def __init__(self, vocal, helper, vocal_name, helper_name, takes, verdicts):
+        self.vocal = vocal
+        self.helper = helper
+        self.vocal_name = vocal_name
+        self.helper_name = helper_name
+        self.takes = {take.slot: take for take in takes}
+        self.verdicts = verdicts
+
+
+class Run:
+    """One run over ``script``; ``say`` prints and logs a line."""
+
+    def __init__(self, script, ends, say):
+        self._script = script
+        self._ends = ends
+        self._say = say
+        self._placed = []
+        self._emptied = []
+        self._left = []
+        self._missing = []
+
+    # --- the plan ---
+
+    def plan(self, pairs):
+        """The verdicts of every pair whose tracks are there."""
+        tracks = self._script.tracks()
+        found = []
+        for vocal_name, helper_name in pairs:
+            vocal, helper = (
+                [t for t in tracks if t.get("name") == name] for name in (vocal_name, helper_name)
+            )
+            absent = [
+                f"the set has {len(match)} tracks named {name!r}, not one"
+                for name, match in ((vocal_name, vocal), (helper_name, helper))
+                if len(match) != 1
+            ]
+            if absent:
+                self._missing.append("; ".join(absent))
+                self._say(f"PAIR LEFT: {self._missing[-1]}")
+                continue
+            takes = self._script.takes(helper[0])
+            laid = self._script.laid(vocal[0])
+            verdicts = decide(helper_name, takes, laid, self._ends)
+            found.append(Pair(vocal[0], helper[0], vocal_name, helper_name, takes, verdicts))
+            self._say(
+                f"{helper_name!r} -> {vocal_name!r}: {len(takes)} takes, "
+                f"{len(laid)} clips lie on the vocal track"
+            )
+            for verdict in verdicts:
+                why = f" ({verdict.why})" if verdict.why else ""
+                loop = " [length read again with its loop off]" if verdict.take.looping else ""
+                self._say(f"  {verdict.act.upper()}: {_where(verdict)}{why}{loop}")
+                if verdict.act == LEAVE:
+                    self._leave(helper_name, verdict)
+        return found
+
+    def _leave(self, helper_name, verdict):
+        self._left.append(f"{helper_name!r} {_where(verdict)}: {verdict.why}")
+
+    # --- the writes ---
+
+    def write(self, pairs):
+        """Does the plan; raises ``Halt`` when it must not go on."""
+        waiting = [
+            (pair, verdict) for pair in pairs for verdict in pair.verdicts if verdict.act != LEAVE
+        ]
+        while waiting:
+            pair, verdict = waiting[0]
+            step = f"{pair.helper_name!r} {_where(verdict)}"
+            try:
+                self._one(pair, verdict)
+            except (Halt, Refused, Lost, KeyboardInterrupt) as e:
+                self._left.append(f"{step}: {e or type(e).__name__}")
+                self._say(f"STOPPED at {step}: {e or type(e).__name__}")
+                for other, untried in waiting[1:]:
+                    self._say(f"  not tried: {other.helper_name!r} {_where(untried)}")
+                raise Halt(str(e) or type(e).__name__) from e
+            waiting.pop(0)
+
+    def _stands(self):
+        if not self._script.stands():
+            raise Halt("Live plays")
+
+    def _one(self, pair, planned):
+        """One take: placed and its slot emptied, or left. The set is read
+        anew before the copy: the plan may be minutes old."""
+        self._stands()
+        slot = planned.take.slot
+        try:
+            verdict, before = self._ready(pair, slot)
+        except Refused as e:
+            return self._refused(pair, planned, e)
+        if verdict.act == PLACE:
+            self._stands()
+            try:
+                self._script.copy(pair.vocal, verdict.take, verdict.start)
+            except Refused as e:
+                if self._script.laid(pair.vocal) != before:
+                    raise Halt(f"Live refused the copy, but the vocal track changed: {e}") from e
+                return self._refused(pair, planned, e)
+            after = self._script.laid(pair.vocal)
+            why = misplaced(before, after, verdict.take, verdict.start, verdict.end)
+            if why is not None:
+                raise Halt(f"the read-back differs, its slot stays: {why}")
+        elif verdict.act == LEAVE:
+            self._say(f"  LEAVE: {_where(verdict)} ({verdict.why})")
+            return self._leave(pair.helper_name, verdict)
+        self._stands()
+        if not self._script.empty(verdict.take):
+            raise Halt("the copy lies there, but its slot did not empty")
+        del pair.takes[slot]
+        done = self._placed if verdict.act == PLACE else self._emptied
+        done.append(slot)
+        words = "PLACED" if verdict.act == PLACE else "ALREADY THERE, SLOT EMPTIED"
+        why = f" ({verdict.why})" if verdict.why else ""
+        self._say(f"  {words}: {pair.helper_name!r} {_where(verdict)}{why}")
+        return None
+
+    def _ready(self, pair, slot):
+        """The take in ``slot`` made ready for its copy (its loop off, its
+        end cut), its verdict by the set as it is now, and the clips on the
+        vocal track."""
+        take = self._reread(pair, slot)
+        if take.looping:
+            self._script.unloop(take)
+            take = self._reread(pair, slot)
+            if take.looping:
+                raise Refused("its loop does not go off")
+        before = self._script.laid(pair.vocal)
+        verdicts = decide(pair.helper_name, list(pair.takes.values()), before, self._ends)
+        verdict = next(v for v in verdicts if v.take.slot == slot)
+        beats = 0.0 if verdict.act == LEAVE else verdict.end - verdict.start
+        if verdict.act == PLACE and not same(beats, take.end_marker):
+            ends = self._script.cut(take, beats)
+            if not same(ends, beats):
+                raise Refused(f"its end was set to {beats!r} and reads {ends!r}")
+        return verdict, before
+
+    def _reread(self, pair, slot):
+        """The take in ``slot``, read now: the same clip under the same name."""
+        planned = pair.takes[slot]
+        take = self._script.take(slot, planned.slot_ref, planned.ref)
+        if (take.name, take.file) != (planned.name, planned.file):
+            raise Refused("its name or file changed since the plan")
+        pair.takes[slot] = take
+        return take
+
+    def _refused(self, pair, planned, error):
+        self._left.append(f"{pair.helper_name!r} {_where(planned)}: refused: {error}")
+        self._say(f"  LEAVE: {_where(planned)} (refused: {error})")
+
+    # --- the end ---
+
+    def summary(self):
+        """Prints it; whether nothing was left."""
+        self._say(
+            f"placed {len(self._placed)}, already there {len(self._emptied)}, "
+            f"left {len(self._left)}, pairs left {len(self._missing)}"
+        )
+        for words in self._missing + self._left:
+            self._say(f"  LEFT: {words}")
+        return not self._left and not self._missing
+
+
+def place(script, pairs, ends, write, say):
+    """The whole run over a connected script; the exit code."""
+    run = Run(script, ends, say)
+    try:
+        if not script.stands():
+            say("Live plays: nothing done. Stop it and start again.")
+            return NOTHING
+        planned = run.plan(pairs)
+    except (Refused, Lost) as e:
+        say(f"the set did not read, nothing done: {e}")
+        return NOTHING
+    if not write:
+        clean = run.summary()
+        say("Nothing was changed. With --write it is done.")
+        return DONE if clean else LEFT
+    try:
+        run.write(planned)
+    except Halt as e:
+        run.summary()
+        say(f"ENDED IN THE MIDDLE: {e}. Look at the set, then start it again.")
+        return ENDED
+    clean = run.summary()
+    say("Save the set by hand: Live does not mark it as changed (Save As, same file).")
+    return DONE if clean else LEFT
+
+
+class Log:
+    """Every line on stdout and in a file of its own."""
+
+    def __init__(self, folder):
+        now = datetime.datetime.now()
+        self.path = os.path.join(folder, f"place-takes-{now:%Y%m%d-%H%M%S-%f}.log")
+        self._file = open(self.path, "x", encoding="utf-8", newline="\n")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_error):
+        self._file.close()
+
+    def say(self, line):
+        self._file.write(f"{datetime.datetime.now().isoformat(timespec='milliseconds')} {line}\n")
+        self._file.flush()
+        print(line, flush=True)
+
+
+def connected(port, instance):
+    """A connection to the script of ``instance`` on ``port``."""
+    conn = Connection(port)
+    try:
+        told = await_connect(conn).get("instance")
+        if told != instance:
+            raise SetupError(f"the script on port {port} is {told!r}, not {instance!r}")
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def run(config_path, write, say, logs):
+    instance, port, pairs = read_config(config_path)
+    try:
+        ends, skipped = read_ends(logs)
+    except OSError as e:
+        raise SetupError(f"cannot read the hub's log: {e}") from e
+    say(f"{'WRITE' if write else 'DRY RUN'}: the hub's log tells the end of {len(ends)} takes")
+    if skipped:
+        say(f"{skipped} lines of the hub's log did not read")
+    conn = connected(port, instance)
+    try:
+        return place(Script(conn), pairs, ends, write, say)
+    finally:
+        conn.close()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Place the vocal takes in the arrangement (#299).")
+    parser.add_argument("--config", required=True, help="the hub's fohmixer-hub.toml")
+    parser.add_argument("--write", action="store_true", help="do it (without: only the plan)")
+    args = parser.parse_args(argv)
+    # A track name the console's code page lacks must not end a run.
+    sys.stdout.reconfigure(errors="backslashreplace")
+    logs = os.path.join(os.path.dirname(os.path.abspath(args.config)), "logs")
+    try:
+        log = Log(logs)
+    except OSError as e:
+        print(f"place-takes: no log file, nothing done: {e}", file=sys.stderr)
+        return NOTHING
+    with log:
+        print(f"log: {log.path}")
+        try:
+            return run(args.config, args.write, log.say, logs)
+        except (SetupError, ProbeError) as e:
+            log.say(f"nothing done: {e}")
+            return NOTHING
+        except OSError as e:
+            # The log file (a full disk): what is not logged is not done.
+            print(f"place-takes: the log does not write, ended: {e}", file=sys.stderr)
+            return ENDED
+
+
+if __name__ == "__main__":
+    sys.exit(main())

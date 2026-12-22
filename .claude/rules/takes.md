@@ -7,6 +7,7 @@ paths:
   - "crates/fohmixer-hub/tests/it/takes.rs"
   - "crates/fohmixer-proto/src/takes.rs"
   - "sim/Live/_session.py"
+  - "tools/place-takes/**"
 ---
 
 # Vocal takes in Session slots (#299)
@@ -23,3 +24,14 @@ The rule (`rules/takes.rs`) and its glue (`router/takes.rs`) say themselves what
 - **The script may run one batch over several of Live's ticks** (`Drain`), so every shot reads `is_playing` before its fire (a fire after a stop starts Live: the rule halts it) and a look reads the song time before and after the position.
 - **Live tells no list change for a rename** (as for the markers): a track renamed into place is found at the next list change or connect.
 - **`pairs` is written as the inline list**, never as `[[takes.pairs]]`: the installer keeps a table only up to the next line that starts with `[`.
+
+## Placing them afterwards (`tools/place-takes/`)
+
+`place_takes.py`'s docstring says what it does and how to run it. What the code cannot show:
+
+- **On the PC** the four files and `tools/live-probe/probe.py` lie in one folder, run with the PC's Python: `python place_takes.py --config <data folder>\fohmixer-hub.toml`, read the plan, then the same with `--write`. Its output and its log hold real track names: never on a ticket.
+- **The hub's log is needed**, not only the names: only its `jump` records tell where a take must be cut, and a take without a closing record there stays in its slot. The log keeps 60 days.
+- **The `takes` records are an interface now:** the tool reads `fire`, `jump` (`from`), `measured` (`track`, `slot`, `song`, `start`), `drifted`, `early_end` and `ended` (`takes`: `track`, `slot`, `beats`). Renaming one leaves every take in its slot.
+- **A song that was recorded at an earlier event has clips on the vocal track:** the new take stays in its slot then, on purpose. Clear the place in Live by hand and run it again.
+- **Save with Save As** afterwards: Live does not mark the set as changed.
+- **Not proven yet on the real Live** (SimLive assumes it): a copy from the helper track to another track, and that the end marker of a take is the recording's end once its loop is off.
