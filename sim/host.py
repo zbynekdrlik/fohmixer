@@ -237,7 +237,7 @@ class SongClock:
     """Moves the playhead while Live plays (#140): every tick on a Live timer
     (``hz`` a second, main thread) it advances ``current_song_time`` by the
     time since its last tick (``clock``, seconds) at the tempo, and its
-    listener fires; stopped, it stands (and a start does not jump by the
+    listener fires (the Session clips move with it, #299); stopped, it stands (and a start does not jump by the
     pause)."""
 
     def __init__(self, song, hz, clock=time.monotonic):
@@ -258,7 +258,7 @@ class SongClock:
         elapsed, self._last = now - self._last, now
         song = self._song
         if song.is_playing:
-            song._sim_set("current_song_time", song.current_song_time + elapsed * song.tempo / 60.0)
+            song._sim_play(elapsed * song.tempo / 60.0)
 
 
 def announce_ready(surface):

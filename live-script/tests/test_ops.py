@@ -187,6 +187,39 @@ class OpsTest(unittest.TestCase):
         self.assertIn("str_for_value", out["functions"])
         self.assertIn("value", out["observable"])
 
+    # --- Session slots (#299): the hub's takes rule needs nothing but the
+    # generic calls ---
+
+    def test_a_slot_fires_without_quantization_and_its_take_reads_and_stops(self):
+        track = "live_set tracks 0"
+        self.run_cmd(track, "set_prop", {"prop": "arm", "value": True})
+        self.run_cmd("live_set", "start_playing")
+        slot = f"{track} clip_slots 0"
+        self.run_cmd(
+            slot,
+            "fire",
+            {
+                "launch_quantization": {"$enum": "Live.Song.Quantization.q_no_q"},
+                "force_legato": False,
+            },
+        )
+        self.assertIs(self.run_cmd(slot, "get_prop", {"prop": "is_recording"}), True)
+        self.song._sim_play(1.5)
+        position = self.run_cmd(f"{slot} clip", "get_prop", {"prop": "playing_position"})
+        self.assertEqual(position, 1.5)
+        self.run_cmd(f"{slot} clip", "set_prop", {"prop": "name", "value": "Song @1.5"})
+        self.assertEqual(self.song.tracks[0].clip_slots[0].clip.name, "Song @1.5")
+        self.run_cmd(track, "stop_all_clips", [False])
+        self.assertIs(self.run_cmd(slot, "get_prop", {"prop": "is_recording"}), False)
+
+    def test_a_clip_read_of_an_empty_slot_is_refused(self):
+        self.assert_op_error(
+            "no such property",
+            "live_set tracks 0 clip_slots 1 clip",
+            "get_prop",
+            {"prop": "playing_position"},
+        )
+
     # --- malformed commands ---
 
     def test_malformed_commands(self):
