@@ -1,8 +1,16 @@
 use fohmixer_proto::takes::TakesWatch;
 
 use super::super::song::tests::songs;
-use super::super::tests::{NOTHING, look, measured, playing, read, ready, recording};
-use super::super::{MISSES, Seen, Takes};
+use super::super::tests::{NOTHING, fires, look, measured, playing, read, ready, recording};
+use super::super::{HALT_MS, MISSES, Seen, Takes};
+
+/// A take whose clip was stopped.
+const ENDED: Seen = Seen {
+    time: Some(103.0),
+    position: Some(0.0),
+    recording: Some(false),
+    playing: Some(false),
+};
 
 fn seen(time: f64) -> [Seen; 2] {
     [recording(time, 100.25), recording(time, 100.5)]
@@ -47,12 +55,7 @@ fn a_take_that_ends_early_or_never_begins_leaves_the_song_not_recorded() {
     let mut takes = playing();
     measured(&mut takes);
     assert_eq!(takes.watch(), TakesWatch::Recording);
-    let ended = Seen {
-        recording: Some(false),
-        playing: Some(false),
-        ..recording(103.0, 100.5)
-    };
-    look(&mut takes, 1, &[recording(103.0, 100.25), ended]);
+    look(&mut takes, 1, &[recording(103.0, 100.25), ENDED]);
     assert_eq!(takes.watch(), TakesWatch::NotRec, "one of two ended");
     // The next song records both again.
     takes.position(Some(199.9), 50_950.0);
@@ -141,8 +144,24 @@ fn the_switch_off_is_off_but_its_running_takes_go_on() {
     measured(&mut takes);
     takes.set_switch(Ok(true));
     assert_eq!(takes.watch(), TakesWatch::Recording);
+    // One of two ends early: the song is not whole.
+    look(&mut takes, 1, &[recording(103.0, 100.25), ENDED]);
+    assert_eq!(takes.watch(), TakesWatch::NotRec);
+    // Both: nothing records and nothing should, though the song goes on.
+    look(&mut takes, 1, &[ENDED]);
+    assert_eq!(takes.watch(), TakesWatch::Off);
     takes.transport(Some(false), 3000.0);
     assert_eq!(takes.watch(), TakesWatch::Off);
+}
+
+#[test]
+fn a_song_whose_takes_all_ended_is_not_recorded_to_its_end() {
+    let mut takes = playing();
+    measured(&mut takes);
+    look(&mut takes, 1, &[ENDED, ENDED]);
+    assert_eq!(takes.watch(), TakesWatch::NotRec);
+    takes.position(Some(110.0), 6000.0);
+    assert_eq!(takes.watch(), TakesWatch::NotRec);
 }
 
 #[test]
@@ -189,4 +208,8 @@ fn a_jump_and_a_halt_are_waited_out() {
         1100.0,
     );
     assert_eq!(takes.watch(), TakesWatch::Ready);
+    // Live's longest answer later it plays on: the song is recorded again.
+    assert!(fires(&takes.position(Some(106.2), 1099.0 + HALT_MS)).is_empty());
+    let acts = takes.position(Some(106.3), 1100.0 + HALT_MS);
+    assert_eq!(fires(&acts).len(), 1);
 }

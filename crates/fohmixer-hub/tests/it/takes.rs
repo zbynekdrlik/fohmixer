@@ -546,8 +546,13 @@ fn the_recording_watch_says_what_the_takes_do_and_logs_it() {
         };
         assert!(has("recording", "ready", "takes", "recording"), "{rec:?}");
         assert!(has("not_rec", "recording", "takes", "not_rec"), "{rec:?}");
-        // The stop is one record, with its cause.
+        // The stop is told with its cause, never as a recording that stands.
         assert!(has("ready", "recording", "transport", "ready"), "{rec:?}");
+        assert!(
+            !rec.iter()
+                .any(|r| r["is_playing"] == false && r["state"] == "recording"),
+            "{rec:?}"
+        );
         hub.stop().await;
     });
 }

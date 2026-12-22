@@ -15,8 +15,13 @@ impl Takes {
     /// began, leaves its song [`TakesWatch::NotRec`] to its end: the rule
     /// does not start it again.
     pub fn watch(&self) -> TakesWatch {
-        // Arrangement record on: a run it ends has only its close to come.
-        let run = self.run.as_ref().filter(|_| self.record_mode != Some(true));
+        // Not a run whose takes all went (its song only runs out), nor one
+        // arrangement record ends.
+        let runs = self.helpers.iter().any(|h| h.take.is_some());
+        let run = self
+            .run
+            .as_ref()
+            .filter(|_| runs && self.record_mode != Some(true));
         if let Some(run) = run {
             return self.running(run);
         }

@@ -21,8 +21,8 @@
 //!   hears its values, the transport and a disconnect after the takes did,
 //!   so what one of them changes in both is told once;
 //! - tells every page ([`ServerMsg::Rec`]) on a change and at attach, and
-//!   logs each change of the transport, the record button or the armed
-//!   tracks: one info line and one `rec` record (warn class), so the event
+//!   logs each change of the transport, the record button, the armed
+//!   tracks or the takes: one info line and one `rec` record (warn class), so the event
 //!   log shows when and why a recording stopped.
 //!
 //! It never writes anything to Live: the ARM keys and the foot's REC key

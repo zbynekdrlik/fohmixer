@@ -202,9 +202,10 @@ test.describe("The recording watch with the vocal takes (#299)", () => {
   test.afterEach(async ({ page }) => {
     // The page goes before its hub does.
     await page.goto("about:blank");
-    live.close();
     await harness("/hub/takes", { on: false });
     await harness("/host/band/start");
+    // Maybe none: a `beforeEach` can fail before it opens one.
+    live?.close();
     const bearer = await token();
     await until(
       () => hubStatus(bearer),
