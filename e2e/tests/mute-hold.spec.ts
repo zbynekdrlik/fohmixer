@@ -6,12 +6,14 @@ import {
   dispatchPointer,
   dispatchSnapped,
   frames,
+  holdCheck,
   hostLine,
   hubEvents,
   openDetail,
   openSurface,
   pageEvents,
   ready,
+  runCheck,
   selectPage,
   strip,
   track,
@@ -408,6 +410,155 @@ test.describe("A guarded mute (#162)", () => {
     await dispatchPointer(mute, [{ type: "pointerdown" }, { wait: 100 }, { type: "pointerup" }]);
     await expect(line).toHaveText("hold");
     expect(await muteSteps(since, (s) => s.includes("hint"))).toEqual(["press", "refused", "press", "hint"]);
+  });
+
+  test("a press whose finger is gone with no pointer event of its end writes nothing; a finger still there holds on (#298)", async ({ page }) => {
+    const mute = await guardedMute(page);
+    const since = await pageNow(page);
+    // A `touch` event as the browsers send one: `touches` the fingers left.
+    await page.evaluate(() => {
+      const w = window as any;
+      w.pointer = (el: Element, type: string, pointerId: number, isPrimary: boolean) =>
+        el.dispatchEvent(new PointerEvent(type, { pointerId, pointerType: "touch", isPrimary, bubbles: true, cancelable: true }));
+      w.sign = (el: Element, type: string, left?: number) => {
+        const e = new Event(type, { bubbles: true, cancelable: true });
+        if (left !== undefined) Object.defineProperty(e, "touches", { value: Array.from({ length: left }, (_, identifier) => ({ identifier })) });
+        el.dispatchEvent(e);
+      };
+      w.pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    });
+    // The finger is gone: a touch cancelled, the last touch ended, or a
+    // pinch's start though the page saw no second finger (the iPad's record
+    // of 2026-10-15: 34 ms after the down, and no end).
+    await mute.evaluate(async (el) => {
+      const w = window as any;
+      for (const [type, left] of [["touchcancel", 0], ["touchend", 0], ["gesturestart", undefined]]) {
+        w.pointer(el, "pointerdown", 21, true);
+        await w.pause(34);
+        w.sign(el, type, left);
+        await w.pause(700);
+      }
+    });
+    await expect(mute).toHaveAttribute("data-holding", "false");
+    await expect(mute.getByTestId("mute-hold")).toHaveCount(0);
+    expect(await muteSteps(since, (s) => s.length >= 6)).toEqual(["press", "lost", "press", "lost", "press", "lost"]);
+    expect(await live.get("master", HAND1, "mute"), "nothing written").toBe(false);
+
+    // A lift stays a lift whichever of its two events comes first.
+    const lifts = await pageNow(page);
+    await mute.evaluate(async (el) => {
+      const w = window as any;
+      for (const touchFirst of [true, false]) {
+        w.pointer(el, "pointerdown", 21, true);
+        await w.pause(100);
+        if (touchFirst) w.sign(el, "touchend", 0);
+        w.pointer(el, "pointerup", 21, true);
+        if (!touchFirst) w.sign(el, "touchend", 0);
+        await w.pause(700);
+      }
+    });
+    expect(await muteSteps(lifts, (s) => s.length >= 4)).toEqual(["press", "hint", "press", "hint"]);
+    expect(await live.get("master", HAND1, "mute"), "nothing written").toBe(false);
+
+    // The finger is still there: another one's touch ended, and a real
+    // second finger, seen before the pinch's start or right after it.
+    const other = await strip(page, "Hand1 #", "master").getByTestId("strip-col").elementHandle();
+    for (const [i, how] of (["touch left", "second before", "second after"] as const).entries()) {
+      const held = await pageNow(page);
+      await mute.evaluate(
+        (el, [place, step]) => {
+          const w = window as any;
+          const second = () => w.pointer(place, "pointerdown", 22, false);
+          w.pointer(el, "pointerdown", 21, true);
+          if (step === "touch left") return w.sign(el, "touchend", 1);
+          if (step === "second before") second();
+          w.sign(el, "gesturestart");
+          if (step === "second after") second();
+        },
+        [other, how] as const,
+      );
+      await until(() => live.get("master", HAND1, "mute"), (v) => v === (i % 2 === 0), `the hold acts (${how})`);
+      await dispatchPointer(mute, [{ type: "pointerup" }]);
+      await expect(mute).toHaveAttribute("data-muted", String(i % 2 === 0));
+      expect(await muteSteps(held, (s) => s.includes("hold")), how).toEqual(["press", "hold"]);
+    }
+  });
+
+  test("a page that stands still across the hold goes by when the finger really lifted, slid or was cancelled (#298)", async ({ page }) => {
+    const mute = await guardedMute(page);
+    // One press: `at` ms after its down its next event happens (its own
+    // `timeStamp`) while the page is blocked, and the page only gets to it
+    // 900 ms after the down, behind the check that fell due meanwhile.
+    const stalled = (type: string, at: number, dy = 0) =>
+      mute.evaluate(
+        async (el, [name, when, up]) => {
+          const box = el.getBoundingClientRect();
+          const event = (what: string, off = 0) =>
+            new PointerEvent(what, {
+              pointerId: 21,
+              pointerType: "touch",
+              isPrimary: true,
+              clientX: box.x + box.width / 2,
+              clientY: box.y + box.height / 2 - off,
+              bubbles: true,
+              cancelable: true,
+            });
+          const block = (until: number) => {
+            while (performance.now() < until);
+          };
+          const start = performance.now();
+          el.dispatchEvent(event("pointerdown"));
+          el.dispatchEvent(event("pointermove"));
+          await new Promise((done) => setTimeout(done, 50));
+          block(start + when);
+          const late = event(name, up);
+          block(start + 900);
+          await new Promise<void>((done) =>
+            setTimeout(() => {
+              el.dispatchEvent(late);
+              done();
+            }, 0),
+          );
+        },
+        [type, at, dy] as const,
+      );
+    const since = await pageNow(page);
+    // Lifted 250 ms after the down: a tap, however late it is handled.
+    await stalled("pointerup", 250);
+    await expect(mute.getByTestId("mute-hold")).toHaveText("hold");
+    await stalled("pointercancel", 250);
+    await stalled("pointermove", 250, 30);
+    await page.waitForTimeout(300);
+    expect(await muteSteps(since, (s) => s.length >= 6)).toEqual(["press", "hint", "press", "cancel", "press", "slid"]);
+    expect(await live.get("master", HAND1, "mute"), "nothing written").toBe(false);
+    // Lifted after the hold's end: the hold, once.
+    const held = await pageNow(page);
+    await stalled("pointerup", 700);
+    await until(() => live.get("master", HAND1, "mute"), (v) => v === true, "muted by a real hold");
+    await page.waitForTimeout(300);
+    expect(await muteSteps(held, (s) => s.includes("hold"))).toEqual(["press", "hold"]);
+    expect(await live.get("master", HAND1, "mute")).toBe(true);
+  });
+
+  test("a mute another tablet makes during the hold is kept: the hold does what it said at its down (#298)", async ({ page }) => {
+    const mute = await guardedMute(page);
+    const since = await pageNow(page);
+    for (const muted of [true, false]) {
+      await holdCheck(page, 520);
+      await dispatchPointer(mute, [{ type: "pointerdown" }]);
+      await live.set("master", HAND1, "mute", muted);
+      await expect(mute).toHaveAttribute("data-muted", String(muted));
+      // The words stay those of the down.
+      await expect(mute).toHaveAttribute("data-holding", "true");
+      await expect(mute.getByTestId("mute-hold")).toHaveText(muted ? "hold… mute" : "hold… unmute");
+      await watchLook(mute);
+      await runCheck(page);
+      await expect(mute).toHaveAttribute("data-holding", "false");
+      expect(flashStarts(await watchedLooks(page)), "no flash").toEqual([]);
+      await dispatchPointer(mute, [{ type: "pointerup" }]);
+      expect(await live.get("master", HAND1, "mute"), "never the opposite").toBe(muted);
+    }
+    expect(await muteSteps(since, (s) => s.length >= 4)).toEqual(["press", "already", "press", "already"]);
   });
 
   test("an unguarded mute stays one tap on its down", async ({ page }) => {

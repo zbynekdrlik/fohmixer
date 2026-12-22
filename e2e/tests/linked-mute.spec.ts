@@ -6,12 +6,14 @@ import {
   dispatchPointer,
   dispatchSnapped,
   harness,
+  holdCheck,
   hostLine,
   hubEvents,
   hubStatus,
   openDetail,
   openSurface,
   ready,
+  runCheck,
   seen,
   selectPage,
   until,
@@ -276,6 +278,41 @@ test.describe("A linked mute", () => {
       expect(batches[0].n).toBe(3);
       expect(batches[0].sent.map((item: any) => item.key).sort()).toEqual(KEYS);
       expect(batches[0].sent.every((item: any) => item.value === true)).toBe(true);
+    } finally {
+      await cleanUp(["tuner track 1 remove", "tuner track 2 remove", "tuner return 0 remove"]);
+    }
+    await expect(strips).toHaveCount(0, { timeout: 10_000 });
+  });
+
+  test("a guarded linked mute does what it said at its down: tracks changed during the hold are not turned the other way (#298)", async ({ page }) => {
+    for (const t of LINKED) await live.set("band", t, "mute", false);
+    await openSurface(page);
+    const strips = page.locator('.slot[data-group="markers"] [data-testid="strip"]');
+    const mute = strips.and(page.locator('[data-label="Vox 1"]')).getByTestId("mute");
+    /** A hold, `change` made during it, checked at its end and lifted. */
+    const holdWith = async (says: string, change: () => Promise<unknown>, shown: string) => {
+      await holdCheck(page, 520);
+      await dispatchPointer(mute, [{ type: "pointerdown" }]);
+      await change();
+      await expect(mute).toHaveAttribute("data-muted", shown);
+      await expect(mute.getByTestId("mute-hold")).toHaveText(says);
+      await runCheck(page);
+      await dispatchPointer(mute, [{ type: "pointerup" }]);
+    };
+    try {
+      await harness("/hub/layout", { layout: withMarkers() });
+      await selectPage(page, "foh");
+      expect(await hostLine("band", `tuner track 1 set '"Vox 1" +G:MARKERS +ID:VOX1 +MG'`)).toBe("TUNER 1");
+      expect(await hostLine("band", "tuner track 2 set '+MUTE:VOX1'")).toBe("TUNER 1");
+      expect(await hostLine("band", "tuner return 0 set '+MUTE:VOX1'")).toBe("TUNER 1");
+      await expect(mute.getByTestId("mute-link")).toHaveText("3", { timeout: 10_000 });
+      await ready(mute);
+      // All muted elsewhere while the hold says mute: nothing to do.
+      await holdWith("hold… mute", async () => Promise.all(LINKED.map((t) => live.set("band", t, "mute", true))), "true");
+      expect(await mutes(live)).toEqual([true, true, true]);
+      // One unmuted elsewhere while the hold says unmute: it unmutes all.
+      await holdWith("hold… unmute", () => live.set("band", TRACK, "mute", false), "mixed");
+      await until(() => mutes(live), (m) => m.every((v) => v === false), "all three unmuted");
     } finally {
       await cleanUp(["tuner track 1 remove", "tuner track 2 remove", "tuner return 0 remove"]);
     }

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import type { PointerStep } from "./support/live";
-import { LiveClient, dispatchPointer, hubEvents, openSurface, pageEvents, strip, until } from "./support/live";
+import { LiveClient, dispatchPointer, holdCheck, hubEvents, openSurface, pageEvents, runCheck, strip, until } from "./support/live";
 
 // The recording watch (#172): a strip's ARM key above SEL and the column
 // foot's REC key, both a 1 s hold (it acts with the finger down, #298), on SimLive's band.
@@ -85,6 +85,22 @@ test.describe("The recording watch", () => {
 
     const want = ["press", "tap", "press", "slid", "press", "hold", "press", "hold"];
     expect(await steps("arm", since, (s) => s.length >= want.length)).toEqual(want);
+  });
+
+  test("a track armed elsewhere during the hold stays armed: the hold does what it meant at its down (#298)", async ({ page }) => {
+    await openSurface(page);
+    const key = armKey(page);
+    await expect(key).toHaveAttribute("data-state", "off");
+    const since = await pageNow(page);
+    await holdCheck(page, 1020);
+    await dispatchPointer(key, [{ type: "pointerdown" }]);
+    await live.set("band", TRACK, "arm", true);
+    await expect(key).toHaveAttribute("data-state", "armed");
+    await runCheck(page);
+    await expect(key).not.toHaveClass(/\bfailed\b/);
+    await dispatchPointer(key, [{ type: "pointerup" }]);
+    expect(await live.get("band", TRACK, "arm")).toBe(true);
+    expect(await steps("arm", since, (s) => s.length >= 2)).toEqual(["press", "already"]);
   });
 
   test("a return's strip has no ARM key", async ({ page }) => {

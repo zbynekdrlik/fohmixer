@@ -800,6 +800,36 @@ export async function dispatchPointer(control: Locator, steps: PointerStep[], po
 }
 
 /**
+ * Holds back a press's one check (#298): from here on the page keeps the
+ * next timer of exactly `ms` (520 for a guarded mute, 1020 for a rail
+ * button or a hold key) instead of starting it, so a value can change
+ * during the hold however slow the runner's round trips are. `runCheck`
+ * runs it, never before its own time.
+ */
+export async function holdCheck(page: Page, ms: number) {
+  await page.evaluate((wanted) => {
+    const w = window as any;
+    w.realTimeout = window.setTimeout;
+    w.setTimeout = (run: () => void, after?: number, ...args: unknown[]) => {
+      if (after !== wanted) return w.realTimeout.call(window, run, after, ...args);
+      w.heldCheck = { run, due: performance.now() + after };
+      return 0;
+    };
+  }, ms);
+}
+
+/** Runs the check `holdCheck` kept, once it is due, then 300 ms more. */
+export async function runCheck(page: Page) {
+  await page.evaluate(async () => {
+    const w = window as any;
+    w.setTimeout = w.realTimeout;
+    await new Promise((done) => setTimeout(done, Math.max(0, w.heldCheck.due - performance.now())));
+    w.heldCheck.run();
+    await new Promise((done) => setTimeout(done, 300));
+  });
+}
+
+/**
  * Two taps on a control, `gapMs` from the first release to the second press,
  * timed inside the page: the fader's double tap wants its releases 50–250 ms
  * apart, which two real clicks cannot hit in both engines. The taps are the

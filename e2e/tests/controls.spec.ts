@@ -10,6 +10,7 @@ import {
   dispatchSnapped,
   doubleTap,
   harness,
+  holdCheck,
   hostLine,
   hubEvents,
   hubStatus,
@@ -17,6 +18,7 @@ import {
   openSurface,
   pageEvents,
   ready,
+  runCheck,
   selectPage,
   strip,
   track,
@@ -315,6 +317,29 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     }
     expect(await live.get("band", mics, "mute")).toBe(false);
     expect(await railSteps(since, (s) => s.filter((w) => w === "hold").length >= 2)).toEqual(["press", "hold", "press", "hold"]);
+  });
+
+  test("STAGE AUT switched by another tablet during the hold is kept, not turned back (#298)", async ({ page }) => {
+    await live.call("band", "live_set", "stop_playing");
+    await live.set("band", mics, "mute", false);
+    live.setHub("stage_aut", false);
+    await openSurface(page);
+    const since = await pageNow(page);
+    const button = page.getByTestId("stage-mics");
+    await ready(button);
+    for (const on of [true, false]) {
+      await expect(button).toHaveAttribute("data-aut", on ? "off" : "run");
+      await holdCheck(page, 1020);
+      await dispatchPointer(button, [{ type: "pointerdown" }]);
+      live.setHub("stage_aut", on);
+      await expect(button).toHaveAttribute("data-aut", on ? "run" : "off");
+      await expect(button.getByTestId("btn-sub")).toHaveText(`hold… AUTO ${on ? "on" : "off"}`);
+      await runCheck(page);
+      await expect(button).not.toHaveClass(/\bfailed\b/);
+      await dispatchPointer(button, [{ type: "pointerup" }]);
+      expect(live.hub.get("stage_aut"), "never the opposite").toBe(on);
+    }
+    expect(await railSteps(since, (s) => s.length >= 4)).toEqual(["press", "already", "press", "already"]);
   });
 
   test.describe("at the iPad's size", () => {
