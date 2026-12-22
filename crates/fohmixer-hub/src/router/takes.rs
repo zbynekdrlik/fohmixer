@@ -178,6 +178,7 @@ fn step_words(fields: &Value) -> &'static str {
         Some("refused") => "takes: a take could not start",
         Some("halt") => "takes: a fire started Live, Live is stopped",
         Some("jump") => "takes: the playhead jumped",
+        Some("doubt") => "takes: the playhead may have jumped a little",
         Some("measured") => "takes: a take's start measured",
         Some("drifted") => "takes: a take left its line",
         Some("early_end") => "takes: a take ended while its song goes on",

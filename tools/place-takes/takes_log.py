@@ -101,6 +101,8 @@ class Follower:
         doubt = None
         if found.drifted:
             doubt = "the hub saw it leave its line"
+        elif take.get("sure") is False:
+            doubt = "the hub was not sure of it at its end"
         elif self._lossy and not told:
             doubt = "the hub's log lost records while it ran"
         elif closing.get("why") == "jump" and jump is None:

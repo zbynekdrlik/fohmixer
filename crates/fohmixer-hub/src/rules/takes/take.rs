@@ -4,7 +4,7 @@
 use fohmixer_proto::takes::take_name;
 use serde_json::json;
 
-use super::{Act, Shot, Song, warn};
+use super::{Act, BACK_BEATS, JUMP_BEATS, Shot, Song, warn};
 use crate::rules::claps::median;
 
 /// How many reads give a take's start.
@@ -63,6 +63,8 @@ pub(super) struct Take {
     /// Looks in a row off the line it was measured on; at [`DRIFTS`] its
     /// start is not sure any more.
     pub(super) off: u32,
+    /// How far off the last look was (beats; above 0: the song went ahead).
+    pub(super) shift: f64,
 }
 
 impl Take {
@@ -76,6 +78,7 @@ impl Take {
             beats: 0.0,
             named: false,
             off: 0,
+            shift: 0.0,
         }
     }
 
@@ -87,13 +90,45 @@ impl Take {
         self.starts.len() == MEASURES && spread(&self.starts) <= SPREAD_MAX && self.off < DRIFTS
     }
 
+    /// Whether the look `seen` found it on the line it was measured on.
+    pub(super) fn on_line(&self, seen: &Seen) -> bool {
+        self.sure() && self.off == 0 && seen.time.is_some() && seen.position.is_some()
+    }
+
+    /// Whether its next look is due soon: its start is not measured yet, or
+    /// what may have moved it is not decided (`doubt`: the playhead's).
+    pub(super) fn waits(&self, doubt: bool) -> bool {
+        self.starts.len() < MEASURES || self.sure() && (doubt || self.off > 0)
+    }
+
+    /// The playhead jumped, and the jump is heard: a look off the line by
+    /// more than a small jump came from it.
+    pub(super) fn jumped(&mut self) {
+        let small = (-BACK_BEATS..=JUMP_BEATS).contains(&self.shift);
+        if self.off < DRIFTS && !small {
+            self.off = 0;
+        }
+    }
+
+    /// It is over. With a `doubt` about the playhead, or a last look off its
+    /// line, its end may lie elsewhere: it is not sure then. Whether its
+    /// name is to be written.
+    pub(super) fn over(&mut self, doubt: bool) -> bool {
+        let was = self.sure();
+        if doubt || self.off > 0 {
+            self.off = DRIFTS;
+        }
+        !self.named || was != self.sure()
+    }
+
     pub(super) fn name(&self, song: &str) -> String {
         take_name(song, self.start(), self.sure())
     }
 }
 
 /// A look saw the take record: its start measured until [`MEASURES`] looks
-/// did (then named), and watched after that.
+/// did (then named), and watched after that. Once the playhead `jumped` the
+/// rest of it lies elsewhere, and its start is not to be read any more.
 pub(super) fn measure(
     take: &mut Take,
     seen: &Seen,
@@ -101,6 +136,7 @@ pub(super) fn measure(
     shot: &Shot,
     song: &Song,
     from: f64,
+    jumped: bool,
 ) -> Vec<Act> {
     take.recording = true;
     take.misses = 0;
@@ -108,6 +144,9 @@ pub(super) fn measure(
         return Vec::new();
     };
     take.beats = position;
+    if jumped {
+        return Vec::new();
+    }
     let start = time - position;
     if take.starts.len() < MEASURES {
         take.starts.push(start);
@@ -131,10 +170,11 @@ pub(super) fn measure(
             },
         ];
     }
-    let off = (start - take.start().unwrap_or(start)).abs();
     if take.off >= DRIFTS {
         return Vec::new();
     }
+    take.shift = start - take.start().unwrap_or(start);
+    let off = take.shift.abs();
     take.off = if off > SPREAD_MAX { take.off + 1 } else { 0 };
     if take.off < DRIFTS {
         return Vec::new();

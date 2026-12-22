@@ -359,11 +359,14 @@ fn a_small_jump_before_the_end_makes_the_takes_unsure() {
 
 #[test]
 fn a_take_on_its_line_or_heard_late_once_stays_sure() {
-    for late in [0.0, 150.0] {
+    // The hub was busy for `late` places: it hears them all at once.
+    for late in [0, 6] {
         let (mut takes, mut head) = Head::start(10.0);
-        head.ms += late;
-        head.on(&mut takes, 0.05);
-        head.ms -= late;
+        head.ms += f64::from(late) * 25.0;
+        for _ in 0..late {
+            head.pos += 0.05;
+            assert!(takes.position(Some(head.pos), head.ms).is_empty());
+        }
         head.on(&mut takes, 1.0);
         assert_eq!(at_the_stop(&mut takes), (json!(true), Vec::new()), "{late}");
     }
