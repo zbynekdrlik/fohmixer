@@ -4,13 +4,14 @@
 # Get-FohCompanionToml, Get-FohInstalledCompanionToml, Resolve-FohCompanion:
 # the Stream Deck tab, #52; Get-FohPresenterToml, Get-FohInstalledPresenterToml,
 # Resolve-FohPresenter: Presenter's stage tab, #90; Resolve-FohClaps: claps
-# from the surface's pitches, #220, a table written by hand like [eq]), dot-sourced by
+# from the surface's pitches, #220, Resolve-FohTakes: the vocal takes' tracks,
+# #299, tables written by hand like [eq]), dot-sourced by
 # FohmixerPc.psm1 and shipped in the bundle next to it. Windows PowerShell
 # 5.1, ASCII only.
 
 function Get-FohInstalledHandTable {
     # A table written by hand into an installed fohmixer-hub.toml's text ([eq],
-    # #71; [claps], #220), so an update keeps it as it is (its values
+    # #71; [claps], #220; [takes], #299), so an update keeps it as it is (its values
     # included; the new hub checks them). Its lines from [<Name>] to the next
     # table or the end, looked for only before [tls]: from there on the text
     # is the remote tables, kept or rewritten as a whole
@@ -46,6 +47,17 @@ function Resolve-FohClaps {
     $toml = Join-Path (Resolve-FohPath $DataDir) 'fohmixer-hub.toml'
     if (-not (Test-Path -LiteralPath $toml -PathType Leaf)) { return '' }
     return (Get-FohInstalledHandTable -Text ([IO.File]::ReadAllText($toml)) -Name 'claps')
+}
+
+function Resolve-FohTakes {
+    # The [takes] table of an install (#299, the vocal takes in Session slots:
+    # the names of the switch, the vocal and the helper tracks, set by hand on
+    # the FOH PC): the installed toml's as it is (Get-FohInstalledHandTable),
+    # else '' (no takes). The new hub checks it with the rest of the config.
+    param([Parameter(Mandatory)][string]$DataDir)
+    $toml = Join-Path (Resolve-FohPath $DataDir) 'fohmixer-hub.toml'
+    if (-not (Test-Path -LiteralPath $toml -PathType Leaf)) { return '' }
+    return (Get-FohInstalledHandTable -Text ([IO.File]::ReadAllText($toml)) -Name 'takes')
 }
 
 function Resolve-FohEq {

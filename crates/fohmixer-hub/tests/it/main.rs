@@ -51,6 +51,7 @@ mod songmap;
 mod stage_aut;
 mod stopping;
 mod stream_proof;
+mod takes;
 mod token_cli;
 mod unfold;
 mod ws_log;

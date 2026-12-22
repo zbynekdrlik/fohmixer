@@ -1,0 +1,413 @@
+//! The vocal takes in Session slots end to end (#299) on SimLive: a set of
+//! our own (invented names) with two vocal tracks, their helper tracks, the
+//! switch track and three songs. A start in a song records each vocal into
+//! its helper's first empty slot, named with the song and the take's exact
+//! start; a jump and the next song take the next slots; a stop leaves no
+//! clip that would play at the next start; the switch and the arrangement
+//! record button hold it back; a take somebody else ends is said; and
+//! without `[takes]` the hub follows and reads nothing for it.
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use fohmixer_hub::config::{Config, TakesCfg, TakesPair};
+use fohmixer_proto::takes::{TakesPhase, TakesStatus};
+use serde_json::{Value, json};
+
+use crate::support::{Client, Host, TestHub, runtime, serial};
+
+const SECS_5: Duration = Duration::from_secs(5);
+/// The tracks of [`site`].
+const SWITCH: u32 = 0;
+const VOX_1: u32 = 1;
+const TAKE_1: u32 = 3;
+const TAKE_2: u32 = 4;
+
+/// Song 1 runs into song 2; a gap before song 3. The first helper's slot 0
+/// holds an old take.
+fn site(dir: &Path) -> PathBuf {
+    let input = |channel: &str| json!({"type": "Ext. In", "channel": channel});
+    let set = json!({"name": "Takes Site", "scenes": 6, "current_song_time": 0.0,
+        "tracks": [
+            {"name": "TAKES #"},
+            {"name": "Vox 1", "input": input("3")},
+            {"name": "Vox 2", "input": input("4")},
+            {"name": "Vox 1 REC take", "input": input("3"), "arm": true,
+             "clip_slots": [{"slot": 0, "name": "old"}]},
+            {"name": "Vox 2 REC take", "input": input("4"), "arm": true}],
+        "cue_points": [
+            {"name": "001 One {C 120}", "time": 0.0},
+            {"name": "002 Two {D 120}", "time": 200.0},
+            {"name": "SONG END", "time": 300.0},
+            {"name": "003 Three {E 120}", "time": 400.0},
+            {"name": "SONG END", "time": 500.0}]});
+    let path = dir.join("takes-site.json");
+    std::fs::write(&path, set.to_string()).unwrap();
+    path
+}
+
+fn pairs() -> Vec<TakesPair> {
+    [1, 2]
+        .map(|n| TakesPair {
+            vocal: format!("Vox {n}"),
+            helper: format!("Vox {n} REC take"),
+        })
+        .to_vec()
+}
+
+fn config(dir: &Path, host: &Host, takes: bool) -> Config {
+    let mut config = Config::defaults(dir);
+    config.instances = vec![host.cfg()];
+    config.layout_poll_ms = 100;
+    config.lufs.port = 0;
+    config.listen.port = 0;
+    config.claps.port = 0;
+    config.claps.device_port = 0;
+    config.takes = takes.then(|| TakesCfg {
+        instance: "band".into(),
+        switch: "TAKES #".into(),
+        pairs: pairs(),
+    });
+    config
+}
+
+/// Runs a command of Live's and checks that it went through.
+async fn live(c: &mut Client, target: &str, name: &str) {
+    let command = json!({"target": target, "name": name, "args": []});
+    let slots = c.cmd("band", vec![command]).await.unwrap();
+    assert_eq!(slots[0]["ok"], json!(true), "{slots:?}");
+}
+
+fn slot(track: u32, slot: u32) -> String {
+    format!("live_set tracks {track} clip_slots {slot}")
+}
+
+async fn takes_until(hub: &TestHub, check: impl Fn(&TakesStatus) -> bool) -> TakesStatus {
+    hub.status_until(SECS_5, |s| s.takes.as_ref().is_some_and(&check))
+        .await
+        .takes
+        .unwrap()
+}
+
+/// The `takes` records of `step`.
+fn steps(records: &[Value], step: &str) -> Vec<Value> {
+    records
+        .iter()
+        .filter(|r| r["ev"] == "takes" && r["step"] == step)
+        .cloned()
+        .collect()
+}
+
+/// Waits for `n` records of `step`.
+async fn step(hub: &TestHub, step: &str, n: usize) -> Vec<Value> {
+    let records = hub
+        .events_until(SECS_5, |r| steps(r, step).len() >= n)
+        .await;
+    steps(&records, step)
+}
+
+/// Waits until the helper tracks were read with `n` checks done.
+async fn ready(hub: &TestHub) {
+    takes_until(hub, |s| s.tracks.iter().all(|t| t.problem.is_none())).await;
+}
+
+/// No helper track holds a clip that would play at the next start.
+async fn nothing_waits(c: &mut Client) {
+    for track in [TAKE_1, TAKE_2] {
+        let target = format!("live_set tracks {track}");
+        for prop in ["playing_slot_index", "fired_slot_index"] {
+            let index = c.get("band", &target, prop).await;
+            assert!(index.as_i64().unwrap() < 0, "{target} {prop} {index}");
+        }
+    }
+}
+
+#[test]
+fn a_song_is_recorded_named_and_stopped_and_the_next_start_plays_no_take() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+        // The song map comes with a read of its own.
+        step(&hub, "checked", 1).await;
+
+        live(&mut c, "live_set", "start_playing").await;
+        let status = takes_until(&hub, |s| s.tracks.iter().all(|t| t.recording)).await;
+        assert_eq!(status.phase, TakesPhase::Recording);
+        assert_eq!(status.song.as_deref(), Some("001 One"));
+        assert_eq!(
+            status.tracks.iter().map(|t| t.slot).collect::<Vec<_>>(),
+            [Some(1), Some(0)],
+            "each helper's first empty slot"
+        );
+        // Each take is named with its start: the song time less the clip's
+        // position, whenever it is read.
+        let measured = step(&hub, "measured", 2).await;
+        for (record, track, at) in [(&measured[0], TAKE_1, 1), (&measured[1], TAKE_2, 0)] {
+            assert_eq!(record["sure"], json!(true), "{record}");
+            let start = record["start"].as_f64().unwrap();
+            assert!((0.0..2.0).contains(&start), "{record}");
+            let clip = format!("{} clip", slot(track, at));
+            let name = c.get("band", &clip, "name").await;
+            let (song, beats) = name.as_str().unwrap().rsplit_once(" @").unwrap();
+            assert_eq!(song, "001 One");
+            assert_eq!(beats.parse::<f64>().unwrap(), start);
+        }
+
+        live(&mut c, "live_set", "stop_playing").await;
+        let ended = step(&hub, "ended", 1).await;
+        assert_eq!(ended[0]["why"], "stop");
+        nothing_waits(&mut c).await;
+        assert!(steps(&hub.events(), "plays_back").is_empty());
+
+        // The next start: the first takes stay silent, new slots record.
+        live(&mut c, "live_set", "start_playing").await;
+        step(&hub, "measured", 4).await;
+        for (track, old, new) in [(TAKE_1, 1, 2), (TAKE_2, 0, 1)] {
+            let old = format!("{} clip", slot(track, old));
+            assert_eq!(c.get("band", &old, "is_playing").await, json!(false));
+            let new = format!("{} clip", slot(track, new));
+            assert_eq!(c.get("band", &new, "is_recording").await, json!(true));
+        }
+        // The vocal tracks and the switch got nothing.
+        for track in [SWITCH, VOX_1] {
+            let has = c.get("band", &slot(track, 0), "has_clip").await;
+            assert_eq!(has, json!(false));
+        }
+        live(&mut c, "live_set", "stop_playing").await;
+        step(&hub, "ended", 2).await;
+        hub.stop().await;
+    });
+}
+
+#[test]
+fn a_jump_the_next_song_and_a_songs_end_each_do_their_part() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+
+        // A start a few beats before the third song belongs to it.
+        host.song_time(396.0);
+        live(&mut c, "live_set", "start_playing").await;
+        let fired = step(&hub, "fire", 1).await;
+        assert_eq!(fired[0]["song"], "003 Three");
+        let measured = step(&hub, "measured", 2).await;
+        assert!(measured[0]["into_song"].as_f64().unwrap() < 0.0);
+
+        // A jump into the first song while Live plays, near its end.
+        host.song_time(198.0);
+        let fired = step(&hub, "fire", 2).await;
+        assert_eq!(fired[1]["song"], "002 Two", "within the lead");
+        let ended = step(&hub, "ended", 1).await;
+        assert_eq!(ended[0]["why"], "jump");
+
+        // Out of the song: its takes end, nothing plays in the gap.
+        host.song_time(299.0);
+        step(&hub, "fire", 3).await;
+        let ended = step(&hub, "ended", 3).await;
+        assert_eq!(ended[2]["why"], "the song's end");
+        takes_until(&hub, |s| {
+            s.why.as_deref() == Some("no song at the playhead")
+        })
+        .await;
+        nothing_waits(&mut c).await;
+        assert_eq!(
+            c.get("band", "live_set", "is_playing").await,
+            json!(true),
+            "Live plays on"
+        );
+        hub.stop().await;
+    });
+}
+
+#[test]
+fn the_switch_the_record_button_and_a_wrong_input_hold_it_back_aloud() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+
+        let switch = format!("live_set tracks {SWITCH}");
+        c.set("band", &switch, "mute", json!(true)).await;
+        live(&mut c, "live_set", "start_playing").await;
+        takes_until(&hub, |s| {
+            s.why.as_deref() == Some("the switch track is muted")
+        })
+        .await;
+        live(&mut c, "live_set", "stop_playing").await;
+        c.set("band", "live_set", "record_mode", json!(true)).await;
+        c.set("band", &switch, "mute", json!(false)).await;
+        // One helper disarmed: it is refused, the other records.
+        let helper = format!("live_set tracks {TAKE_1}");
+        c.set("band", &helper, "arm", json!(false)).await;
+        takes_until(&hub, |s| {
+            s.tracks[0].problem.as_deref() == Some("not armed")
+        })
+        .await;
+        live(&mut c, "live_set", "start_playing").await;
+        takes_until(&hub, |s| {
+            s.why.as_deref() == Some("arrangement record is on")
+        })
+        .await;
+        assert!(steps(&hub.events(), "fire").is_empty());
+        c.set("band", "live_set", "record_mode", json!(false)).await;
+        let fired = step(&hub, "fire", 1).await;
+        assert_eq!(
+            fired[0]["refused"],
+            json!([{"track": "Vox 1 REC take", "why": "not armed"}])
+        );
+        let status = takes_until(&hub, |s| s.tracks[1].recording).await;
+        assert_eq!(status.tracks[0].slot, None);
+        hub.stop().await;
+    });
+}
+
+#[test]
+fn takes_that_somebody_ends_in_the_song_are_said_with_the_cause() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+        live(&mut c, "live_set", "start_playing").await;
+        takes_until(&hub, |s| s.tracks.iter().all(|t| t.recording)).await;
+        c.set("band", "live_set", "back_to_arranger", json!(false))
+            .await;
+        let early = step(&hub, "early_end", 2).await;
+        for record in &early {
+            assert_eq!(
+                record["why"],
+                "Back to Arrangement: every Session clip ended"
+            );
+            assert_eq!(record["song"], "001 One");
+        }
+        // Not fired again in this song.
+        assert_eq!(steps(&hub.events(), "fire").len(), 1);
+        let status = takes_until(&hub, |s| s.tracks.iter().all(|t| t.problem.is_some())).await;
+        assert_eq!(status.phase, TakesPhase::Recording);
+        hub.stop().await;
+    });
+}
+
+/// Steps the held drain until it ran a command of `word` (its name and
+/// prop).
+async fn step_past(host: &mut Host, word: &str) {
+    for _ in 0..500 {
+        if host.drain("step") == word {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the script never ran {word}");
+}
+
+#[test]
+fn a_stop_between_two_fires_of_one_batch_leaves_live_stopped() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+        // The script runs the batch over several of Live's ticks: the first
+        // slot fired, then somebody stops, then the second slot is fired,
+        // which starts Live again.
+        assert_eq!(host.drain("hold"), "held");
+        assert!(host.transport(true));
+        step_past(&mut host, "fire -").await;
+        assert!(!host.transport(false));
+        assert_eq!(host.drain("resume"), "resumed");
+        let halt = step(&hub, "halt", 1).await;
+        assert_eq!(
+            halt[0]["why"],
+            "a fire came after the stop and started Live"
+        );
+        takes_until(&hub, |s| s.phase == TakesPhase::Idle).await;
+        // The halt's stop and the slots' own go through; Live stays so.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(c.get("band", "live_set", "is_playing").await, json!(false));
+        nothing_waits(&mut c).await;
+        assert_eq!(steps(&hub.events(), "fire").len(), 1, "no start of its own");
+        hub.stop().await;
+    });
+}
+
+#[test]
+fn a_take_left_by_a_hub_that_went_is_stopped_by_the_next() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+        live(&mut c, "live_set", "start_playing").await;
+        takes_until(&hub, |s| s.tracks.iter().all(|t| t.recording)).await;
+        hub.stop().await;
+        // Live stops while no hub is there: the slots would play back.
+        assert!(!host.transport(false));
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        let left = step(&hub, "left", 1).await;
+        assert_eq!(left[0]["tracks"].as_array().unwrap().len(), 2);
+        // The check after the stop proves it.
+        hub.events_until(SECS_5, |r| {
+            let at = r.iter().position(|r| r["step"] == "left").unwrap();
+            steps(&r[at + 1..], "checked").len() >= 2
+        })
+        .await;
+        nothing_waits(&mut c).await;
+        hub.stop().await;
+    });
+}
+
+#[test]
+fn without_the_table_the_hub_follows_and_records_nothing_for_it() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, false)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        live(&mut c, "live_set", "start_playing").await;
+        hub.events_until(SECS_5, |r| {
+            r.iter()
+                .any(|r| r["ev"] == "transport" && r["playing"] == true)
+        })
+        .await;
+        assert_eq!(hub.status().await.takes, None);
+        assert_eq!(host.listeners("tempo", "live_set"), 0);
+        assert_eq!(
+            host.listeners("mute", &format!("live_set tracks {SWITCH}")),
+            0
+        );
+        for track in [TAKE_1, TAKE_2] {
+            let has = c.get("band", &slot(track, 1), "has_clip").await;
+            assert_eq!(has, json!(false));
+        }
+        assert!(hub.events().iter().all(|r| r["ev"] != "takes"));
+        hub.stop().await;
+    });
+}

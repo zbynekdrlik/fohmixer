@@ -1,0 +1,155 @@
+//! One take: its start by the looks at it, its name, and what ended it
+//! (#299).
+
+use fohmixer_proto::takes::take_name;
+use serde_json::json;
+
+use super::{Act, Shot, Song, warn};
+use crate::rules::claps::median;
+
+/// How many reads give a take's start.
+pub const MEASURES: usize = 5;
+/// The reads of one take's start lie closer than this (beats; measured
+/// 2.5e-7), or the start is not sure.
+pub const SPREAD_MAX: f64 = 1e-4;
+/// How many looks in a row off a take's line make its start unsure.
+pub const DRIFTS: u32 = 2;
+
+/// The distance between the smallest and the largest of `values`.
+pub fn spread(values: &[f64]) -> f64 {
+    let least = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let most = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    (most - least).max(0.0)
+}
+
+/// What one look saw of a fired slot (each none: Live gave no answer, as for
+/// a slot that holds no clip yet; `time` too when the song went on between
+/// the reads around `position`: they are of different ticks).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Seen {
+    pub time: Option<f64>,
+    pub position: Option<f64>,
+    pub recording: Option<bool>,
+    pub playing: Option<bool>,
+}
+
+/// What Live's state says ended a take: the words of the record.
+pub fn cause_of(armed: bool, back_to_arranger: Option<bool>, playing: bool) -> &'static str {
+    if !armed {
+        "the track is not armed any more"
+    } else if back_to_arranger == Some(false) {
+        "Back to Arrangement: every Session clip ended"
+    } else if playing {
+        "the recording ended and the clip plays (its slot fired again, or Session Record)"
+    } else {
+        "the track's clips were stopped"
+    }
+}
+
+/// A fired slot.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Take {
+    pub(super) slot: u32,
+    /// The start by each look, [`MEASURES`] at most.
+    pub(super) starts: Vec<f64>,
+    /// Looks without a clip.
+    pub(super) misses: u32,
+    /// Filled slots passed over before this one.
+    pub(super) fires: u32,
+    /// Whether it was seen recording, and its length then (beats).
+    pub(super) recording: bool,
+    pub(super) beats: f64,
+    pub(super) named: bool,
+    /// Looks in a row off the line it was measured on; at [`DRIFTS`] its
+    /// start is not sure any more.
+    pub(super) off: u32,
+}
+
+impl Take {
+    pub(super) fn new(slot: u32, fires: u32) -> Self {
+        Self {
+            slot,
+            starts: Vec::new(),
+            misses: 0,
+            fires,
+            recording: false,
+            beats: 0.0,
+            named: false,
+            off: 0,
+        }
+    }
+
+    pub(super) fn start(&self) -> Option<f64> {
+        median(&self.starts)
+    }
+
+    pub(super) fn sure(&self) -> bool {
+        self.starts.len() == MEASURES && spread(&self.starts) <= SPREAD_MAX && self.off < DRIFTS
+    }
+
+    pub(super) fn name(&self, song: &str) -> String {
+        take_name(song, self.start(), self.sure())
+    }
+}
+
+/// A look saw the take record: its start measured until [`MEASURES`] looks
+/// did (then named), and watched after that.
+pub(super) fn measure(
+    take: &mut Take,
+    seen: &Seen,
+    helper: &str,
+    shot: &Shot,
+    song: &Song,
+    from: f64,
+) -> Vec<Act> {
+    take.recording = true;
+    take.misses = 0;
+    let (Some(time), Some(position)) = (seen.time, seen.position) else {
+        return Vec::new();
+    };
+    take.beats = position;
+    let start = time - position;
+    if take.starts.len() < MEASURES {
+        take.starts.push(start);
+        if take.starts.len() < MEASURES {
+            return Vec::new();
+        }
+        take.named = true;
+        let start = take.start().unwrap_or(start);
+        return vec![
+            Act::Name {
+                track: shot.track,
+                slot: shot.slot,
+                name: take.name(&song.name),
+            },
+            Act::Log {
+                fields: json!({"step": "measured", "track": helper, "slot": shot.slot,
+                    "song": song.name, "start": start, "spread": spread(&take.starts),
+                    "sure": take.sure(), "after_play": start - from,
+                    "into_song": start - song.start}),
+                warn: !take.sure(),
+            },
+        ];
+    }
+    let off = (start - take.start().unwrap_or(start)).abs();
+    if take.off >= DRIFTS {
+        return Vec::new();
+    }
+    take.off = if off > SPREAD_MAX { take.off + 1 } else { 0 };
+    if take.off < DRIFTS {
+        return Vec::new();
+    }
+    // A jump too small for `jumped`: the rest of the take lies elsewhere.
+    // (One look off is a jump whose position is still on its way.)
+    vec![
+        Act::Name {
+            track: shot.track,
+            slot: shot.slot,
+            name: take.name(&song.name),
+        },
+        warn(
+            json!({"step": "drifted", "track": helper, "slot": shot.slot,
+            "song": song.name, "beats": position, "off": off}),
+        ),
+    ]
+}

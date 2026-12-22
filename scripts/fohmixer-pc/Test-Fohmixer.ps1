@@ -594,6 +594,17 @@ try {
     $badClaps = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Claps "`r`n[claps]`r`nnotes = []`r`n"
     $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badClaps -Dir $checkDir }
     Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[claps] notes')) 'hub-toml-check-refuses-claps-without-a-pitch'
+    # ---- the vocal takes (#299): an installed [takes] table, its list over several lines, is kept ----
+    $wantTakes = "`r`n[takes]`r`ninstance = `"band`"`r`nswitch = `"TAKES #`"`r`npairs = [`r`n  { vocal = `"Vox 1`", helper = `"Vox 1 REC take`" },`r`n  { vocal = `"Vox 2`", helper = `"Vox 2 REC take`" },`r`n]`r`n"
+    $withTakes = New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3 -Eq $wantEq -Claps $wantClaps -Takes $wantTakes -Remote $gotRemote
+    Assert ($withTakes -ceq ($baseToml + $wantEq + $wantClaps + $wantTakes + $gotRemote)) 'takes-table-after-claps-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withTakes -Name 'takes') -ceq $wantTakes) 'installed-takes-table-read-back-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withTakes -Name 'claps') -ceq $wantClaps -and (Get-FohInstalledRemoteToml -Text $withTakes) -ceq $gotRemote) 'installed-claps-and-remote-tables-unchanged-by-takes'
+    $takesToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Takes $wantTakes
+    Assert ((Test-FohHubToml -Exe $HubExe -Text $takesToml -Dir $checkDir) -like '*: OK*') 'hub-toml-check-accepts-the-takes-table'
+    $badTakes = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Takes "`r`n[takes]`r`ninstance = `"band`"`r`nswitch = `"TAKES #`"`r`npairs = []`r`n"
+    $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badTakes -Dir $checkDir }
+    Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[takes] pairs')) 'hub-toml-check-refuses-takes-without-a-pair'
     Assert (@(Get-ChildItem -LiteralPath $checkDir -Force).Count -eq 0) 'hub-toml-check-of-the-eq-table-leaves-no-file'
     # The hosts file keeps its encoding: ANSI (a non-ASCII byte in a comment), UTF-8 with a byte order mark.
     $ansiHosts = Join-Path $base 'hosts-ansi'
@@ -1071,6 +1082,13 @@ try {
     Assert ($r11b.code -eq 0 -and $r11b.out.Contains('the [claps] table kept as installed')) "install-11b-with-a-claps-table-exits-0 ($($r11b.out))"
     Assert ([IO.File]::ReadAllText($tomlC) -ceq $wantClapsC) 'install-11b-keeps-the-claps-table-after-companion'
     Assert ($r11b.out -match '"claps":\s*true') 'install-11b-result-says-claps'
+    # ---- install 11c (#299): a [takes] table written by hand after it is kept too ----
+    $wantTakesC = $wantClapsC + "`r`n[takes]`r`ninstance = `"band`"`r`nswitch = `"TAKES #`"`r`npairs = [`r`n  { vocal = `"Vox 1`", helper = `"Vox 1 REC take`" },`r`n]`r`n"
+    [IO.File]::WriteAllText($tomlC, $wantTakesC)
+    $r11c = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataC })
+    Assert ($r11c.code -eq 0 -and $r11c.out.Contains('the [takes] table kept as installed')) "install-11c-with-a-takes-table-exits-0 ($($r11c.out))"
+    Assert ([IO.File]::ReadAllText($tomlC) -ceq $wantTakesC) 'install-11c-keeps-the-takes-table-after-claps'
+    Assert ($r11c.out -match '"takes":\s*true') 'install-11c-result-says-takes'
     # Back to the toml the later steps expect.
     [IO.File]::WriteAllText($tomlC, $wantEqC)
     # A config the hub refuses stops the install before any change: checked

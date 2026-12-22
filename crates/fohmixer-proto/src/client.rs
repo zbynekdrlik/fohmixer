@@ -1740,6 +1740,10 @@ pub struct HubStatus {
     /// device is told and was heard; the defaults in an older hub's answer.
     #[serde(default)]
     pub claps: crate::claps::ClapsStatus,
+    /// The vocal takes in Session slots (#299); none without `[takes]`
+    /// (and in an older hub's answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<crate::takes::TakesStatus>,
     /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
     /// defaults in an older hub's answer.
     #[serde(default)]
