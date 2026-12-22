@@ -513,6 +513,7 @@ impl HubInner {
                 .map(|l| l.status(std::time::Instant::now()))
                 .unwrap_or_default(),
             claps: router.claps,
+            takes: router.takes,
             stream_proof: fohmixer_proto::client::StreamProofStatus {
                 automation: self.automation.is_some(),
                 read_only: self.stream_proof_token.is_some(),
@@ -695,7 +696,8 @@ impl Hub {
             .with_claps(router::ClapsSetup {
                 notes: config.claps.notes.clone(),
                 device_port: config.claps.device_port,
-            });
+            })
+            .with_takes(config.takes.clone());
         tasks.push(tokio::spawn(router::beat_ticks(
             router_tx.clone(),
             Duration::from_millis(live::client::ROUTER_BEAT_MS),

@@ -1013,6 +1013,19 @@ fn api_bodies_round_trip() {
             sent: 120,
             polls: 9,
         },
+        takes: Some(crate::takes::TakesStatus {
+            instance: "band".into(),
+            phase: crate::takes::TakesPhase::Recording,
+            song: Some("001 Song".into()),
+            why: None,
+            tracks: vec![crate::takes::TakeTrack {
+                helper: "Vox 1 REC take".into(),
+                vocal: "Vox 1".into(),
+                slot: Some(3),
+                recording: true,
+                problem: None,
+            }],
+        }),
         stream_proof: StreamProofStatus {
             automation: false,
             read_only: true,
@@ -2236,10 +2249,12 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         link: None,
         listen: crate::listen::ListenStatus::default(),
         claps: crate::claps::ClapsStatus::default(),
+        takes: None,
         stream_proof: StreamProofStatus::default(),
     };
     let mut json = serde_json::to_value(&status).unwrap();
     assert!(json.get("link").is_none(), "no [link]: no field");
+    assert!(json.get("takes").is_none(), "no [takes]: no field");
     assert_eq!(
         json["sectors"],
         json!({"rev": 9, "layouts": 1, "strips": 1, "unknown": 0,
