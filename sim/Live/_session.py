@@ -15,7 +15,9 @@ same day): a take was recorded with a loop of whole beats (16 of 16.31
 recorded), its copy is cut to that loop, and is whole when the loop is
 switched off before. The markers are "independent of the loop state" (LOM);
 that the end marker of a looped take is the recording's end is SimLive's
-assumption. A copy overwrites what lies in its range, as a paste in Live.
+assumption. So is that a copy replaces what lies in its range, as a paste in
+Live does: a clip inside it goes, one that reaches in is shortened, one around
+it is split (neither the LOM reference nor the manual says it of this call).
 
 Imported by the package while it loads: it uses the names defined there
 before the tracks.

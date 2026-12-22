@@ -201,6 +201,11 @@ class SessionTest(unittest.TestCase):
         spans = [(c.start_time, c.end_time) for c in vocal.arrangement_clips]
         self.assertEqual(spans, [(0, 10), (10, 14), (14, 20), (50, 52), (52, 56), (56, 60)])
 
+    def test_the_sets_file_is_the_sites(self):
+        self.assertEqual(self.song.file_path, "", "never saved")
+        song = site_builder.build_from_spec({"name": "Site", "file_path": "/sets/Site.als"})
+        self.assertEqual(song.file_path, "/sets/Site.als")
+
     def test_only_a_clip_is_copied(self):
         with self.assertRaises(TypeError):
             self.song.tracks[0].duplicate_clip_to_arrangement(None, 1.0)

@@ -97,6 +97,10 @@ class Script:
         """Whether the transport is stopped."""
         return self._do(_get(SONG, "is_playing")) is False
 
+    def set_file(self):
+        """The path of the open set's file; empty when it was never saved."""
+        return self._do(_get(SONG, "file_path"))
+
     def tracks(self):
         return self._do(_get(SONG, "tracks"))
 

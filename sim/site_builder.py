@@ -10,7 +10,8 @@ Fixture shape::
      "cue_points"?: [{"name", "time"}...] (locators, #140; kept in time order),
      "current_song_time"?: beats, "root_note"?: 0..11, "scale_name"?: str (#140),
      "signature"?: [numerator, denominator] (#220; 4/4 by default),
-     "scenes"?: the clip slots of each track (#299; 8 by default)}
+     "scenes"?: the clip slots of each track, "file_path"?: the set's file
+     (#299; 8 and "" by default)}
 
     TRACK  = {"name", "color"?, "mute"?, "solo"?, "volume"?, "panning"?,
               "devices"?: [DEVICE...], "children"?: [TRACK...] (makes a group),
@@ -79,6 +80,7 @@ def build_from_spec(spec):
     ]
     song._sim_sort_cue_points()
     song._v["current_song_time"] = float(spec.get("current_song_time", 0.0))
+    song._v["file_path"] = str(spec.get("file_path", ""))
     song._v["root_note"] = int(spec.get("root_note", 0))
     song._v["scale_name"] = str(spec.get("scale_name", "Major"))
     numerator, denominator = spec.get("signature", (4, 4))

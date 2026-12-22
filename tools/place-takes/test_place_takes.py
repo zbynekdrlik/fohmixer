@@ -7,6 +7,7 @@ import io
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -29,7 +30,7 @@ from FohMixer.lom import ops  # noqa: E402
 from FohMixer.lom.errors import FohError  # noqa: E402
 from FohMixer.lom.registry import Registry  # noqa: E402
 from probe import ProbeError  # noqa: E402
-from takes_live import Script  # noqa: E402
+from takes_live import Refused, Script  # noqa: E402
 from takes_log import End  # noqa: E402
 
 READY_S = 20.0
@@ -115,10 +116,11 @@ class Placing(unittest.TestCase):
         self.vocal._sim_lay(clip)
         return clip
 
-    def run_it(self, write=True, pairs=None):
+    def run_it(self, write=True, pairs=None, replace=False):
         self.lines = []
+        script = Script(self.conn, 0.1)
         return place_takes.place(
-            Script(self.conn, 0.1), pairs or PAIRS, self.ends, write, self.lines.append
+            script, pairs or PAIRS, self.ends, write, self.lines.append, replace
         )
 
     def spans(self, track=None):
@@ -422,6 +424,109 @@ class Placing(unittest.TestCase):
                 self.assertEqual(self.run_it(), place_takes.NOTHING)
                 self.assertIn(word, self.said())
 
+    # --- with --replace-old ---
+
+    def test_a_take_replaces_what_lies_in_its_range_and_no_more(self):
+        self.record(0, 100.0, 16.5)
+        self.lay(50.0, 90.0)
+        self.lay(95.0, 101.0, "in")
+        self.lay(102.0, 103.0, "inside")
+        self.lay(110.0, 130.0, "out")
+        lines = [
+            "REPLACES 'in' 95.000 to 101.000: 95.000 to 100.000 stays",
+            "REPLACES 'inside' 102.000 to 103.000: nothing stays",
+            "REPLACES 'out' 110.000 to 130.000: 116.500 to 130.000 stays",
+        ]
+        before = self.spans()
+        self.assertEqual(self.run_it(write=False, replace=True), place_takes.DONE)
+        self.assertEqual((self.conn.writes(), self.spans()), ([], before))
+        for line in lines:
+            self.assertIn(line, self.said())
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual(
+            self.spans(), [(50.0, 90.0), (95.0, 100.0), (100.0, 116.5), (116.5, 130.0)]
+        )
+        self.assertEqual(self.filled(), [])
+        for line in lines:
+            self.assertEqual(self.said().count(line), 2, "in the plan and when it is done")
+
+    def test_a_clip_around_two_takes_keeps_its_three_parts(self):
+        self.record(0, 100.0, 16.5)
+        self.record(1, 200.0, 8.5)
+        self.lay(0.0, 300.0)
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual(
+            self.spans(),
+            [(0.0, 100.0), (100.0, 116.5), (116.5, 200.0), (200.0, 208.5), (208.5, 300.0)],
+        )
+
+    def test_a_take_that_is_left_replaces_nothing(self):
+        self.record(0, 100.0, 16.5, sure=False)
+        self.record(1, 200.0, 8.5)
+        self.record(2, 204.0, 8.5)
+        self.lay(0.0, 300.0)
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(0.0, 300.0)], [0, 1, 2]))
+        self.assertEqual(self.conn.writes(), [])
+
+    def test_what_the_plan_did_not_name_is_not_replaced(self):
+        # A looped take whose marker said less than it holds (the real Live
+        # may do so): its last half beat reaches another clip.
+        clip = self.record(0, 100.0, 16.5)
+        self.lay(110.0, 111.0)
+        self.lay(116.2, 130.0, "next")
+        clip._v["end_marker"] = 16.0
+        real = clip._sim_set
+
+        def unloop(name, value):
+            if name == "looping" and value is False:
+                clip._v["end_marker"] = 16.5
+            real(name, value)
+
+        object.__setattr__(clip, "_sim_set", unloop)
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(110.0, 111.0), (116.2, 130.0)], [0]))
+        self.assertIn("something else than the plan says", self.said())
+        # Its loop is off now, so the next plan names both.
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual(self.spans(), [(100.0, 116.5), (116.5, 130.0)])
+        self.assertIn("REPLACES 'next'", self.said())
+
+    def test_a_replacing_run_that_was_cut_starts_again(self):
+        def gone():
+            raise ProbeError("the script closed the connection")
+
+        for word in ("set_prop looping", "set_prop end_marker", COPY, "delete_clip"):
+            with self.subTest(word=word):
+                self.setUp()
+                self.record(0, 100.0, 16.5, jump=112.25)
+                self.record(1, 200.0, 8.5)
+                self.lay(90.0, 300.0)
+                self.conn.on[word] = gone
+                self.assertEqual(self.run_it(replace=True), place_takes.ENDED)
+                self.conn.on.clear()
+                self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+                self.assertEqual(
+                    self.spans(),
+                    [
+                        (90.0, 100.0),
+                        (100.0, 112.25),
+                        (112.25, 200.0),
+                        (200.0, 208.5),
+                        (208.5, 300.0),
+                    ],
+                )
+                self.assertEqual(self.filled(), [])
+
+    def test_a_live_that_replaces_otherwise_ends_the_run(self):
+        self.record(0, 100.0, 16.5)
+        self.lay(90.0, 130.0)
+        self.record(1, 200.0, 8.5)
+        object.__setattr__(self.vocal, "_sim_overwrite", lambda _start, _end: None)
+        self.assertEqual(self.run_it(replace=True), place_takes.ENDED)
+        self.assertEqual(self.filled(), [0, 1])
+        self.assertIn("the read-back differs", self.said())
+
     def test_no_answer_does_nothing_more(self):
         self.record(0, 100.0, 16.5)
         self.conn.send = lambda _message: None
@@ -457,6 +562,47 @@ class Config(unittest.TestCase):
         ):
             with self.subTest(word=word), self.assertRaises(place_takes.SetupError) as caught:
                 self.read(text)
+            self.assertIn(word, str(caught.exception))
+
+
+class Copy(unittest.TestCase):
+    """The copy of the saved set that a replacing run asks for."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.set = self.file("Set.als", b"saved", 2000)
+
+    def file(self, name, data, at):
+        path = os.path.join(self.folder, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        os.utime(path, (at, at))
+        return path
+
+    def test_a_copy_as_old_as_the_set_or_younger_is_taken_unread(self):
+        copies = [self.file("a.als", b"x", 2000), self.file("b.als", b"x", 3000)]
+        with mock.patch("builtins.open", side_effect=AssertionError("read")):
+            for copy in copies:
+                place_takes.check_copy(copy, self.set)
+
+    def test_what_is_no_copy_is_refused(self):
+        link = os.path.join(self.folder, "link.als")
+        os.link(self.set, link)
+        for copy, set_file, word in (
+            (None, self.set, "only with --set-copy"),
+            (self.file("c.als", b"x", 3000), "", "no file for the open set"),
+            (self.file("c.als", b"x", 3000), self.set + "x", "does not read"),
+            (os.path.join(self.folder, "none.als"), self.set, "is no file"),
+            (self.folder, self.set, "is no file"),
+            (self.set, self.set, "the set file itself"),
+            (link, self.set, "the set file itself"),
+            (self.file("d.als", b"", 3000), self.set, "is empty"),
+            (self.file("e.als", b"x", 1999), self.set, "older than the set"),
+        ):
+            with self.subTest(word=word), self.assertRaises(place_takes.SetupError) as caught:
+                place_takes.check_copy(copy, set_file)
             self.assertIn(word, str(caught.exception))
 
 
@@ -511,8 +657,12 @@ class Command(unittest.TestCase):
             {"name": f"old {i}", "start_time": 1000 + i, "end_time": 1000.5 + i, "file": "/o.wav"}
             for i in range(120)
         ]
+        self.set = os.path.join(self.folder, "Takes Site.als")
+        with open(self.set, "w", encoding="utf-8") as f:
+            f.write("set")
         site = {
             "name": "Takes Site",
+            "file_path": self.set,
             "scenes": 4,
             "tracks": [
                 {"name": "Vox 1", "arrangement_clips": old},
@@ -576,6 +726,31 @@ class Command(unittest.TestCase):
         code, out = self.main("--write")
         self.assertEqual((code, "cannot connect" in out), (place_takes.NOTHING, True), out)
         self.assertEqual(self.clips(), 120)
+
+    def test_replacing_asks_for_a_copy_of_the_set_before_it_writes(self):
+        self.assertEqual(self.host.control("clip add 0 101 102 there"), "CLIP 121")
+        code, out = self.main("--replace-old")
+        self.assertEqual(code, place_takes.DONE, out)
+        self.assertIn("REPLACES 'there' 101.000 to 102.000: nothing stays", out)
+        copy = self.set + ".copy"
+        code, out = self.main("--replace-old", "--write")
+        self.assertEqual((code, "only with --set-copy" in out), (place_takes.NOTHING, True), out)
+        for args in (("--write",), ()):
+            code, out = self.main("--replace-old", "--set-copy", copy, *args)
+            self.assertEqual((code, "is no file" in out), (place_takes.NOTHING, True), out)
+        self.assertEqual(self.clips(), 121)
+        shutil.copy2(self.set, copy)
+        code, out = self.main("--replace-old", "--set-copy", copy, "--write")
+        self.assertEqual(code, place_takes.DONE, out)
+        self.assertEqual(self.clips(), 121, "one went, one came")
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            self.main("--set-copy", copy)
+        self.assertIn("belongs to --replace-old", err.getvalue())
+
+    def test_a_set_never_saved_is_not_replaced_in(self):
+        with mock.patch.object(Script, "set_file", side_effect=Refused("no property")):
+            code, out = self.main("--replace-old", "--write", "--set-copy", self.set)
+        self.assertEqual((code, "no property" in out), (place_takes.NOTHING, True), out)
 
     def test_without_a_place_for_its_log_it_does_nothing(self):
         err = io.StringIO()

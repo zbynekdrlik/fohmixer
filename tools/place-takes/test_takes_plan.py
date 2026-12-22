@@ -3,7 +3,19 @@
 import unittest
 
 from takes_log import End
-from takes_plan import EMPTY, JOIN, LEAVE, PLACE, Laid, Take, decide, misplaced, span_of
+from takes_plan import (
+    EMPTY,
+    JOIN,
+    LEAVE,
+    PLACE,
+    Laid,
+    Take,
+    decide,
+    misplaced,
+    overwritten,
+    same_changes,
+    span_of,
+)
 
 HELPER = "Vox 1 REC take"
 SONG = "001 One"
@@ -155,6 +167,77 @@ class WholeBeats(unittest.TestCase):
         self.assertEqual(self.act(take(beats=16.0), there=[copy]).act, EMPTY)
 
 
+def rests(changes):
+    return [(c.clip.ref, *c.kept) for c in changes]
+
+
+class Replacing(unittest.TestCase):
+    """``--replace-old``: a take over what lies in its range."""
+
+    def act(self, takes, there, ends):
+        return decide(HELPER, takes, there, ends, replace=True)
+
+    def test_each_clip_in_its_range_is_named_with_what_stays_of_it(self):
+        there = [
+            laid(0.0, 100.0, "before"),
+            laid(90.0, 100.5, "in"),
+            laid(101.0, 102.0, "inside"),
+            laid(110.0, 130.0, "out"),
+            laid(116.5, 120.0, "after"),
+        ]
+        (got,) = self.act([take()], there, end())
+        self.assertEqual((got.act, got.start, got.end), (PLACE, 100.0, 116.5))
+        want = [("in", (90.0, 100.0)), ("inside",), ("out", (116.5, 130.0))]
+        self.assertEqual(rests(got.changes), want)
+        (got,) = self.act([take()], [laid(90.0, 130.0)], end())
+        self.assertEqual(rests(got.changes), [("x", (90.0, 100.0), (116.5, 130.0))])
+        self.assertEqual(overwritten([laid(100.0, 116.5)], 100.0, 116.5)[0].kept, ())
+
+    def test_a_take_left_for_another_reason_replaces_nothing(self):
+        there = [laid(90.0, 130.0)]
+        unsure = take(name=f"{SONG} @100 unsure")
+        rivals = [take(), take(101.0, slot=1)]
+        for takes, ends in (
+            ([unsure], end()),
+            ([take()], {}),
+            ([take()], end(doubt="why")),
+            ([take(beats=16.0)], end()),
+            (rivals, end() | end(101.0, 1)),
+        ):
+            for got in self.act(takes, there, ends):
+                self.assertEqual((got.act, got.changes), (LEAVE, ()))
+        half = laid(100.0, 114.0, file="/takes/0.wav")
+        self.assertEqual(self.act([take()], [half], end())[0].act, LEAVE)
+
+    def test_the_last_bit_into_the_next_clip_is_still_cut(self):
+        (got,) = self.act([take()], [laid(116.46, 130.0)], end())
+        self.assertEqual((got.end, got.changes), (116.46, ()))
+
+    def test_the_second_take_finds_what_the_first_left(self):
+        takes = [take(200.0, slot=1), take()]
+        first, second = self.act(takes, [laid(90.0, 300.0)], end() | end(200.0, 1))
+        self.assertEqual(rests(first.changes), [("x", (90.0, 100.0), (116.5, 300.0))])
+        self.assertEqual(second.changes[0].clip.start, 116.5)
+        self.assertEqual(second.changes[0].kept, ((116.5, 200.0), (216.5, 300.0)))
+
+    def test_two_plans_are_the_same_only_with_the_same_clips_and_rests(self):
+        def plan(*clips, stop=116.5):
+            return overwritten(list(clips), 100.0, stop)
+
+        there = laid(90.0, 130.0)
+        self.assertTrue(same_changes(plan(there), plan(laid(90.0, 130.000001, "other"))))
+        self.assertTrue(same_changes((), ()))
+        for now in (
+            plan(),
+            plan(there, laid(101.0, 102.0)),
+            plan(there, stop=116.4),
+            plan(laid(100.0, 130.0)),
+            plan(laid(90.0, 130.1)),
+            plan(laid(90.0, 130.0, file="/else.wav")),
+        ):
+            self.assertFalse(same_changes(plan(there), now))
+
+
 class ReadBack(unittest.TestCase):
     before = (laid(0.0, 50.0, "a"), laid(116.5, 130.0, "b"))
 
@@ -178,6 +261,35 @@ class ReadBack(unittest.TestCase):
         ):
             with self.subTest(word=word):
                 self.assertIn(word, self.why(*after))
+
+    def test_what_a_take_replaces_reads_back_as_planned(self):
+        there = [laid(90.0, 130.0, "a"), laid(200.0, 210.0, "b")]
+        changes = overwritten(there, 100.0, 116.5)
+        copy = laid(100.0, 116.5, "new", "/takes/0.wav")
+        left, right, b = laid(90.0, 100.0, "a"), laid(116.5, 130.0, "r"), there[1]
+
+        def why(*after, changes=changes):
+            return misplaced(there, after, take(), 100.0, 116.5, changes)
+
+        self.assertIsNone(why(left, copy, right, b))
+        # Live may as well make both parts anew, or keep the right one.
+        self.assertIsNone(why(laid(90.0, 100.0, "l"), copy, laid(116.5, 130.0, "a"), b))
+        for after, word in (
+            ((left, copy, b), "no clip lies from 116.500 to 130.000"),
+            ((laid(90.0, 99.0, "a"), copy, right, b), "no clip lies from 90.000 to 100.000"),
+            ((left, copy, laid(116.5, 130.0, "r", "/else.wav"), b), "no clip lies"),
+            ((left, right, b), "0 new clips"),
+            ((left, copy, right), "gone"),
+            ((left, copy, right, laid(117.0, 118.0, "more"), b), "2 new clips"),
+            ((left, laid(100.0, 116.0, "new", "/takes/0.wav"), right, b), "the copy lies"),
+        ):
+            with self.subTest(word=word):
+                self.assertIn(word, why(*after))
+        inside = [laid(101.0, 102.0, "a"), there[1]]
+        gone = overwritten(inside, 100.0, 116.5)
+        self.assertIsNone(misplaced(inside, [copy, b], take(), 100.0, 116.5, gone))
+        still = misplaced(inside, [inside[0], copy, b], take(), 100.0, 116.5, gone)
+        self.assertIn("still lies from 101.000", still)
 
 
 if __name__ == "__main__":

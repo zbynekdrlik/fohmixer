@@ -53,6 +53,15 @@ class Laid:
 
 
 @dataclasses.dataclass(frozen=True)
+class Change:
+    """What a take's copy makes of a clip that lies in its range."""
+
+    clip: Laid
+    # What is left of it: none, one or two ``(start, end)``.
+    kept: tuple
+
+
+@dataclasses.dataclass(frozen=True)
 class Verdict:
     take: Take
     act: str
@@ -60,6 +69,8 @@ class Verdict:
     end: float | None = None
     # Why it is left, or what is cut off its end.
     why: str = ""
+    # What its copy replaces.
+    changes: tuple = ()
 
 
 def same(a, b):
@@ -130,9 +141,57 @@ def _meets(start, end, other_start, other_end):
     return other_start < end - SAME and other_end > start + SAME
 
 
-def decide(helper, takes, laid, ends):
+def overwritten(laid, start, end):
+    """What a copy from ``start`` to ``end`` makes of the clips ``laid``:
+    Live replaces what lies there, what sticks out of the range stays."""
+    changes = []
+    for clip in laid:
+        if _meets(start, end, clip.start, clip.end):
+            kept = []
+            if clip.start < start - SAME:
+                kept.append((clip.start, start))
+            if clip.end > end + SAME:
+                kept.append((end, clip.end))
+            changes.append(Change(clip, tuple(kept)))
+    return tuple(changes)
+
+
+def same_changes(planned, now):
+    """Whether the two replace the same: the same clips, to the same rests."""
+
+    def places(change):
+        return [
+            change.clip.start,
+            change.clip.end,
+            *(place for part in change.kept for place in part),
+        ]
+
+    return len(planned) == len(now) and all(
+        (a.clip.name, a.clip.file) == (b.clip.name, b.clip.file)
+        and len(a.kept) == len(b.kept)
+        and all(map(same, places(a), places(b)))
+        for a, b in zip(planned, now, strict=True)
+    )
+
+
+def _after(laid, take, start, end, changes):
+    """The clips on the vocal track once the copy lies there."""
+    hit = {change.clip.ref for change in changes}
+    rests = [
+        dataclasses.replace(change.clip, ref=f"{change.clip.ref} {i}", start=s, end=e)
+        for change in changes
+        for i, (s, e) in enumerate(change.kept)
+    ]
+    copy = Laid(f"copy {take.slot}", take.name, start, end, take.file)
+    clips = [clip for clip in laid if clip.ref not in hit]
+    return sorted([*clips, *rests, copy], key=lambda clip: clip.start)
+
+
+def decide(helper, takes, laid, ends, replace=False):
     """The verdicts of one helper track's takes over the clips ``laid`` on
-    its vocal track, in the order of their starts; the ones left come last."""
+    its vocal track, in the order of their starts; the ones left come last.
+    With ``replace`` a take that can be placed replaces what lies in its
+    range; ``changes`` then counts on the ones before it being placed."""
     spans, left = {}, []
     for i, take in enumerate(takes):
         span = span_of(helper, take, ends)
@@ -156,6 +215,7 @@ def decide(helper, takes, laid, ends):
         if _at_loop_end(takes[i], *spans[i][:2], stops):
             looped.add(i)
     verdicts = []
+    planned = laid
     for i, (start, end, cut) in sorted(spans.items(), key=lambda item: item[1][0]):
         take = takes[i]
 
@@ -170,7 +230,7 @@ def decide(helper, takes, laid, ends):
             continue
         clips = [c for c in laid if _meets(start, end, c.start, c.end)]
         rivals = [takes[j] for j, (s, e, _) in spans.items() if j != i and _meets(start, end, s, e)]
-        if clips:
+        if clips and not replace:
             more = f" and {len(clips) - 1} more" if len(clips) > 1 else ""
             first = clips[0]
             leave(f"{first.name!r} lies there ({first.start:.3f} to {first.end:.3f}){more}")
@@ -180,14 +240,17 @@ def decide(helper, takes, laid, ends):
         elif i in looped:
             leave("it ends on a whole beat: that may be its old loop's end, not the recording's")
         else:
-            verdicts.append(Verdict(take, PLACE, start, end, cut))
+            changes = overwritten(planned, start, end)
+            planned = _after(planned, take, start, end, changes)
+            verdicts.append(Verdict(take, PLACE, start, end, cut, changes))
     return verdicts + left
 
 
-def misplaced(before, after, take, start, end):
+def misplaced(before, after, take, start, end, changes=()):
     """Why ``after`` is not ``before`` with one copy of ``take`` from
-    ``start`` to ``end`` added; None when it is."""
-    known = {clip.ref: clip for clip in before}
+    ``start`` to ``end`` added and the ``changes`` made; None when it is."""
+    hit = {change.clip.ref for change in changes}
+    known = {clip.ref: clip for clip in before if clip.ref not in hit}
     new = [clip for clip in after if clip.ref not in known]
     now = {clip.ref: clip for clip in after}
     for ref, clip in known.items():
@@ -195,6 +258,17 @@ def misplaced(before, after, take, start, end):
             return f"{clip.name!r} at {clip.start:.3f} is gone from the vocal track"
         if not (same(now[ref].start, clip.start) and same(now[ref].end, clip.end)):
             return f"{clip.name!r} at {clip.start:.3f} changed its place or length"
+    # Which of the parts keeps the old clip's object is Live's to choose.
+    for change in changes:
+        name, file = change.clip.name, change.clip.file
+        for s, e in change.kept:
+            rest = [c for c in new if c.file == file and same(c.start, s) and same(c.end, e)]
+            if not rest:
+                return f"no clip lies from {s:.3f} to {e:.3f}, where {name!r} was to stay"
+            new.remove(rest[0])
+    for clip in new:
+        if clip.ref in hit:
+            return f"{clip.name!r} still lies from {clip.start:.3f} to {clip.end:.3f}"
     if len(new) != 1:
         return f"{len(new)} new clips on the vocal track, not one"
     copy = new[0]

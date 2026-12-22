@@ -3,6 +3,7 @@
 arrangement (#299), after an event, with Live stopped.
 
     python place_takes.py --config <data folder>/fohmixer-hub.toml [--write]
+        [--replace-old [--set-copy <copy of the set file>]]
 
 Without ``--write`` it changes nothing and prints the plan. It takes the pairs
 of tracks and the instance from the hub's own config (``[takes]``), that
@@ -16,13 +17,24 @@ For each take, in the order of their starts:
 - **it stays in its slot, and is named with the reason,** when its start is
   ``unsure``, the hub's log does not say how it ended or may lack a jump, it
   ends on a whole beat (that may be its old loop's end), something lies in
-  its range already, or another take in the slots overlaps it. Nothing that lies
-  in the arrangement is ever overwritten or shortened;
+  its range already, or another take in the slots overlaps it. Without
+  ``--replace-old`` nothing that lies in the arrangement is ever overwritten
+  or shortened;
 - when only its last 0.05 beats run into what comes next, the take is cut
   there (two songs in a row);
 - the copy is read back: one new clip, the same audio file, start and end
   within 1e-5 beats, every other clip where it was. Only then its slot is
-  emptied, the one delete there is. A read-back that differs ends the run.
+  emptied, the one delete of its own there is. A read-back that differs ends the run.
+
+``--replace-old`` lets a take replace what already lies in its own range, as
+arrangement record does: a clip inside it goes, one that reaches in keeps its
+part outside. Every other reason to leave a take stays one. The plan names
+each clip that is replaced, with its range before and after; a take that would
+replace something else than that when its turn comes is left (its real length
+is known only once its loop is off: start again, the plan is right then).
+Writing asks for ``--set-copy``, a copy of the saved set: it must be a file of
+its own, not empty and not older than the set file (Live tells its path). No
+set is ever opened or read.
 
 A run that was cut is simply started again: a take whose copy is there
 already only gets its slot emptied. Audio files are never touched. Live does
@@ -42,6 +54,7 @@ folder: ``place_takes.py``, ``takes_live.py``, ``takes_log.py``,
 """
 
 import argparse
+import dataclasses
 import datetime
 import os
 import sys
@@ -49,7 +62,16 @@ import tomllib
 
 from takes_live import Lost, Refused, Script
 from takes_log import read_ends
-from takes_plan import LEAVE, PLACE, Verdict, decide, misplaced, same
+from takes_plan import (
+    LEAVE,
+    PLACE,
+    Verdict,
+    decide,
+    misplaced,
+    overwritten,
+    same,
+    same_changes,
+)
 
 # After takes_live: it puts the probe's folder on the path.
 from probe import Connection, ProbeError, await_connect  # isort: skip
@@ -87,6 +109,28 @@ def read_config(path):
     return instance, ports[0], pairs
 
 
+def check_copy(copy, set_file):
+    """Refuses a run that replaces clips when ``copy`` is no copy of the saved
+    set ``set_file``. Only the files' data in the folder are looked at."""
+    if copy is None:
+        raise SetupError("--replace-old writes only with --set-copy <copy of the set file>")
+    if not set_file:
+        raise SetupError("Live has no file for the open set: save it, then copy the file")
+    try:
+        saved = os.stat(set_file)
+        if not os.path.isfile(copy):
+            raise SetupError(f"the copy of the set is no file: {copy}")
+        there = os.stat(copy)
+    except OSError as e:
+        raise SetupError(f"the set or its copy does not read: {e}") from e
+    if os.path.samestat(saved, there):
+        raise SetupError("the copy of the set is the set file itself")
+    if there.st_size == 0:
+        raise SetupError(f"the copy of the set is empty: {copy}")
+    if there.st_mtime_ns < saved.st_mtime_ns:
+        raise SetupError("the copy of the set is older than the set file: copy it again")
+
+
 def _words(error):
     if isinstance(error, (Halt, Refused, Lost)):
         return str(error)
@@ -105,6 +149,13 @@ def _where(verdict):
     return text
 
 
+def _changed(change):
+    """One clip that a take replaces, with its range before and after."""
+    clip = change.clip
+    kept = " and ".join(f"{_beats(s)} to {_beats(e)}" for s, e in change.kept) or "nothing"
+    return f"REPLACES {clip.name!r} {_beats(clip.start)} to {_beats(clip.end)}: {kept} stays"
+
+
 class Pair:
     """One vocal track and its helper's takes."""
 
@@ -120,10 +171,11 @@ class Pair:
 class Run:
     """One run over ``script``; ``say`` prints and logs a line."""
 
-    def __init__(self, script, ends, say):
+    def __init__(self, script, ends, say, replace=False):
         self._script = script
         self._ends = ends
         self._say = say
+        self._replace = replace
         self._placed = []
         self._emptied = []
         self._left = []
@@ -152,7 +204,7 @@ class Run:
                 continue
             takes = self._script.takes(helper[0])
             laid = self._script.laid(vocal[0])
-            verdicts = decide(helper_name, takes, laid, self._ends)
+            verdicts = decide(helper_name, takes, laid, self._ends, self._replace)
             found.append(Pair(vocal[0], helper[0], vocal_name, helper_name, takes, verdicts))
             self._say(
                 f"{helper_name!r} -> {vocal_name!r}: {len(takes)} takes, "
@@ -162,6 +214,8 @@ class Run:
                 why = f" ({verdict.why})" if verdict.why else ""
                 loop = " [length read again with its loop off]" if verdict.take.looping else ""
                 self._say(f"  {verdict.act.upper()}: {_where(verdict)}{why}{loop}")
+                for change in verdict.changes:
+                    self._say(f"    {_changed(change)}")
                 if verdict.act == LEAVE:
                     self._leave(helper_name, verdict)
         return found
@@ -200,7 +254,7 @@ class Run:
         self._stands()
         slot = planned.take.slot
         try:
-            verdict, before = self._ready(pair, slot)
+            verdict, before = self._ready(pair, planned)
         except Refused as e:
             return self._refused(pair, planned, e)
         if verdict.act == PLACE:
@@ -212,7 +266,9 @@ class Run:
                     raise Halt(f"Live refused the copy, but the vocal track changed: {e}") from e
                 return self._refused(pair, planned, e)
             after = self._script.laid(pair.vocal)
-            why = misplaced(before, after, verdict.take, verdict.start, verdict.end)
+            why = misplaced(
+                before, after, verdict.take, verdict.start, verdict.end, verdict.changes
+            )
             if why is not None:
                 raise Halt(f"the read-back differs, its slot stays: {why}")
         elif verdict.act == LEAVE:
@@ -227,12 +283,15 @@ class Run:
         words = "PLACED" if verdict.act == PLACE else "ALREADY THERE, SLOT EMPTIED"
         why = f" ({verdict.why})" if verdict.why else ""
         self._say(f"  {words}: {pair.helper_name!r} {_where(verdict)}{why}")
+        for change in verdict.changes:
+            self._say(f"    {_changed(change)}")
         return None
 
-    def _ready(self, pair, slot):
-        """The take in ``slot`` made ready for its copy (its loop off, its
+    def _ready(self, pair, planned):
+        """The ``planned`` take made ready for its copy (its loop off, its
         end cut), its verdict by the set as it is now, and the clips on the
         vocal track."""
+        slot = planned.take.slot
         take = self._reread(pair, slot)
         if take.looping:
             self._script.unloop(take)
@@ -240,8 +299,16 @@ class Run:
             if take.looping:
                 raise Refused("its loop does not go off")
         before = self._script.laid(pair.vocal)
-        verdicts = decide(pair.helper_name, list(pair.takes.values()), before, self._ends)
+        takes = list(pair.takes.values())
+        verdicts = decide(pair.helper_name, takes, before, self._ends, self._replace)
         verdict = next(v for v in verdicts if v.take.slot == slot)
+        if verdict.act == PLACE:
+            # By what lies there, not by the takes before it that were left.
+            changes = overwritten(before, verdict.start, verdict.end)
+            verdict = dataclasses.replace(verdict, changes=changes)
+            if not same_changes(planned.changes, changes):
+                why = "it would replace something else than the plan says: start again"
+                verdict = dataclasses.replace(verdict, act=LEAVE, why=why)
         beats = 0.0 if verdict.act == LEAVE else verdict.end - verdict.start
         if verdict.act == PLACE and not same(beats, take.end_marker):
             self._stands()
@@ -276,9 +343,9 @@ class Run:
         return not self._left and not self._missing
 
 
-def place(script, pairs, ends, write, say):
+def place(script, pairs, ends, write, say, replace=False):
     """The whole run over a connected script; the exit code."""
-    run = Run(script, ends, say)
+    run = Run(script, ends, say, replace)
     try:
         if not script.stands():
             say("Live plays: nothing done. Stop it and start again.")
@@ -335,7 +402,8 @@ def connected(port, instance):
     return conn
 
 
-def run(config_path, write, say, logs):
+def run(config_path, write, say, logs, replace=False, copy=None):
+    """``replace``: old clips may go, for which ``copy`` is the set's copy."""
     instance, port, pairs = read_config(config_path)
     try:
         ends, skipped = read_ends(logs)
@@ -346,7 +414,15 @@ def run(config_path, write, say, logs):
         say(f"{skipped} lines of the hub's log did not read")
     conn = connected(port, instance)
     try:
-        return place(Script(conn), pairs, ends, write, say)
+        script = Script(conn)
+        if replace and (write or copy is not None):
+            try:
+                set_file = script.set_file()
+            except (Refused, Lost) as e:
+                raise SetupError(f"Live does not say where the set's file is: {e}") from e
+            check_copy(copy, set_file)
+            say(f"the set {set_file!r} has its copy: {copy!r}")
+        return place(script, pairs, ends, write, say, replace)
     finally:
         conn.close()
 
@@ -355,7 +431,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Place the vocal takes in the arrangement (#299).")
     parser.add_argument("--config", required=True, help="the hub's fohmixer-hub.toml")
     parser.add_argument("--write", action="store_true", help="do it (without: only the plan)")
+    parser.add_argument(
+        "--replace-old", action="store_true", help="a take replaces what lies in its range"
+    )
+    parser.add_argument("--set-copy", help="a copy of the saved set (--replace-old --write)")
     args = parser.parse_args(argv)
+    if args.set_copy is not None and not args.replace_old:
+        parser.error("--set-copy belongs to --replace-old")
     # A track name the console's code page lacks must not end a run.
     sys.stdout.reconfigure(errors="backslashreplace")
     logs = os.path.join(os.path.dirname(os.path.abspath(args.config)), "logs")
@@ -367,7 +449,7 @@ def main(argv=None):
     with log:
         print(f"log: {log.path}")
         try:
-            return run(args.config, args.write, log.say, logs)
+            return run(args.config, args.write, log.say, logs, args.replace_old, args.set_copy)
         except (SetupError, ProbeError) as e:
             log.say(f"nothing done: {e}")
             return NOTHING

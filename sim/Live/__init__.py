@@ -899,6 +899,8 @@ class _SongClass(_LiveObject):
     # #140 PR 2: the playhead (beats; a set is a jump, the host's song clock
     # moves it while playing) and Live's bar's key and scale.
     current_song_time = _Prop(coerce=_song_time)
+    # The open set's file, "" while it was never saved.
+    file_path = _Prop(readonly=True, observable=False)
     root_note = _Prop(coerce=_root_note)
     scale_name = _Prop(coerce=_str)
     # #220: the time signature (claps from the surface are 4/4 only).
@@ -920,6 +922,7 @@ class _SongClass(_LiveObject):
             tempo=120.0,
             name=name,
             current_song_time=0.0,
+            file_path="",
             root_note=0,
             scale_name="Major",
             signature_numerator=4,
