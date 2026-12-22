@@ -184,13 +184,19 @@ impl Hold {
         (self.ms + CHECK_SLACK_MS) as u64
     }
 
-    /// How long from `now` the press's check still has (ms), 0 once it is
-    /// due or without a press: a check set aside for a doubt
-    /// (`behave::gone`) goes on.
+    /// How long from `now` a check set aside for a doubt (`behave::gone`)
+    /// still has (ms): its own time, or [`YIELD_MS`] once that is over (its
+    /// second look, so the doubt never cuts a late check's wait short) and
+    /// without a press.
     pub fn check_left(&self, now: f64) -> u64 {
-        self.press
-            .map_or(0.0, |p| (p.at + self.ms + CHECK_SLACK_MS - now).max(0.0))
-            .ceil() as u64
+        let left = self
+            .press
+            .map_or(0.0, |p| p.at + self.ms + CHECK_SLACK_MS - now);
+        if left > 0.0 {
+            left.ceil() as u64
+        } else {
+            YIELD_MS
+        }
     }
 
     /// The pointer of a press that has not acted yet: its end is recorded,
@@ -429,12 +435,16 @@ mod tests {
     #[test]
     fn a_check_set_aside_goes_on_from_the_down() {
         let mut h = Hold::with(500.0);
-        assert_eq!(h.check_left(0.0), 0, "no press");
+        assert_eq!(h.check_left(0.0), 50, "no press");
         assert!(h.down(1, true, 100.0));
         assert_eq!(h.check_left(100.0), 520);
         assert_eq!(h.check_left(134.5), 486, "never a hair early");
-        assert_eq!(h.check_left(620.0), 0);
-        assert_eq!(h.check_left(900.0), 0);
+        assert_eq!(h.check_left(619.0), 1);
+        // Its time over: what waits behind a page that stood still is heard
+        // first, also when the check had yielded already.
+        assert_eq!(h.check_left(620.0), 50);
+        assert_eq!(h.check(900.0), Check::Yield);
+        assert_eq!(h.check_left(901.0), 50);
     }
 
     #[test]

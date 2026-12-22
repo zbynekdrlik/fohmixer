@@ -803,7 +803,8 @@ export async function dispatchPointer(control: Locator, steps: PointerStep[], po
  * Holds back a press's one check (#298): from here on the page keeps the
  * next timer of exactly `ms` (520 for a guarded mute, 1020 for a rail
  * button or a hold key) instead of starting it, so a value can change
- * during the hold however slow the runner's round trips are. `runCheck`
+ * during the hold however slow the runner's round trips are. Change no
+ * transport meanwhile: STAGE's settle timer is 520 ms too. `runCheck`
  * runs it, never before its own time.
  */
 export async function holdCheck(page: Page, ms: number) {
