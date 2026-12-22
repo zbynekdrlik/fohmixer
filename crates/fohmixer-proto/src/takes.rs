@@ -32,6 +32,38 @@ pub enum TakesPhase {
     Recording,
 }
 
+/// The takes in one word, for the recording watch
+/// (`crate::client::RecState::watch`), where `record_mode` is off: with it
+/// on, arrangement record carries the vocals and this word does not count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TakesWatch {
+    /// Whether the switch is on is not known: nothing said of the takes.
+    Unknown,
+    /// The switch is off and no take runs.
+    Off,
+    /// The switch is on and nothing is to be recorded now, or the takes were
+    /// just fired.
+    Ready,
+    /// Every helper track was seen recording.
+    Recording,
+    /// A song goes on and a helper track does not record.
+    NotRec,
+}
+
+impl TakesWatch {
+    /// Its name in the event log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Off => "off",
+            Self::Ready => "ready",
+            Self::Recording => "recording",
+            Self::NotRec => "not_rec",
+        }
+    }
+}
+
 /// One helper track.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TakeTrack {
@@ -86,6 +118,20 @@ mod tests {
         assert_eq!(take_name("A", Some(2.5), false), "A @2.5 unsure");
         assert_eq!(take_name("A", None, false), "A @? unsure");
         assert_eq!(take_name("A", None, true), "A @? unsure");
+    }
+
+    #[test]
+    fn the_watchs_word_is_its_name_in_the_log() {
+        for (watch, name) in [
+            (TakesWatch::Unknown, "unknown"),
+            (TakesWatch::Off, "off"),
+            (TakesWatch::Ready, "ready"),
+            (TakesWatch::Recording, "recording"),
+            (TakesWatch::NotRec, "not_rec"),
+        ] {
+            assert_eq!(watch.name(), name);
+            assert_eq!(serde_json::to_value(watch).unwrap(), name);
+        }
     }
 
     #[test]

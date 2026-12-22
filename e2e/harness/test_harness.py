@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 import urllib.error
 import urllib.request
@@ -611,6 +612,17 @@ class HarnessTest(unittest.TestCase):
             text, harness.hub_config(8480, 1, 2) + '[presenter]\nurl = "http://127.0.0.1:39195"\n'
         )
 
+    def test_the_takes_table_names_the_tracks_of_the_takes_site(self):
+        # #299: every name is one track of the site, else the hub's rule never runs.
+        base = harness.hub_config(8480, 1, 2)
+        text = harness.hub_config(8480, 1, 2, takes=True)
+        self.assertEqual(text, base + harness.TAKES_TABLE)
+        takes = tomllib.loads(text)["takes"]
+        with open(harness.SITES["takes"], encoding="utf-8") as f:
+            names = [t["name"] for t in json.load(f)["tracks"]]
+        wanted = [takes["switch"], *(name for p in takes["pairs"] for name in p.values())]
+        self.assertEqual(sorted(wanted), sorted(names))
+
     def test_a_switch_names_a_layout_code(self):
         self.assertEqual(harness.code_of({"code": "api-video"}), "api-video")
         for body in [{}, {"code": ""}, {"code": 3}, {"code": "a b"}, {"code": "x;y"}]:
@@ -987,6 +999,17 @@ class FakeIemRoutes(unittest.TestCase):
         status, state = handle("GET", "/iem", {})
         self.assertEqual((status, state["port"], state["loads"]), (200, port, 1))
         self.assertEqual(handle("POST", "/iem/clear", {})[1]["loads"], 0)
+
+    def test_the_takes_table_comes_and_goes_with_the_rest_kept(self):
+        # #299: off until a test asks for it (here no hub runs).
+        whole = self.config()
+        self.assertNotIn("[takes]", whole)
+        try:
+            self.assertEqual(self.harness.set_takes(True), True)
+            self.assertEqual(self.config(), whole + harness.TAKES_TABLE)
+        finally:
+            self.assertEqual(self.harness.set_takes(False), False)
+        self.assertEqual(self.config(), whole)
 
     def test_the_iem_table_goes_and_comes_back_with_the_rest_kept(self):
         whole = self.config()

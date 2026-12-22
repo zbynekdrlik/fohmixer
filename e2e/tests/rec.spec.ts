@@ -1,7 +1,22 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import type { PointerStep } from "./support/live";
-import { LiveClient, dispatchPointer, holdCheck, hubEvents, openSurface, pageEvents, runCheck, strip, until } from "./support/live";
+import {
+  FOH_LIVES,
+  LiveClient,
+  dispatchPointer,
+  harness,
+  holdCheck,
+  hostLine,
+  hubEvents,
+  hubStatus,
+  openSurface,
+  pageEvents,
+  runCheck,
+  strip,
+  token,
+  until,
+} from "./support/live";
 
 // The recording watch (#172): a strip's ARM key above SEL and the column
 // foot's REC key, both a 1 s hold (it acts with the finger down, #298), on SimLive's band.
@@ -21,17 +36,6 @@ const SLID: PointerStep[] = [
 
 let live: LiveClient;
 
-test.beforeEach(async () => {
-  live = await LiveClient.open();
-});
-
-test.afterEach(async () => {
-  await live.call("band", "live_set", "stop_playing");
-  await live.set("band", "live_set", "record_mode", false);
-  await live.set("band", TRACK, "arm", false);
-  live.close();
-});
-
 const armKey = (page: Page): Locator => strip(page, NAME).getByTestId("arm-key");
 const recKey = (page: Page): Locator => page.getByTestId("rec-key");
 const pageNow = (page: Page): Promise<number> => page.evaluate(() => performance.timeOrigin + performance.now());
@@ -50,6 +54,17 @@ async function steps(button: string, since: number, ok: (steps: string[]) => boo
 }
 
 test.describe("The recording watch", () => {
+  test.beforeEach(async () => {
+    live = await LiveClient.open();
+  });
+
+  test.afterEach(async () => {
+    await live.call("band", "live_set", "stop_playing");
+    await live.set("band", "live_set", "record_mode", false);
+    await live.set("band", TRACK, "arm", false);
+    live.close();
+  });
+
   test("a hold on the ARM key arms the track and disarms it; a tap and a slide do nothing", async ({ page }) => {
     await openSurface(page);
     const key = armKey(page);
@@ -157,5 +172,107 @@ test.describe("The recording watch", () => {
     );
     const stop = records.find((r: any) => r.prev === "recording")!;
     expect(stop).toMatchObject({ state: "not_rec", why: "record_mode", is_playing: true, record_mode: false, armed: 1 });
+  });
+});
+
+// The vocal takes in Session slots (#299): the hub with `[takes]` and the
+// band host on the takes' set (`sim/fixtures/takes-site.json`: the switch
+// track, two vocal tracks, their armed helper tracks, a song from beat 0, a
+// gap from 300 to 400).
+test.describe("The recording watch with the vocal takes (#299)", () => {
+  const SWITCH = "live_set tracks 0";
+
+  test.beforeEach(async () => {
+    await harness("/host/band/start", { site: "takes" });
+    await harness("/hub/takes", { on: true });
+    const bearer = await token();
+    await until(
+      () => hubStatus(bearer),
+      (s) =>
+        s.takes?.tracks.length === 2 &&
+        s.takes.tracks.every((t: any) => !t.problem) &&
+        s.songmap.some((m: any) => m.instance === "band" && m.songs === 3),
+      "the helper tracks and the songs read",
+      15_000,
+    );
+    live = await LiveClient.open();
+    await until(async () => live.rec, (rec) => rec?.takes === "ready", "the takes ready");
+  });
+
+  test.afterEach(async ({ page }) => {
+    // The page goes before its hub does.
+    await page.goto("about:blank");
+    live.close();
+    await harness("/hub/takes", { on: false });
+    await harness("/host/band/start");
+    const bearer = await token();
+    await until(
+      () => hubStatus(bearer),
+      (s) => s.instances.filter((i: any) => FOH_LIVES.includes(i.name)).every((i: any) => i.online && i.set_name === "Test Site"),
+      "both Lives online on the test site",
+      15_000,
+    );
+  });
+
+  test("REC says what the takes do: ready, recording, a take that ended, the gap, the switch off", async ({ page }) => {
+    await openSurface(page);
+    const foot = recKey(page);
+    const dot = foot.locator(".rec-dot");
+    await expect(foot).toHaveAttribute("data-state", "ready");
+    await expect(foot).toHaveText("REC");
+    await expect(dot).toHaveCSS("animation-name", "none");
+
+    // Arrangement record stays off, and REC pulses: the vocals are recorded.
+    await live.call("band", "live_set", "start_playing");
+    await expect(foot).toHaveAttribute("data-state", "recording");
+    await expect(foot).toHaveText("REC");
+    await expect(dot).toHaveCSS("animation-duration", "2.4s");
+    expect(await live.get("band", "live_set", "record_mode")).toBe(false);
+
+    // Somebody ends the takes while the song goes on.
+    await live.set("band", "live_set", "back_to_arranger", false);
+    await expect(foot).toHaveAttribute("data-state", "not_rec");
+    await expect(foot).toHaveText("NOT REC");
+    await expect(dot).toHaveCSS("animation-name", "none");
+
+    await hostLine("band", "song time 350");
+    await expect(foot).toHaveAttribute("data-state", "ready");
+    await expect(foot).toHaveText("REC");
+
+    await live.call("band", "live_set", "stop_playing");
+    await live.set("band", SWITCH, "mute", true);
+    await expect(foot).toHaveAttribute("data-state", "off");
+    // The helper tracks are armed and Live plays: nothing is missing.
+    await hostLine("band", "song time 0");
+    await live.call("band", "live_set", "start_playing");
+    await until(async () => live.rec, (rec) => rec.playing === true, "the start heard");
+    await expect(foot).toHaveAttribute("data-state", "off");
+    await expect(foot).toHaveText("REC");
+  });
+
+  test("a hold on REC never starts arrangement record, but ends it", async ({ page }) => {
+    await openSurface(page);
+    const foot = recKey(page);
+    await expect(foot).toHaveAttribute("data-state", "ready");
+    const since = await pageNow(page);
+
+    await dispatchPointer(foot, [{ type: "pointerdown" }, { wait: 300 }]);
+    await expect(foot).toHaveAttribute("data-holding", "false");
+    await dispatchPointer(foot, [{ wait: 900 }, { type: "pointerup" }]);
+    expect(await steps("rec", since, (s) => s.length >= 2)).toEqual(["press", "refused"]);
+    expect(await live.get("band", "live_set", "record_mode")).toBe(false);
+    await expect(foot).toHaveAttribute("data-state", "ready");
+
+    // Arrangement record on (the setlist's own track pressed it): as ever.
+    await live.set("band", "live_set", "record_mode", true);
+    await live.call("band", "live_set", "start_playing");
+    await expect(foot).toHaveAttribute("data-state", "recording");
+    expect(live.rec.takes).toBe("ready");
+    await dispatchPointer(foot, HOLD);
+    await until(() => live.get("band", "live_set", "record_mode"), (on) => on === false, "the record button off");
+    // The takes carry the song on.
+    await until(async () => live.rec, (rec) => rec.takes === "recording", "the takes recording");
+    await expect(foot).toHaveAttribute("data-state", "recording");
+    expect(await steps("rec", since, (s) => s.length >= 4)).toEqual(["press", "refused", "press", "hold"]);
   });
 });

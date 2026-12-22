@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use fohmixer_proto::client::{ValueItem, hub_key};
 use fohmixer_proto::songmap::TIME_CHUNK;
-use fohmixer_proto::takes::TakesStatus;
+use fohmixer_proto::takes::{TakesStatus, TakesWatch};
 use serde_json::{Value, json};
 
 use super::claps::{SONG_TIME, TEMPO};
@@ -305,6 +305,13 @@ impl Router {
     pub(super) fn takes_status(&self) -> Option<TakesStatus> {
         let io = self.takes.as_ref()?;
         Some(io.rule.status(&io.cfg.instance))
+    }
+
+    /// What the takes do, for the recording watch of `instance`; none
+    /// without `[takes]` for that Live.
+    pub(super) fn takes_watch(&self, instance: &str) -> Option<TakesWatch> {
+        let io = self.takes.as_ref()?;
+        (io.cfg.instance == instance).then(|| io.rule.watch())
     }
 
     /// The takes, when they are `instance`'s.

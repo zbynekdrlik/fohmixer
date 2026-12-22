@@ -1,0 +1,24 @@
+{
+  "name": "Takes Site",
+  "scenes": 6,
+  "current_song_time": 0.0,
+  "tracks": [
+    {"name": "TAKES #"},
+    {"name": "Vox 1", "input": {"type": "Ext. In", "channel": "3"}},
+    {"name": "Vox 2", "input": {"type": "Ext. In", "channel": "4"}},
+    {
+      "name": "Vox 1 REC take",
+      "input": {"type": "Ext. In", "channel": "3"},
+      "arm": true,
+      "clip_slots": [{"slot": 0, "name": "old"}]
+    },
+    {"name": "Vox 2 REC take", "input": {"type": "Ext. In", "channel": "4"}, "arm": true}
+  ],
+  "cue_points": [
+    {"name": "001 One {C 120}", "time": 0.0},
+    {"name": "002 Two {D 120}", "time": 200.0},
+    {"name": "SONG END", "time": 300.0},
+    {"name": "003 Three {E 120}", "time": 400.0},
+    {"name": "SONG END", "time": 500.0}
+  ]
+}
