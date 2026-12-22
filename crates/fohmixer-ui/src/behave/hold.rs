@@ -18,7 +18,11 @@
 //! keys (`behave::rail::rail_press`, 1 s) and a guarded mute
 //! (`behave::mute::mute_press`, 0.5 s). The hold acts once, at its check
 //! with the finger down; the rest of that press does nothing. A lift before
-//! the hold is the button's tap (`components::press` carries it out).
+//! the hold is the button's tap (`components::press` carries it out). Its
+//! times are the events' own, so a page that stood still reads the press as
+//! the finger made it, and a check that comes clearly late first lets a lift,
+//! a slide or a cancel still waiting be heard ([`Hold::check`]). What the
+//! hold does is fixed at the down ([`held`]).
 
 /// How long a press on SEL lasts before it opens the channel detail.
 pub const HOLD_MS: f64 = 500.0;
@@ -57,6 +61,17 @@ pub fn guard_left(opened_at: f64, now: f64) -> f64 {
 /// never finds the press a hair short of it.
 const CHECK_SLACK_MS: f64 = 20.0;
 
+/// How long after the hold's end a check is clearly late (ms). On time it
+/// comes `CHECK_SLACK_MS` after it; 30 ms more is two frames at 60 Hz, more
+/// than a timer's usual delay, so past it the page stood still and a lift
+/// may be waiting behind the check.
+pub const LATE_MS: f64 = 50.0;
+
+/// How long a late check waits before it decides (ms): the browser hands a
+/// touch's waiting events over one after another, each in a task of its own.
+/// Three frames, which a hold already late does not feel.
+pub const YIELD_MS: u64 = 50;
+
 /// One press: its pointer, when it went down, where its first move
 /// anchored it (none before that move), and whether it passed its check
 /// (SEL's opened the detail, another button acted).
@@ -66,6 +81,61 @@ struct Press {
     at: f64,
     anchor: Option<(f64, f64)>,
     opened: bool,
+    /// Its late check has yielded once.
+    yielded: bool,
+}
+
+/// What a press's check finds ([`Hold::check`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// The hold acts now.
+    Act,
+    /// Clearly late: look again in [`YIELD_MS`].
+    Yield,
+    /// No press, not due yet, or it acted already.
+    Nothing,
+}
+
+/// What a hold does at its end ([`held`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held<V> {
+    /// It writes this.
+    Act(V),
+    /// What it would write is there already: nothing is sent, nothing
+    /// flashes.
+    Already,
+    /// It cannot act: the button flashes.
+    Refused,
+}
+
+impl<V> Held<V> {
+    /// The flight recorder's step.
+    pub fn step(&self) -> &'static str {
+        match self {
+            Self::Act(_) => "hold",
+            Self::Already => "already",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+/// What a hold does at its end (#298): `target` is what it meant at its down
+/// (none: it could not act then, and stays refused), `can` whether it may
+/// act now, `already` whether the target is there already (another tablet
+/// was faster: the hold never turns that back).
+pub fn held<V>(target: Option<V>, can: bool, already: bool) -> Held<V> {
+    match target {
+        Some(_) if can && already => Held::Already,
+        Some(value) if can => Held::Act(value),
+        _ => Held::Refused,
+    }
+}
+
+/// [`held`] for a flag: `target` what the hold meant at its down, `now` what
+/// one starting now would mean (the flag the other way; none: it cannot
+/// act). They differ only when the flag is the target already.
+pub fn held_flag(target: Option<bool>, now: Option<bool>) -> Held<bool> {
+    held(target, now.is_some(), now != target)
 }
 
 /// What a lift ends ([`Hold::up`]).
@@ -114,6 +184,21 @@ impl Hold {
         (self.ms + CHECK_SLACK_MS) as u64
     }
 
+    /// How long from `now` a check set aside for a doubt (`behave::gone`)
+    /// still has (ms): its own time, or [`YIELD_MS`] once that is over (its
+    /// second look, so the doubt never cuts a late check's wait short) and
+    /// without a press.
+    pub fn check_left(&self, now: f64) -> u64 {
+        let left = self
+            .press
+            .map_or(0.0, |p| p.at + self.ms + CHECK_SLACK_MS - now);
+        if left > 0.0 {
+            left.ceil() as u64
+        } else {
+            YIELD_MS
+        }
+    }
+
     /// The pointer of a press that has not acted yet: its end is recorded,
     /// the end of one that acted is not.
     pub fn filling(&self) -> Option<i32> {
@@ -149,6 +234,7 @@ impl Hold {
             at: now,
             anchor: None,
             opened: false,
+            yielded: false,
         });
         true
     }
@@ -176,6 +262,26 @@ impl Hold {
             press.opened = true;
         }
         true
+    }
+
+    /// A button's check at `now` (#298): a due press acts, once; one more
+    /// than [`LATE_MS`] past its hold's end first yields, once, so a lift, a
+    /// slide or a cancel the page has not handled yet comes before it.
+    pub fn check(&mut self, now: f64) -> Check {
+        let late = self
+            .press
+            .is_some_and(|p| !p.yielded && now - p.at - self.ms > LATE_MS);
+        if late && self.due(now) {
+            if let Some(press) = self.press.as_mut() {
+                press.yielded = true;
+            }
+            return Check::Yield;
+        }
+        if self.open(now) {
+            Check::Act
+        } else {
+            Check::Nothing
+        }
     }
 
     /// Pointer `pointer` moved to `x`, `y`: whether that ended its press
@@ -293,6 +399,76 @@ mod tests {
         assert!(!h.moved(1, 0.0, 0.0));
         assert!(h.moved(1, 0.0, 11.0));
         assert_eq!(h.up(1, 2000.0), Lift::Nothing);
+    }
+
+    #[test]
+    fn a_check_clearly_late_yields_once_and_then_decides() {
+        let end = 500.0 + LATE_MS;
+        // On time up to 50 ms past the hold's end: it acts at once.
+        let mut h = Hold::with(500.0);
+        assert_eq!(h.check(600.0), Check::Nothing, "no press");
+        assert!(h.down(1, true, 100.0));
+        assert_eq!(h.check(600.0_f64.next_down()), Check::Nothing, "not due");
+        assert_eq!(h.check(100.0 + end), Check::Act);
+        assert_eq!(h.check(100.0 + end), Check::Nothing, "once");
+        assert_eq!(h.check(5000.0), Check::Nothing, "nor late");
+        // Later: it looks again first, and a real hold then acts.
+        assert!(h.down(1, true, 100.0));
+        assert_eq!(h.check((100.0 + end).next_up()), Check::Yield);
+        assert_eq!(h.filling(), Some(1), "nothing done yet");
+        assert_eq!(h.check(700.0), Check::Act);
+        // What was waiting comes in between: a tap, a slide or a cancel.
+        assert!(h.down(1, true, 0.0));
+        assert_eq!(h.check(900.0), Check::Yield);
+        assert_eq!(h.up(1, 250.0), Lift::Tap);
+        assert_eq!(h.check(950.0), Check::Nothing);
+        assert!(h.down(1, true, 0.0));
+        assert_eq!(h.check(900.0), Check::Yield);
+        assert!(h.cancel(1));
+        assert_eq!(h.check(950.0), Check::Nothing);
+        // A new press yields anew.
+        assert!(h.down(1, true, 1000.0));
+        assert_eq!(h.check(2000.0), Check::Yield);
+        assert_eq!((LATE_MS, YIELD_MS), (50.0, 50));
+    }
+
+    #[test]
+    fn a_check_set_aside_goes_on_from_the_down() {
+        let mut h = Hold::with(500.0);
+        assert_eq!(h.check_left(0.0), 50, "no press");
+        assert!(h.down(1, true, 100.0));
+        assert_eq!(h.check_left(100.0), 520);
+        assert_eq!(h.check_left(134.5), 486, "never a hair early");
+        assert_eq!(h.check_left(619.0), 1);
+        // Its time over: what waits behind a page that stood still is heard
+        // first, also when the check had yielded already.
+        assert_eq!(h.check_left(620.0), 50);
+        assert_eq!(h.check(900.0), Check::Yield);
+        assert_eq!(h.check_left(901.0), 50);
+    }
+
+    #[test]
+    fn a_hold_does_what_it_meant_at_its_down_or_nothing() {
+        assert_eq!(held(Some("a"), true, false), Held::Act("a"));
+        assert_eq!(held(Some("a"), true, true), Held::Already);
+        // It cannot act now, or could not at its down: refused.
+        assert_eq!(held(Some("a"), false, false), Held::Refused);
+        assert_eq!(held(Some("a"), false, true), Held::Refused);
+        assert_eq!(held(None::<bool>, true, false), Held::Refused);
+        assert_eq!(held(None::<bool>, true, true), Held::Refused);
+        assert_eq!(Held::Act(false).step(), "hold");
+        assert_eq!(Held::<bool>::Already.step(), "already");
+        assert_eq!(Held::<bool>::Refused.step(), "refused");
+    }
+
+    #[test]
+    fn a_flag_turned_during_the_hold_is_not_turned_back() {
+        for to in [true, false] {
+            assert_eq!(held_flag(Some(to), Some(to)), Held::Act(to));
+            assert_eq!(held_flag(Some(to), Some(!to)), Held::Already);
+            assert_eq!(held_flag(Some(to), None), Held::Refused);
+            assert_eq!(held_flag(None, Some(to)), Held::Refused);
+        }
     }
 
     #[test]

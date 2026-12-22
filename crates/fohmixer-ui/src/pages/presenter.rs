@@ -426,6 +426,7 @@ fn LayoutKey(code: String) -> impl IntoView {
         <HoldKey
             keys=vec![key_of(&code.get_value())]
             wanted=wanted
+            already=|_| false
             can=can
             act=act
             button="presenter"

@@ -161,7 +161,7 @@ pub fn autotune_look(state: Option<&AutotuneState>, fill: Fill) -> RailLook {
     };
     let shows = shown(s);
     let sub = match fill {
-        Fill::Filling => hold_text(s.aut).to_string(),
+        Fill::Filling(to) => hold_text(to).to_string(),
         Fill::None => second_line(s),
     };
     RailLook {
@@ -774,7 +774,7 @@ mod tests {
                 mixed: false,
             }
         );
-        assert_eq!(autotune_look(None, Fill::Filling).sub, None);
+        assert_eq!(autotune_look(None, Fill::Filling(true)).sub, None);
     }
 
     #[test]
@@ -797,10 +797,12 @@ mod tests {
         let on = state(true, Some(true), Some("F"), two_tuning());
         let off_state = state(false, Some(true), Some("F"), two_tuning());
         let sub = |s: &AutotuneState, fill| autotune_look(Some(s), fill).sub.unwrap();
-        assert_eq!(sub(&on, Fill::Filling), hold_text(true));
-        assert_eq!(sub(&off_state, Fill::Filling), hold_text(false));
+        assert_eq!(sub(&on, Fill::Filling(false)), hold_text(false));
+        assert_eq!(sub(&off_state, Fill::Filling(true)), hold_text(true));
+        // As the hold meant at its down, AUT turned on meanwhile.
+        assert_eq!(sub(&on, Fill::Filling(true)), hold_text(true));
         // The light and the pill stay.
-        let held = autotune_look(Some(&on), Fill::Filling);
+        let held = autotune_look(Some(&on), Fill::Filling(false));
         assert_eq!((held.lit, held.aut), (true, Aut::Run));
     }
 

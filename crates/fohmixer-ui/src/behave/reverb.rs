@@ -76,7 +76,7 @@ pub fn reverb_look(state: Option<&ReverbState>, fill: Fill) -> RailLook {
         (true, false) => Aut::Run,
     };
     let sub = match fill {
-        Fill::Filling => Some(hold_text(s.aut).to_string()),
+        Fill::Filling(to) => Some(hold_text(to).to_string()),
         Fill::None => reverb_sub(s, lowered),
     };
     RailLook {
@@ -375,7 +375,7 @@ mod tests {
                 mixed: false,
             }
         );
-        assert_eq!(reverb_look(None, Fill::Filling).sub, None);
+        assert_eq!(reverb_look(None, Fill::Filling(true)).sub, None);
     }
 
     #[test]
@@ -383,15 +383,23 @@ mod tests {
         let playing = with(true, None, Some(true), false);
         let off = with(false, None, None, false);
         assert_eq!(
-            line(&playing, Fill::Filling).as_deref(),
+            line(&playing, Fill::Filling(false)).as_deref(),
             Some("hold… AUTO off")
         );
-        assert_eq!(line(&off, Fill::Filling).as_deref(), Some("hold… AUTO on"));
+        assert_eq!(
+            line(&off, Fill::Filling(true)).as_deref(),
+            Some("hold… AUTO on")
+        );
+        // As the hold meant at its down, AUT turned on meanwhile.
+        assert_eq!(
+            line(&playing, Fill::Filling(true)).as_deref(),
+            Some("hold… AUTO on")
+        );
         // The light, the pill and the line's colour stay what they were.
         let lowered = with(true, Some(Low::Tap), Some(true), false);
-        let held = reverb_look(Some(&lowered), Fill::Filling);
+        let held = reverb_look(Some(&lowered), Fill::Filling(false));
         assert_eq!((held.lit, held.aut, held.low), (false, Aut::Held, true));
-        let filling = reverb_look(Some(&playing), Fill::Filling);
+        let filling = reverb_look(Some(&playing), Fill::Filling(false));
         assert_eq!(
             (filling.lit, filling.aut, filling.low),
             (true, Aut::Run, false)

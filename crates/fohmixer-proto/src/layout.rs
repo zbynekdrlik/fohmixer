@@ -152,8 +152,8 @@ pub enum Control {
     /// The stage-mic button: the mute of the stage-mic track, lit while the
     /// mics are live (spec F15, #9). `aut`: the hub's STAGE AUT rule drives
     /// this binding's mute, and the button carries its flag (D18, #104: a
-    /// 1 s hold, acting at its lift, turns it on or off; the `hub_toggle`
-    /// kind is gone).
+    /// hold turns it on or off at its end, 1 s, the finger still down,
+    /// #298; the `hub_toggle` kind is gone).
     Stage {
         binding: Binding,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -193,16 +193,16 @@ pub enum Control {
         mute_guard: bool,
     },
     /// The REVERB rail button (#130, D18): a tap lowers or returns the
-    /// reverb faders, a 1 s hold, acting at its lift, turns REVERB AUT on
-    /// or off. Its faders are the markers' `+REVERB` strips
+    /// reverb faders, a hold turns REVERB AUT on or off at its end, 1 s, the
+    /// finger still down (#298). Its faders are the markers' `+REVERB` strips
     /// ([`Layout::reverb_faders`]).
     Reverb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
     /// The AUTOTUNE rail button (#104, D19): a tap switches every tagged
-    /// singer track's autotune, a 1 s hold, acting at its lift, turns
-    /// AUTOTUNE AUT. `targets` are the markers' `+AUTOTUNE` tracks (a frame
+    /// singer track's autotune, a hold turns AUTOTUNE AUT at its end, 1 s,
+    /// the finger still down (#298). `targets` are the markers' `+AUTOTUNE` tracks (a frame
     /// names none: `compose` fills them).
     Autotune {
         #[serde(default, skip_serializing_if = "Option::is_none")]

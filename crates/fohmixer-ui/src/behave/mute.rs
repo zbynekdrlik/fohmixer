@@ -22,7 +22,7 @@
 //! a link of one.
 
 use super::hold::Hold;
-use super::rail::{Fill, press_fill};
+use super::rail::Fill;
 
 /// How long a guarded mute is held before it acts (#298: half of the 1 s it
 /// had).
@@ -46,19 +46,13 @@ pub fn hold_text(mute: bool) -> &'static str {
     }
 }
 
-/// The fill of a guarded mute's press (`filling`: down, not acted yet):
-/// only a press that can act shows one, `to` the mute it would write (none:
-/// the strip's own track has no value).
-pub fn mute_fill(filling: bool, to: Option<bool>) -> Fill {
-    press_fill(filling, to.is_some())
-}
-
 /// The guarded mute's line (#162; on a strip it takes the marks line's
 /// place, on the detail's MUTE the label's): the hold's words while it
-/// fills, the hint after a lift before its end (`hint`), else none.
-pub fn hold_line(fill: Fill, to: Option<bool>, hint: bool) -> Option<&'static str> {
+/// fills (`behave::rail::fill_of`, the mute it will write), the hint after a
+/// lift before its end (`hint`), else none.
+pub fn hold_line(fill: Fill, hint: bool) -> Option<&'static str> {
     match fill {
-        Fill::Filling => to.map(hold_text),
+        Fill::Filling(to) => Some(hold_text(to)),
         Fill::None => hint.then_some(HOLD_HINT),
     }
 }
@@ -141,6 +135,17 @@ impl Linked {
             Self::Muted => Some(false),
             Self::Playing | Self::Mixed { .. } => Some(true),
             Self::Unknown => None,
+        }
+    }
+
+    /// Whether every track is `muted` already (or plays, `false`): a hold
+    /// that meant that has nothing to write (#298). Mixed or unknown is
+    /// neither.
+    pub fn is_all(self, muted: bool) -> bool {
+        match self {
+            Self::Muted => muted,
+            Self::Playing => !muted,
+            Self::Mixed { .. } | Self::Unknown => false,
         }
     }
 
@@ -292,34 +297,24 @@ mod tests {
     }
 
     #[test]
-    fn a_guarded_mute_fills_only_while_its_hold_can_write() {
-        for to in [Some(true), Some(false)] {
-            assert_eq!(mute_fill(false, to), Fill::None, "no press, or it acted");
-            assert_eq!(mute_fill(true, to), Fill::Filling);
-        }
-        // The strip's own track without a value: no fill, however pressed.
-        assert_eq!(mute_fill(false, None), Fill::None);
-        assert_eq!(mute_fill(true, None), Fill::None);
-    }
-
-    #[test]
     fn a_guarded_mutes_line_says_the_hold_or_the_hint() {
         assert_eq!(hold_text(true), "hold… mute");
         assert_eq!(hold_text(false), "hold… unmute");
         assert_eq!(HOLD_HINT, "hold");
-        assert_eq!(
-            hold_line(Fill::Filling, Some(true), false),
-            Some("hold… mute")
-        );
-        assert_eq!(
-            hold_line(Fill::Filling, Some(false), true),
-            Some("hold… unmute")
-        );
-        assert_eq!(hold_line(Fill::None, Some(true), true), Some("hold"));
-        assert_eq!(hold_line(Fill::None, None, true), Some("hold"));
-        assert_eq!(hold_line(Fill::None, Some(true), false), None);
-        assert_eq!(hold_line(Fill::None, None, false), None);
-        assert_eq!(hold_line(Fill::Filling, None, true), None);
+        assert_eq!(hold_line(Fill::Filling(true), false), Some("hold… mute"));
+        assert_eq!(hold_line(Fill::Filling(false), true), Some("hold… unmute"));
+        assert_eq!(hold_line(Fill::None, true), Some("hold"));
+        assert_eq!(hold_line(Fill::None, false), None);
+    }
+
+    #[test]
+    fn a_link_is_all_muted_or_all_playing_only_when_every_track_is() {
+        assert!(Linked::Muted.is_all(true) && !Linked::Muted.is_all(false));
+        assert!(Linked::Playing.is_all(false) && !Linked::Playing.is_all(true));
+        for muted in [true, false] {
+            assert!(!Linked::Mixed { muted: 1 }.is_all(muted));
+            assert!(!Linked::Unknown.is_all(muted));
+        }
     }
 
     #[test]

@@ -42,9 +42,10 @@ use crate::behave::autotune::{
     Anchor, autotune_look, autotune_ready, dismisses, has_problem, state_name, swallows_up,
     tap_opens_panel,
 };
+use crate::behave::hold::{Held, held_flag};
 use crate::behave::rail::{
-    AUT_BADGE, Aut, Fill, RAIL_HOLD_MS, RailLook, Rule, SETTLE_MS, fill_of, hold_step, hold_value,
-    rail_press, ready_hold, settling, stage_look, transport_changed,
+    AUT_BADGE, Aut, Fill, RAIL_HOLD_MS, RailLook, Rule, SETTLE_MS, fill_of, hold_value, rail_press,
+    ready_hold, settling, stage_look, transport_changed,
 };
 use crate::behave::reverb::{reverb_look, reverb_ready, tap_step, tap_value};
 use crate::binding::{mute_sub, transport_sub};
@@ -354,14 +355,15 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
         let connected = store.connected.try_get_untracked().unwrap_or(false);
         hold_value(ready_hold(aut, ready(state.try_get_untracked())), connected)
     };
-    // The hold's act: the automatic mode the other way when it can, else
-    // refused.
-    let held = move |pointer: i32| {
-        let value = can_send();
-        step(hold_step(value), pointer);
-        match value {
-            Some(on) => store.set_hub(aut_key, json!(on)),
-            None => refuse(),
+    // The hold's act: the automatic mode as the hold meant it at its down
+    // (`to`), nothing when it is so already, else refused.
+    let held = move |pointer: i32, to: Option<bool>| {
+        let held = held_flag(to, can_send());
+        step(held.step(), pointer);
+        match held {
+            Held::Act(on) => store.set_hub(aut_key, json!(on)),
+            Held::Already => {}
+            Held::Refused => refuse(),
         }
     };
     // A down outside AUTOTUNE and its panel closes the panel, before any
@@ -442,18 +444,17 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
         }
     });
     on_cleanup(move || resized.remove());
-    let press = HoldPress::new(rail_press(), step, held, move |pointer, _at| tap(pointer));
+    let press = HoldPress::new(rail_press(), step, can_send, held, move |pointer, _at| {
+        tap(pointer)
+    });
     let on_down = move |ev: web_sys::PointerEvent| {
         ev.prevent_default();
         press.down(&ev);
     };
     // The fill and the hold's lines: only for a press that can act.
     let fill = Memo::new(move |_| {
-        fill_of(
-            press.filling(),
-            ready_hold(fresh_aut(), ready(state.try_get())),
-            connected(),
-        )
+        let can = hold_value(ready_hold(fresh_aut(), ready(state.try_get())), connected());
+        fill_of(press.filling(), press.target(), can.is_some())
     });
     let look = Memo::new(move |_| {
         let fill = fill.try_get().unwrap_or(Fill::None);
