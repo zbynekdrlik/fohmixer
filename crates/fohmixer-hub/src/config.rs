@@ -487,6 +487,57 @@ impl Default for ListenCfg {
     }
 }
 
+/// `[takes]` (#299): the vocal takes in Session slots. Written by hand on
+/// the PC (it holds the site's track names; the installer keeps it). Every
+/// key is required; without the table there is no rule at all.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakesCfg {
+    /// The Live instance the tracks are in.
+    pub instance: String,
+    /// The name of the MIDI track whose mute is the switch (unmuted: record).
+    pub switch: String,
+    pub pairs: Vec<TakesPair>,
+}
+
+/// One vocal track and the helper track that records it, by their names.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakesPair {
+    pub vocal: String,
+    pub helper: String,
+}
+
+impl TakesCfg {
+    fn validate(&self, instances: &[InstanceCfg]) -> anyhow::Result<()> {
+        if !instances.iter().any(|i| i.name == self.instance) {
+            bail!(
+                "[takes] instance {:?} is none of the instances",
+                self.instance
+            );
+        }
+        if self.switch.trim().is_empty() {
+            bail!("[takes] switch: a track's name is needed");
+        }
+        if self.pairs.is_empty() {
+            bail!("[takes] pairs: at least one {{ vocal, helper }} is needed");
+        }
+        let mut names = HashSet::from([self.switch.as_str()]);
+        for pair in &self.pairs {
+            if pair.vocal.trim().is_empty() || pair.helper.trim().is_empty() {
+                bail!("[takes] pairs: a vocal and a helper name a track each");
+            }
+            // One track records one vocal, and never a vocal track itself.
+            for name in [&pair.vocal, &pair.helper] {
+                if !names.insert(name) {
+                    bail!("[takes] the track {name:?} is named twice");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// `[claps]` (#220): the port on 127.0.0.1 where the `FohMixer Claps`
 /// device's hello comes (`port`), the one the device takes the hub's words
 /// on (`device_port`; both fixed in the device's patch: another means the
@@ -797,6 +848,9 @@ pub struct Config {
     /// Claps from the surface (#220); the defaults without the table.
     #[serde(default)]
     pub claps: ClapsCfg,
+    /// The vocal takes in Session slots (#299); none: no rule.
+    #[serde(default)]
+    pub takes: Option<TakesCfg>,
     /// AUTOTUNE's wait at a play start (#190); none without the table.
     #[serde(default)]
     pub autotune: AutotuneCfg,
@@ -833,6 +887,7 @@ impl Config {
             lufs: LufsCfg::default(),
             listen: ListenCfg::default(),
             claps: ClapsCfg::default(),
+            takes: None,
             autotune: AutotuneCfg::default(),
             link: None,
             tray: None,
@@ -917,6 +972,9 @@ impl Config {
             tray.validate()?;
         }
         self.claps.validate()?;
+        if let Some(takes) = &self.takes {
+            takes.validate(&self.instances)?;
+        }
         if self.autotune.engage_delay_ms > MAX_ENGAGE_DELAY_MS {
             bail!(
                 "[autotune] engage_delay_ms {} is above {MAX_ENGAGE_DELAY_MS}",
@@ -2069,6 +2127,90 @@ mod tests {
         }
         assert!(Config::parse("[claps]\nnotes = [300]\n", &data()).is_err());
         assert!(Config::parse("[claps]\nhost = \"0.0.0.0\"\n", &data()).is_err());
+    }
+
+    /// A `[takes]` table with `rest` after its instance.
+    fn takes_text(rest: &str) -> String {
+        format!("[takes]\ninstance = \"band\"\n{rest}\n")
+    }
+
+    #[test]
+    fn takes_name_their_tracks_and_without_the_table_there_are_none() {
+        assert_eq!(Config::parse("", &data()).unwrap().takes, None);
+        assert_eq!(Config::defaults(&data()).takes, None);
+        let text = takes_text(
+            r#"switch = "TAKES #"
+pairs = [
+  { vocal = "Vox 1", helper = "Vox 1 REC take" },
+  { vocal = "Vox 2", helper = "Vox 2 REC take" },
+]"#,
+        );
+        let pair = |n: u32| TakesPair {
+            vocal: format!("Vox {n}"),
+            helper: format!("Vox {n} REC take"),
+        };
+        assert_eq!(
+            Config::parse(&text, &data()).unwrap().takes,
+            Some(TakesCfg {
+                instance: "band".into(),
+                switch: "TAKES #".into(),
+                pairs: vec![pair(1), pair(2)],
+            })
+        );
+    }
+
+    #[test]
+    fn takes_refuses_a_missing_an_unknown_and_a_wrong_key_by_name() {
+        let one = r#"pairs = [{ vocal = "Vox 1", helper = "Vox 1 REC take" }]"#;
+        for (rest, says) in [
+            (one.to_string(), "missing field `switch`"),
+            (r#"switch = "S""#.to_string(), "missing field `pairs`"),
+            (
+                "switch = \"S\"\npairs = [{ vocal = \"Vox 1\" }]".to_string(),
+                "missing field `helper`",
+            ),
+            (
+                format!("switch = \"S\"\nlead = 4\n{one}"),
+                "unknown field `lead`",
+            ),
+            (
+                "switch = \"S\"\npairs = [{ vocal = \"A\", helper = \"B\", slot = 1 }]".to_string(),
+                "unknown field `slot`",
+            ),
+            (format!("switch = \" \"\n{one}"), "[takes] switch"),
+            (
+                "switch = \"S\"\npairs = []".to_string(),
+                "[takes] pairs: at least one",
+            ),
+            (
+                "switch = \"S\"\npairs = [{ vocal = \"A\", helper = \"\" }]".to_string(),
+                "name a track each",
+            ),
+            (
+                "switch = \"S\"\npairs = [{ vocal = \"\", helper = \"A\" }]".to_string(),
+                "name a track each",
+            ),
+            (
+                "switch = \"S\"\npairs = [{ vocal = \"A\", helper = \"A\" }]".to_string(),
+                "[takes] the track \"A\" is named twice",
+            ),
+            (
+                "switch = \"B\"\npairs = [{ vocal = \"A\", helper = \"B\" }]".to_string(),
+                "[takes] the track \"B\" is named twice",
+            ),
+        ] {
+            let error = format!(
+                "{:#}",
+                Config::parse(&takes_text(&rest), &data()).unwrap_err()
+            );
+            assert!(error.contains(says), "{rest}: {error}");
+        }
+        let other = takes_text(&format!("switch = \"S\"\n{one}")).replace("band", "stage");
+        let error = format!("{:#}", Config::parse(&other, &data()).unwrap_err());
+        assert!(error.contains("[takes] instance \"stage\""), "{error}");
+        let none = format!("[takes]\nswitch = \"S\"\n{one}\n");
+        let error = format!("{:#}", Config::parse(&none, &data()).unwrap_err());
+        assert!(error.contains("missing field `instance`"), "{error}");
     }
 
     #[test]

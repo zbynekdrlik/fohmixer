@@ -243,6 +243,12 @@ impl Host {
             .unwrap_or_else(|| panic!("not a SONG line: {answer}"))
     }
 
+    /// Starts (`true`) or stops SimLive's transport as a user would (#299),
+    /// also while the drain is held; whether it plays then.
+    pub fn transport(&mut self, play: bool) -> bool {
+        self.answer(if play { "song play" } else { "song stop" }) == "SONG 1"
+    }
+
     /// Jumps SimLive's playhead to `beats` as a user would (#140); the
     /// time then (-1: a bad line).
     pub fn song_time(&mut self, beats: f64) -> f64 {

@@ -24,7 +24,8 @@ to make in Live (it never edits Live's preferences). Then, in order:
      [tls], the Pro-Q 4 screen turned on by hand, is kept after the
      instances; a first install writes none, the screen stays off; a
      [claps] table before [tls], claps from the surface's pitches (#220),
-     written by hand, is kept after [companion] and [presenter]);
+     written by hand, is kept after [companion] and [presenter], and a
+     [takes] table, the vocal takes' tracks (#299), after that);
   4. copies -Layout (the import's output) to <DataDir>\layout.json;
   5. installs FohMixer into each Live user's User Library\Remote Scripts with
      that user's INSTANCE and PORT in Config.py (replaced only when version.py
@@ -238,13 +239,15 @@ try {
     $eq = Resolve-FohEq -DataDir $DataDir
     # Claps from the surface (#220): an installed [claps] table is kept as it is.
     $claps = Resolve-FohClaps -DataDir $DataDir
+    # The vocal takes (#299): an installed [takes] table is kept as it is.
+    $takes = Resolve-FohTakes -DataDir $DataDir
     # The MBC Live through its link (#184): checked before any change, kept when not given.
     $linked = Resolve-FohMbcLink -DataDir $DataDir -MbcLink $MbcLink
     $result = Invoke-FohInstall -BundleZip $BundleZip -BandUser $BandUser -MasterUser $MasterUser -DataDir $DataDir `
         -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Layout $Layout `
         -BandUserLibrary $BandUserLibrary -MasterUserLibrary $MasterUserLibrary `
         -BandAbletonPrefs $BandAbletonPrefs -MasterAbletonPrefs $MasterAbletonPrefs -NoTask:$NoTask -Companion $companion `
-        -Eq $eq -Presenter $presenter -Claps $claps -Remote $remote -Linked $linked
+        -Eq $eq -Presenter $presenter -Claps $claps -Takes $takes -Remote $remote -Linked $linked
     ConvertTo-Json -InputObject $result -Depth 5
 } catch {
     # One unwrapped line (a 5.1 error record wraps at the console width), then where it failed.

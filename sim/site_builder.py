@@ -9,17 +9,24 @@ Fixture shape::
      "tracks": [TRACK...], "returns": [TRACK...], "master": TRACK,
      "cue_points"?: [{"name", "time"}...] (locators, #140; kept in time order),
      "current_song_time"?: beats, "root_note"?: 0..11, "scale_name"?: str (#140),
-     "signature"?: [numerator, denominator] (#220; 4/4 by default)}
+     "signature"?: [numerator, denominator] (#220; 4/4 by default),
+     "scenes"?: the clip slots of each track, "file_path"?: the set's file
+     (#299; 8 and "" by default)}
 
     TRACK  = {"name", "color"?, "mute"?, "solo"?, "volume"?, "panning"?,
               "devices"?: [DEVICE...], "children"?: [TRACK...] (makes a group),
               "fold_state"?: 0|1 (groups),
               "output"?: {"type", "channel"?} (the output routing's display
                          names, #267; Main, or Group inside a group, by default),
-              "input"?: {"type"} (the input routing type's display name, #267;
-                        Ext. In by default, No Input for a group),
+              "input"?: {"type", "channel"?} (the input routing's display
+                        names, #267, #299; Ext. In by default, No Input for a
+                        group),
+              "arm"?: bool (#299),
+              "clip_slots"?: [{"slot", "name", "beats"? (its length),
+                               "file"?}...] (the filled ones, #299),
               "arrangement_clips"?: [{"name", "start_time", "end_time",
-                                      "muted"? (#220)}...] (#140)}
+                                      "muted"? (#220), "file"? (an audio
+                                      clip, #299)}...] (#140)}
     DEVICE = {"template": "plain"|"eq8"|"rack"|"plugin", "name", "class_name"?,
               "parameters"?: [PARAM...], "chains"?: [{"name", "devices"?}],
               "product"?: str (a plugin's class_display_name, #71),
@@ -56,6 +63,7 @@ def build(path):
 
 def build_from_spec(spec):
     song = Live.Song.Song(spec.get("name", ""))
+    song._scene_count = int(spec.get("scenes", 8))
     return_names = [r["name"] for r in spec.get("returns", ())]
     for track_spec in spec.get("tracks", ()):
         _add_track(song, track_spec, None, return_names)
@@ -66,11 +74,13 @@ def build_from_spec(spec):
     song._master = _make_track(song, master, None, ())
     for track in [*song._returns, song._master]:
         track._v["can_be_armed"] = False
+        track._sim_slots(0)
     song._cue_points = [
         Live.Song.CuePoint(song, c["name"], c["time"]) for c in spec.get("cue_points", ())
     ]
     song._sim_sort_cue_points()
     song._v["current_song_time"] = float(spec.get("current_song_time", 0.0))
+    song._v["file_path"] = str(spec.get("file_path", ""))
     song._v["root_note"] = int(spec.get("root_note", 0))
     song._v["scale_name"] = str(spec.get("scale_name", "Major"))
     numerator, denominator = spec.get("signature", (4, 4))
@@ -110,10 +120,20 @@ def _make_track(song, spec, group, return_names):
         )
     if "input" in spec:
         track._v["input_routing_type"] = Live.Track.RoutingType(spec["input"]["type"])
+        track._v["input_routing_channel"] = Live.Track.RoutingChannel(
+            spec["input"].get("channel", "")
+        )
+    track._v["arm"] = bool(spec.get("arm", False))
+    for clip in spec.get("clip_slots", ()):
+        track._clip_slots[clip["slot"]]._sim_fill(
+            clip["name"], clip.get("beats", 0.0), clip.get("file")
+        )
     track._devices = [_make_device(d) for d in spec.get("devices", ())]
     track._arrangement_clips = sorted(
         (
-            Live.Clip.Clip(c["name"], c["start_time"], c["end_time"], c.get("muted", False))
+            Live.Clip.Clip(
+                c["name"], c["start_time"], c["end_time"], c.get("muted", False), c.get("file")
+            )
             for c in spec.get("arrangement_clips", ())
         ),
         key=lambda clip: clip.start_time,

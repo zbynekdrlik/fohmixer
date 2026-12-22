@@ -51,6 +51,7 @@ PluginDevice = _submodule("PluginDevice")
 Chain = _submodule("Chain")
 ChainMixerDevice = _submodule("ChainMixerDevice")
 Clip = _submodule("Clip")
+ClipSlot = _submodule("ClipSlot")
 
 
 def _export(module, cls, name):
@@ -691,6 +692,9 @@ def _delete_from(owner, items, index, prop):
 
 # --- tracks ----------------------------------------------------------------------------
 
+# The Session view's slots (#299) use the names above.
+from . import _session  # noqa: E402
+
 _MonitoringStates = _enum(Track, "Track.monitoring_states", {"IN": 0, "AUTO": 1, "OFF": 2})
 
 
@@ -735,7 +739,7 @@ _export(Track, _RoutingTypeClass, "RoutingType")
 _export(Track, _RoutingChannelClass, "RoutingChannel")
 
 
-class _TrackClass(_LiveObject):
+class _TrackClass(_session.SessionTrack, _LiveObject):
     name = _Prop(coerce=_str)
     color = _Prop(coerce=_int)
     mute = _Prop(coerce=_bool)
@@ -764,6 +768,12 @@ class _TrackClass(_LiveObject):
     # read only as the output: a fixture's `input` sets it. A new audio
     # track's is `Ext. In` in Live; a group takes no input (`No Input`).
     input_routing_type = _Prop(readonly=True, observable=False)
+    # The second box of the input menu (#299: a helper track's input must be
+    # its vocal track's).
+    input_routing_channel = _Prop(readonly=True, observable=False)
+    # The Session view (#299, ``_session.py``).
+    playing_slot_index = _Prop(readonly=True)
+    fired_slot_index = _Prop(readonly=True)
     # Not fold_state: Live answers add_listener on it with "not observable"
     # (read on the PC, #58); a fold shows in Song.visible_tracks.
     # arrangement_clips (#140): observable on the PC's Live 12.4.6.
@@ -793,7 +803,9 @@ class _TrackClass(_LiveObject):
             output_routing_type=_RoutingTypeClass("Group" if group is not None else "Main"),
             output_routing_channel=_RoutingChannelClass(""),
             input_routing_type=_RoutingTypeClass("No Input" if foldable else "Ext. In"),
+            input_routing_channel=_RoutingChannelClass(""),
         )
+        self._sim_slots(song._scene_count if song is not None else 0)
 
     @property
     def fold_state(self):
@@ -843,7 +855,12 @@ class _TrackClass(_LiveObject):
         self._sim_set("output_meter_level", float(max(left, right)))
 
     def _sim_children(self):
-        return [self._v["mixer_device"], *self._devices, *self._arrangement_clips]
+        return [
+            self._v["mixer_device"],
+            *self._devices,
+            *self._arrangement_clips,
+            *self._clip_slots,
+        ]
 
 
 _TrackClass.monitoring_states = _MonitoringStates
@@ -882,11 +899,17 @@ class _SongClass(_LiveObject):
     # #140 PR 2: the playhead (beats; a set is a jump, the host's song clock
     # moves it while playing) and Live's bar's key and scale.
     current_song_time = _Prop(coerce=_song_time)
+    # The open set's file, "" while it was never saved.
+    file_path = _Prop(readonly=True, observable=False)
     root_note = _Prop(coerce=_root_note)
     scale_name = _Prop(coerce=_str)
     # #220: the time signature (claps from the surface are 4/4 only).
     signature_numerator = _Prop(coerce=_int)
     signature_denominator = _Prop(coerce=_int)
+    # #299: the set's launch quantization, and whether a track left the
+    # arrangement for a Session clip (set false: every Session clip ends).
+    clip_trigger_quantization = _Prop(coerce=_session.quantization)
+    back_to_arranger = _Prop(coerce=_bool)
     # cue_points (#140): observable on the PC's Live 12.4.6, kept in time
     # order as Live keeps it.
     _listened = ("tracks", "return_tracks", "visible_tracks", "cue_points")
@@ -899,11 +922,15 @@ class _SongClass(_LiveObject):
             tempo=120.0,
             name=name,
             current_song_time=0.0,
+            file_path="",
             root_note=0,
             scale_name="Major",
             signature_numerator=4,
             signature_denominator=4,
+            clip_trigger_quantization=Song.Quantization.q_bar,
+            back_to_arranger=False,
         )
+        self._scene_count = 0
         self._tracks = []
         self._returns = []
         self._master = None
@@ -938,6 +965,26 @@ class _SongClass(_LiveObject):
 
     def continue_playing(self):
         self.is_playing = True
+
+    def _sim_set(self, name, value):
+        # The Session clips follow the transport and Back to Arrangement
+        # before their listeners hear of it (#299).
+        if name == "is_playing" and value != self._v[name]:
+            for track in self._tracks:
+                track._sim_transport(value)
+        if name == "back_to_arranger" and not value:
+            for track in self._tracks:
+                track._waiting = None
+                track._sim_set("fired_slot_index", _session.NONE)
+                track._sim_end(_session.STOPPED)
+        super()._sim_set(name, value)
+
+    def _sim_play(self, beats):
+        """The transport ran on by ``beats``: the playhead and every Session
+        clip move, a launch waiting for its grid line begins."""
+        self._sim_set("current_song_time", self._v["current_song_time"] + beats)
+        for track in self._tracks:
+            track._sim_advance(beats)
 
     def delete_track(self, index):
         _guard()
@@ -991,26 +1038,35 @@ _export(Song, _CuePointClass, "CuePoint")
 
 class _ClipClass(_LiveObject):
     """An arrangement clip (#140): ``name``, ``start_time`` and ``end_time``
-    (beats) are observable, as on the PC; every SimLive clip is a MIDI clip
-    (the Sections track's are)."""
+    (beats) are observable, as on the PC. A MIDI clip (the Sections track's
+    are) unless it has a ``file``: the audio file it plays (#299)."""
 
     name = _Prop(coerce=_str)
     start_time = _Prop(readonly=True)
     end_time = _Prop(readonly=True)
     is_midi_clip = _Prop(readonly=True, observable=False)
+    is_audio_clip = _Prop(readonly=True, observable=False)
     # #220: Live's "deactivated" clip (the Claps track's clips are switched
     # on where the band claps).
     muted = _Prop(coerce=_bool)
 
-    def __init__(self, name, start_time, end_time, muted=False):
+    def __init__(self, name, start_time, end_time, muted=False, file=None):
         super().__init__()
         self._v.update(
             name=name,
             start_time=_float(start_time),
             end_time=_float(end_time),
-            is_midi_clip=True,
+            is_midi_clip=file is None,
+            is_audio_clip=file is not None,
+            file_path=file,
             muted=bool(muted),
         )
+
+    @property
+    def file_path(self):
+        if self._v["file_path"] is None:
+            raise RuntimeError("Only audio clips have a file path")
+        return self._v["file_path"]
 
 
 _export(Clip, _ClipClass, "Clip")

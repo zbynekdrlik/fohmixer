@@ -36,6 +36,7 @@ pub mod sectors;
 pub mod songmap;
 pub mod stream_proof;
 pub mod strip_marks;
+pub mod takes;
 pub mod tray;
 pub mod usage;
 pub mod volume;

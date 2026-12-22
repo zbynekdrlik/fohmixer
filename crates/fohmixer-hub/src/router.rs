@@ -94,6 +94,8 @@ mod retries;
 #[path = "router/reverb.rs"]
 mod reverb;
 mod script;
+#[path = "router/takes.rs"]
+mod takes;
 pub use script::shown as script_shown;
 #[path = "router/sectors.rs"]
 mod sectors;
@@ -122,6 +124,7 @@ pub use lufs::LUFS_TICK;
 pub(crate) use lufs::lufs_ticks;
 pub use scenes::SCENES_CLIENT;
 pub use songmap::Missing as SongMapMissing;
+pub use takes::{TAKES_CLIENT, TakesMsg};
 
 /// The router's own subscriber for the rules (#130, D18): every instance's
 /// transport, which STAGE AUT and REVERB AUT follow and the event log
@@ -663,6 +666,8 @@ pub enum RouterMsg {
     ClapsHello {
         hello: fohmixer_proto::claps::Hello,
     },
+    /// The vocal takes' own messages (#299).
+    Takes(takes::TakesMsg),
     /// The claps' tick (#220): the device's words again.
     ClapsTick,
     /// The hello listener bound (its address) or not (why) (#220).
@@ -718,6 +723,8 @@ pub struct RouterStatus {
     pub scenes: fohmixer_proto::client::ScenesStatus,
     /// Claps from the surface (#220).
     pub claps: fohmixer_proto::claps::ClapsStatus,
+    /// The vocal takes (#299); none without `[takes]`.
+    pub takes: Option<fohmixer_proto::takes::TakesStatus>,
     pub clients: usize,
     pub unresolved: Vec<Unresolved>,
 }
@@ -805,6 +812,8 @@ pub struct Router {
     scenes: scenes::ScenesIo,
     /// Claps from the surface (#220).
     claps: claps::ClapsIo,
+    /// The vocal takes (#299); none without `[takes]`.
+    takes: Option<takes::TakesIo>,
     /// Every instance's transport (#104, D18), by instance.
     transport: BTreeMap<String, TransportWatch>,
     layout_rev: u64,
@@ -936,6 +945,7 @@ impl Router {
             mute_guards,
             scenes,
             claps: claps::ClapsIo::default(),
+            takes: None,
             state,
             transport,
             layout_rev: 0,
@@ -1252,6 +1262,7 @@ impl Router {
                                 rec::REC_CLIENT,
                                 scenes::SCENES_CLIENT,
                                 claps::CLAPS_CLIENT,
+                                takes::TAKES_CLIENT,
                             ];
                             (n.clone(), self.subs.subscriptions_besides(n, &own))
                         })
@@ -1271,6 +1282,7 @@ impl Router {
                                 rec::REC_CLIENT,
                                 scenes::SCENES_CLIENT,
                                 claps::CLAPS_CLIENT,
+                                takes::TAKES_CLIENT,
                             ];
                             (n.clone(), self.subs.listeners_besides(n, &own))
                         })
@@ -1292,6 +1304,7 @@ impl Router {
                     mute_guards: self.marks_status::<fohmixer_proto::mute_guards::MuteGuardsDoc>(),
                     scenes: self.scenes_status(),
                     claps: self.claps_status(std::time::Instant::now()),
+                    takes: self.takes_status(),
                     clients: self.clients.len(),
                     unresolved: self.names.unresolved(),
                 });
@@ -1542,6 +1555,7 @@ impl Router {
             RouterMsg::ClapBeat { client, beat, on } => self.claps_beat(client, beat, on),
             RouterMsg::ClapStop { client } => self.claps_stop(client),
             RouterMsg::ClapsHello { hello } => self.claps_hello(hello, std::time::Instant::now()),
+            RouterMsg::Takes(msg) => self.takes_msg(msg),
             RouterMsg::ClapsTick => self.claps_tick(std::time::Instant::now()),
             RouterMsg::ClapsListen { addr, error } => self.claps_listen(&addr, error),
             RouterMsg::ClapsClips { read, outcome, ms } => self.claps_clips(read, outcome, ms),
@@ -1576,6 +1590,8 @@ impl Router {
                 self.lufs_connected(instance);
                 // The recording watch follows the record button (#172).
                 self.rec_connected(instance);
+                // The vocal takes follow their set (#299).
+                self.takes_connected(instance);
                 self.broadcast_instance(instance);
             }
             // The hub's event sink takes a link's LUFS datagrams
@@ -1615,6 +1631,7 @@ impl Router {
                 self.rec_offline(instance);
                 self.scenes_offline(instance);
                 self.claps_offline(instance);
+                self.takes_offline(instance);
                 self.broadcast_instance(instance);
             }
             LiveEvent::Busy {
@@ -1822,6 +1839,7 @@ impl Router {
         self.songmap_transport(&instance, prev);
         self.rec_transport(&instance, Some(playing));
         self.claps_transport(&instance, Some(playing));
+        self.takes_transport(&instance, Some(playing));
     }
 
     /// The rules' transport subscription of the hub key `sub` failed: the
@@ -1841,6 +1859,7 @@ impl Router {
         self.autotune_transport_lost(&instance);
         self.rec_transport(&instance, None);
         self.claps_transport(&instance, None);
+        self.takes_transport(&instance, None);
     }
 
     /// A transport value for STAGE AUT.
@@ -2022,6 +2041,7 @@ impl Router {
         let mut lufs_items: Vec<ValueItem> = Vec::new();
         let mut rec_items: Vec<ValueItem> = Vec::new();
         let mut claps_items: Vec<ValueItem> = Vec::new();
+        let mut takes_items: Vec<ValueItem> = Vec::new();
         for (client, item) in self.subs.take_deliveries() {
             if client == RULES_CLIENT {
                 if let Some(heard) = transport_heard(item.value, item.error) {
@@ -2056,6 +2076,8 @@ impl Router {
                 rec_items.push(item);
             } else if client == claps::CLAPS_CLIENT {
                 claps_items.push(item);
+            } else if client == takes::TAKES_CLIENT {
+                takes_items.push(item);
             } else if let Some(outbox) = self.clients.get(&client) {
                 // A meter key that carries a point's levels (#151 §3.4)
                 // never gets Live's own value.
@@ -2076,6 +2098,7 @@ impl Router {
         if lists_heard {
             self.lufs_lists();
             self.rec_lists();
+            self.takes_lists();
         }
         self.rec_values(rec_items);
         for item in lufs_items {
@@ -2086,6 +2109,7 @@ impl Router {
         }
         self.songmap_delivery(songmap_items);
         self.claps_delivery(claps_items, crate::live::wall_ms().unwrap_or(0.0));
+        self.takes_delivery(takes_items);
         // The keeper's values before the transport: a list change and a start
         // in one flush must find the read running, so STAGE AUT's write
         // counts as unsure (#104).

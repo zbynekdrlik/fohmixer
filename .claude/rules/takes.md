@@ -1,0 +1,38 @@
+---
+paths:
+  - "crates/fohmixer-hub/src/rules/takes*"
+  - "crates/fohmixer-hub/src/rules/takes/**"
+  - "crates/fohmixer-hub/src/router/takes*"
+  - "crates/fohmixer-hub/src/router/takes/**"
+  - "crates/fohmixer-hub/tests/it/takes.rs"
+  - "crates/fohmixer-proto/src/takes.rs"
+  - "sim/Live/_session.py"
+  - "tools/place-takes/**"
+---
+
+# Vocal takes in Session slots (#299)
+
+The rule (`rules/takes.rs`) and its glue (`router/takes.rs`) say themselves what they do; here is only what the code cannot show.
+
+- **Why not the arrangement:** a take recorded there costs missed audio blocks at the next start (dasio#22). The hub therefore never creates, deletes or moves a clip or a track; a script places the takes afterwards.
+- **`[takes]` is written by hand on the PC** (it holds real track names, so never a copy here) and the installer keeps it (`Resolve-FohTakes`). Without it the rule does not exist.
+- **Arrangement record stays the master switch** until the owner's trial passed: `record_mode` on means no takes, also in the middle of a song.
+- **Live's facts the rule rests on** (measured on 12.4.16): firing an empty slot of an armed track starts a recording on a whole sample; firing any slot while Live stands starts the transport; a slot left recording at a stop plays back at the next start, so every end is `stop_all_clips(false)`. `ClipSlot.stop()` takes no quantization argument and would follow the set's.
+- **A take is one straight piece** of the arrangement: position 0 of the clip lies at the beat in its name. A take ended by a jump runs on for about one round trip after it: that tail belongs to the place jumped to, so the placing must cut it (the `jump` record's `from`).
+- **`unsure` in a name** means: do not place it by its number.
+- **A small jump** (forward up to 2 beats, back up to 0.25) is no `jump` for the rule. The looks find one of any size, but only 2 s apart; between them the playhead heard against the tempo raises a doubt (`doubt` record), which the next look decides. A take that ends with a doubt open is `unsure`. A last look after the end is not possible: a stopped clip's `playing_position` is 0. What still leaves no trace, when the take ends before the next look: a jump under about 0.1 beat (forward: plus what the playhead was told late just then), one back by up to about 0.2 beat in the last 0.2 s, and a jump of any size that Live tells only after the stop (in one tick of the script the playhead goes first).
+- **The helper tracks belong to the rule:** a clip found running there with no take of its own (left by a hub that went) is stopped at the next check.
+- **The script may run one batch over several of Live's ticks** (`Drain`), so every shot reads `is_playing` before its fire (a fire after a stop starts Live: the rule halts it) and a look reads the song time before and after the position.
+- **Live tells no list change for a rename** (as for the markers): a track renamed into place is found at the next list change or connect.
+- **`pairs` is written as the inline list**, never as `[[takes.pairs]]`: the installer keeps a table only up to the next line that starts with `[`.
+
+## Placing them afterwards (`tools/place-takes/`)
+
+`place_takes.py`'s docstring says what it does and how to run it. What the code cannot show:
+
+- **On the PC** the four files and `tools/live-probe/probe.py` lie in one folder, run with the PC's Python: `python place_takes.py --config <data folder>\fohmixer-hub.toml`, read the plan, then the same with `--write`. Its output and its log hold real track names: never on a ticket.
+- **The hub's log is needed**, not only the names: only it tells where a jump cut a take, and a take without a closing record there stays in its slot. The log keeps 60 days.
+- **The `takes` records are an interface now:** the tool reads `fire`, `jump` (`from`), `measured` (`track`, `slot`, `song`, `start`), `drifted`, `early_end` (`jump`, `sure`) and `ended` (`jump`, `takes`: `track`, `slot`, `beats`, `sure`). The closing record's `jump` counts; the `jump` record only speaks when a closing record has no such field. `it takes::the_placing_tool_puts_the_hubs_takes_into_the_arrangement` runs the tool on the real hub's records: keep it when one changes, a renamed `jump` would place tails.
+- **A song that was recorded at an earlier event has clips on the vocal track:** the new take stays in its slot then, on purpose. With `--replace-old` it replaces what lies in its range, as arrangement record does (owner's decision on #299). Writing then needs `--set-copy <file>`: save the set with the takes in its slots, then copy that file (a dated copy beside it), read the plan (`REPLACES …` names each clip), then add `--write`. "Something else than the plan says": start it again and read the new plan.
+- **Save with Save As** afterwards: Live does not mark the set as changed.
+- **Not proven yet on the real Live** (SimLive assumes it): a copy from the helper track to another track, and that the end marker of a take is the recording's end once its loop is off (a take that ends on a whole beat stays in its slot, because that could be the loop's end). For `--replace-old`: that Live gives the set's path (`Song.file_path`), that the copy replaces what lies in its range as a paste does, and that the part of an old clip that stays sounds where it did (the tool reads its place and file, not its content). For the doubt: that a take ended by an ordinary stop is not `unsure` (Live might tell a slightly earlier place at the stop), and that a stop right after a jump never arrives before the jump's place.

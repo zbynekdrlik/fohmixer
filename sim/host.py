@@ -51,6 +51,9 @@ WebSocket server is bound. Control lines on stdin (never over the WebSocket):
     song signature <n> <d>      set the time signature (#220; both listeners
                                 fire); prints ``SONG <n>``, ``SONG -1`` for a
                                 bad line
+    song play|stop              start or stop the transport as a user would
+                                (#299: also while the drain is held); prints
+                                ``SONG 1`` or ``SONG 0``
     param <path> value <v>      write the parameter at the LOM <path> as another
                                 writer would (a Max map, a click in Live: its
                                 ``value`` listener fires); prints ``PARAM
@@ -237,7 +240,7 @@ class SongClock:
     """Moves the playhead while Live plays (#140): every tick on a Live timer
     (``hz`` a second, main thread) it advances ``current_song_time`` by the
     time since its last tick (``clock``, seconds) at the tempo, and its
-    listener fires; stopped, it stands (and a start does not jump by the
+    listener fires (the Session clips move with it, #299); stopped, it stands (and a start does not jump by the
     pause)."""
 
     def __init__(self, song, hz, clock=time.monotonic):
@@ -258,7 +261,7 @@ class SongClock:
         elapsed, self._last = now - self._last, now
         song = self._song
         if song.is_playing:
-            song._sim_set("current_song_time", song.current_song_time + elapsed * song.tempo / 60.0)
+            song._sim_play(elapsed * song.tempo / 60.0)
 
 
 def announce_ready(surface):
@@ -370,6 +373,15 @@ def cue(song, action, first, second):
         song._cue_points.pop(first)._sim_delete()
         song._fire("cue_points")
     return len(song._cue_points)
+
+
+def song_transport(song, play):
+    """Presses Play or Stop; 1 while the song plays then, else 0."""
+    if play:
+        song.start_playing()
+    else:
+        song.stop_playing()
+    return int(song.is_playing)
 
 
 def clip_line(line):
@@ -643,6 +655,9 @@ def control(main_thread, song, line, held, maxdevs=None, listens=None, gate=None
         if parsed is None:
             return "CUE -1"
         return f"CUE {main_thread.call(lambda: cue(song, *parsed))}"
+    if line.split() in (["song", "play"], ["song", "stop"]):
+        play = line.split()[1] == "play"
+        return f"SONG {main_thread.call(lambda: song_transport(song, play))}"
     if words and words[0] == "song":
         parsed = song_line(line)
         if parsed is None:

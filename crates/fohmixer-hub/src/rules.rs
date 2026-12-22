@@ -35,6 +35,8 @@ pub mod rec;
 pub mod reverb;
 #[path = "rules/scenes.rs"]
 pub mod scenes;
+#[path = "rules/takes.rs"]
+pub mod takes;
 
 /// The file of the persisted hub values.
 pub const HUB_STATE_FILE: &str = "hub-state.json";

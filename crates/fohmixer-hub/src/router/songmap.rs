@@ -830,6 +830,8 @@ impl Router {
                 self.songmap_follow_clips(instance, listing.track.as_deref(), names);
                 // AUTOTUNE's key in force follows the new map (#140 PR 2).
                 self.autotune_map_read(instance);
+                // The vocal takes' songs too (#299).
+                self.takes_songs(instance);
                 fields
             }
             Err(error) => {
