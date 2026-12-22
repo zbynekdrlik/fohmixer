@@ -26,6 +26,11 @@
 //! - **A take's start** is the song time minus the clip's
 //!   `playing_position`, read [`MEASURES`] times: the median, and `unsure`
 //!   in its name when the reads spread by more than [`SPREAD_MAX`].
+//! - **A jump too small for that** (up to [`JUMP_BEATS`] forward,
+//!   [`BACK_BEATS`] back) shows in the looks, and between two looks in the
+//!   playhead heard against the tempo ([`song::Line`]). That is only a
+//!   doubt, which the next look decides; a take that ends before it is
+//!   `unsure` (in its name, and `sure` in the closing record).
 //! - **A take that ends by itself** while the song goes on is said once,
 //!   with what Live showed then ([`cause_of`]), and not started again.
 //!
@@ -43,16 +48,20 @@ mod take;
 #[path = "takes/track.rs"]
 mod track;
 
-pub use song::{BACK_BEATS, FASTEST, JUMP_BEATS, LEAD_BEATS, Song, jumped, song_at, songs_of};
+pub use song::{
+    BACK_BEATS, FASTEST, JUMP_BEATS, LATE, LEAD_BEATS, OFF_BEATS, Song, jumped, song_at, songs_of,
+};
 pub use take::{DRIFTS, MEASURES, SPREAD_MAX, Seen, cause_of, spread};
 pub use track::{Checked, Shot, find_track, same_input};
 
+use song::Line;
 use take::measure;
 use track::{Helper, Ready};
 
 /// Looks at a fired slot that hold no clip before it counts as not started.
 pub const MISSES: u32 = 5;
-/// The wait between two looks while a start is measured, and after.
+/// The wait between two looks while a start is measured or in doubt, and
+/// after.
 pub const LOOK_MS: u64 = 100;
 pub const WATCH_MS: u64 = 2000;
 /// The wait after a stop before the tracks are read, and how often a track
@@ -103,6 +112,13 @@ struct Run {
     song: Song,
     /// The playhead heard when they were fired.
     from: f64,
+    /// The last place heard before the first jump in it.
+    jump: Option<f64>,
+    /// The playhead against the tempo, until that jump.
+    line: Line,
+    /// It may have jumped by less than a jump's size: only a look at this
+    /// place or later that finds a take on its line proves it did not.
+    doubt: Option<f64>,
 }
 
 /// The rule.
@@ -330,13 +346,44 @@ impl Takes {
                 self.jump = true;
                 self.settling = true;
                 self.told = None;
+                if let Some(run) = &mut self.run {
+                    run.jump.get_or_insert(was);
+                    for take in self.helpers.iter_mut().filter_map(|h| h.take.as_mut()) {
+                        take.jumped();
+                    }
+                }
                 return vec![log(json!({"step": "jump", "from": was, "to": pos}))];
             }
             if pos > was {
                 self.settling = false;
             }
+            let mut acts = self.small_jump(was, pos, ms - at);
+            acts.extend(self.judge());
+            return acts;
         }
         self.judge()
+    }
+
+    /// The playhead went from `was` to `pos` in `ms`: a doubt about the
+    /// running takes when that may hold a jump too small for [`jumped`].
+    fn small_jump(&mut self, was: f64, pos: f64, ms: f64) -> Vec<Act> {
+        let (Some(run), Some(tempo)) = (&mut self.run, self.tempo) else {
+            return Vec::new();
+        };
+        if run.jump.is_some() {
+            return Vec::new();
+        }
+        let due = ms.max(0.0) * tempo / 60_000.0;
+        let Some(off) = run.line.step(pos - was, due) else {
+            return Vec::new();
+        };
+        // A look read before the jump may still be on its way: it saw a
+        // place before the jump, not much past `was`.
+        let known = run.doubt.replace(was.max(pos) + BACK_BEATS);
+        if known.is_some() {
+            return Vec::new();
+        }
+        vec![log(json!({"step": "doubt", "pos": pos, "off": off}))]
     }
 
     /// The song to record at `pos`, or why none (none known yet: the words
@@ -455,6 +502,9 @@ impl Takes {
             no: run,
             song,
             from: pos,
+            jump: None,
+            line: Line::default(),
+            doubt: None,
         });
         acts
     }
@@ -502,21 +552,23 @@ impl Takes {
     /// The run's takes are over: the ones without a name get theirs, and one
     /// record says how each went. Nothing without a run.
     fn close(&mut self, why: &str) -> Vec<Act> {
-        let Some(song) = self.run.as_ref().map(|run| run.song.name.clone()) else {
+        let Some(run) = &self.run else {
             return Vec::new();
         };
+        let (song, jump, doubt) = (run.song.name.clone(), run.jump, run.doubt.is_some());
         let mut acts = Vec::new();
         let mut takes = Vec::new();
         for helper in &mut self.helpers {
-            let Some(take) = helper.take.take() else {
+            let Some(mut take) = helper.take.take() else {
                 continue;
             };
+            let renamed = take.over(doubt);
             let name = take.name(&song);
             takes.push(
                 json!({"track": helper.name, "slot": take.slot, "name": name,
-                "beats": take.beats, "recorded": take.recording}),
+                "beats": take.beats, "recorded": take.recording, "sure": take.sure()}),
             );
-            if let (false, Ok(track)) = (take.named, &helper.track) {
+            if let (true, Ok(track)) = (renamed, &helper.track) {
                 acts.push(Act::Name {
                     track: *track,
                     slot: take.slot,
@@ -525,7 +577,7 @@ impl Takes {
             }
         }
         acts.push(log(
-            json!({"step": "ended", "why": why, "song": song, "takes": takes}),
+            json!({"step": "ended", "why": why, "song": song, "jump": jump, "takes": takes}),
         ));
         acts
     }
@@ -661,16 +713,18 @@ impl Takes {
         back_to_arranger: Option<bool>,
         seen: &[Seen],
     ) -> Vec<Act> {
-        let Some((song, from)) = self
+        let Some((song, from, jump, doubt)) = self
             .run
             .as_ref()
             .filter(|r| r.no == run)
-            .map(|r| (r.song.clone(), r.from))
+            .map(|r| (r.song.clone(), r.from, r.jump, r.doubt.is_some()))
         else {
             return Vec::new();
         };
         let mut acts = Vec::new();
         let mut stops = Vec::new();
+        // The latest place where a take was seen on its line.
+        let mut proof = None;
         if epoch == self.epoch && played == Some(true) {
             for (shot, seen) in shots.iter().zip(seen) {
                 let helper = &mut self.helpers[shot.helper];
@@ -679,7 +733,12 @@ impl Takes {
                 };
                 let lost = match seen.recording {
                     Some(true) => {
-                        acts.extend(measure(take, seen, &helper.name, shot, &song, from));
+                        let jumped = jump.is_some();
+                        acts.extend(measure(take, seen, &helper.name, shot, &song, from, jumped));
+                        // After a heard jump the song time is of elsewhere.
+                        if !jumped {
+                            proof = take.on_line(seen).or(proof);
+                        }
                         continue;
                     }
                     Some(false) => {
@@ -698,14 +757,16 @@ impl Takes {
                         }
                     }
                 };
+                let renamed = take.over(doubt);
                 acts.push(warn(
                     json!({"step": "early_end", "run": run, "track": helper.name,
                     "slot": shot.slot, "song": song.name, "why": lost, "beats": take.beats,
+                    "jump": jump, "sure": take.sure(),
                     "at": seen.time.or(self.heard.map(|h| h.0)),
                     "back_to_arranger": back_to_arranger, "plays": seen.playing}),
                 ));
                 // An empty slot has no clip to name.
-                if !take.named && seen.recording.is_some() {
+                if renamed && seen.recording.is_some() {
                     acts.push(Act::Name {
                         track: shot.track,
                         slot: shot.slot,
@@ -722,16 +783,23 @@ impl Takes {
             acts.insert(0, Act::Stop { tracks: stops });
             acts.push(Act::Check { after_ms: CHECK_MS });
         }
+        if let (Some(at), Some(run)) = (proof, &mut self.run) {
+            if run.doubt.is_some_and(|from| at >= from) {
+                run.doubt = None;
+            }
+            run.line.proved();
+        }
+        let doubt = self.run.as_ref().is_some_and(|run| run.doubt.is_some());
         let mut takes = self
             .helpers
             .iter()
             .filter_map(|h| h.take.as_ref())
             .peekable();
         if takes.peek().is_some() {
-            let measured = takes.all(|t| t.starts.len() == MEASURES);
+            let soon = takes.any(|t| t.waits(doubt));
             acts.push(Act::Look {
                 run,
-                after_ms: if measured { WATCH_MS } else { LOOK_MS },
+                after_ms: if soon { LOOK_MS } else { WATCH_MS },
             });
         }
         acts

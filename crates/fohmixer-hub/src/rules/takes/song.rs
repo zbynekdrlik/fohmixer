@@ -9,6 +9,12 @@ pub const LEAD_BEATS: f64 = 8.0;
 pub const JUMP_BEATS: f64 = 2.0;
 /// A playhead this far back jumped back.
 pub const BACK_BEATS: f64 = 0.25;
+/// A playhead this far off its [`Line`] may have jumped by less than a jump's
+/// size: above what a listener's step (~30 a second) makes.
+pub const OFF_BEATS: f64 = 0.1;
+/// How many heard places in a row behind the line count as a jump back: a
+/// single one is only told late.
+pub const LATE: u32 = 5;
 /// Live's fastest tempo, taken while the tempo is not known.
 pub const FASTEST: f64 = 999.0;
 
@@ -63,6 +69,43 @@ pub fn song_at(songs: &[Song], pos: f64) -> Option<&Song> {
 pub fn jumped(was: f64, pos: f64, ms: f64, tempo: Option<f64>) -> bool {
     let on = ms.max(0.0) * tempo.unwrap_or(FASTEST) / 60_000.0;
     pos < was - BACK_BEATS || pos > was + on + JUMP_BEATS
+}
+
+/// The playhead heard against the hub's clock: what is told late lies behind
+/// the line, nothing but a jump lies before it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Line {
+    /// How far the playhead is ahead of the tempo since the line began, and
+    /// the most it was.
+    ahead: f64,
+    most: f64,
+    /// Places in a row more than [`OFF_BEATS`] behind it.
+    late: u32,
+}
+
+impl Line {
+    /// The playhead moved by `moved` beats while the tempo makes `due`; how
+    /// far it is off, when that may be a small jump. The line begins anew
+    /// there.
+    pub(super) fn step(&mut self, moved: f64, due: f64) -> Option<f64> {
+        self.ahead += moved - due;
+        let off = self.ahead - self.most;
+        self.late = if off < -OFF_BEATS { self.late + 1 } else { 0 };
+        if off > OFF_BEATS || moved < -OFF_BEATS || self.late == LATE {
+            *self = Self::default();
+            return Some(off);
+        }
+        self.most = self.most.max(self.ahead);
+        None
+    }
+
+    /// A look found a take where it was: the line begins anew, so the drift
+    /// of two clocks never adds up.
+    pub(super) fn proved(&mut self) {
+        if self.late == 0 {
+            *self = Self::default();
+        }
+    }
 }
 
 #[cfg(test)]

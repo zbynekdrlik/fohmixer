@@ -78,3 +78,41 @@ fn a_jump_is_what_the_tempo_cannot_reach() {
     assert!(!jumped(10.0, 20.3, 500.0, None));
     assert!(jumped(10.0, 20.4, 500.0, None));
 }
+
+#[test]
+fn a_place_before_the_line_or_long_behind_it_may_be_a_small_jump() {
+    let steps = |moves: &[f64]| {
+        let mut line = Line::default();
+        moves.iter().map(|m| line.step(*m, 0.0)).collect::<Vec<_>>()
+    };
+    assert_eq!(steps(&[OFF_BEATS]), [None]);
+    assert_eq!(steps(&[0.125]), [Some(0.125)]);
+    assert_eq!(
+        steps(&[0.0625, 0.0625]),
+        [None, None],
+        "from the most it was"
+    );
+    assert_eq!(steps(&[-0.0625, 0.25]), [None, Some(0.1875)]);
+    assert_eq!(steps(&[-OFF_BEATS]), [None]);
+    assert_eq!(steps(&[-OFF_BEATS, 0.0, 0.0, 0.0, 0.0]), [None; 5]);
+    assert_eq!(steps(&[-0.125]), [Some(-0.125)], "a step back");
+    // Behind the line: only the fifth in a row, and a place on it ends it.
+    let mut line = Line::default();
+    assert_eq!(line.step(0.0, 0.5), None);
+    for _ in 2..LATE {
+        assert_eq!(line.step(0.5, 0.5), None);
+    }
+    let mut back = line.clone();
+    assert_eq!(back.step(1.0, 0.5), None, "told late, and there again");
+    assert_eq!(back.step(0.0, 0.5), None);
+    line.proved();
+    assert_eq!(
+        line.step(0.5, 0.5),
+        Some(-0.5),
+        "a look does not begin it anew"
+    );
+    // It begins anew where it was off, and at a look.
+    assert_eq!(line.step(-0.0625, 0.0), None);
+    line.proved();
+    assert_eq!(line.step(0.125, 0.0), Some(0.125));
+}

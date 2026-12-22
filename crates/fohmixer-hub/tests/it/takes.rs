@@ -383,6 +383,108 @@ fn a_take_left_by_a_hub_that_went_is_stopped_by_the_next() {
 }
 
 #[test]
+fn a_small_jump_right_before_the_stop_leaves_the_takes_unsure() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+        live(&mut c, "live_set", "start_playing").await;
+        step(&hub, "measured", 2).await;
+        let now = c.get("band", "live_set", "current_song_time").await;
+        host.song_time(now.as_f64().unwrap() + 1.5);
+        assert!(!host.transport(false));
+        let ended = step(&hub, "ended", 1).await;
+        assert_eq!(ended[0]["jump"], Value::Null, "no jump's size");
+        for (take, at) in [(0, slot(TAKE_1, 1)), (1, slot(TAKE_2, 0))] {
+            let take = &ended[0]["takes"][take];
+            assert_eq!(take["sure"], json!(false), "{take}");
+            assert!(take["name"].as_str().unwrap().ends_with(" unsure"));
+            let name = c.get("band", &format!("{at} clip"), "name").await;
+            assert_eq!(name, take["name"], "written over the sure one");
+        }
+        hub.stop().await;
+    });
+}
+
+/// The placing tool (`tools/place-takes`) reads the takes' names and the
+/// `takes` records of the event log: both as the hub writes them.
+#[test]
+fn the_placing_tool_puts_the_hubs_takes_into_the_arrangement() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+        live(&mut c, "live_set", "start_playing").await;
+        step(&hub, "measured", 2).await;
+        host.song_time(250.0);
+        let measured = step(&hub, "measured", 4).await;
+        let jump = step(&hub, "jump", 1).await[0]["from"].as_f64().unwrap();
+        live(&mut c, "live_set", "stop_playing").await;
+        let ended = step(&hub, "ended", 2).await;
+        assert_eq!(ended[0]["jump"], json!(jump));
+        assert_eq!(ended[1]["jump"], Value::Null);
+        nothing_waits(&mut c).await;
+
+        let port = host.port;
+        std::fs::write(
+            dir.path().join("fohmixer-hub.toml"),
+            format!(
+                r#"
+[[instances]]
+name = "band"
+port = {port}
+[takes]
+instance = "band"
+switch = "TAKES #"
+pairs = [
+    {{ vocal = "Vox 1", helper = "Vox 1 REC take" }},
+    {{ vocal = "Vox 2", helper = "Vox 2 REC take" }},
+]
+"#
+            ),
+        )
+        .unwrap();
+        let python = std::env::var("FOHMIXER_PYTHON").unwrap_or_else(|_| "python3".to_string());
+        let out = tokio::process::Command::new(python)
+            .arg(crate::support::repo().join("tools/place-takes/place_takes.py"))
+            .arg("--config")
+            .arg(dir.path().join("fohmixer-hub.toml"))
+            .arg("--write")
+            .output()
+            .await
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // 1: the old clip in the first slot is no take and stays.
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(said.contains("placed 4, already there 0, left 1"), "{said}");
+        for (track, first, second) in [(VOX_1, 0, 2), (VOX_1 + 1, 1, 3)] {
+            let mut spans = Vec::new();
+            for clip in 0..2 {
+                let clip = format!("live_set tracks {track} arrangement_clips {clip}");
+                let start = c.get("band", &clip, "start_time").await;
+                let end = c.get("band", &clip, "end_time").await;
+                spans.push((start.as_f64().unwrap(), end.as_f64().unwrap()));
+            }
+            assert_eq!(spans[0].0, measured[first]["start"].as_f64().unwrap());
+            assert!((spans[0].1 - jump).abs() < 1e-5, "{spans:?}, jump {jump}");
+            assert_eq!(spans[1].0, measured[second]["start"].as_f64().unwrap());
+            assert!(spans[1].1 > spans[1].0);
+        }
+        let old = c.get("band", &slot(TAKE_1, 0), "has_clip").await;
+        assert_eq!(old, json!(true));
+        hub.stop().await;
+    });
+}
+
+#[test]
 fn without_the_table_the_hub_follows_and_records_nothing_for_it() {
     let _serial = serial();
     runtime().block_on(async {

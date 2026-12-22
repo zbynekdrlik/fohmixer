@@ -899,6 +899,8 @@ class _SongClass(_LiveObject):
     # #140 PR 2: the playhead (beats; a set is a jump, the host's song clock
     # moves it while playing) and Live's bar's key and scale.
     current_song_time = _Prop(coerce=_song_time)
+    # The open set's file, "" while it was never saved.
+    file_path = _Prop(readonly=True, observable=False)
     root_note = _Prop(coerce=_root_note)
     scale_name = _Prop(coerce=_str)
     # #220: the time signature (claps from the surface are 4/4 only).
@@ -920,6 +922,7 @@ class _SongClass(_LiveObject):
             tempo=120.0,
             name=name,
             current_song_time=0.0,
+            file_path="",
             root_note=0,
             scale_name="Major",
             signature_numerator=4,
@@ -1035,26 +1038,35 @@ _export(Song, _CuePointClass, "CuePoint")
 
 class _ClipClass(_LiveObject):
     """An arrangement clip (#140): ``name``, ``start_time`` and ``end_time``
-    (beats) are observable, as on the PC; every SimLive clip is a MIDI clip
-    (the Sections track's are)."""
+    (beats) are observable, as on the PC. A MIDI clip (the Sections track's
+    are) unless it has a ``file``: the audio file it plays (#299)."""
 
     name = _Prop(coerce=_str)
     start_time = _Prop(readonly=True)
     end_time = _Prop(readonly=True)
     is_midi_clip = _Prop(readonly=True, observable=False)
+    is_audio_clip = _Prop(readonly=True, observable=False)
     # #220: Live's "deactivated" clip (the Claps track's clips are switched
     # on where the band claps).
     muted = _Prop(coerce=_bool)
 
-    def __init__(self, name, start_time, end_time, muted=False):
+    def __init__(self, name, start_time, end_time, muted=False, file=None):
         super().__init__()
         self._v.update(
             name=name,
             start_time=_float(start_time),
             end_time=_float(end_time),
-            is_midi_clip=True,
+            is_midi_clip=file is None,
+            is_audio_clip=file is not None,
+            file_path=file,
             muted=bool(muted),
         )
+
+    @property
+    def file_path(self):
+        if self._v["file_path"] is None:
+            raise RuntimeError("Only audio clips have a file path")
+        return self._v["file_path"]
 
 
 _export(Clip, _ClipClass, "Clip")

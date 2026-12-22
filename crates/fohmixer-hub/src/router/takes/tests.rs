@@ -687,6 +687,7 @@ fn every_step_has_its_words() {
         "refused",
         "halt",
         "jump",
+        "doubt",
         "measured",
         "drifted",
         "early_end",

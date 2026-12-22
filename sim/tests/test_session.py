@@ -160,6 +160,56 @@ class SessionTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             slot.delete_clip()
 
+    def _recorded(self, beats):
+        """A take of ``beats``, ended by the next slot's fire."""
+        self._record()
+        self.song._sim_play(beats)
+        self.song.stop_playing()
+        self.helper.stop_all_clips(False)
+        return _take(self.song)
+
+    def test_a_recorded_take_loops_its_whole_beats(self):
+        clip = self._recorded(4.5)
+        self.assertTrue(clip.looping)
+        self.assertEqual((clip.start_marker, clip.end_marker, clip.loop_end), (0.0, 4.5, 4.0))
+        clip.looping = False
+        self.assertEqual(clip.loop_end, 4.5)
+        clip.end_marker = 3.0
+        self.assertEqual(clip.loop_end, 3.0)
+        with self.assertRaises(RuntimeError):
+            clip.end_marker = 0.0
+
+    def test_a_looped_takes_copy_is_cut_to_its_loop(self):
+        clip = self._recorded(4.5)
+        vocal = self.song.tracks[0]
+        vocal.duplicate_clip_to_arrangement(clip, 100.25)
+        clip.looping = False
+        copy = vocal.duplicate_clip_to_arrangement(clip, 200.25)
+        spans = [(c.start_time, c.end_time) for c in vocal.arrangement_clips]
+        self.assertEqual(spans, [(100.25, 104.25), (200.25, 204.75)])
+        self.assertEqual(copy.file_path, clip.file_path)
+        self.assertTrue(copy.is_audio_clip)
+        self.assertTrue(self.helper.clip_slots[0].has_clip, "a copy leaves the slot")
+
+    def test_a_copy_overwrites_what_lies_in_its_range(self):
+        clip = self._recorded(4.0)
+        vocal = self.song.tracks[0]
+        for name, start, end in (("a", 0, 11), ("b", 11, 12), ("c", 13, 20), ("d", 50, 60)):
+            vocal._sim_lay(Live.Clip.Clip(name, start, end))
+        vocal.duplicate_clip_to_arrangement(clip, 10.0)
+        vocal.duplicate_clip_to_arrangement(clip, 52.0)
+        spans = [(c.start_time, c.end_time) for c in vocal.arrangement_clips]
+        self.assertEqual(spans, [(0, 10), (10, 14), (14, 20), (50, 52), (52, 56), (56, 60)])
+
+    def test_the_sets_file_is_the_sites(self):
+        self.assertEqual(self.song.file_path, "", "never saved")
+        song = site_builder.build_from_spec({"name": "Site", "file_path": "/sets/Site.als"})
+        self.assertEqual(song.file_path, "/sets/Site.als")
+
+    def test_only_a_clip_is_copied(self):
+        with self.assertRaises(TypeError):
+            self.song.tracks[0].duplicate_clip_to_arrangement(None, 1.0)
+
     def test_the_song_clock_moves_the_takes_too(self):
         now = [0.0]
         clock = host.SongClock(self.song, 30, clock=lambda: now[0])

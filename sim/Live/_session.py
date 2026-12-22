@@ -10,10 +10,21 @@ records at once without quantization, ``Song.back_to_arranger`` turns true,
 and the song time minus the clip's ``playing_position`` is the take's start.
 Seen there on 19.12.2026: a take left in its slot plays back at the next
 start of the transport.
+``Track.duplicate_clip_to_arrangement(clip, destination_time)`` (measured the
+same day): a take was recorded with a loop of whole beats (16 of 16.31
+recorded), its copy is cut to that loop, and is whole when the loop is
+switched off before. The markers are "independent of the loop state" (LOM);
+that the end marker of a looped take is the recording's end is SimLive's
+assumption. So is that a copy replaces what lies in its range, as a paste in
+Live does: a clip inside it goes, one that reaches in is shortened, one around
+it is split (neither the LOM reference nor the manual says it of this call).
 
 Imported by the package while it loads: it uses the names defined there
 before the tracks.
 """
+
+import itertools
+import math
 
 from Live import (
     _SIGNATURE_ERROR,
@@ -22,6 +33,7 @@ from Live import (
     _bool,
     _enum,
     _export,
+    _float,
     _guard,
     _LiveObject,
     _Prop,
@@ -70,6 +82,16 @@ def _next_line(time, grid):
     return -(-time // grid) * grid
 
 
+_files = itertools.count(1)
+
+
+def _marker(clip, value):
+    value = _float(value)
+    if value <= clip._v["start_marker"]:
+        raise RuntimeError("Invalid value")
+    return value
+
+
 class _SessionClipClass(_LiveObject):
     """A clip in a slot. ``playing_position`` runs on by itself: a jump of
     the song does not move it."""
@@ -80,8 +102,13 @@ class _SessionClipClass(_LiveObject):
     playing_position = _Prop(readonly=True)
     is_audio_clip = _Prop(readonly=True, observable=False)
     is_midi_clip = _Prop(readonly=True, observable=False)
+    warping = _Prop(coerce=_bool)
+    looping = _Prop(coerce=_bool)
+    start_marker = _Prop(readonly=True)
+    end_marker = _Prop(coerce=_marker)
+    file_path = _Prop(readonly=True, observable=False)
 
-    def __init__(self, name):
+    def __init__(self, name, beats=0.0, file=None):
         super().__init__()
         self._v.update(
             name=name,
@@ -90,7 +117,25 @@ class _SessionClipClass(_LiveObject):
             playing_position=0.0,
             is_audio_clip=True,
             is_midi_clip=False,
+            warping=True,
+            looping=False,
+            start_marker=0.0,
+            end_marker=float(beats),
+            file_path=file or f"/takes/take {next(_files):04d}.wav",
         )
+        self._loop_end = float(beats)
+
+    @property
+    def loop_end(self):
+        """The loop's end of a looped clip, else the clip's end."""
+        return self._loop_end if self._v["looping"] else self._v["end_marker"]
+
+    def _sim_recorded(self):
+        """The recording ended: a loop of its whole beats."""
+        beats = self._v["playing_position"]
+        self._sim_set("end_marker", beats)
+        self._loop_end = max(1.0, float(math.floor(beats)))
+        self._sim_set("looping", True)
 
 
 # Live has one Clip class for both views; the package exports the arrangement
@@ -156,8 +201,8 @@ class _ClipSlotClass(_LiveObject):
         clip._sim_delete()
         self._fire("has_clip")
 
-    def _sim_fill(self, name):
-        self._clip = _SessionClipClass(name)
+    def _sim_fill(self, name, beats=0.0, file=None):
+        self._clip = _SessionClipClass(name, beats, file)
         self._fire("has_clip")
         return self._clip
 
@@ -188,6 +233,43 @@ class SessionTrack:
         if not self._song._v["is_playing"]:
             grid = 0
         self._sim_launch(STOPPED, grid)
+
+    def duplicate_clip_to_arrangement(self, clip, destination_time):
+        _guard()
+        if not isinstance(clip, (_SessionClipClass, Clip.Clip)):
+            raise TypeError(_SIGNATURE_ERROR)
+        start = _float(destination_time)
+        if isinstance(clip, Clip.Clip):
+            beats = clip.end_time - clip.start_time
+        else:
+            beats = clip.loop_end - clip.start_marker
+        copy = Clip.Clip(clip.name, start, start + beats, file=clip.file_path)
+        self._sim_overwrite(start, start + beats)
+        self._sim_lay(copy)
+        return copy
+
+    def _sim_lay(self, clip):
+        self._arrangement_clips.append(clip)
+        self._arrangement_clips.sort(key=lambda c: c._v["start_time"])
+        self._fire("arrangement_clips")
+
+    def _sim_overwrite(self, start, end):
+        """What lies from ``start`` to ``end`` goes: a clip inside is deleted,
+        one that reaches in is shortened, one around it is split."""
+        for clip in list(self._arrangement_clips):
+            left, right = clip._v["start_time"], clip._v["end_time"]
+            if right <= start or left >= end:
+                continue
+            if left < start and right > end:
+                rest = Clip.Clip(clip.name, end, right, file=clip._v["file_path"])
+                self._arrangement_clips.append(rest)
+            if left < start:
+                clip._sim_set("end_time", start)
+            elif right > end:
+                clip._sim_set("start_time", end)
+            else:
+                self._arrangement_clips.remove(clip)
+                clip._sim_delete()
 
     def _sim_running(self):
         """The clip of the slot that plays, records, or would at the next start."""
@@ -223,6 +305,8 @@ class SessionTrack:
         """What runs ends; the track's slot is ``index`` then."""
         clip = self._sim_running()
         if clip is not None:
+            if clip._v["is_recording"]:
+                clip._sim_recorded()
             clip._sim_set("is_recording", False)
             clip._v["is_playing"] = False
         self._sim_set("playing_slot_index", index)
@@ -233,6 +317,8 @@ class SessionTrack:
         clip = self._sim_running()
         if clip is None:
             return
+        if clip._v["is_recording"]:
+            clip._sim_recorded()
         clip._sim_set("is_recording", False)
         clip._v["is_playing"] = playing
         if playing:
