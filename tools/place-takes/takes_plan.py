@@ -107,8 +107,8 @@ def span_of(helper, take, ends):
             return "the playhead jumped before it began"
         if kept < beats:
             beats, cut = kept, f"cut at the jump, {ended.jump:.3f}"
-    # A looped take's length is only sure when its loop is off. The marker of
-    # a run that was cut may stand at a cut already (``JOIN`` too).
+    # A looped take's length is only sure when its loop is off. The end of
+    # a take in a run that was cut may stand at a cut already (``JOIN`` too).
     held = ended.beats if ended.jump is None else min(ended.beats, ended.jump - start)
     if not take.looping and take.end < held - JOIN:
         return f"it holds {take.end:.3f} beats, the hub saw {held:.3f} recorded"
@@ -118,10 +118,10 @@ def span_of(helper, take, ends):
 
 
 def _at_loop_end(take, end, stops):
-    """Whether ``end`` may be the end of the take's old loop: its marker
-    stands on a whole beat, and none of ``stops`` (the jump, what comes next)
+    """Whether ``end`` may be the end of the take's old loop: the clip
+    ends on a whole beat, and none of ``stops`` (the jump, what comes next)
     is the reason for ``end``. No recording ends on a beat by itself; if Live kept the
-    marker there, up to a beat of it would be missing."""
+    end there, up to a beat of it would be missing."""
     whole = same(take.end, round(take.end))
     return not take.looping and whole and not any(same(stop, end) for stop in stops)
 

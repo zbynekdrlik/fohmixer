@@ -196,6 +196,23 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.run_it(), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([(116.2, 130.0)], [0]))
 
+    def test_the_clips_end_decides_and_not_its_marker_once_the_loop_is_off(self):
+        # The marker says 16.5 all along, the clip ends at 16.8: 0.2 beats
+        # into the next one.
+        clip = self.record(0, 100.0, 16.5)
+        self.lay(116.6, 130.0)
+        real = clip._sim_set
+
+        def unloop(name, value):
+            if name == "looping" and value is False:
+                clip._end = 16.8
+            real(name, value)
+
+        object.__setattr__(clip, "_sim_set", unloop)
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(116.6, 130.0)], [0]))
+        self.assertNotIn(COPY, self.conn.names)
+
     def test_while_live_plays_nothing_is_done(self):
         self.record(0, 100.0, 16.5)
         self.song.start_playing()
