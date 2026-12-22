@@ -103,11 +103,17 @@ def span_of(helper, take, ends):
         return f"it holds {take.end_marker:.3f} beats, the hub saw {held:.3f} recorded"
     if beats <= SAME:
         return "it is empty"
-    # Nothing here ends on a beat by itself. If Live kept the marker at the
-    # loop's end, up to a beat of the recording would be missing.
-    if not take.looping and ended.jump is None and same(beats, round(beats)):
-        return "it ends on a whole beat: that may be its old loop's end, not the recording's"
     return start, start + beats, cut
+
+
+def _at_loop_end(take, start, end, stops):
+    """Whether ``end`` may be the end of the take's old loop: a whole beat,
+    the marker's own, and none of ``stops`` (the jump, what comes next) is the
+    reason for it. No recording ends on a beat by itself; if Live kept the
+    marker there, up to a beat of it would be missing."""
+    beats = take.end_marker
+    whole = same(beats, round(beats)) and same(end - start, beats)
+    return not take.looping and whole and not any(same(stop, end) for stop in stops)
 
 
 def _joined(span, starts):
@@ -139,10 +145,16 @@ def decide(helper, takes, laid, ends):
         for i, span in spans.items()
     }
     starts = {i: span[0] for i, span in spans.items()}
+    looped = set()
     for i, span in spans.items():
         others = [s for j, s in starts.items() if j != i]
         others += [c.start for c in laid if c not in copies[i]]
         spans[i] = _joined(span, others)
+        named = NAME.fullmatch(takes[i].name)
+        ended = ends[key_of(helper, takes[i].slot, named["song"], span[0])]
+        stops = others if ended.jump is None else [*others, ended.jump]
+        if _at_loop_end(takes[i], *spans[i][:2], stops):
+            looped.add(i)
     verdicts = []
     for i, (start, end, cut) in sorted(spans.items(), key=lambda item: item[1][0]):
         take = takes[i]
@@ -165,6 +177,8 @@ def decide(helper, takes, laid, ends):
         elif rivals:
             slots = ", ".join(str(rival.slot + 1) for rival in rivals)
             leave(f"it overlaps the take in slot {slots}: keep one of them")
+        elif i in looped:
+            leave("it ends on a whole beat: that may be its old loop's end, not the recording's")
         else:
             verdicts.append(Verdict(take, PLACE, start, end, cut))
     return verdicts + left

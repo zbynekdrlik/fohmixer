@@ -319,6 +319,18 @@ class Placing(unittest.TestCase):
                 self.assertEqual((self.spans(), self.filled()), ([], [0]))
                 self.assertIn("Live plays", self.said())
 
+    def test_live_started_after_the_copy_keeps_the_slot(self):
+        self.record(0, 100.0, 16.5)
+
+        def play():
+            if self.spans():
+                self.song.start_playing()
+
+        self.conn.on["get_prop arrangement_clips"] = play
+        self.assertEqual(self.run_it(), place_takes.ENDED)
+        self.assertNotIn("delete_clip", self.conn.names)
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 116.5)], [0]))
+
     def test_a_foreign_clip_of_the_same_length_is_no_copy_of_it(self):
         self.record(0, 100.0, 16.5)
         self.lay(100.0, 116.5)

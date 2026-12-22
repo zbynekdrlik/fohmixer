@@ -87,11 +87,6 @@ class Alone(unittest.TestCase):
         self.assertIsInstance(self.span(take(beats=15.5 - JOIN / 2), end(beats=15.5)), tuple)
         self.assertEqual(self.span(take(beats=0.0), end(beats=0.0)), "it is empty")
 
-    def test_an_end_on_a_whole_beat_may_be_the_loops(self):
-        self.assertIn("whole beat", self.span(take(beats=16.0)))
-        self.assertIsInstance(self.span(take(beats=16.0, looping=True)), tuple)
-        self.assertIsInstance(self.span(take(beats=16.0), end(jump=116.0)), tuple)
-
 
 class Overlaps(unittest.TestCase):
     def test_what_lies_there_keeps_the_take_in_its_slot(self):
@@ -137,6 +132,27 @@ class Overlaps(unittest.TestCase):
         self.assertEqual((got.act, got.why), (LEAVE, "a copy of it lies there with another end"))
         both = decide(HELPER, [take()], [copy, short], end())[0]
         self.assertEqual(both.act, LEAVE)
+
+
+class WholeBeats(unittest.TestCase):
+    """A take whose marker stands on a beat: its old loop's end, or a cut?"""
+
+    def act(self, a_take, ends=None, there=()):
+        return decide(HELPER, [a_take], list(there), end() if ends is None else ends)[0]
+
+    def test_it_stays_unless_something_else_ends_it_there(self):
+        whole = take(beats=16.0)
+        self.assertEqual(self.act(whole).act, LEAVE)
+        self.assertIn("whole beat", self.act(whole).why)
+        self.assertEqual(self.act(whole, end(jump=116.4)).act, LEAVE, "a jump after it")
+        self.assertEqual(self.act(whole, end(jump=116.0)).act, PLACE, "cut at the jump")
+        self.assertEqual(self.act(whole, end(jump=112.0)).act, PLACE)
+        self.assertEqual(self.act(whole, there=[laid(116.0, 120.0)]).act, PLACE, "at a join")
+        self.assertEqual(self.act(take(beats=16.0, looping=True)).act, PLACE, "not known yet")
+
+    def test_its_copy_that_lies_there_is_finished(self):
+        copy = laid(100.0, 116.0, file="/takes/0.wav")
+        self.assertEqual(self.act(take(beats=16.0), there=[copy]).act, EMPTY)
 
 
 class ReadBack(unittest.TestCase):
