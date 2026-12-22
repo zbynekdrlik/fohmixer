@@ -251,23 +251,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_guarded_mute_is_full_at_exactly_1000_ms_and_acts_at_its_lift() {
+    fn a_guarded_mute_acts_once_at_exactly_500_ms_with_the_finger_down() {
         use super::super::hold::Lift;
         let mut h = mute_press();
         assert!(h.down(1, true, 0.0));
-        assert!(!h.open(1000.0_f64.next_down()), "a hair before");
-        assert!(h.holding() && !h.full(), "filling");
-        assert!(h.open(1000.0));
-        assert!(h.full());
-        assert_eq!(h.up(1, 1100.0), Lift::Open, "the lift acts");
-        // A lift a hair before full is the hint's, never a write.
+        assert!(!h.open(500.0_f64.next_down()), "a hair before");
+        assert!(h.holding(), "filling");
+        assert!(h.open(500.0), "it acts at its check");
+        assert!(!h.holding(), "nothing fills after it");
+        // The rest of the press does nothing: held on, slid, lifted.
+        assert!(!h.open(900.0), "once");
+        assert!(!h.moved(1, 0.0, 0.0) && !h.moved(1, 0.0, 300.0));
+        assert_eq!(h.up(1, 1100.0), Lift::Nothing, "the lift writes nothing");
+        // A lift a hair before the hold is the hint's, never a write.
         assert!(h.down(2, true, 0.0));
-        assert_eq!(h.up(2, 1000.0_f64.next_down()), Lift::Tap);
-        // One that no check saw, at exactly 1000 ms, acts.
+        assert_eq!(h.up(2, 500.0_f64.next_down()), Lift::Tap);
+        // One at 500 ms that no check saw (a late timer) acts, once.
         assert!(h.down(3, true, 0.0));
-        assert_eq!(h.up(3, 1000.0), Lift::Open);
-        assert_eq!(mute_press(), Hold::lifted(1000.0));
-        assert_eq!(RAIL_HOLD_MS, 1000.0);
+        assert_eq!(h.up(3, 500.0), Lift::Open);
+        assert!(!h.open(520.0), "the late check finds no press");
+    }
+
+    #[test]
+    fn a_guarded_mutes_press_ended_before_its_hold_never_acts() {
+        use super::super::hold::Lift;
+        let ends: [fn(&mut Hold); 4] = [
+            |h| {
+                assert!(!h.moved(1, 50.0, 50.0), "the anchor");
+                assert!(h.moved(1, 50.0, 61.0), "a slide");
+            },
+            |h| h.cancel(1),
+            |h| assert_eq!(h.leave(), Some(1), "a hidden page, a stale press"),
+            |h| assert_eq!(h.up(1, 300.0), Lift::Tap),
+        ];
+        for end in ends {
+            let mut h = mute_press();
+            assert!(h.down(1, true, 0.0));
+            end(&mut h);
+            assert!(!h.open(520.0), "its check finds no press");
+            assert_eq!(h.up(1, 900.0), Lift::Nothing);
+        }
     }
 
     #[test]

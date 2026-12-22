@@ -337,7 +337,28 @@ mod tests {
         assert!(press.down(1, true, 0.0));
         assert!(!press.open(1000.0_f64.next_down()));
         assert!(press.open(1000.0));
-        assert_eq!(rail_press(), Hold::lifted(1000.0));
+    }
+
+    #[test]
+    fn a_rail_hold_acts_once_at_its_check_with_the_finger_down() {
+        use super::super::hold::Lift;
+        // Held on and lifted.
+        let mut press = rail_press();
+        assert!(press.down(1, true, 0.0));
+        assert!(press.open(1000.0), "it acts here");
+        assert!(!press.open(2000.0), "once");
+        assert_eq!(press.up(1, 2500.0), Lift::Nothing, "the lift does nothing");
+        // Slid away after it acted: no slide, no second act.
+        assert!(press.down(1, true, 3000.0));
+        assert!(press.open(4000.0));
+        assert!(!press.moved(1, 0.0, 0.0) && !press.moved(1, 0.0, 300.0));
+        assert_eq!(press.up(1, 5000.0), Lift::Nothing);
+        // A lift at 1 s no check saw acts, once; one before it is the tap.
+        assert!(press.down(1, true, 6000.0));
+        assert_eq!(press.up(1, 7000.0), Lift::Open);
+        assert!(!press.open(7020.0));
+        assert!(press.down(1, true, 8000.0));
+        assert_eq!(press.up(1, 9000.0_f64.next_down()), Lift::Tap);
     }
 
     #[test]

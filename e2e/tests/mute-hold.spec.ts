@@ -416,6 +416,129 @@ test.describe("A guarded mute (#162)", () => {
   });
 });
 
+/** The values the hub wrote to the mute `key` since `since` (its `set` records), once there are `n`. */
+async function muteWrites(key: string, since: number, n: number): Promise<boolean[]> {
+  const sets = await until(
+    async () => (await hubEvents()).filter((r: any) => r.ev === "set" && r.ts >= since && r.key === key),
+    (records: any[]) => records.length >= n,
+    `${n} writes of the mute recorded`,
+  );
+  return sets.map((r: any) => r.value);
+}
+
+test.describe("A guarded mute acts when its hold ends (#298)", () => {
+  test("a hold writes once at 0.5 s with the finger still down; holding on, a slide and the lift write nothing, and no opposite fill shows", async ({ page }) => {
+    const mute = await guardedMute(page);
+    const key = JSON.parse((await mute.getAttribute("data-keys"))!)[0] as string;
+    const since = Date.now();
+    const steps = await pageNow(page);
+    for (const to of [true, false]) {
+      const word = to ? "mute" : "unmute";
+      // Every look of the whole press, the hold's line included.
+      await mute.evaluate((el) => {
+        const w = window as any;
+        w.pressLooks = [];
+        const note = () => {
+          const look = `${el.getAttribute("data-holding")} ${el.querySelector(".mute-hold")?.textContent ?? "-"}`;
+          if (w.pressLooks.at(-1) !== look) w.pressLooks.push(look);
+        };
+        note();
+        w.pressWatch = new MutationObserver(note);
+        w.pressWatch.observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
+      });
+      const held = await dispatchSnapped(mute, [{ type: "pointerdown" }, { wait: 250 }, { snap: true }, { wait: 550 }, { snap: true }]);
+      expect(held.snaps[0]).toMatchObject({ holding: "true", sub: `hold… ${word}` });
+      expect(held.snaps[1], "the fill is gone after the write").toMatchObject({ holding: "false", sub: "", failed: false });
+      // The finger is still down: Live has the mute and the button shows it.
+      await until(() => live.get("master", HAND1, "mute"), (v) => v === to, `${word}d with the finger down`);
+      await expect(mute).toHaveAttribute("data-muted", String(to));
+      // The rest of the press: held on, slid away, lifted.
+      await dispatchPointer(mute, [
+        { wait: 700 },
+        { type: "pointermove" },
+        { type: "pointermove", dy: -60 },
+        { wait: 50 },
+        { type: "pointerup", dy: -60 },
+        { type: "lostpointercapture", dy: -60 },
+        { wait: 300 },
+      ]);
+      await expect(mute).toHaveAttribute("data-muted", String(to));
+      const looks = await page.evaluate(() => {
+        const w = window as any;
+        w.pressWatch.disconnect();
+        return w.pressLooks;
+      });
+      expect(looks.filter((l: string) => l !== "true -"), "one fill, its own word").toEqual(["false -", `true hold… ${word}`, "false -"]);
+    }
+    expect(await muteWrites(key, since, 2), "one write a press").toEqual([true, false]);
+    expect(await muteSteps(steps, (s) => s.filter((w) => w === "hold").length >= 2)).toEqual(["press", "hold", "press", "hold"]);
+  });
+
+  test("a press ended after its write writes nothing more, and one ended before 0.5 s writes nothing", async ({ page }) => {
+    const mute = await guardedMute(page);
+    const key = JSON.parse((await mute.getAttribute("data-keys"))!)[0] as string;
+    const cap = strip(page, "Hand1 #", "master").getByTestId("fader").locator(".fader-cap");
+    const since = Date.now();
+    const steps = await pageNow(page);
+    /** The ways a press ends without its own lift, and the step each records before the hold. */
+    const ends: [string, () => Promise<unknown>][] = [
+      ["cancel", () => dispatchPointer(mute, [{ type: "pointercancel" }])],
+      ["cancel", () => dispatchPointer(mute, [{ type: "lostpointercapture" }])],
+      [
+        "lost",
+        async () => {
+          await setHidden(page, true);
+          await setHidden(page, false);
+        },
+      ],
+      ["lost", () => dispatchPointer(cap, [{ type: "pointerdown" }, { wait: 50 }, { type: "pointerup" }], 22)],
+    ];
+    // Before the hold: down and end in one go, then past the hold's time.
+    // The slide and the lost pointers are the page's own events, so no
+    // round trip of the runner can outlast the 0.5 s.
+    await dispatchPointer(mute, [{ type: "pointerdown" }, { wait: 100 }, { type: "pointercancel" }, { wait: 600 }]);
+    await dispatchPointer(mute, [{ type: "pointerdown" }, { wait: 100 }, { type: "lostpointercapture" }, { wait: 600 }]);
+    await dispatchPointer(mute, [{ type: "pointerdown" }, { type: "pointermove" }, { wait: 100 }, { type: "pointermove", dy: -11 }, { wait: 600 }]);
+    await dispatchPointer(mute, [{ type: "pointerdown" }, { wait: 100 }, { type: "pointerup" }, { wait: 600 }]);
+    expect(await live.get("master", HAND1, "mute"), "nothing written").toBe(false);
+    // After the write: each end adds nothing.
+    let muted = false;
+    for (const [, end] of ends) {
+      muted = !muted;
+      await dispatchPointer(mute, [{ type: "pointerdown" }, { wait: 700 }]);
+      await until(() => live.get("master", HAND1, "mute"), (v) => v === muted, "written with the finger down");
+      await end();
+      await dispatchPointer(mute, [{ wait: 600 }, { type: "pointerup" }]);
+      await expect(mute).toHaveAttribute("data-muted", String(muted));
+    }
+    expect(await muteWrites(key, since, ends.length)).toEqual([true, false, true, false]);
+    expect(await muteSteps(steps, (s) => s.filter((w) => w === "hold").length >= ends.length)).toEqual([
+      ...["press", "cancel", "press", "cancel", "press", "slid", "press", "hint"],
+      ...ends.flatMap(() => ["press", "hold"]),
+    ]);
+  });
+
+  test("a lift past 0.5 s that no check has seen (a page that stood still) writes once", async ({ page }) => {
+    const mute = await guardedMute(page);
+    const key = JSON.parse((await mute.getAttribute("data-keys"))!)[0] as string;
+    const since = Date.now();
+    await mute.evaluate((el) => {
+      const send = (type: string) =>
+        el.dispatchEvent(new PointerEvent(type, { pointerId: 21, pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true }));
+      send("pointerdown");
+      const start = performance.now();
+      while (performance.now() - start < 600);
+      send("pointerup");
+    });
+    await until(() => live.get("master", HAND1, "mute"), (v) => v === true, "muted at the late lift");
+    // The check's own time is long over: a press after it unmutes, and
+    // these two are all the writes.
+    await dispatchPointer(mute, [{ wait: 300 }, { type: "pointerdown" }, { wait: 700 }, { type: "pointerup" }]);
+    await until(() => live.get("master", HAND1, "mute"), (v) => v === false, "unmuted");
+    expect(await muteWrites(key, since, 2)).toEqual([true, false]);
+  });
+});
+
 test.describe("The detail's MUTE hold line (#162)", () => {
   /** A guarded mute's hold lines (behave::mute: hold_text, full_text, HOLD_HINT). */
   const HOLD_LINES = ["hold… mute", "hold… unmute", "lift: mute", "lift: unmute", "hold"];

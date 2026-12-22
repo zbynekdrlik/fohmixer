@@ -367,6 +367,50 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     ).toEqual(["press", "full", "hold", "press", "full", "hold"]);
   });
 
+  test("a hold turns STAGE AUT on and off once at 1 s with the finger still down; the rest of the press sends nothing (#298)", async ({ page }) => {
+    await live.call("band", "live_set", "stop_playing");
+    await live.set("band", mics, "mute", false);
+    live.setHub("stage_aut", false);
+    await openSurface(page);
+    const since = await pageNow(page);
+    const button = page.getByTestId("stage-mics");
+    await ready(button);
+    const sub = button.getByTestId("btn-sub");
+    for (const on of [true, false]) {
+      // Every line the button shows during the press.
+      await sub.evaluate((el) => {
+        const w = window as any;
+        w.stageLines = [];
+        w.stageLineWatch = new MutationObserver(() => w.stageLines.push(el.textContent ?? ""));
+        w.stageLineWatch.observe(el, { childList: true, characterData: true, subtree: true });
+      });
+      const held = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 400 }, { snap: true }]);
+      expect(held.snaps[0]).toMatchObject({ holding: "true", sub: `hold… AUTO ${on ? "on" : "off"}` });
+      expect(live.hub.get("stage_aut"), "nothing before 1 s").toBe(!on);
+      await until(async () => live.hub.get("stage_aut"), (v) => v === on, "STAGE AUT switched with the finger down");
+      await expect(button).toHaveAttribute("data-aut", on ? "run" : "off");
+      await expect(button).toHaveAttribute("data-holding", "false");
+      // Held on, slid away and lifted: nothing more.
+      await dispatchPointer(button, [
+        { wait: 1200 },
+        { type: "pointermove" },
+        { type: "pointermove", dy: -60 },
+        { type: "pointerup", dy: -60 },
+        { type: "lostpointercapture", dy: -60 },
+        { wait: 300 },
+      ]);
+      expect(live.hub.get("stage_aut")).toBe(on);
+      const lines = await page.evaluate(() => {
+        const w = window as any;
+        w.stageLineWatch.disconnect();
+        return w.stageLines as string[];
+      });
+      expect(lines.filter((l) => /AUTO/.test(l)), "one line of the hold, never the opposite").toEqual([`hold… AUTO ${on ? "on" : "off"}`]);
+    }
+    expect(await live.get("band", mics, "mute")).toBe(false);
+    expect(await railSteps(since, (s) => s.filter((w) => w === "hold").length >= 2)).toEqual(["press", "hold", "press", "hold"]);
+  });
+
   test.describe("at the iPad's size", () => {
     test.use({ viewport: { width: 1194, height: 834 } });
 
