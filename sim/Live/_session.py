@@ -124,16 +124,27 @@ class _SessionClipClass(_LiveObject):
             file_path=file or f"/takes/take {next(_files):04d}.wav",
         )
         self._loop_end = float(beats)
+        self._end = float(beats)
 
     @property
     def loop_end(self):
-        """The loop's end of a looped clip, else the clip's end."""
-        return self._loop_end if self._v["looping"] else self._v["end_marker"]
+        """The loop's end of a looped clip, else the clip's end: what a copy
+        ends at. The end marker does not move it (Live 12.4.16, measured)."""
+        return self._loop_end if self._v["looping"] else self._end
+
+    @loop_end.setter
+    def loop_end(self, value):
+        value = _marker(self, value)
+        if self._v["looping"]:
+            self._loop_end = value
+        else:
+            self._end = value
 
     def _sim_recorded(self):
         """The recording ended: a loop of its whole beats."""
         beats = self._v["playing_position"]
         self._sim_set("end_marker", beats)
+        self._end = beats
         self._loop_end = max(1.0, float(math.floor(beats)))
         self._sim_set("looping", True)
 
