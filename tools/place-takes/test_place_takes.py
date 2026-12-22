@@ -546,13 +546,26 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([(90.0, 300.0)], [0, 1]))
         self.assertIn("WOULD REPLACE 'old' 90.000 to 300.000", self.said())
-        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        # As the reason says: the refused take put aside, the other one goes.
+        clip = self.helper.clip_slots[0].clip
+        clip.name += " unsure"
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual(self.filled(), [0])
+        self.assertEqual(self.spans(), [(90.0, 200.0), (200.0, 208.5), (208.5, 300.0)])
 
     def test_the_order_live_lists_the_clips_in_does_not_matter(self):
         self.record(0, 100.0, 16.5)
-        self.lay(90.0, 101.0)
-        self.lay(110.0, 130.0)
+        self.record(1, 200.0, 8.5)
+        for start, end in ((90.0, 101.0), (199.0, 201.0), (205.0, 210.0)):
+            self.lay(start, end)
         self.vocal._arrangement_clips.reverse()
+        real = self.vocal._sim_lay
+
+        def lay(clip):
+            real(clip)
+            self.vocal._arrangement_clips.reverse()
+
+        object.__setattr__(self.vocal, "_sim_lay", lay)
         self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
 
     def test_no_answer_does_nothing_more(self):

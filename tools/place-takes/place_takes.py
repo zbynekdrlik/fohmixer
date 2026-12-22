@@ -313,8 +313,8 @@ class Run:
             verdict = dataclasses.replace(verdict, changes=changes)
             if not same_changes(planned.changes, changes):
                 why = (
-                    "it would replace something else than the plan says: start again, "
-                    "without the slot of a take before it that Live refuses"
+                    "it would replace something else than the plan says: start again; when "
+                    "Live refuses a take before it, add ' unsure' to that take's name first"
                 )
                 verdict = dataclasses.replace(verdict, act=LEAVE, why=why)
         beats = 0.0 if verdict.act == LEAVE else verdict.end - verdict.start

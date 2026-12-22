@@ -461,20 +461,43 @@ fn a_look_read_before_a_small_jump_back_decides_nothing() {
 }
 
 #[test]
-fn a_doubt_ends_with_its_takes() {
+fn a_look_read_in_a_pause_before_a_small_jump_forward_decides_nothing() {
     let (mut takes, mut head) = Head::start(10.0);
-    head.pos += 1.0;
+    let was = head.pos;
+    // Nothing is heard for 175 ms, then a place a beat too far.
+    head.pos += 1.35;
+    head.ms += 175.0;
     head.on(&mut takes, 0.05);
-    takes.transport(Some(false), head.ms);
-    takes.transport(Some(true), head.ms);
-    head.on(&mut takes, 1.0);
-    for _ in 0..MEASURES {
-        look(
-            &mut takes,
-            2,
-            &[recording(112.0, 111.0), recording(112.0, 111.0)],
-        );
-    }
+    on_line(&mut takes, was + 0.3);
+    assert_eq!(at_the_stop(&mut takes).0, json!(false));
+}
+
+#[test]
+fn a_doubt_ends_with_its_takes() {
+    let mut takes = ready();
+    takes.position(Some(190.0), 500.0);
+    takes.transport(Some(true), 1000.0);
+    let mut head = Head {
+        pos: 190.0,
+        ms: 1000.0,
+    };
+    let measure = |takes: &mut Takes, run: u64, time: f64, start: f64| {
+        for _ in 0..MEASURES {
+            look(
+                takes,
+                run,
+                &[recording(time, start), recording(time, start)],
+            );
+        }
+    };
+    measure(&mut takes, 1, 190.5, 190.0);
+    head.on(&mut takes, 9.9);
+    head.pos += 0.5;
+    // The small jump leads into the next song.
+    let acts = head.on(&mut takes, 0.05);
+    let ended = logged(&acts, "ended").unwrap().0;
+    assert_eq!(ended["takes"][0]["sure"], json!(false));
+    measure(&mut takes, 2, 200.5, 200.45);
     assert_eq!(at_the_stop(&mut takes), (json!(true), Vec::new()));
 }
 

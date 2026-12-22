@@ -378,8 +378,8 @@ impl Takes {
             return Vec::new();
         };
         // A look read before the jump may still be on its way: it saw a
-        // place not much past `was`.
-        let known = run.doubt.replace(was + BACK_BEATS);
+        // place before the jump, not much past `was`.
+        let known = run.doubt.replace(was.max(pos) + BACK_BEATS);
         if known.is_some() {
             return Vec::new();
         }
