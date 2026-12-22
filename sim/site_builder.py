@@ -21,9 +21,11 @@ Fixture shape::
                         names, #267, #299; Ext. In by default, No Input for a
                         group),
               "arm"?: bool (#299),
-              "clip_slots"?: [{"slot", "name"}...] (the filled ones, #299),
+              "clip_slots"?: [{"slot", "name", "beats"? (its length),
+                               "file"?}...] (the filled ones, #299),
               "arrangement_clips"?: [{"name", "start_time", "end_time",
-                                      "muted"? (#220)}...] (#140)}
+                                      "muted"? (#220), "file"? (an audio
+                                      clip, #299)}...] (#140)}
     DEVICE = {"template": "plain"|"eq8"|"rack"|"plugin", "name", "class_name"?,
               "parameters"?: [PARAM...], "chains"?: [{"name", "devices"?}],
               "product"?: str (a plugin's class_display_name, #71),
@@ -121,11 +123,15 @@ def _make_track(song, spec, group, return_names):
         )
     track._v["arm"] = bool(spec.get("arm", False))
     for clip in spec.get("clip_slots", ()):
-        track._clip_slots[clip["slot"]]._sim_fill(clip["name"])
+        track._clip_slots[clip["slot"]]._sim_fill(
+            clip["name"], clip.get("beats", 0.0), clip.get("file")
+        )
     track._devices = [_make_device(d) for d in spec.get("devices", ())]
     track._arrangement_clips = sorted(
         (
-            Live.Clip.Clip(c["name"], c["start_time"], c["end_time"], c.get("muted", False))
+            Live.Clip.Clip(
+                c["name"], c["start_time"], c["end_time"], c.get("muted", False), c.get("file")
+            )
             for c in spec.get("arrangement_clips", ())
         ),
         key=lambda clip: clip.start_time,
