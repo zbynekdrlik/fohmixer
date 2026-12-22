@@ -103,6 +103,8 @@ struct Run {
     song: Song,
     /// The playhead heard when they were fired.
     from: f64,
+    /// The last place heard before the first jump in it.
+    jump: Option<f64>,
 }
 
 /// The rule.
@@ -330,6 +332,9 @@ impl Takes {
                 self.jump = true;
                 self.settling = true;
                 self.told = None;
+                if let Some(run) = &mut self.run {
+                    run.jump.get_or_insert(was);
+                }
                 return vec![log(json!({"step": "jump", "from": was, "to": pos}))];
             }
             if pos > was {
@@ -455,6 +460,7 @@ impl Takes {
             no: run,
             song,
             from: pos,
+            jump: None,
         });
         acts
     }
@@ -502,7 +508,7 @@ impl Takes {
     /// The run's takes are over: the ones without a name get theirs, and one
     /// record says how each went. Nothing without a run.
     fn close(&mut self, why: &str) -> Vec<Act> {
-        let Some(song) = self.run.as_ref().map(|run| run.song.name.clone()) else {
+        let Some((song, jump)) = self.run.as_ref().map(|r| (r.song.name.clone(), r.jump)) else {
             return Vec::new();
         };
         let mut acts = Vec::new();
@@ -525,7 +531,7 @@ impl Takes {
             }
         }
         acts.push(log(
-            json!({"step": "ended", "why": why, "song": song, "takes": takes}),
+            json!({"step": "ended", "why": why, "song": song, "jump": jump, "takes": takes}),
         ));
         acts
     }
@@ -661,11 +667,11 @@ impl Takes {
         back_to_arranger: Option<bool>,
         seen: &[Seen],
     ) -> Vec<Act> {
-        let Some((song, from)) = self
+        let Some((song, from, jump)) = self
             .run
             .as_ref()
             .filter(|r| r.no == run)
-            .map(|r| (r.song.clone(), r.from))
+            .map(|r| (r.song.clone(), r.from, r.jump))
         else {
             return Vec::new();
         };
@@ -701,6 +707,7 @@ impl Takes {
                 acts.push(warn(
                     json!({"step": "early_end", "run": run, "track": helper.name,
                     "slot": shot.slot, "song": song.name, "why": lost, "beats": take.beats,
+                    "jump": jump,
                     "at": seen.time.or(self.heard.map(|h| h.0)),
                     "back_to_arranger": back_to_arranger, "plays": seen.playing}),
                 ));

@@ -2,12 +2,13 @@
 files of ``place_takes.py`` (see its docstring).
 
 A take's name gives its start, not where it must end. A jump of the playhead
-ends a take about one round trip late, and only the log's ``jump`` record
-says where (``from``, the last place heard before it). The ``ended`` record's
-``why`` is not enough: a jump that a stop follows at once ends as ``stop``.
-So the first ``jump`` between a take's fire and its closing record counts.
-A take whose jump may be missing from the log is in doubt: records that were
-lost or do not read, a jump as the reason of its end with no ``jump`` before.
+ends a take about one round trip late, and only the log says where: the
+closing record's (``ended``, ``early_end``) ``jump``, the last place heard
+before the first jump, null when none was heard. Its ``why`` is not enough: a
+jump that a stop follows at once ends as ``stop``. A closing record without
+the field leaves it to the first ``jump`` record (``from``) since the take's
+fire; then the take is in doubt when that one may be missing: records that
+were lost or do not read, a jump as the reason of its end with no ``jump``.
 A take with no closing record is one the hub lost sight of (Live offline, a
 hub that went, a track that left the list): it has no entry here.
 """
@@ -84,23 +85,27 @@ class Follower:
             helper = record["track"]
             self._open[helper] = self._open[helper]._replace(drifted=True)
         elif step == "early_end":
-            self._close(record)
+            self._close(record, record)
         elif step == "ended":
             for take in record.get("takes", ()):
-                self._close(take, record.get("why") == "jump")
+                self._close(take, record)
 
-    def _close(self, record, jumped=False):
-        found = self._open.pop(record["track"], None)
-        if found is None or found.key[1] != record["slot"]:
+    def _close(self, take, closing):
+        """``take`` is over by the record ``closing`` (its own, or one of
+        several takes)."""
+        found = self._open.pop(take["track"], None)
+        if found is None or found.key[1] != take["slot"]:
             return
+        told = "jump" in closing
+        jump = closing["jump"] if told else self._jump
         doubt = None
         if found.drifted:
             doubt = "the hub saw it leave its line"
-        elif self._lossy:
+        elif self._lossy and not told:
             doubt = "the hub's log lost records while it ran"
-        elif jumped and self._jump is None:
+        elif closing.get("why") == "jump" and jump is None:
             doubt = "a jump ended it, and the hub's log does not say where"
-        self.ends[found.key] = End(self._jump, record["beats"], doubt)
+        self.ends[found.key] = End(jump, take["beats"], doubt)
 
 
 def read_ends(folder):
