@@ -1,21 +1,19 @@
 //! The rail buttons with an automatic mode (#104, #130, D18; the approved
 //! mockup `docs/mockups/reverb-link-v1.html`, screen 2): a tap on the
 //! finger's lift does what the button did by hand, a 1 s hold turns the
-//! automatic mode on or off at its lift (the owner's ruling on #104: 1 s,
-//! not the mockup's 3 s). While it is on, the button wears an `AUTO`
+//! automatic mode on or off (the owner's ruling on #104: 1 s, not the
+//! mockup's 3 s) while the finger is still down (#298). While it is on, the button wears an `AUTO`
 //! pill, outlined while a tap overrides the rule until the next stop or
 //! start, and a second line says in plain words what the rule does now.
 //!
 //! The press's own decisions are here too (#104 review I1, M3, M4, M5; the
-//! owner's ruling on #104 of 2026-10-17): the hold acts at the LIFT once
-//! the fill is full (`rail_press`, `Hold::lifted`): at `RAIL_HOLD_MS` the
-//! press is full (`full_text`, recorded `full`, nothing sent), a lift then
-//! acts (`hold`) and a slide, a cancel, a lost capture, a hidden page or a
-//! stale press ends it with nothing done, so a lost end never acts. A press
-//! whose end never came ends at the next primary down of its type anywhere
-//! on the page (`stale_press`); a hold acts only while the page is connected
-//! and the hub's flag of this connection is known (`hold_value`), else it
-//! shows no fill and is refused (`full_step`, `hold_step`); a mismatch of
+//! owner's ruling on #298 of 2026-12-22, which replaced #104's act at the
+//! lift): the hold acts once, at `RAIL_HOLD_MS` with the finger down
+//! (`rail_press`), and the rest of the press does nothing. A press whose end
+//! never came ends at the next primary down of its type anywhere on the
+//! page (`stale_press`); a hold acts only while the page is connected and
+//! the hub's flag of this connection is known (`hold_value`), else it shows
+//! no fill and is refused (`hold_step`); a mismatch of
 //! the transport and the mics reads as a tap's override only once it
 //! outlasts the transport's last change by `SETTLE_MS` (`settling`).
 
@@ -25,8 +23,8 @@ use super::Down;
 use super::hold::Hold;
 use crate::diag::perf::Pointer;
 
-/// How long a rail button's press lasts before it is full (its lift then
-/// turns its automatic mode on or off; the owner's ruling on #104: 1 s).
+/// How long a rail button's press lasts before it turns its automatic mode
+/// on or off (the owner's ruling on #104: 1 s).
 pub const RAIL_HOLD_MS: f64 = 1000.0;
 
 /// How long after a change of the transport a mismatch of the mics still
@@ -94,9 +92,9 @@ impl Rule {
     }
 }
 
-/// A rail button's press: full at `RAIL_HOLD_MS`, acting at its lift.
+/// A rail button's press: it acts once at `RAIL_HOLD_MS`.
 pub fn rail_press() -> Hold {
-    Hold::lifted(RAIL_HOLD_MS)
+    Hold::with(RAIL_HOLD_MS)
 }
 
 /// The press a pointer's down anywhere on the page ends with nothing done
@@ -110,17 +108,11 @@ pub fn stale_press(pressing: Option<i32>, kind: Option<Pointer>, down: Down) -> 
 }
 
 /// The earlier pointer a press's restart dropped, recorded `lost`: a down of
-/// another pointer that `Hold::down` took over a press still down (a
+/// another pointer that `Hold::down` took over a press still filling (a
 /// primary down of another type, which `stale_press` leaves alone; #130
 /// re-review N2).
 pub fn restarted(before: Option<i32>, down: i32) -> Option<i32> {
     before.filter(|old| *old != down)
-}
-
-/// Whether a cancel or a lost capture of `pointer` ends the press with a
-/// `cancel` step: only the press's own pointer.
-pub fn cancels(pressing: Option<i32>, pointer: i32) -> bool {
-    pressing == Some(pointer)
 }
 
 /// What a hold sends: the automatic mode the other way, only while the
@@ -138,51 +130,37 @@ pub fn ready_hold(aut: Option<bool>, ready: bool) -> Option<bool> {
     aut.filter(|_| ready)
 }
 
-/// What a rail press shows: nothing, the fill growing, or the fill full.
+/// What a press shows: nothing, or the fill growing (gone once it acted).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fill {
     None,
     Filling,
-    Full,
 }
 
 impl Fill {
-    /// Its `data-holding`: a fill shows (growing or full).
+    /// Its `data-holding`: a fill shows.
     pub fn holding(self) -> bool {
         self != Fill::None
     }
+}
 
-    /// Its `data-full`.
-    pub fn full(self) -> bool {
-        self == Fill::Full
+/// The fill of a press `filling` (down, not acted yet): only a press that
+/// can act shows one (`hold_value`).
+pub fn fill_of(filling: bool, aut: Option<bool>, connected: bool) -> Fill {
+    press_fill(filling, hold_value(aut, connected).is_some())
+}
+
+/// The fill of a button's press (#172, #90): `filling` (down, not acted
+/// yet), shown only when the button `can` act.
+pub fn press_fill(filling: bool, can: bool) -> Fill {
+    if filling && can {
+        Fill::Filling
+    } else {
+        Fill::None
     }
 }
 
-/// The fill of a press `filling` (down, before its hold) or `full` (past
-/// it): only a press that can act shows one (`hold_value`).
-pub fn fill_of(filling: bool, full: bool, aut: Option<bool>, connected: bool) -> Fill {
-    press_fill(filling, full, hold_value(aut, connected).is_some())
-}
-
-/// The fill of a key's press (`components::hold_key`, #172, #90): `filling`
-/// (down, before its hold) or `full` (past it), shown only when the key
-/// `can` act.
-pub fn press_fill(filling: bool, full: bool, can: bool) -> Fill {
-    match (can, full, filling) {
-        (false, _, _) => Fill::None,
-        (true, true, _) => Fill::Full,
-        (true, false, true) => Fill::Filling,
-        (true, false, false) => Fill::None,
-    }
-}
-
-/// The flight recorder's step at a press's full mark: `full` (nothing is
-/// sent yet), or `refused` when it could not act (the press is dead).
-pub fn full_step(value: Option<bool>) -> &'static str {
-    if value.is_some() { "full" } else { "refused" }
-}
-
-/// The flight recorder's step of a lift that acts: `hold`, or `refused`
+/// The flight recorder's step of a hold that acts: `hold`, or `refused`
 /// when it could not act.
 pub fn hold_step(value: Option<bool>) -> &'static str {
     if value.is_some() { "hold" } else { "refused" }
@@ -240,15 +218,6 @@ pub struct RailLook {
     pub mixed: bool,
 }
 
-/// The second line while the press is full: what its lift will do.
-pub fn full_text(aut_on: bool) -> &'static str {
-    if aut_on {
-        "release — AUTO off"
-    } else {
-        "release — AUTO on"
-    }
-}
-
 /// The second line while a hold fills the button.
 pub fn hold_text(aut_on: bool) -> &'static str {
     if aut_on {
@@ -282,7 +251,6 @@ pub fn stage_look(
     };
     let sub = match (fill, on) {
         (Fill::Filling, _) => Some(hold_text(on).to_string()),
-        (Fill::Full, _) => Some(full_text(on).to_string()),
         (Fill::None, true) => known.map(|state| stage_sub(state).to_string()),
         (Fill::None, false) => None,
     };
@@ -317,9 +285,9 @@ mod tests {
         assert_eq!(ready_hold(Some(false), true), Some(false));
         assert_eq!(ready_hold(Some(true), false), None);
         assert_eq!(ready_hold(None, true), None);
-        // Not ready: no fill, the full mark refused.
+        // Not ready: no fill, the hold refused.
         assert_eq!(
-            fill_of(true, false, ready_hold(Some(false), false), true),
+            fill_of(true, ready_hold(Some(false), false), true),
             Fill::None
         );
         assert_eq!(hold_value(ready_hold(Some(false), false), true), None);
@@ -337,7 +305,28 @@ mod tests {
         assert!(press.down(1, true, 0.0));
         assert!(!press.open(1000.0_f64.next_down()));
         assert!(press.open(1000.0));
-        assert_eq!(rail_press(), Hold::lifted(1000.0));
+    }
+
+    #[test]
+    fn a_rail_hold_acts_once_at_its_check_with_the_finger_down() {
+        use super::super::hold::Lift;
+        // Held on and lifted.
+        let mut press = rail_press();
+        assert!(press.down(1, true, 0.0));
+        assert!(press.open(1000.0), "it acts here");
+        assert!(!press.open(2000.0), "once");
+        assert_eq!(press.up(1, 2500.0), Lift::Nothing, "the lift does nothing");
+        // Slid away after it acted: no slide, no second act.
+        assert!(press.down(1, true, 3000.0));
+        assert!(press.open(4000.0));
+        assert!(!press.moved(1, 0.0, 0.0) && !press.moved(1, 0.0, 300.0));
+        assert_eq!(press.up(1, 5000.0), Lift::Nothing);
+        // A lift at 1 s no check saw acts, once; one before it is the tap.
+        assert!(press.down(1, true, 6000.0));
+        assert_eq!(press.up(1, 7000.0), Lift::Open);
+        assert!(!press.open(7020.0));
+        assert!(press.down(1, true, 8000.0));
+        assert_eq!(press.up(1, 9000.0_f64.next_down()), Lift::Tap);
     }
 
     #[test]
@@ -566,21 +555,14 @@ mod tests {
         assert_eq!(stale_press(Some(5), finger, Down::touch(5, false)), Some(5));
         assert_eq!(stale_press(Some(5), finger, Down::touch(5, true)), Some(5));
         assert_eq!(stale_press(None, finger, Down::touch(5, true)), None);
-        // A cancel or a lost capture: the press's own pointer only.
-        assert!(cancels(Some(3), 3));
-        assert!(!cancels(Some(3), 4));
-        assert!(!cancels(None, 3));
     }
 
     #[test]
     fn a_keys_press_shows_its_fill_only_when_the_key_can_act() {
-        assert_eq!(press_fill(true, false, true), Fill::Filling);
-        assert_eq!(press_fill(false, true, true), Fill::Full);
-        assert_eq!(press_fill(true, true, true), Fill::Full);
-        assert_eq!(press_fill(false, false, true), Fill::None);
-        for (filling, full) in [(true, false), (false, true), (true, true), (false, false)] {
-            assert_eq!(press_fill(filling, full, false), Fill::None);
-        }
+        assert_eq!(press_fill(true, true), Fill::Filling);
+        assert_eq!(press_fill(false, true), Fill::None);
+        assert_eq!(press_fill(true, false), Fill::None);
+        assert_eq!(press_fill(false, false), Fill::None);
     }
 
     #[test]
@@ -592,63 +574,16 @@ mod tests {
         assert_eq!(hold_value(Some(false), false), None);
         assert_eq!(hold_value(None, false), None);
         // The fill and the hold's lines only for a press that can act.
-        assert_eq!(fill_of(true, false, Some(false), true), Fill::Filling);
-        assert_eq!(fill_of(true, false, Some(true), true), Fill::Filling);
-        assert_eq!(fill_of(false, true, Some(true), true), Fill::Full);
-        assert_eq!(fill_of(false, true, Some(false), true), Fill::Full);
-        assert_eq!(fill_of(false, false, Some(true), true), Fill::None);
-        assert_eq!(fill_of(true, false, None, true), Fill::None);
-        assert_eq!(fill_of(false, true, None, true), Fill::None);
-        assert_eq!(fill_of(true, false, Some(true), false), Fill::None);
-        assert_eq!(fill_of(false, true, Some(true), false), Fill::None);
-        assert_eq!(
-            [
-                Fill::None.holding(),
-                Fill::Filling.holding(),
-                Fill::Full.holding()
-            ],
-            [false, true, true]
-        );
-        assert_eq!(
-            [Fill::None.full(), Fill::Filling.full(), Fill::Full.full()],
-            [false, false, true]
-        );
-        // The recorder's step at the full mark.
-        assert_eq!(full_step(Some(true)), "full");
-        assert_eq!(full_step(Some(false)), "full");
-        assert_eq!(full_step(None), "refused");
+        assert_eq!(fill_of(true, Some(false), true), Fill::Filling);
+        assert_eq!(fill_of(true, Some(true), true), Fill::Filling);
+        assert_eq!(fill_of(false, Some(true), true), Fill::None);
+        assert_eq!(fill_of(true, None, true), Fill::None);
+        assert_eq!(fill_of(true, Some(true), false), Fill::None);
+        assert!(Fill::Filling.holding() && !Fill::None.holding());
         // The recorder's step at the hold.
         assert_eq!(hold_step(Some(true)), "hold");
         assert_eq!(hold_step(Some(false)), "hold");
         assert_eq!(hold_step(None), "refused");
-    }
-
-    #[test]
-    fn a_full_press_says_what_its_lift_will_do() {
-        assert_eq!(full_text(false), "release — AUTO on");
-        assert_eq!(full_text(true), "release — AUTO off");
-        let line = |aut, fill| stage_look(aut, Some(true), Some(true), fill, false).sub;
-        assert_eq!(
-            line(Some(false), Fill::Full).as_deref(),
-            Some("release — AUTO on")
-        );
-        assert_eq!(
-            line(Some(true), Fill::Full).as_deref(),
-            Some("release — AUTO off")
-        );
-        assert_eq!(line(None, Fill::Full).as_deref(), Some("release — AUTO on"));
-        assert_eq!(
-            line(Some(true), Fill::Filling).as_deref(),
-            Some("hold… AUTO off")
-        );
-        assert_eq!(
-            line(Some(true), Fill::None).as_deref(),
-            Some("PLAY · muted")
-        );
-        assert_eq!(line(Some(false), Fill::None), None);
-        // The pill and the light stay what they were.
-        let look = stage_look(Some(true), Some(true), Some(false), Fill::Full, false);
-        assert_eq!((look.aut, look.lit), (Aut::Held, true));
     }
 
     #[test]

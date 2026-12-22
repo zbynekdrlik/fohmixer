@@ -373,6 +373,14 @@ exclude_re = [
   # touch-guard.spec.ts drives them on every tap target of the surface.
   "fohmixer-ui/src/components/mod\\.rs.*(replace|in) (owns_touches|owns_surface)( |$)",
   "fohmixer-ui/src/components/buttons\\.rs.*(replace|in) toggle_flag( |$)",
+  # Equivalent (#298): a guarded mute's hold is 500 ms, the same press as
+  # Hold's default (SEL's HOLD_MS); behave::mute tests it at 500 ms.
+  "fohmixer-ui/src/behave/mute\\.rs.*replace mute_press -> Hold with Default::default\\(\\)",
+  # components/press.rs (#298): HoldPress carries pointer events, the page
+  # clock, the one check's timer and the page's listeners into the tested
+  # behave::hold::Hold. mute-hold.spec.ts and controls.spec.ts hold, tap,
+  # slide, cancel and lose presses and count the writes and `rail` steps.
+  "fohmixer-ui/src/components/press\\.rs.*(replace|in) HoldPress(<[^>]*>)?::\\w+( |$)",
   # components/meter.rs (#151): animate_bars (the meters' frame loop:
   # raf::animate, dom child lookups and style/attribute writes; its
   # decisions are the tested behave::meter MeterBar, level_to_pos and

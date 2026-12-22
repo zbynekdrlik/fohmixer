@@ -151,8 +151,7 @@
     white-space: nowrap;
 }
 
-.pst-note,
-.pst-release {
+.pst-note {
     position: relative;
     margin-top: 3px;
     overflow: hidden;
@@ -160,19 +159,6 @@
     font: 600 10.5px/1.25 var(--ui);
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-.pst-release {
-    display: none;
-    color: #a9c8ff;
-}
-
-.pst-key[data-full="true"] .pst-note {
-    display: none;
-}
-
-.pst-key[data-full="true"] .pst-release {
-    display: block;
 }
 
 /* The one on stage: lit, the mockup's teal. */
@@ -226,9 +212,7 @@
 
 /* Phones: the keys' second line goes, the names keep their row. */
 @media (max-height: 520px), (max-width: 520px) {
-    .pst-note,
-    .pst-release,
-    .pst-key[data-full="true"] .pst-release {
+    .pst-note {
         display: none;
     }
 

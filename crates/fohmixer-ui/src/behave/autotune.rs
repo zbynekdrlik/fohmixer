@@ -4,7 +4,7 @@
 //!
 //! Two states only (spec §2.2): AUT on, the hub's rule switches each
 //! singer's tracks; AUT off, every singer is on DRY. A 1 s hold switches
-//! AUT at its lift (the press is `behave::rail`'s, as the merged STAGE
+//! AUT (the press is `behave::rail`'s, as the merged STAGE
 //! button's); a tap opens the singers' panel and sends nothing. The button
 //! is lit in the former toggle's orange while every singer tunes, dark
 //! while none does, and mixed (dark, an orange ring, half its light) while
@@ -21,7 +21,7 @@
 use fohmixer_proto::client::{AutotuneState, SingerState, TargetState, TrackState};
 
 use super::hold::{Hold, Lift};
-use super::rail::{AUT_BADGE, Aut, Fill, RAIL_HOLD_MS, RailLook, full_text, hold_text};
+use super::rail::{AUT_BADGE, Aut, Fill, RailLook, hold_text};
 
 /// The key in force as the button and the panel name it: `F`, `F#m`, or
 /// `—` outside a song or in a keyless one (spec §9).
@@ -162,7 +162,6 @@ pub fn autotune_look(state: Option<&AutotuneState>, fill: Fill) -> RailLook {
     let shows = shown(s);
     let sub = match fill {
         Fill::Filling => hold_text(s.aut).to_string(),
-        Fill::Full => full_text(s.aut).to_string(),
         Fill::None => second_line(s),
     };
     RailLook {
@@ -443,12 +442,12 @@ pub fn swallows_up(dismissed: Option<i32>, pointer: i32) -> bool {
 /// tap (a slide past 10 px, a cancel or a lost capture ends it with nothing
 /// done), never at its down; a long press acts at its lift too.
 pub fn switch_press() -> Hold {
-    Hold::lifted(RAIL_HOLD_MS)
+    Hold::tap_only()
 }
 
 /// Whether a switch's lift acts.
 pub fn switch_acts(lift: Lift) -> bool {
-    matches!(lift, Lift::Tap | Lift::Open)
+    lift == Lift::Tap
 }
 
 #[cfg(test)]
@@ -775,7 +774,7 @@ mod tests {
                 mixed: false,
             }
         );
-        assert_eq!(autotune_look(None, Fill::Full).sub, None);
+        assert_eq!(autotune_look(None, Fill::Filling).sub, None);
     }
 
     #[test]
@@ -794,16 +793,14 @@ mod tests {
     }
 
     #[test]
-    fn a_press_shows_the_shared_hold_and_full_lines() {
+    fn a_press_shows_the_shared_holds_line() {
         let on = state(true, Some(true), Some("F"), two_tuning());
         let off_state = state(false, Some(true), Some("F"), two_tuning());
         let sub = |s: &AutotuneState, fill| autotune_look(Some(s), fill).sub.unwrap();
         assert_eq!(sub(&on, Fill::Filling), hold_text(true));
         assert_eq!(sub(&off_state, Fill::Filling), hold_text(false));
-        assert_eq!(sub(&on, Fill::Full), full_text(true));
-        assert_eq!(sub(&off_state, Fill::Full), full_text(false));
         // The light and the pill stay.
-        let held = autotune_look(Some(&on), Fill::Full);
+        let held = autotune_look(Some(&on), Fill::Filling);
         assert_eq!((held.lit, held.aut), (true, Aut::Run));
     }
 
@@ -1165,22 +1162,19 @@ mod tests {
         // PR #150 review M1.
         let mut tap = switch_press();
         assert!(tap.down(5, true, 0.0));
-        assert_eq!(tap.up(5, 100.0), Lift::Tap);
-        assert!(switch_acts(Lift::Tap));
+        assert!(switch_acts(tap.up(5, 100.0)));
         let mut slid = switch_press();
         assert!(slid.down(5, true, 0.0));
         assert!(!slid.moved(5, 0.0, 0.0), "the first move anchors");
         assert!(slid.moved(5, 0.0, 30.0), "a slide past 10 px ends it");
-        assert_eq!(slid.up(5, 200.0), Lift::Nothing);
-        assert!(!switch_acts(Lift::Nothing));
+        assert!(!switch_acts(slid.up(5, 200.0)));
         let mut long = switch_press();
         assert!(long.down(5, true, 0.0));
-        assert_eq!(long.up(5, 1500.0), Lift::Open, "a long press");
-        assert!(switch_acts(Lift::Open));
+        assert!(!long.open(1500.0), "never under the finger (#298)");
+        assert!(switch_acts(long.up(5, 1500.0)), "a long press");
         let mut cancelled = switch_press();
         assert!(cancelled.down(5, true, 0.0));
         cancelled.cancel(5);
         assert_eq!(cancelled.up(5, 100.0), Lift::Nothing);
-        assert_eq!(switch_press(), Hold::lifted(RAIL_HOLD_MS));
     }
 }

@@ -4,7 +4,7 @@ import type { PointerStep } from "./support/live";
 import { LiveClient, dispatchPointer, hubEvents, openSurface, pageEvents, strip, until } from "./support/live";
 
 // The recording watch (#172): a strip's ARM key above SEL and the column
-// foot's REC key, both a 1 s hold that acts at its lift, on SimLive's band.
+// foot's REC key, both a 1 s hold (it acts with the finger down, #298), on SimLive's band.
 
 const TRACK = "live_set tracks 1";
 const NAME = "Hand2 #";
@@ -83,7 +83,7 @@ test.describe("The recording watch", () => {
     await expect(recKey(page)).toHaveAttribute("data-state", "off");
     expect(await live.get("band", TRACK, "arm")).toBe(false);
 
-    const want = ["press", "tap", "press", "slid", "press", "full", "hold", "press", "full", "hold"];
+    const want = ["press", "tap", "press", "slid", "press", "hold", "press", "hold"];
     expect(await steps("arm", since, (s) => s.length >= want.length)).toEqual(want);
   });
 
@@ -131,7 +131,7 @@ test.describe("The recording watch", () => {
     await live.call("band", "live_set", "stop_playing");
     await expect(foot).toHaveAttribute("data-state", "off");
 
-    const want = ["press", "tap", "press", "full", "hold", "press", "full", "hold"];
+    const want = ["press", "tap", "press", "hold", "press", "hold"];
     expect(await steps("rec", since, (s) => s.length >= want.length)).toEqual(want);
     // The hub's log says when and why each change came.
     const records = await until(

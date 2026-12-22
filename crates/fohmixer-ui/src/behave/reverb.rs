@@ -3,7 +3,7 @@
 //!
 //! The REVERB rail button (the approved mockup reverb-link-v2, screen 3):
 //! a tap asks the hub for the reverb faders 10 dB down or back, a 1 s hold
-//! turns REVERB AUT on or off at its lift (the press is `behave::rail`'s,
+//! turns REVERB AUT on or off (the press is `behave::rail`'s,
 //! as the merged STAGE button's). It is lit at the song level and dark
 //! while lowered; with REVERB AUT on it wears the `AUTO` pill, outlined
 //! while a tap overrides the rule until the next stop or start, and a
@@ -15,7 +15,7 @@
 use fohmixer_proto::client::{ReverbFader, ReverbState};
 use fohmixer_proto::volume::value2db;
 
-use super::rail::{Aut, Fill, RailLook, full_text, hold_text};
+use super::rail::{Aut, Fill, RailLook, hold_text};
 
 /// Whether the REVERB button takes a tap: none before the hub's state
 /// and while every reverb fader's Live is `down` (#178: waiting, dimmed,
@@ -77,7 +77,6 @@ pub fn reverb_look(state: Option<&ReverbState>, fill: Fill) -> RailLook {
     };
     let sub = match fill {
         Fill::Filling => Some(hold_text(s.aut).to_string()),
-        Fill::Full => Some(full_text(s.aut).to_string()),
         Fill::None => reverb_sub(s, lowered),
     };
     RailLook {
@@ -376,11 +375,11 @@ mod tests {
                 mixed: false,
             }
         );
-        assert_eq!(reverb_look(None, Fill::Full).sub, None);
+        assert_eq!(reverb_look(None, Fill::Filling).sub, None);
     }
 
     #[test]
-    fn a_press_shows_its_hold_and_full_lines_and_keeps_the_rest() {
+    fn a_press_shows_its_holds_line_and_keeps_the_rest() {
         let playing = with(true, None, Some(true), false);
         let off = with(false, None, None, false);
         assert_eq!(
@@ -388,14 +387,9 @@ mod tests {
             Some("hold… AUTO off")
         );
         assert_eq!(line(&off, Fill::Filling).as_deref(), Some("hold… AUTO on"));
-        assert_eq!(
-            line(&playing, Fill::Full).as_deref(),
-            Some("release — AUTO off")
-        );
-        assert_eq!(line(&off, Fill::Full).as_deref(), Some("release — AUTO on"));
         // The light, the pill and the line's colour stay what they were.
         let lowered = with(true, Some(Low::Tap), Some(true), false);
-        let held = reverb_look(Some(&lowered), Fill::Full);
+        let held = reverb_look(Some(&lowered), Fill::Filling);
         assert_eq!((held.lit, held.aut, held.low), (false, Aut::Held, true));
         let filling = reverb_look(Some(&playing), Fill::Filling);
         assert_eq!(

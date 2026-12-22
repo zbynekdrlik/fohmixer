@@ -26,6 +26,7 @@ pub mod meter;
 pub mod overlay;
 pub mod pan;
 pub mod params;
+mod press;
 pub mod rail;
 pub mod rec;
 pub mod scene_news;
@@ -317,7 +318,7 @@ pub fn ControlView(
         }
         .into_any(),
         // The REVERB rail button (#130, D18): a tap lowers or returns the
-        // reverb faders, a 1 s hold turns REVERB AUT at its lift.
+        // reverb faders, a 1 s hold turns REVERB AUT.
         Control::Reverb { label } => {
             let label = label.unwrap_or_else(|| "REVERB".to_string());
             view! { <RuleButton kind=RuleKind::Reverb label=label /> }.into_any()

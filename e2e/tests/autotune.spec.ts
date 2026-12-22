@@ -26,7 +26,7 @@ import {
 // AUTOTUNE toggle stood) shows AUT, the state and the key in force on its
 // second line (`off · C`, `stopped · C`, `no song`, `checking · C`,
 // `tuning · C`, `tuning · C · 1 off`), lit while every singer tunes; a 1 s
-// hold turns AUT on or off at its lift; a tap opens the singers' panel and
+// hold turns AUT on or off; a tap opens the singers' panel and
 // sends nothing. The hub's rule switches each singer's tracks through the
 // real hub and SimLive: SimLive's band track 6 (Vocal 2 repro#, a `Latencies`
 // rack on top, an Auto-Tune Artist in its chain 0) is the singer VOX1's PA
@@ -196,10 +196,9 @@ function watchedLines(page: Page): Promise<string[]> {
   return page.evaluate(() => (window as any).tuneLines);
 }
 
-/** A 1 s hold of the button, lifted once full: its look at 1.2 s. */
+/** A 1 s hold of the button, lifted 0.2 s after it acted: its look at 0.3 s. */
 async function hold(button: Locator) {
-  const press = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 1200 }, { snap: true }]);
-  await dispatchPointer(button, [{ type: "pointerup" }]);
+  const press = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 300 }, { snap: true }, { wait: 900 }, { type: "pointerup" }]);
   return press.snaps[0];
 }
 
@@ -267,7 +266,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     return button;
   }
 
-  test("the button reads AUT, the state and the key; 118 × 44, no fader height lost; a 1 s hold turns AUT on and off at its lift", async ({ page }) => {
+  test("the button reads AUT, the state and the key; 118 × 44, no fader height lost; a 1 s hold turns AUT on and off", async ({ page }) => {
     const button = await setUp(page);
     // Where the AUTOTUNE toggle stood, its touches its own (#43 PR G).
     const rail = page.getByTestId("rail").locator(".rail-main > *");
@@ -297,11 +296,11 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     await expect(button.getByTestId("aut-badge")).toHaveCount(0);
     await expect(button.getByTestId("btn-sub")).toHaveText("off · —");
     expect(await clipped(button)).toEqual([]);
-    // A 1 s hold: full at 1 s, nothing sent before the lift; AUT on at it.
+    // A 1 s hold turns AUT on.
     const since = Date.now();
     const sincePage = await pageNow(page);
-    const full = await hold(button);
-    expect(full).toMatchObject({ holding: "true", full: "true", sub: "release — AUTO on", failed: false });
+    const on = await hold(button);
+    expect(on).toMatchObject({ holding: "true", sub: "hold… AUTO on", failed: false });
     await until(async () => live.autotune?.aut, (v: boolean) => v === true, "AUTOTUNE AUT on");
     await expect(button).toHaveAttribute("data-aut", "run");
     await expect(button.getByTestId("aut-badge")).toHaveText("AUTO");
@@ -319,13 +318,13 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     expect(records.filter((r) => r.step === "refused")).toEqual([]);
     // Stopped: nothing tunes.
     expect(await macros(live)).toEqual(DRY);
-    // A second hold turns it off at its lift.
+    // A second hold turns it off.
     const off = await hold(button);
-    expect(off).toMatchObject({ holding: "true", full: "true", sub: "release — AUTO off" });
+    expect(off).toMatchObject({ holding: "true", sub: "hold… AUTO off" });
     await until(async () => live.autotune?.aut, (v: boolean) => v === false, "AUTOTUNE AUT off again");
     await expect(button).toHaveAttribute("data-aut", "off");
     await expect(button.getByTestId("btn-sub")).toHaveText("off · —");
-    expect(await railSteps(sincePage, (s) => s.filter((w) => w === "hold").length >= 2)).toEqual(["press", "full", "hold", "press", "full", "hold"]);
+    expect(await railSteps(sincePage, (s) => s.filter((w) => w === "hold").length >= 2)).toEqual(["press", "hold", "press", "hold"]);
   });
 
   test("a song played with AUT on tunes after the keys read back; a singer's off switch takes both tracks DRY; a stop goes DRY", async ({ page }) => {
@@ -572,6 +571,24 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     expect((await autotuneRecords(since)).filter((r) => r.step === "singer").map((r) => r.off)).toEqual([true, false]);
   });
 
+  test("a singer's switch held past 1 s acts only at its lift, once: it is a tap, not a hold (#298)", async ({ page }) => {
+    const button = await setUp(page);
+    await button.click();
+    const sw = page.getByTestId("autotune-panel").getByTestId("autotune-singer-switch");
+    await expect(sw).toHaveText("OFF");
+    const since = Date.now();
+    await dispatchPointer(sw, [{ type: "pointerdown" }, { wait: 1200 }]);
+    expect((await hubStatus()).autotune.singers_off ?? [], "nothing under the finger").toEqual([]);
+    await expect(sw).toHaveText("OFF");
+    await dispatchPointer(sw, [{ type: "pointerup" }]);
+    await until(async () => (await hubStatus()).autotune.singers_off ?? [], (v: string[]) => v.length === 1, "the singer off at the lift");
+    await expect(sw).toHaveText("ON");
+    // A real tap puts it back on: the only other switch.
+    await sw.click();
+    await until(async () => (await hubStatus()).autotune.singers_off ?? [], (v: string[]) => v.length === 0, "the singer on again");
+    expect((await autotuneRecords(since)).filter((r) => r.step === "singer").map((r) => r.off)).toEqual([true, false]);
+  });
+
   test("a hold on a red AUTOTUNE does nothing: no fill, AUT stays off (M2)", async ({ page }) => {
     await live.call("band", "live_set", "stop_playing");
     layouts = watchLayouts(page);
@@ -584,8 +601,8 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     const since = Date.now();
     const press = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 400 }, { snap: true }, { wait: 800 }, { snap: true }]);
     await dispatchPointer(button, [{ type: "pointerup" }]);
-    expect(press.snaps[0]).toMatchObject({ holding: "false", full: "false" });
-    expect(press.snaps[1]).toMatchObject({ holding: "false", full: "false" });
+    expect(press.snaps[0]).toMatchObject({ holding: "false" });
+    expect(press.snaps[1]).toMatchObject({ holding: "false" });
     await page.waitForTimeout(500);
     expect(live.autotune?.aut ?? false).toBe(false);
     expect((await hubStatus()).autotune.aut).toBe(false);
@@ -842,9 +859,9 @@ test.describe("AUTOTUNE and its singers' panel", () => {
       { type: "pointerup" },
       { wait: 100 },
     ]);
-    expect(press.snaps[0]).toMatchObject({ holding: "false", full: "false" });
-    expect(press.snaps[0].sub).not.toMatch(/hold…|release —/);
-    expect(press.snaps[1].full).toBe("false");
+    expect(press.snaps[0]).toMatchObject({ holding: "false" });
+    expect(press.snaps[0].sub).not.toMatch(/hold…/);
+    expect(press.snaps[1].holding).toBe("false");
     await expect.poll(() => page.evaluate(() => (window as any).tuneFlashes)).toBe(2);
     await page.waitForTimeout(600);
     expect(await page.evaluate(() => (window as any).tuneFlashes)).toBe(2);

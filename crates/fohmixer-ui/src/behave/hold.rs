@@ -12,14 +12,13 @@
 //! touch for `OPEN_GUARD_MS` (a second tap at SEL's spot would land on the
 //! detail's left box; `guard_left`: a new layout's remount does not guard again).
 //!
-//! A rail button with an automatic mode (#104, #130, D18) presses the same
-//! way with its own hold (`behave::rail::RAIL_HOLD_MS`) but acts at its
-//! lift (`Hold::lifted`, the owner's ruling on #104 of 2026-10-17): its
-//! check only makes the press full, a lift while full acts (`Lift::Open`)
-//! unless the full mark was refused (`Hold::refuse`), and a full press still
-//! ends with nothing done at a slide, a cancel, a lost capture or a hidden
-//! page (`Hold::leave`), so a lost end never acts. A lift before the hold
-//! is the button's tap.
+//! Every other button that acts by a hold presses the same way with its own
+//! time ([`Hold::with`], #298, the owner's ruling of 2026-12-22, which
+//! replaced #104's act at the lift): a rail button, ARM, REC, Presenter's
+//! keys (`behave::rail::rail_press`, 1 s) and a guarded mute
+//! (`behave::mute::mute_press`, 0.5 s). The hold acts once, at its check
+//! with the finger down; the rest of that press does nothing. A lift before
+//! the hold is the button's tap (`components::press` carries it out).
 
 /// How long a press on SEL lasts before it opens the channel detail.
 pub const HOLD_MS: f64 = 500.0;
@@ -54,50 +53,40 @@ pub fn guard_left(opened_at: f64, now: f64) -> f64 {
     (OPEN_GUARD_MS - (now - opened_at)).max(0.0)
 }
 
+/// How much later than the hold its check comes (ms), so a coarse clock
+/// never finds the press a hair short of it.
+const CHECK_SLACK_MS: f64 = 20.0;
+
 /// One press: its pointer, when it went down, where its first move
-/// anchored it (none before that move), whether it passed its check (SEL's
-/// opened the detail; a rail press is full) and whether that full mark was
-/// refused (a rail press that could not act: its lift does nothing).
+/// anchored it (none before that move), and whether it passed its check
+/// (SEL's opened the detail, another button acted).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Press {
     pointer: i32,
     at: f64,
     anchor: Option<(f64, f64)>,
     opened: bool,
-    refused: bool,
-}
-
-/// When a held press acts: SEL's at its check (opening the detail is
-/// harmless), a rail button's at its lift once full (#104: a lost end never
-/// acts).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Acts {
-    AtCheck,
-    AtLift,
 }
 
 /// What a lift ends ([`Hold::up`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lift {
-    /// Lifted before the hold: a tap (the hint).
+    /// Lifted before the hold: a tap (SEL's hint).
     Tap,
     /// Lifted after the hold, which no check has seen yet (a late timer):
-    /// the detail opens now; a rail press's lift while full (it acts now).
+    /// it acts now.
     Open,
-    /// Another pointer's lift, a press that already opened the detail, or a
-    /// rail press whose full mark was refused.
+    /// Another pointer's lift, or a press that already acted.
     Nothing,
 }
 
-/// A press that lasts its hold: the SEL key's ([`HOLD_MS`], the default)
-/// and a rail button's with an automatic mode (#104, #130, D18:
-/// `behave::rail::RAIL_HOLD_MS`).
+/// A press that lasts its hold: the SEL key's ([`HOLD_MS`], the default) or
+/// another button's own ([`Hold::with`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hold {
     press: Option<Press>,
     /// How long a press lasts before it holds (ms).
     ms: f64,
-    acts: Acts,
 }
 
 impl Default for Hold {
@@ -107,36 +96,28 @@ impl Default for Hold {
 }
 
 impl Hold {
-    /// A press that holds after `ms` and acts at its check (SEL's).
+    /// A press that holds after `ms`, acting at its check.
     pub fn with(ms: f64) -> Self {
-        Self {
-            press: None,
-            ms,
-            acts: Acts::AtCheck,
-        }
+        Self { press: None, ms }
     }
 
-    /// A press that is full after `ms` and acts at its lift once full (a
-    /// rail button's, #104).
-    pub fn lifted(ms: f64) -> Self {
-        Self {
-            press: None,
-            ms,
-            acts: Acts::AtLift,
-        }
+    /// A press with no hold: however long, it is a tap at its lift, unless a
+    /// slide, a cancel or a lost capture ended it (a sheet's keys,
+    /// AUTOTUNE's singer switch: a finger resting before it scrolls the
+    /// list picks nothing, #298).
+    pub fn tap_only() -> Self {
+        Self::with(f64::INFINITY)
     }
 
-    /// Whether the press is full: past its check and not refused.
-    pub fn full(&self) -> bool {
-        self.press.is_some_and(|p| p.opened && !p.refused)
+    /// How long after the down the press's one check comes (ms).
+    pub fn check_after(&self) -> u64 {
+        (self.ms + CHECK_SLACK_MS) as u64
     }
 
-    /// The full mark could not act (#104: the page not connected, the hub's
-    /// flag not known): the press is dead, its lift does nothing.
-    pub fn refuse(&mut self) {
-        if let Some(press) = self.press.as_mut().filter(|p| p.opened) {
-            press.refused = true;
-        }
+    /// The pointer of a press that has not acted yet: its end is recorded,
+    /// the end of one that acted is not.
+    pub fn filling(&self) -> Option<i32> {
+        self.press.filter(|p| !p.opened).map(|p| p.pointer)
     }
 
     /// The press's pointer, opened or not.
@@ -144,10 +125,13 @@ impl Hold {
         self.press.map(|p| p.pointer)
     }
 
-    /// The page went hidden: any press ends, with neither a tap nor a hold;
-    /// the pointer it ended.
+    /// The page went hidden, or the press's end never came: any press ends,
+    /// with neither a tap nor a hold; the pointer it ended, none when it
+    /// had acted already (or nothing pressed).
     pub fn leave(&mut self) -> Option<i32> {
-        self.press.take().map(|p| p.pointer)
+        let filling = self.filling();
+        self.press = None;
+        filling
     }
 
     /// Pointer `pointer` went down at `now` (`primary`: no other pointer
@@ -165,7 +149,6 @@ impl Hold {
             at: now,
             anchor: None,
             opened: false,
-            refused: false,
         });
         true
     }
@@ -173,7 +156,7 @@ impl Hold {
     /// Whether a press is down that has not opened the detail (the button
     /// fills meanwhile).
     pub fn holding(&self) -> bool {
-        self.press.is_some_and(|p| !p.opened)
+        self.filling().is_some()
     }
 
     /// Whether the press has lasted the hold at `now` and not opened the
@@ -198,14 +181,12 @@ impl Hold {
     /// Pointer `pointer` moved to `x`, `y`: whether that ended its press
     /// (slid off it: no tap, nothing opens, the fill clears). The press's
     /// first move only anchors it there; a press that opened the detail
-    /// already has nothing left to end (its finger moving on is no slide),
-    /// while a full rail press still slides off (nothing acts).
+    /// (or acted) has nothing left to end: its finger moving on is no slide.
     pub fn moved(&mut self, pointer: i32, x: f64, y: f64) -> bool {
-        let at_lift = self.acts == Acts::AtLift;
         let Some(press) = self
             .press
             .as_mut()
-            .filter(|p| p.pointer == pointer && (!p.opened || at_lift))
+            .filter(|p| p.pointer == pointer && !p.opened)
         else {
             return false;
         };
@@ -227,11 +208,7 @@ impl Hold {
         };
         self.press = None;
         if press.opened {
-            if self.acts == Acts::AtLift && !press.refused {
-                Lift::Open
-            } else {
-                Lift::Nothing
-            }
+            Lift::Nothing
         } else if lasted(press.at, self.ms, now) {
             Lift::Open
         } else {
@@ -240,11 +217,12 @@ impl Hold {
     }
 
     /// Pointer `pointer` was cancelled or lost its capture: its press ends,
-    /// no tap, nothing opens.
-    pub fn cancel(&mut self, pointer: i32) {
-        if self.press.is_some_and(|p| p.pointer == pointer) {
-            self.press = None;
+    /// no tap, nothing opens. Whether that ended a press still filling.
+    pub fn cancel(&mut self, pointer: i32) -> bool {
+        if self.press.is_none_or(|p| p.pointer != pointer) {
+            return false;
         }
+        self.leave().is_some()
     }
 }
 
@@ -279,87 +257,48 @@ mod tests {
     }
 
     #[test]
-    fn a_rail_press_is_full_at_exactly_1000_ms_and_acts_at_its_lift() {
-        let mut h = Hold::lifted(1000.0);
-        assert!(h.down(1, true, 0.0));
-        assert!(!h.full());
-        assert!(!h.open(1000.0_f64.next_down()));
-        assert!(h.holding() && !h.full(), "filling");
-        assert!(h.open(1000.0));
-        assert!(h.full() && !h.holding(), "full");
-        assert!(!h.open(1500.0), "once");
-        assert_eq!(h.pressing(), Some(1));
-        // Another pointer's lift ends nothing; its own acts.
-        assert_eq!(h.up(2, 1600.0), Lift::Nothing);
-        assert!(h.full());
-        assert_eq!(h.up(1, 1600.0), Lift::Open);
-        assert!(!h.full());
-        // A lift a hair before is a tap; one after that no check saw acts.
-        assert!(h.down(2, true, 0.0));
-        assert_eq!(h.up(2, 1000.0_f64.next_down()), Lift::Tap);
-        assert!(h.down(3, true, 0.0));
-        assert_eq!(h.up(3, 1000.0), Lift::Open);
-        assert_eq!(Hold::lifted(1000.0).acts, Acts::AtLift);
-        assert_eq!(Hold::with(1000.0).acts, Acts::AtCheck);
-    }
-
-    #[test]
-    fn a_refused_full_mark_makes_the_lift_do_nothing_and_never_a_tap() {
-        let mut h = Hold::lifted(1000.0);
-        // A refusal before the full mark does nothing: the press still fills
-        // and acts at its lift.
-        assert!(h.down(1, true, 0.0));
-        h.refuse();
-        assert!(h.holding(), "no full mark yet: nothing to refuse");
-        assert!(h.open(1000.0));
-        assert!(h.full(), "the early refusal left no mark");
-        assert_eq!(h.up(1, 1100.0), Lift::Open);
-        // Refused at the full mark: dead, still down until its end, and its
-        // lift does nothing.
-        assert!(h.down(1, true, 2000.0));
-        assert!(h.open(3000.0));
-        h.refuse();
-        assert!(!h.full() && !h.holding());
-        assert_eq!(h.pressing(), Some(1), "still down until its end");
-        assert_eq!(h.up(1, 3500.0), Lift::Nothing);
-        // A new press starts afresh.
-        assert!(h.down(1, true, 4000.0));
-        assert!(h.open(5000.0));
-        assert!(h.full());
-        assert_eq!(h.up(1, 5100.0), Lift::Open);
-    }
-
-    #[test]
-    fn a_full_rail_press_ends_with_nothing_done_at_a_slide_a_cancel_or_a_hide() {
-        let full = || {
-            let mut h = Hold::lifted(1000.0);
-            assert!(h.down(1, true, 0.0));
-            assert!(h.open(1000.0));
-            h
-        };
-        // A slide past 10 px from the first move.
-        let mut h = full();
-        assert!(!h.moved(1, 50.0, 50.0), "the anchor");
-        assert!(!h.moved(1, 60.0, 50.0), "exactly 10 px");
-        assert!(h.moved(1, 60.0_f64.next_up(), 50.0));
-        assert_eq!((h.full(), h.up(1, 1500.0)), (false, Lift::Nothing));
-        // A cancel or a lost capture.
-        let mut h = full();
-        h.cancel(2);
-        assert!(h.full(), "another pointer's cancel");
-        h.cancel(1);
-        assert_eq!((h.full(), h.up(1, 1500.0)), (false, Lift::Nothing));
-        // A hidden page.
-        let mut h = full();
+    fn a_press_that_acted_ends_silently_and_one_still_filling_says_so() {
+        // The ends that say whether a press was undone (the recorder's
+        // `cancel` and `lost`): only one that has not acted.
+        let mut acted = Hold::with(1000.0);
+        assert!(acted.down(1, true, 0.0));
+        assert!(acted.open(1000.0));
+        assert_eq!((acted.filling(), acted.pressing()), (None, Some(1)));
+        let mut h = acted;
+        assert!(!h.cancel(1), "acted: nothing undone");
+        assert_eq!(h.pressing(), None, "and over");
+        let mut h = acted;
+        assert_eq!(h.leave(), None);
+        assert_eq!(h.pressing(), None);
+        let mut filling = Hold::with(1000.0);
+        assert_eq!(filling.filling(), None);
+        assert!(filling.down(1, true, 0.0));
+        assert_eq!(filling.filling(), Some(1));
+        let mut h = filling;
+        assert!(!h.cancel(2), "another pointer's");
+        assert!(h.cancel(1));
+        assert!(!h.cancel(1), "once");
+        let mut h = filling;
         assert_eq!(h.leave(), Some(1));
         assert_eq!(h.up(1, 1500.0), Lift::Nothing);
-        // SEL's opened press keeps sliding nothing off.
-        let mut menu = Hold::default();
-        assert!(menu.down(1, true, 0.0));
-        assert!(menu.open(500.0));
-        assert!(!menu.moved(1, 0.0, 0.0));
-        assert!(!menu.moved(1, 0.0, 300.0));
-        assert_eq!(menu.up(1, 600.0), Lift::Nothing);
+    }
+
+    #[test]
+    fn a_press_with_no_hold_is_a_tap_at_any_length_and_slides_off() {
+        let mut h = Hold::tap_only();
+        assert!(h.down(1, true, 0.0));
+        assert!(!h.open(1.0e9), "it never acts under the finger");
+        assert_eq!(h.up(1, 1.0e9), Lift::Tap);
+        assert!(h.down(1, true, 0.0));
+        assert!(!h.moved(1, 0.0, 0.0));
+        assert!(h.moved(1, 0.0, 11.0));
+        assert_eq!(h.up(1, 2000.0), Lift::Nothing);
+    }
+
+    #[test]
+    fn the_check_comes_20_ms_after_the_hold() {
+        assert_eq!(Hold::with(1000.0).check_after(), 1020);
+        assert_eq!(Hold::default().check_after(), 520);
     }
 
     #[test]
@@ -378,7 +317,8 @@ mod tests {
         assert!(h.down(8, true, 0.0));
         assert!(h.open(1000.0));
         assert_eq!(h.pressing(), Some(8));
-        assert_eq!(h.leave(), Some(8));
+        assert_eq!(h.leave(), None, "it acted: nothing undone");
+        assert_eq!(h.pressing(), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 """The forensics timeline's rules (#130 PR 6, D18): why REVERB or STAGE did
 something at a time. The page's ``rail`` events (a rail button's press
-steps: ``press``, ``tap``, ``full``, ``hold``, ``refused``, ``slid``,
-``lost``, ``cancel``, and the AUTOTUNE panel's ``close`` and ``singer``;
+steps: ``press``, ``tap``, ``hold``, ``refused``, ``slid``, ``lost``,
+``cancel``, ``full`` only in logs before 1.62.1 (#298), and the AUTOTUNE panel's ``close`` and ``singer``;
 ``button`` ``stage``, ``reverb`` or ``autotune``, or ``mute`` for a guarded
 mute's hold, #162, which adds ``hint``; the keys it writes, its
 pointer; ``diag/trace.rs`` ``rail``) and the hub's rule records
