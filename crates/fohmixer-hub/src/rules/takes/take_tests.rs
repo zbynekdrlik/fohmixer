@@ -389,6 +389,56 @@ fn a_look_after_it_decides_a_doubt() {
 }
 
 #[test]
+fn only_a_sure_take_seen_on_its_line_decides_a_doubt() {
+    let doubted = || {
+        let (mut takes, mut head) = Head::start(10.0);
+        head.pos += 1.0;
+        head.on(&mut takes, 0.05);
+        (takes, head)
+    };
+    // No position read.
+    let (mut takes, _) = doubted();
+    let mut seen = recording(112.0, 100.25);
+    seen.position = None;
+    look(&mut takes, 1, &[seen, seen]);
+    assert_eq!(at_the_stop(&mut takes).0, json!(false));
+    // The first take is not sure any more, the second gives no numbers.
+    let (mut takes, _) = doubted();
+    for _ in 0..DRIFTS {
+        look(&mut takes, 1, &[recording(105.0, 101.25), seen]);
+    }
+    look(&mut takes, 1, &[recording(112.0, 101.25), seen]);
+    let acts = takes.transport(Some(false), 1e9);
+    let ended = logged(&acts, "ended").unwrap().0;
+    assert_eq!(ended["takes"][1]["sure"], json!(false));
+    // Off its line by a heard jump that came after the small one.
+    let (mut takes, mut head) = doubted();
+    look(
+        &mut takes,
+        1,
+        &[recording(150.0, 140.25), recording(150.0, 140.5)],
+    );
+    head.pos = 150.0;
+    assert!(logged(&head.on(&mut takes, 0.05), "jump").is_some());
+    assert_eq!(at_the_stop(&mut takes).0, json!(false));
+}
+
+#[test]
+fn a_heard_jump_does_not_take_a_drift_back() {
+    let (mut takes, mut head) = Head::start(10.0);
+    for _ in 0..DRIFTS {
+        look(
+            &mut takes,
+            1,
+            &[recording(150.0, 140.25), recording(150.0, 140.5)],
+        );
+    }
+    head.pos = 150.0;
+    head.on(&mut takes, 0.05);
+    assert_eq!(at_the_stop(&mut takes).0, json!(false));
+}
+
+#[test]
 fn one_look_off_the_line_counts_at_the_end_unless_a_heard_jump_explains_it() {
     let shifted = |takes: &mut Takes, by: f64| {
         let time = 112.0;

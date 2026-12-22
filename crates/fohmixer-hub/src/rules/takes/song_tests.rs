@@ -94,6 +94,7 @@ fn a_place_before_the_line_or_long_behind_it_may_be_a_small_jump() {
     );
     assert_eq!(steps(&[-0.0625, 0.25]), [None, Some(0.1875)]);
     assert_eq!(steps(&[-OFF_BEATS]), [None]);
+    assert_eq!(steps(&[-OFF_BEATS, 0.0, 0.0, 0.0, 0.0]), [None; 5]);
     assert_eq!(steps(&[-0.125]), [Some(-0.125)], "a step back");
     // Behind the line: only the fifth in a row, and a place on it ends it.
     let mut line = Line::default();

@@ -90,9 +90,10 @@ impl Take {
         self.starts.len() == MEASURES && spread(&self.starts) <= SPREAD_MAX && self.off < DRIFTS
     }
 
-    /// Whether the look `seen` found it on the line it was measured on.
-    pub(super) fn on_line(&self, seen: &Seen) -> bool {
-        self.sure() && self.off == 0 && seen.time.is_some() && seen.position.is_some()
+    /// Where the look `seen` found it on the line it was measured on.
+    pub(super) fn on_line(&self, seen: &Seen) -> Option<f64> {
+        seen.position?;
+        seen.time.filter(|_| self.sure() && self.off == 0)
     }
 
     /// Whether its next look is due soon: its start is not measured yet, or

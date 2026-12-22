@@ -736,9 +736,7 @@ impl Takes {
                     Some(true) => {
                         let jumped = jump.is_some();
                         acts.extend(measure(take, seen, &helper.name, shot, &song, from, jumped));
-                        if take.on_line(seen) {
-                            proof = seen.time;
-                        }
+                        proof = take.on_line(seen).or(proof);
                         continue;
                     }
                     Some(false) => {
