@@ -5,6 +5,7 @@ import {
   LiveClient,
   RELOAD_KEY,
   countLoads,
+  dispatchPointer,
   dispatchSnapped,
   hubEvents,
   openSurface,
@@ -46,11 +47,11 @@ async function openLoggedIn(page: Page, reloadedAt?: number) {
 }
 
 /** One state of the STAGE button, recorded in the page at the page clock `t`. */
-type Look = { t: number; failed: boolean; holding: string | null; full: string | null };
+type Look = { t: number; failed: boolean; holding: string | null };
 
 /**
  * Records the button's look at every change of its `class`, `data-holding`
- * or `data-full` from now on (a `MutationObserver`, PR #133's review, M1): a
+ * from now on (a `MutationObserver`, PR #133's review, M1): a
  * flash is observed, never sampled, so nothing depends on when a read lands.
  */
 async function watchLook(button: Locator) {
@@ -62,11 +63,10 @@ async function watchLook(button: Locator) {
         t: performance.now(),
         failed: el.classList.contains("failed"),
         holding: el.getAttribute("data-holding"),
-        full: el.getAttribute("data-full"),
       });
     note();
     w.stageWatch = new MutationObserver(note);
-    w.stageWatch.observe(el, { attributes: true, attributeFilter: ["class", "data-holding", "data-full"] });
+    w.stageWatch.observe(el, { attributes: true, attributeFilter: ["class", "data-holding"] });
   });
 }
 
@@ -168,12 +168,11 @@ test.describe("A reconnect", () => {
       ]);
       const looks = await watchedLooks(page);
       expect(press.snaps[0].holding).toBe("false");
-      expect(press.snaps[0].sub).not.toMatch(/hold…|release —/);
+      expect(press.snaps[0].sub).not.toMatch(/hold…/);
       const flashes = flashStarts(looks).map((t) => t - press.start);
       expect(flashes, "one refusal flash, at the 1 s mark, before the lift").toHaveLength(1);
       expect(flashes[0]).toBeGreaterThanOrEqual(1000);
       expect(flashes[0]).toBeLessThan(press.snaps[1].at);
-      expect(looks.map((look) => look.full), "never full").not.toContain("true");
       expect(looks.map((look) => look.holding), "never a fill").not.toContain("true");
       await page.waitForTimeout(300);
       expect(live.hub.get("stage_aut")).toBe(true);
@@ -185,10 +184,10 @@ test.describe("A reconnect", () => {
     }
   });
 
-  test("a full hold whose connection drops before its lift is refused at the lift; the flag and the mics stay (#104)", async ({ page }) => {
-    // The lift checks again whether the hold can act (PR #133's review, M2): a
-    // value kept from the full mark would switch STAGE AUT after a
-    // reconnect whose hub has not told it yet.
+  test("a hold whose connection drops before its end is refused there; the flag and the mics stay (#104, #298)", async ({ page }) => {
+    // The hold's end checks whether it can act (PR #133's review, M2): a
+    // value kept from the down would switch STAGE AUT after a reconnect
+    // whose hub has not told it yet.
     const live = await LiveClient.open();
     const mics = track("Mics Stage #");
     try {
@@ -202,28 +201,22 @@ test.describe("A reconnect", () => {
       await expect(stage).toHaveAttribute("data-aut", "off");
       const since = await page.evaluate(() => performance.timeOrigin + performance.now());
       await watchLook(stage);
-      // Held past the 1 s mark: full, nothing sent (read in the page's
-      // timer order).
-      const press = await dispatchSnapped(stage, [{ type: "pointerdown" }, { wait: 1300 }, { snap: true }]);
-      expect(press.snaps[0]).toMatchObject({ holding: "true", full: "true", sub: "release — AUTO on", failed: false });
-      expect(live.hub.get("stage_aut")).toBe(false);
-      // The finger stays down; the socket drops and the page reconnects,
-      // and the new socket has no STAGE AUT from the hub: the full press can
-      // no longer act, so it shows no fill.
+      // The down, then the socket drops: from then on the press cannot act.
+      const press = await dispatchSnapped(stage, [{ type: "pointerdown" }, { snap: true }]);
       await sockets[0].close({ code: 4000, reason: "gone" });
+      await page.waitForTimeout(1500);
+      const looks = await watchedLooks(page);
+      const flashes = flashStarts(looks).map((t) => t - press.start);
+      expect(flashes, "one refusal flash, at the hold's end").toHaveLength(1);
+      expect(flashes[0]).toBeGreaterThanOrEqual(1000);
+      // Its lift does nothing.
+      await dispatchPointer(stage, [{ type: "pointerup" }]);
       await expect.poll(() => sockets.length, { timeout: 10_000 }).toBe(2);
       await expect(page.getByTestId("surface")).toHaveAttribute("data-connected", "true");
-      await expect(stage).toHaveAttribute("data-full", "false");
-      // The lift: refused, one flash after it, nothing sent.
-      const lift = await dispatchSnapped(stage, [{ type: "pointerup" }, { wait: 600 }]);
-      const looks = await watchedLooks(page);
-      const flashes = flashStarts(looks);
-      expect(flashes, "one refusal flash, at the lift").toHaveLength(1);
-      expect(flashes[0]).toBeGreaterThanOrEqual(lift.start);
       await page.waitForTimeout(300);
       expect(live.hub.get("stage_aut")).toBe(false);
       expect(await live.get("band", mics, "mute")).toBe(false);
-      expect(await railSteps(since, (s) => s.includes("refused"))).toEqual(["press", "full", "refused"]);
+      expect(await railSteps(since, (s) => s.includes("refused"))).toEqual(["press", "refused"]);
     } finally {
       live.setHub("stage_aut", false);
       await until(async () => live.hub.get("stage_aut"), (v) => v === false, "STAGE AUT off");

@@ -1,12 +1,13 @@
 //! The recording watch's keys (#172; `behave::rec`): a strip's ARM key above
 //! SEL and the column foot's REC key. Both are one `components::hold_key`
-//! [`HoldKey`], a press as a rail button's (`behave::rail::rail_press`,
-//! `Hold::lifted`): full at `RAIL_HOLD_MS`, it acts at its lift; a tap, a
-//! slide, a cancel, a lost capture or a hidden page do nothing, and a press
-//! whose end never came ends at the next primary down of its type. Each step
+//! [`HoldKey`], a press as a rail button's (`behave::rail::rail_press`): it
+//! acts once at `RAIL_HOLD_MS` with the finger still down (#298); a tap, a
+//! slide, a cancel, a lost capture or a hidden page before that do nothing,
+//! and a press whose end never came ends at the next primary down of its
+//! type. Each step
 //! goes to the flight recorder as a `rail` step (`button` `arm` or `rec`). A
 //! press that cannot act (the page not connected, the hub's state not known
-//! on this connection) shows no fill and flashes refused at its full mark.
+//! on this connection) shows no fill and flashes refused at 1 s.
 
 use fohmixer_proto::client::RecState;
 use fohmixer_proto::layout::Strip;
@@ -20,8 +21,9 @@ use crate::behave::rec::{ArmLook, arm_look, foot_look, record_mode, strip_arm};
 use crate::binding::{SubSpec, arm_spec, record_spec};
 use crate::store::LiveStore;
 
-/// One flag key: `spec`, a flag of Live, a full press's lift writes the
-/// other way. `current` reads that flag from the hub's state; the press may
+/// One flag key: `spec`, a flag of Live, a hold writes the other
+/// way than its down found it (#298: turned elsewhere meanwhile, it is left
+/// so). `current` reads that flag from the hub's state; the press may
 /// act only while the page is connected and the flag is known
 /// (`hold_value`).
 #[component]
@@ -53,6 +55,7 @@ where
             .flatten();
         hold_value(flag, store.connected.try_get_untracked().unwrap_or(false))
     };
+    let already = move |on: &bool| wanted() != Some(*on);
     let act = move |on: bool, flash: Flash| {
         let _ = spec.try_with_value(|s| {
             store.set(
@@ -69,6 +72,7 @@ where
         <HoldKey
             keys=keys
             wanted=wanted
+            already=already
             can=can
             act=act
             button=button

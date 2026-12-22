@@ -47,9 +47,6 @@ pub const COLUMNS: usize = 3;
 pub const DOWN_TITLE: &str = "Presenter can\u{2019}t be reached";
 pub const DOWN_TEXT: &str = "trying again\u{2026}";
 
-/// A key's second line while its press is full (the mockup's).
-pub const RELEASE_TEXT: &str = "release \u{2014} switch";
-
 /// A lit key's second line (the mockup's).
 pub const ON_STAGE_TEXT: &str = "on stage now";
 
@@ -142,8 +139,7 @@ pub fn key_look(code: &str, current: Option<&str>, ready: bool) -> KeyLook {
 }
 
 /// A key's second line: `on stage now` for the lit one, else Presenter's
-/// own description. While its press is full the key shows [`RELEASE_TEXT`]
-/// instead (its `data-full`, `presenter.css`): it switches at the lift.
+/// own description.
 pub fn key_note(look: KeyLook, description: &str) -> &str {
     if look == KeyLook::On {
         ON_STAGE_TEXT
@@ -160,7 +156,7 @@ pub fn can_switch(online: Option<bool>, connected: bool, dropping: bool) -> bool
     online == Some(true) && connected && !dropping
 }
 
-/// What a key's lift switches to: `code`, only while [`can_switch`]; none:
+/// What a key's hold switches to: `code`, only while [`can_switch`]; none:
 /// refused.
 pub fn switch_to(code: &str, ready: bool) -> Option<String> {
     ready.then(|| code.to_string())
@@ -433,7 +429,6 @@ mod tests {
         assert_eq!(key_note(KeyLook::On, "d"), "on stage now");
         assert_eq!(key_note(KeyLook::Off, "d"), "d");
         assert_eq!(key_note(KeyLook::Dim, "d"), "d");
-        assert_eq!(RELEASE_TEXT, "release \u{2014} switch");
         assert_eq!(ON_STAGE_TEXT, "on stage now");
     }
 

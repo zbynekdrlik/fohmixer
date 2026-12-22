@@ -697,8 +697,8 @@
 
 /* A guarded mute's hold (#162, as the rail buttons' `.hold`, rule.css):
    the fill grows from the left across the button over `--hold-ms` (the
-   component's, RAIL_HOLD_MS) while `data-holding`, and stays full until
-   the lift. It is a layer inside the button (`inset: 0`, its corners the
+   component's, MUTE_HOLD_MS) while `data-holding`, and goes when the hold
+   acts (#298). It is a layer inside the button (`inset: 0`, its corners the
    button's, a `clip-path` growing to the whole box), so nothing passes
    the button or the strip's top edge; calm: a light veil and a thin
    foot. No touch: the button takes it. */
@@ -718,8 +718,8 @@
 }
 
 /* The hold's line (#162): on a strip it takes the marks line's place
-   (what the hold will do, what the lift does once full, or the `hold`
-   hint after a lift before full), in the marks' size; the name stays. */
+   (what the hold will do, or the `hold` hint after a lift before its
+   end), in the marks' size; the name stays. */
 .mute[data-says="true"] > .strip-marks {
     display: none;
 }

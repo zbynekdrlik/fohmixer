@@ -6,22 +6,18 @@
 //! lift before `RAIL_HOLD_MS` (1 s, not the mockup's 3 s) is the tap
 //! (STAGE: the stage mics by hand; REVERB: the reverb faders 10 dB down or
 //! back, asked of the hub; AUTOTUNE: the singers' panel opened or closed,
-//! nothing sent, `components::autotune_panel`); at 1 s the press is full (the fill stays full, the line says
-//! `release — AUTO on` / `release — AUTO off`, nothing is sent) and the lift
-//! then turns the automatic mode on or off. The press is
-//! `behave::hold::Hold::lifted`: a slide past 10 px, a cancel, a lost
-//! capture or a hidden page end it with nothing done, before or after the
-//! full mark, so a lost end never acts; a second finger is no press, the
-//! first goes on. A press whose end never came ends at the next primary
-//! down of its type anywhere on the page (#124, review I1: a capture-phase
-//! window listener). A press that cannot act (the page not connected, the
-//! hub's flag not known on this connection) shows no fill, and at its full
-//! mark it flashes refused and is dead (its lift does nothing); a full
-//! press's lift that cannot act is refused the same way, and so is a REVERB
+//! nothing sent, `components::autotune_panel`); at 1 s, the finger still
+//! down, the hold turns the automatic mode on or off, once (#298: at the
+//! lift before). The press is `components::press`: a slide past 10 px, a
+//! cancel, a lost capture, a hidden page or the next primary down of its
+//! type anywhere on the page (#124) end it before that with nothing done; a
+//! second finger is no press, the first goes on. A press that cannot act
+//! (the page not connected, the hub's flag not known on this connection)
+//! shows no fill, and at 1 s it flashes refused, as does a REVERB
 //! tap or an AUTOTUNE tap that would open the panel (the hub's state of the
 //! rule not known on this connection, or the page not connected). The
 //! panel closes at a tap on AUTOTUNE again or a down anywhere outside it
-//! (the button's page listener). The decisions are
+//! (the button's own page listener). The decisions are
 //! `behave::rail`'s, `behave::reverb`'s and `behave::autotune`'s; each step
 //! goes to the flight recorder.
 
@@ -37,23 +33,22 @@ use wasm_bindgen::closure::Closure;
 
 use super::autotune_panel::AutotunePanel;
 use super::buttons::toggle_flag;
+use super::press::HoldPress;
 use super::{
-    BtnText, down_of, fail_flash, intent_look, key_of, owns_touches, readiness, readiness_now,
-    slot_of, trace_rail,
+    BtnText, fail_flash, intent_look, key_of, owns_touches, readiness, readiness_now, slot_of,
+    trace_rail,
 };
 use crate::behave::autotune::{
     Anchor, autotune_look, autotune_ready, dismisses, has_problem, state_name, swallows_up,
     tap_opens_panel,
 };
-use crate::behave::hold::{Hold, Lift};
+use crate::behave::hold::{Held, held_flag};
 use crate::behave::rail::{
-    AUT_BADGE, Aut, Fill, RAIL_HOLD_MS, RailLook, Rule, SETTLE_MS, cancels, fill_of, full_step,
-    hold_step, hold_value, rail_press, ready_hold, restarted, settling, stage_look, stale_press,
-    transport_changed,
+    AUT_BADGE, Aut, Fill, RAIL_HOLD_MS, RailLook, Rule, SETTLE_MS, fill_of, hold_value, rail_press,
+    ready_hold, settling, stage_look, transport_changed,
 };
 use crate::behave::reverb::{reverb_look, reverb_ready, tap_step, tap_value};
 use crate::binding::{mute_sub, transport_sub};
-use crate::diag::perf::Pointer;
 use crate::dom;
 use crate::store::{LiveStore, Readiness, Slot};
 
@@ -70,9 +65,9 @@ pub enum RuleKind {
     Autotune,
 }
 
-/// A page-wide pointer listener of a rail button (capture phase: its
-/// `pointerdown`, and AUTOTUNE's `pointerup` / `pointercancel`), kept to
-/// remove it in the cleanup.
+/// A page-wide pointer listener of AUTOTUNE's button (capture phase:
+/// `pointerdown`, `pointerup`, `pointercancel`), kept to remove it in the
+/// cleanup.
 type DownListener = Closure<dyn FnMut(web_sys::PointerEvent)>;
 
 /// The window events whose capture-phase listener takes the up of a down
@@ -122,14 +117,6 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
     let keys = StoredValue::new(keys);
     let spec = StoredValue::new(spec);
     let failed = RwSignal::new(false);
-    let hold = StoredValue::new(rail_press());
-    // The press's pointer type (#124: only a primary down of its type ends
-    // a press whose end never came).
-    let press_kind = StoredValue::new(None::<Pointer>);
-    let check = StoredValue::new(None::<TimeoutHandle>);
-    // The press's state as shown: filling (before its hold), full (past it).
-    let holding = RwSignal::new(false);
-    let full = RwSignal::new(false);
     // STAGE: the transport's last change not yet settled (the page clock),
     // its value before, and the one look check after it (review M3).
     let changed_at = RwSignal::new(None::<f64>);
@@ -143,13 +130,11 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
     // AUTOTUNE's panel: open with where it opens from (the column's right
     // edge, the button's top and bottom on the screen), or closed.
     let open = RwSignal::new(None::<Anchor>);
-    // The timers and the page's listener go with the button (the cleanup
+    // The timer and the page's listeners go with the button (the cleanup
     // writes no signal of its own).
     on_cleanup(move || {
-        for timer in [check, settle_check] {
-            if let Some(Some(handle)) = timer.try_update_value(Option::take) {
-                handle.clear();
-            }
+        if let Some(Some(handle)) = settle_check.try_update_value(Option::take) {
+            handle.clear();
         }
         if let (Some(Some(listener)), Some(window)) =
             (any_down.try_update_value(Option::take), web_sys::window())
@@ -255,36 +240,6 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
     // hold does nothing (PR #150 review M2, the mockup's cell 13); STAGE's
     // flag needs no mics.
     let ready = move |state: Option<Readiness>| is_stage || state == Some(Readiness::Ready);
-    // The fill and the hold's lines: only for a press that can act.
-    let fill = Memo::new(move |_| {
-        fill_of(
-            holding.try_get().unwrap_or(false),
-            full.try_get().unwrap_or(false),
-            ready_hold(fresh_aut(), ready(state.try_get())),
-            connected(),
-        )
-    });
-    let look = Memo::new(move |_| {
-        let fill = fill.try_get().unwrap_or(Fill::None);
-        let unsettled = settling(changed_at.try_get().flatten(), dom::now());
-        match (rule, slot, playing) {
-            (Rule::Stage, Some(slot), Some(playing)) => stage_look(
-                aut(),
-                playing.try_with(Slot::flag).flatten(),
-                slot.try_with(Slot::flag).flatten(),
-                fill,
-                unsettled,
-            ),
-            (Rule::Autotune, _, _) => store
-                .autotune
-                .try_with(|a| autotune_look(a.shown(), fill))
-                .unwrap_or_else(|| autotune_look(None, fill)),
-            _ => store
-                .reverb
-                .try_with(|r| reverb_look(r.shown(), fill))
-                .unwrap_or_else(|| reverb_look(None, fill)),
-        }
-    });
     // The flight recorder hears each step with the keys the button writes
     // (none for REVERB and AUTOTUNE: the hub writes).
     let step = move |what: &str, pointer: i32| {
@@ -400,79 +355,64 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
         let connected = store.connected.try_get_untracked().unwrap_or(false);
         hold_value(ready_hold(aut, ready(state.try_get_untracked())), connected)
     };
-    // The lift of a full press: the automatic mode the other way when it
-    // can act, else refused.
-    let held = move |pointer: i32| {
-        let value = can_send();
-        step(hold_step(value), pointer);
-        match value {
-            Some(on) => store.set_hub(aut_key, json!(on)),
-            None => refuse(),
+    // The hold's act: the automatic mode as the hold meant it at its down
+    // (`to`), nothing when it is so already, else refused.
+    let held = move |pointer: i32, to: Option<bool>| {
+        let held = held_flag(to, can_send());
+        step(held.step(), pointer);
+        match held {
+            Held::Act(on) => store.set_hub(aut_key, json!(on)),
+            Held::Already => {}
+            Held::Refused => refuse(),
         }
     };
-    // The press's state follows it; a press no longer filling waits for no
-    // check.
-    let settle = move || {
-        let filling = hold.try_with_value(Hold::holding).unwrap_or(false);
-        let is_full = hold.try_with_value(Hold::full).unwrap_or(false);
-        if !filling && let Some(Some(handle)) = check.try_update_value(Option::take) {
-            handle.clear();
-        }
-        let _ = holding.try_set(filling);
-        let _ = full.try_set(is_full);
-    };
-    // A press whose end never came ends at the next primary down anywhere
-    // on the page, before any control's handler sees it (#124, review I1).
-    let listener = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
-        // A down outside AUTOTUNE and its panel closes the panel, and is
-        // taken for that alone. A new down of the pointer whose up was to
-        // be taken ends that wait (its up never came).
-        if swallows_up(dismissed.try_get_value().flatten(), ev.pointer_id()) {
-            let _ = dismissed.try_set_value(None);
-        }
-        let is_open = open.try_get_untracked().flatten().is_some();
-        if is_open {
-            let target = ev
-                .target()
-                .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-            let on_button = root
-                .try_get_untracked()
-                .flatten()
-                .zip(target.as_ref())
-                .is_some_and(|(el, t)| {
-                    let node: &web_sys::Node = t;
-                    el.contains(Some(node))
-                });
-            let on_panel = target
-                .as_ref()
-                .and_then(|t| t.closest(".tpanel").ok().flatten())
-                .is_some();
-            // It closes the panel and reaches nothing under it (PR #150
-            // review I1: a strip's mute acts on its down).
-            if dismisses(is_open, on_button, on_panel) {
-                ev.prevent_default();
-                ev.stop_propagation();
-                let _ = dismissed.try_set_value(Some(ev.pointer_id()));
-                let _ = open.try_set(None);
-                step("close", ev.pointer_id());
+    // A down outside AUTOTUNE and its panel closes the panel, before any
+    // control's handler sees it. Only AUTOTUNE has a panel.
+    if rule == Rule::Autotune {
+        let listener = Closure::wrap(Box::new(move |ev: web_sys::PointerEvent| {
+            // A down outside AUTOTUNE and its panel closes the panel, and is
+            // taken for that alone. A new down of the pointer whose up was to
+            // be taken ends that wait (its up never came).
+            if swallows_up(dismissed.try_get_value().flatten(), ev.pointer_id()) {
+                let _ = dismissed.try_set_value(None);
             }
+            let is_open = open.try_get_untracked().flatten().is_some();
+            if is_open {
+                let target = ev
+                    .target()
+                    .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+                let on_button = root
+                    .try_get_untracked()
+                    .flatten()
+                    .zip(target.as_ref())
+                    .is_some_and(|(el, t)| {
+                        let node: &web_sys::Node = t;
+                        el.contains(Some(node))
+                    });
+                let on_panel = target
+                    .as_ref()
+                    .and_then(|t| t.closest(".tpanel").ok().flatten())
+                    .is_some();
+                // It closes the panel and reaches nothing under it (PR #150
+                // review I1: a strip's mute acts on its down).
+                if dismisses(is_open, on_button, on_panel) {
+                    ev.prevent_default();
+                    ev.stop_propagation();
+                    let _ = dismissed.try_set_value(Some(ev.pointer_id()));
+                    let _ = open.try_set(None);
+                    step("close", ev.pointer_id());
+                }
+            }
+        }) as Box<dyn FnMut(web_sys::PointerEvent)>);
+        if let Some(window) = web_sys::window() {
+            let _ = window.add_event_listener_with_callback_and_bool(
+                "pointerdown",
+                listener.as_ref().unchecked_ref(),
+                true,
+            );
         }
-        let pressing = hold.try_with_value(Hold::pressing).flatten();
-        let kind = press_kind.try_get_value().flatten();
-        if let Some(old) = stale_press(pressing, kind, down_of(&ev)) {
-            let _ = hold.try_update_value(Hold::leave);
-            step("lost", old);
-            settle();
-        }
-    }) as Box<dyn FnMut(web_sys::PointerEvent)>);
-    if let Some(window) = web_sys::window() {
-        let _ = window.add_event_listener_with_callback_and_bool(
-            "pointerdown",
-            listener.as_ref().unchecked_ref(),
-            true,
-        );
+        let _ = any_down.try_set_value(Some(listener));
     }
-    let _ = any_down.try_set_value(Some(listener));
     // The up (or cancel) of the down that closed the panel reaches nothing
     // either: a control that acts on its up alone (AbleSet's sign-in and
     // direct address) never acts on a tap that closed the panel (PR #150
@@ -496,17 +436,6 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
         }
         let _ = any_up.try_set_value(Some(listener));
     }
-    // A hidden page ends a press with nothing done. `visibilitychange`
-    // bubbles from the document to the window.
-    let hidden = window_event_listener_untyped("visibilitychange", move |_| {
-        if dom::hidden()
-            && let Some(Some(pointer)) = hold.try_update_value(Hold::leave)
-        {
-            step("lost", pointer);
-            settle();
-        }
-    });
-    on_cleanup(move || hidden.remove());
     // A turned or resized screen places the open panel again (PR #150
     // review N3).
     let resized = window_event_listener_untyped("resize", move |_| {
@@ -515,86 +444,39 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
         }
     });
     on_cleanup(move || resized.remove());
+    let press = HoldPress::new(rail_press(), step, can_send, held, move |pointer, _at| {
+        tap(pointer)
+    });
     let on_down = move |ev: web_sys::PointerEvent| {
         ev.prevent_default();
-        let id = ev.pointer_id();
-        let primary = ev.is_primary();
-        let before = hold.try_with_value(Hold::pressing).flatten();
-        let pressed = hold
-            .try_update_value(|h| h.down(id, primary, dom::now()))
-            .unwrap_or(false);
-        if !pressed {
-            return;
-        }
-        // A down of another type took over a press still down (N2).
-        if let Some(old) = restarted(before, id) {
-            step("lost", old);
-        }
-        let _ = press_kind.try_set_value(Pointer::parse(&ev.pointer_type()));
-        step("press", id);
-        if let Some(el) = dom::current_element(&ev) {
-            let _ = el.set_pointer_capture(id);
-        }
-        if let Some(Some(handle)) = check.try_update_value(Option::take) {
-            handle.clear();
-        }
-        // One check a little after the hold (a coarse clock never finds the
-        // press a hair short of it): the press is full, nothing is sent; one
-        // that cannot act is refused and dead.
-        let timer = set_timeout_with_handle(
-            move || {
-                let _ = check.try_set_value(None);
-                let fills = hold
-                    .try_update_value(|h| h.open(dom::now()))
-                    .unwrap_or(false);
-                if fills {
-                    let value = can_send();
-                    step(full_step(value), id);
-                    if value.is_none() {
-                        let _ = hold.try_update_value(Hold::refuse);
-                        refuse();
-                    }
-                }
-                settle();
-            },
-            Duration::from_millis(RAIL_HOLD_MS as u64 + 20),
-        );
-        let _ = check.try_set_value(timer.ok());
-        settle();
+        press.down(&ev);
     };
-    // A finger that slides off the press ends it (`Hold::moved`).
-    let on_move = move |ev: web_sys::PointerEvent| {
-        let id = ev.pointer_id();
-        let (x, y) = (f64::from(ev.client_x()), f64::from(ev.client_y()));
-        let ended = hold
-            .try_update_value(|h| h.moved(id, x, y))
-            .unwrap_or(false);
-        if ended {
-            step("slid", id);
-            settle();
+    // The fill and the hold's lines: only for a press that can act.
+    let fill = Memo::new(move |_| {
+        let can = hold_value(ready_hold(fresh_aut(), ready(state.try_get())), connected());
+        fill_of(press.filling(), press.target(), can.is_some())
+    });
+    let look = Memo::new(move |_| {
+        let fill = fill.try_get().unwrap_or(Fill::None);
+        let unsettled = settling(changed_at.try_get().flatten(), dom::now());
+        match (rule, slot, playing) {
+            (Rule::Stage, Some(slot), Some(playing)) => stage_look(
+                aut(),
+                playing.try_with(Slot::flag).flatten(),
+                slot.try_with(Slot::flag).flatten(),
+                fill,
+                unsettled,
+            ),
+            (Rule::Autotune, _, _) => store
+                .autotune
+                .try_with(|a| autotune_look(a.shown(), fill))
+                .unwrap_or_else(|| autotune_look(None, fill)),
+            _ => store
+                .reverb
+                .try_with(|r| reverb_look(r.shown(), fill))
+                .unwrap_or_else(|| reverb_look(None, fill)),
         }
-    };
-    let on_up = move |ev: web_sys::PointerEvent| {
-        let id = ev.pointer_id();
-        let lift = hold
-            .try_update_value(|h| h.up(id, dom::now()))
-            .unwrap_or(Lift::Nothing);
-        settle();
-        match lift {
-            Lift::Tap => tap(id),
-            Lift::Open => held(id),
-            Lift::Nothing => {}
-        }
-    };
-    // A cancelled pointer, or one whose capture was lost: nothing done.
-    let on_cancel = move |ev: web_sys::PointerEvent| {
-        let id = ev.pointer_id();
-        if cancels(hold.try_with_value(Hold::pressing).flatten(), id) {
-            step("cancel", id);
-        }
-        let _ = hold.try_update_value(|h| h.cancel(id));
-        settle();
-    };
+    });
     let bound = move || state.try_get().map_or("waiting", |s| s.name());
     let disabled = move || state.try_get().map_or("true", |s| s.disabled());
     let lit = move || look.try_with(|l| l.lit).unwrap_or(false);
@@ -667,7 +549,6 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
             .map(|anchor| view! { <AutotunePanel anchor=anchor /> })
     };
     let filling = move || fill.try_get().is_some_and(Fill::holding).to_string();
-    let is_full = move || fill.try_get().is_some_and(Fill::full).to_string();
     // The fill's time is the hold's (rule.css reads it).
     let hold_time = format!("--hold-ms:{RAIL_HOLD_MS}ms;");
     let class = rule.class();
@@ -689,14 +570,13 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
             data-open=open_attr
             data-aut=pill
             data-holding=filling
-            data-full=is_full
             data-binding=bound
             aria-disabled=disabled
             on:pointerdown=on_down
-            on:pointermove=on_move
-            on:pointerup=on_up
-            on:pointercancel=on_cancel
-            on:lostpointercapture=on_cancel
+            on:pointermove=move |ev| press.moved(&ev)
+            on:pointerup=move |ev| press.up(&ev)
+            on:pointercancel=move |ev| press.cancel(&ev)
+            on:lostpointercapture=move |ev| press.cancel(&ev)
         >
             <span class="btn-row">
                 <BtnText text=label />

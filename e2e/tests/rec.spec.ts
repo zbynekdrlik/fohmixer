@@ -1,10 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import type { PointerStep } from "./support/live";
-import { LiveClient, dispatchPointer, hubEvents, openSurface, pageEvents, strip, until } from "./support/live";
+import { LiveClient, dispatchPointer, holdCheck, hubEvents, openSurface, pageEvents, runCheck, strip, until } from "./support/live";
 
 // The recording watch (#172): a strip's ARM key above SEL and the column
-// foot's REC key, both a 1 s hold that acts at its lift, on SimLive's band.
+// foot's REC key, both a 1 s hold (it acts with the finger down, #298), on SimLive's band.
 
 const TRACK = "live_set tracks 1";
 const NAME = "Hand2 #";
@@ -83,8 +83,24 @@ test.describe("The recording watch", () => {
     await expect(recKey(page)).toHaveAttribute("data-state", "off");
     expect(await live.get("band", TRACK, "arm")).toBe(false);
 
-    const want = ["press", "tap", "press", "slid", "press", "full", "hold", "press", "full", "hold"];
+    const want = ["press", "tap", "press", "slid", "press", "hold", "press", "hold"];
     expect(await steps("arm", since, (s) => s.length >= want.length)).toEqual(want);
+  });
+
+  test("a track armed elsewhere during the hold stays armed: the hold does what it meant at its down (#298)", async ({ page }) => {
+    await openSurface(page);
+    const key = armKey(page);
+    await expect(key).toHaveAttribute("data-state", "off");
+    const since = await pageNow(page);
+    await holdCheck(page, 1020);
+    await dispatchPointer(key, [{ type: "pointerdown" }]);
+    await live.set("band", TRACK, "arm", true);
+    await expect(key).toHaveAttribute("data-state", "armed");
+    await runCheck(page);
+    await expect(key).not.toHaveClass(/\bfailed\b/);
+    await dispatchPointer(key, [{ type: "pointerup" }]);
+    expect(await live.get("band", TRACK, "arm")).toBe(true);
+    expect(await steps("arm", since, (s) => s.length >= 2)).toEqual(["press", "already"]);
   });
 
   test("a return's strip has no ARM key", async ({ page }) => {
@@ -131,7 +147,7 @@ test.describe("The recording watch", () => {
     await live.call("band", "live_set", "stop_playing");
     await expect(foot).toHaveAttribute("data-state", "off");
 
-    const want = ["press", "tap", "press", "full", "hold", "press", "full", "hold"];
+    const want = ["press", "tap", "press", "hold", "press", "hold"];
     expect(await steps("rec", since, (s) => s.length >= want.length)).toEqual(want);
     // The hub's log says when and why each change came.
     const records = await until(

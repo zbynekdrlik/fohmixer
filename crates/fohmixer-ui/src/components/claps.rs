@@ -117,6 +117,7 @@ fn ClapsParts(told: Memo<Option<ClapsState>>) -> impl IntoView {
             <HoldKey
                 keys=Vec::new()
                 wanted=wanted
+                already=|()| false
                 can=can
                 act=act
                 button="claps"

@@ -6,12 +6,14 @@ import {
   dispatchPointer,
   dispatchSnapped,
   harness,
+  holdCheck,
   hostLine,
   hubEvents,
   hubStatus,
   openDetail,
   openSurface,
   ready,
+  runCheck,
   seen,
   selectPage,
   until,
@@ -25,7 +27,7 @@ import {
 // (#151, mockup v8; a muted strip's chain without its count): grey while
 // all play, red while all are muted, amber "m/N" while m of them are muted by
 // hand in Live. A tap mutes all, or unmutes all when all are muted; a
-// guarded one (+MG) does it by a 1 s hold, at the lift (#162).
+// guarded one (+MG) does it by a 0.5 s hold (#162, #298).
 
 const LAYOUT = join(__dirname, "..", "..", "tools", "import-tosc", "fixtures", "expected-layout.json");
 
@@ -239,7 +241,7 @@ test.describe("A linked mute", () => {
     await expect(strips).toHaveCount(0, { timeout: 10_000 });
   });
 
-  test("a guarded linked mute (+MG): a tap only hints and writes nothing, a 1 s hold mutes all three in one batch at its lift (#162)", async ({ page }) => {
+  test("a guarded linked mute (+MG): a tap only hints and writes nothing, a hold mutes all three in one batch with the finger down (#162, #298)", async ({ page }) => {
     for (const t of LINKED) await live.set("band", t, "mute", false);
     await openSurface(page);
     const strips = page.locator('.slot[data-group="markers"] [data-testid="strip"]');
@@ -256,28 +258,61 @@ test.describe("A linked mute", () => {
       await ready(mute);
       await expect(mute).toHaveAttribute("data-guarded", "true");
       const since = Date.now();
-      // A tap (a lift before the hold's 1 s): the hint, nothing written.
+      // A tap (a lift before the hold's 0.5 s): the hint, nothing written.
       await dispatchPointer(mute, [{ type: "pointerdown" }, { wait: 100 }, { type: "pointerup" }]);
       await expect(mute.getByTestId("mute-hold")).toHaveText("hold");
       await expect(mute.getByTestId("mute-hold")).toHaveCount(0);
       expect(await mutes(live)).toEqual([false, false, false]);
       await expect(chain).toHaveAttribute("data-state", "all");
-      // A hold to full: the lift's line, still nothing written; the lift
-      // mutes all three.
-      const held = await dispatchSnapped(mute, [{ type: "pointerdown" }, { wait: 1300 }, { snap: true }]);
-      expect(held.snaps[0]).toMatchObject({ holding: "true", full: "true", sub: "lift: mute" });
-      expect(await mutes(live), "nothing before the lift").toEqual([false, false, false]);
+      // A hold: its line, then all three muted with the finger down.
+      const held = await dispatchSnapped(mute, [{ type: "pointerdown" }, { wait: 250 }, { snap: true }]);
+      expect(held.snaps[0]).toMatchObject({ holding: "true", sub: "hold… mute" });
+      for (const t of LINKED) await until(() => live.get("band", t, "mute"), (v) => v === true, `${t} muted with the finger down`);
       await dispatchPointer(mute, [{ type: "pointerup" }]);
-      for (const t of LINKED) await until(() => live.get("band", t, "mute"), (v) => v === true, `${t} muted at the hold's lift`);
       await expect(chain).toHaveAttribute("data-state", "muted");
       await expect(mute).toHaveAttribute("data-muted", "true");
-      // The hub's only batch of the three since the tap is the lift's: the
-      // tap and the press wrote nothing.
-      const batches = await until(() => linkedBatches(since), (b) => b.length >= 1, "the lift's batch");
+      // The hub's only batch of the three since the tap is the hold's: the
+      // tap and the lift wrote nothing.
+      const batches = await until(() => linkedBatches(since), (b) => b.length >= 1, "the hold's batch");
       expect(batches.length).toBe(1);
       expect(batches[0].n).toBe(3);
       expect(batches[0].sent.map((item: any) => item.key).sort()).toEqual(KEYS);
       expect(batches[0].sent.every((item: any) => item.value === true)).toBe(true);
+    } finally {
+      await cleanUp(["tuner track 1 remove", "tuner track 2 remove", "tuner return 0 remove"]);
+    }
+    await expect(strips).toHaveCount(0, { timeout: 10_000 });
+  });
+
+  test("a guarded linked mute does what it said at its down: tracks changed during the hold are not turned the other way (#298)", async ({ page }) => {
+    for (const t of LINKED) await live.set("band", t, "mute", false);
+    await openSurface(page);
+    const strips = page.locator('.slot[data-group="markers"] [data-testid="strip"]');
+    const mute = strips.and(page.locator('[data-label="Vox 1"]')).getByTestId("mute");
+    /** A hold, `change` made during it, checked at its end and lifted. */
+    const holdWith = async (says: string, change: () => Promise<unknown>, shown: string) => {
+      await holdCheck(page, 520);
+      await dispatchPointer(mute, [{ type: "pointerdown" }]);
+      await change();
+      await expect(mute).toHaveAttribute("data-muted", shown);
+      await expect(mute.getByTestId("mute-hold")).toHaveText(says);
+      await runCheck(page);
+      await dispatchPointer(mute, [{ type: "pointerup" }]);
+    };
+    try {
+      await harness("/hub/layout", { layout: withMarkers() });
+      await selectPage(page, "foh");
+      expect(await hostLine("band", `tuner track 1 set '"Vox 1" +G:MARKERS +ID:VOX1 +MG'`)).toBe("TUNER 1");
+      expect(await hostLine("band", "tuner track 2 set '+MUTE:VOX1'")).toBe("TUNER 1");
+      expect(await hostLine("band", "tuner return 0 set '+MUTE:VOX1'")).toBe("TUNER 1");
+      await expect(mute.getByTestId("mute-link")).toHaveText("3", { timeout: 10_000 });
+      await ready(mute);
+      // All muted elsewhere while the hold says mute: nothing to do.
+      await holdWith("hold… mute", async () => Promise.all(LINKED.map((t) => live.set("band", t, "mute", true))), "true");
+      expect(await mutes(live)).toEqual([true, true, true]);
+      // One unmuted elsewhere while the hold says unmute: it unmutes all.
+      await holdWith("hold… unmute", () => live.set("band", TRACK, "mute", false), "mixed");
+      await until(() => mutes(live), (m) => m.every((v) => v === false), "all three unmuted");
     } finally {
       await cleanUp(["tuner track 1 remove", "tuner track 2 remove", "tuner return 0 remove"]);
     }

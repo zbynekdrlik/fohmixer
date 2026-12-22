@@ -728,10 +728,10 @@ export type PointerStep =
 /**
  * A rail button's or a guarded mute's look at a `{ snap: true }` step, read
  * in the page (PR #133's review, M1): `at` ms after the sequence started, its
- * `data-holding` and `data-full`, its second line (`.btn-sub`; a guarded
+ * `data-holding`, its second line (`.btn-sub`; a guarded
  * mute's hold line `.mute-hold`, #162) and whether it flashes `failed`.
  */
-export type ButtonSnap = { at: number; holding: string | null; full: string | null; sub: string; failed: boolean };
+export type ButtonSnap = { at: number; holding: string | null; sub: string; failed: boolean };
 
 /**
  * `dispatchPointer`, which also gives the page clock (`performance.now()`)
@@ -751,7 +751,7 @@ export async function dispatchSnapped(
   return control.evaluate(
     async (el, { clientX, clientY, list, id, isPrimary }) => {
       const start = performance.now();
-      const snaps: { at: number; holding: string | null; full: string | null; sub: string; failed: boolean }[] = [];
+      const snaps: { at: number; holding: string | null; sub: string; failed: boolean }[] = [];
       for (const step of list) {
         if ("wait" in step) {
           await new Promise((done) => setTimeout(done, step.wait));
@@ -761,7 +761,6 @@ export async function dispatchSnapped(
           snaps.push({
             at: performance.now() - start,
             holding: el.getAttribute("data-holding"),
-            full: el.getAttribute("data-full"),
             sub: el.querySelector(".btn-sub, .mute-hold")?.textContent ?? "",
             failed: el.classList.contains("failed"),
           });
@@ -798,6 +797,37 @@ export async function dispatchSnapped(
  */
 export async function dispatchPointer(control: Locator, steps: PointerStep[], pointerId = 21, primary = true): Promise<number> {
   return (await dispatchSnapped(control, steps, pointerId, primary)).end;
+}
+
+/**
+ * Holds back a press's one check (#298): from here on the page keeps the
+ * next timer of exactly `ms` (520 for a guarded mute, 1020 for a rail
+ * button or a hold key) instead of starting it, so a value can change
+ * during the hold however slow the runner's round trips are. Change no
+ * transport meanwhile: STAGE's settle timer is 520 ms too. `runCheck`
+ * runs it, never before its own time.
+ */
+export async function holdCheck(page: Page, ms: number) {
+  await page.evaluate((wanted) => {
+    const w = window as any;
+    w.realTimeout = window.setTimeout;
+    w.setTimeout = (run: () => void, after?: number, ...args: unknown[]) => {
+      if (after !== wanted) return w.realTimeout.call(window, run, after, ...args);
+      w.heldCheck = { run, due: performance.now() + after };
+      return 0;
+    };
+  }, ms);
+}
+
+/** Runs the check `holdCheck` kept, once it is due, then 300 ms more. */
+export async function runCheck(page: Page) {
+  await page.evaluate(async () => {
+    const w = window as any;
+    w.setTimeout = w.realTimeout;
+    await new Promise((done) => setTimeout(done, Math.max(0, w.heldCheck.due - performance.now())));
+    w.heldCheck.run();
+    await new Promise((done) => setTimeout(done, 300));
+  });
 }
 
 /**

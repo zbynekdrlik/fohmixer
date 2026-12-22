@@ -7,7 +7,7 @@
 //! in the hub), laid out at 1920 × 1080 and scaled to the pane's width, as
 //! Presenter's own operator preview does; the header names the layout on
 //! stage. Below, Presenter's layouts as keys in three columns, the one on
-//! stage lit; a key's 1 s hold switches the stage at its lift
+//! stage lit; a key's 1 s hold switches the stage
 //! (`components::hold_key`, the rail's press: a stage display is seen by
 //! people, so a tap must not switch it). While Presenter can't be reached
 //! the preview says so and the keys dim and take no touch; it comes back by
@@ -30,8 +30,8 @@ use wasm_bindgen::closure::Closure;
 
 use crate::behave::presenter::{
     CAPTION, DOWN_TEXT, DOWN_TITLE, FRAME_URL, HEAD, KeyLook, MINI_HEAD, MiniFit, Place, Preview,
-    RAIL_GAP, RELEASE_TEXT, RailRoom, STAGE_H, STAGE_W, can_switch, key_look, key_note, key_of,
-    mini_fit, mini_fit_noted, mini_note, name_of, on_stage, phone, preview, rows, scale, switch_to,
+    RAIL_GAP, RailRoom, STAGE_H, STAGE_W, can_switch, key_look, key_note, key_of, mini_fit,
+    mini_fit_noted, mini_note, name_of, on_stage, phone, preview, rows, scale, switch_to,
     track_count,
 };
 use crate::components::hold_key::{Flash, HoldKey};
@@ -354,7 +354,7 @@ fn MiniBox(picture: Memo<Option<(f64, f64)>>) -> impl IntoView {
 }
 
 /// One layout's key: its name and second line, lit when it is on stage,
-/// dim when no switch can go; a full press's lift switches the stage.
+/// dim when no switch can go; a hold switches the stage.
 #[component]
 fn LayoutKey(code: String) -> impl IntoView {
     let store = expect_context::<LiveStore>();
@@ -385,8 +385,8 @@ fn LayoutKey(code: String) -> impl IntoView {
         key_look(&code, current.as_deref(), can.try_get().unwrap_or(false))
     });
     let state = Signal::derive(move || look.try_get().unwrap_or(KeyLook::Dim).name());
-    // What a full press's lift switches to now (none: refused), read
-    // untracked at the full mark and the lift.
+    // What a hold switches to now (none: refused), read untracked when it
+    // acts.
     let wanted = move || {
         let online = store
             .presenter
@@ -399,7 +399,7 @@ fn LayoutKey(code: String) -> impl IntoView {
             .unwrap_or(false);
         switch_to(&code.get_value(), can_switch(online, connected, dropping))
     };
-    // The lift's switch: onto the socket at once, or the key flashes; a
+    // The hold's switch: onto the socket at once, or the key flashes; a
     // failed answer flashes it too and is recorded.
     let act = move |code: String, flash: Flash| {
         let sent = code.clone();
@@ -426,6 +426,7 @@ fn LayoutKey(code: String) -> impl IntoView {
         <HoldKey
             keys=vec![key_of(&code.get_value())]
             wanted=wanted
+            already=|_| false
             can=can
             act=act
             button="presenter"
@@ -438,7 +439,6 @@ fn LayoutKey(code: String) -> impl IntoView {
             <i class="pst-fill" aria-hidden="true"></i>
             <b class="pst-name">{name}</b>
             <small class="pst-note">{note}</small>
-            <small class="pst-release">{RELEASE_TEXT}</small>
         </HoldKey>
     }
 }

@@ -13,7 +13,7 @@
   - It writes a macro only when the decision differs from what Live shows.
   - The protocol, `/api/status` and `hub-state.json` grow as spec §9 says.
 - **PR 3c, the surface.** `behave/autotune.rs` and the rail's AUTOTUNE button are rebuilt on mockup v2:
-  - a 1 s hold switches AUT at its lift;
+  - a 1 s hold switches AUT at its end, the finger still down (#298; at its lift before);
   - a tap opens the singers' panel;
   - Playwright E2E covers it on Chromium and the iPad WebKit project, phones included.
 

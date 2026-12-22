@@ -24,7 +24,7 @@ import {
 // fader's mute is protected by a hold is set through its SEL): the channel
 // detail's MUTE GUARD (OFF / HOLD) marks the strip in the hub's
 // `mute_guards.json`, and every page's mute of that strip then acts only by
-// #162's 1 s hold: a tap writes nothing, a hold mutes at its lift. The
+// #162's 0.5 s hold: a tap writes nothing, a hold mutes. The
 // layout's own guards (the frame's `double_click_mute`, a Tuner's `+MG`)
 // keep guarding: the fixture's master Hand1 # is in the frame's list, its
 // band namesake and band Hand2 # are not. Nothing is drawn on the strip but
@@ -142,27 +142,26 @@ test.describe("The mute guard (#203)", () => {
       await closeDetail(page);
       await expect(mute).toHaveAttribute("data-guarded", "true");
 
-      // On the second page: a tap writes nothing (the hint), a 1 s hold
-      // mutes at its lift.
+      // On the second page: a tap writes nothing (the hint), a hold
+      // mutes with the finger down.
       await ready(otherMute);
       const muteKey = JSON.parse((await otherMute.getAttribute("data-keys"))!)[0] as string;
       const tapAt = Date.now();
       await dispatchPointer(otherMute, [{ type: "pointerdown" }, { wait: 200 }, { type: "pointerup" }]);
       await expect(otherMute.getByTestId("mute-hold")).toHaveText("hold");
       expect(await live.get("band", HAND2, "mute"), "a tap writes nothing").toBe(false);
-      const held = await dispatchSnapped(otherMute, [{ type: "pointerdown" }, { wait: 1300 }, { snap: true }]);
-      expect(held.snaps[0]).toMatchObject({ holding: "true", full: "true", sub: "lift: mute" });
-      expect(await live.get("band", HAND2, "mute"), "nothing before the lift").toBe(false);
+      const held = await dispatchSnapped(otherMute, [{ type: "pointerdown" }, { wait: 250 }, { snap: true }]);
+      expect(held.snaps[0]).toMatchObject({ holding: "true", sub: "hold… mute" });
+      await until(() => live.get("band", HAND2, "mute"), (v) => v === true, "muted with the finger down");
       await dispatchPointer(otherMute, [{ type: "pointerup" }]);
-      await until(() => live.get("band", HAND2, "mute"), (v) => v === true, "muted at the hold's lift");
       await expect(mute).toHaveAttribute("data-muted", "true");
-      // The hub's records since the tap: one write of the mute, the lift's.
+      // The hub's records since the tap: one write of the mute, the hold's.
       const muteSets = await until(
         async () => (await hubEvents()).filter((r: any) => r.ev === "set" && r.ts >= tapAt && r.key === muteKey),
         (sets: any[]) => sets.length >= 1,
-        "the lift's write recorded",
+        "the hold's write recorded",
       );
-      expect(muteSets.map((r: any) => r.value), "the tap wrote nothing, the lift true").toEqual([true]);
+      expect(muteSets.map((r: any) => r.value), "the tap wrote nothing, the hold true").toEqual([true]);
 
       // OFF on the second page's detail: one tap unmutes again.
       const otherDetail = await openDetail(other, "Hand2 #");

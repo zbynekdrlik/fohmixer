@@ -173,8 +173,8 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
     return { chainBare: chain && muted, flinkBare: flink && n >= 3, crowd: n >= 4, flinkYield: flink && flag && chain };
   };
   const ticks = [6, 0, -6, -12, -18, -24, -30, -40, -60];
-  /** A guarded mute's hold lines (#162, behave::mute: hold_text, full_text, HOLD_HINT). */
-  const HOLD_LINES = ["hold… mute", "hold… unmute", "lift: mute", "lift: unmute", "hold"];
+  /** A guarded mute's hold lines (#162, behave::mute: hold_text, HOLD_HINT). */
+  const HOLD_LINES = ["hold… mute", "hold… unmute", "hold"];
   const strips = list.map((c) => {
     const muted = c.link ? c.link.state === "muted" : c.muted;
     const attr = c.link ? { all: "false", mixed: "mixed", muted: "true" }[c.link.state] : String(c.muted);
@@ -203,7 +203,7 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
     s.setAttribute("data-flink", c.fader);
     s.innerHTML =
       `<div class="strip-head">` +
-      `<div class="mute${muted ? "" : " lit"}" data-testid="mute" data-muted="${attr}" data-binding="ready" aria-disabled="false" style="--tc:#FFA529;--tt:#10101a;--hold-ms:1000ms;">` +
+      `<div class="mute${muted ? "" : " lit"}" data-testid="mute" data-muted="${attr}" data-binding="ready" aria-disabled="false" style="--tc:#FFA529;--tt:#10101a;--hold-ms:500ms;">` +
       `<span class="strip-label" data-testid="strip-label" style="--n:${[...c.label].length};">${c.label}</span>` +
       `<span class="strip-marks${l.crowd ? " crowd" : ""}" data-testid="strip-marks">${flag}${chain}${fader}<span class="mute-mark" data-testid="mute-mark" aria-hidden="true">MUTED</span></span>` +
       `<span class="hold" aria-hidden="true"></span>` +
@@ -563,7 +563,7 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
     }
     // A guarded mute's hold (#162; #151 had the double tap's pulse here):
     // the fill a layer of the button's own box, full at `data-holding`; the
-    // hold's line (each of its texts, behave::mute's hold_text, full_text,
+    // hold's line (each of its texts, behave::mute's hold_text,
     // HOLD_HINT) in the marks line's place, seen whole and unclipped inside
     // the button beside its colour edge, the name unclipped above it.
     // Checked once per width and label (a plain strip): the hold line takes
@@ -576,7 +576,7 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
       fail(`the fill's box ${at(fb.left - button.left)}..${at(fb.right - button.left)} x ${at(fb.top - button.top)}..${at(fb.bottom - button.top)} is not the button's`);
     if (getComputedStyle(fill).pointerEvents !== "none") fail("the fill takes touches");
     mute.setAttribute("data-holding", "true");
-    if (getComputedStyle(fill).transitionDuration !== "1s") fail(`the fill grows over ${getComputedStyle(fill).transitionDuration}`);
+    if (getComputedStyle(fill).transitionDuration !== "0.5s") fail(`the fill grows over ${getComputedStyle(fill).transitionDuration}`);
     for (const text of plain ? HOLD_LINES : []) {
       mute.setAttribute("data-says", "true");
       const said = document.createElement("span");
