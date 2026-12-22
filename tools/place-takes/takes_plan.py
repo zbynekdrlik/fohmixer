@@ -186,11 +186,27 @@ def _after(laid, take, start, end, changes):
     return sorted([*clips, *rests, copy], key=lambda clip: clip.start)
 
 
+def _closed(helper, clip, ends):
+    """When the take was over that ``clip`` on the vocal track is a copy of,
+    by its name (a copy keeps it; the slot it came from is not known); 0.0
+    for any other clip."""
+    named = NAME.fullmatch(clip.name)
+    if named is None or named["unsure"] or named["at"] == "?":
+        return 0.0
+    song, at = named["song"], float(named["at"])
+    return max(
+        (end.closed for key, end in ends.items() if (key[0], key[2], key[3]) == (helper, song, at)),
+        default=0.0,
+    )
+
+
 def decide(helper, takes, laid, ends, replace=False):
     """The verdicts of one helper track's takes over the clips ``laid`` on
     its vocal track, in the order of their starts; the ones left come last.
     With ``replace`` a take that can be placed replaces what lies in its
-    range; ``changes`` then counts on the ones before it being placed."""
+    range; ``changes`` then counts on the ones before it being placed. Takes
+    of one place then go in the order they were recorded, the later one over
+    the earlier, as arrangement record did (the verdicts are in that order)."""
     spans, left = {}, []
     for i, take in enumerate(takes):
         span = span_of(helper, take, ends)
@@ -203,19 +219,27 @@ def decide(helper, takes, laid, ends, replace=False):
         for i, span in spans.items()
     }
     starts = {i: span[0] for i, span in spans.items()}
+    keys = {
+        i: key_of(helper, takes[i].slot, NAME.fullmatch(takes[i].name)["song"], span[0])
+        for i, span in spans.items()
+    }
     looped = set()
     for i, span in spans.items():
         others = [s for j, s in starts.items() if j != i]
         others += [c.start for c in laid if c not in copies[i]]
         spans[i] = _joined(span, others)
-        named = NAME.fullmatch(takes[i].name)
-        ended = ends[key_of(helper, takes[i].slot, named["song"], span[0])]
+        ended = ends[keys[i]]
         stops = others if ended.jump is None else [*others, ended.jump]
         if _at_loop_end(takes[i], spans[i][1], stops):
             looped.add(i)
     verdicts = []
     planned = laid
-    for i, (start, end, cut) in sorted(spans.items(), key=lambda item: item[1][0]):
+
+    def turn(item):
+        i, (start, _, _) = item
+        return (ends[keys[i]].closed if replace else 0.0, start)
+
+    for i, (start, end, cut) in sorted(spans.items(), key=turn):
         take = takes[i]
 
         def leave(why, take=take, start=start, end=end):
@@ -231,7 +255,15 @@ def decide(helper, takes, laid, ends, replace=False):
             else:
                 leave("a copy of it lies there with another end")
             continue
-        rivals = [takes[j] for j, (s, e, _) in spans.items() if j != i and _meets(start, end, s, e)]
+        closed = ends[keys[i]].closed
+        rivals = [
+            takes[j]
+            for j, (s, e, _) in spans.items()
+            if j != i
+            and _meets(start, end, s, e)
+            and not (replace and ends[keys[j]].closed != closed)
+        ]
+        later = [c for c in clips if _closed(helper, c, ends) > closed]
         if clips and not replace:
             more = f" and {len(clips) - 1} more" if len(clips) > 1 else ""
             first = clips[0]
@@ -239,6 +271,8 @@ def decide(helper, takes, laid, ends, replace=False):
         elif rivals:
             slots = ", ".join(str(rival.slot + 1) for rival in rivals)
             leave(f"it overlaps the take in slot {slots}: keep one of them")
+        elif later:
+            leave(f"a later take lies there ({later[0].start:.3f} to {later[0].end:.3f})")
         elif i in looped:
             leave("it ends on a whole beat: that may be its old loop's end, not the recording's")
         else:

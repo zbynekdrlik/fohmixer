@@ -213,6 +213,43 @@ class Placing(unittest.TestCase):
         self.assertEqual((self.spans(), self.filled()), ([(116.6, 130.0)], [0]))
         self.assertNotIn(COPY, self.conn.names)
 
+    def closed(self, slot, start, at):
+        """The hub's log closed that take at ``at``."""
+        key = (self.helper.name, slot, "001 One", start)
+        self.ends[key] = self.ends[key]._replace(closed=at)
+
+    def twice(self):
+        """A song's rehearsal (100.3 to 116.8), then the event (100.1 to
+        110.6)."""
+        self.record(0, 100.3, 16.5)
+        self.record(1, 100.1, 10.5)
+        self.closed(0, 100.3, 1.0)
+        self.closed(1, 100.1, 2.0)
+
+    def test_a_later_take_replaces_an_earlier_one_where_it_ran(self):
+        self.twice()
+        files = [self.helper.clip_slots[i].clip.file_path for i in (0, 1)]
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6), (110.6, 116.8)], []))
+        lie = [c.file_path for c in self.vocal.arrangement_clips]
+        self.assertEqual(lie, [files[1], files[0]])
+
+    def test_without_replace_old_two_takes_of_a_song_stay(self):
+        self.twice()
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([], [0, 1]))
+
+    def test_an_earlier_take_never_goes_over_a_later_one_that_lies_there(self):
+        self.twice()
+        waits = self.helper.clip_slots[0].clip
+        waits.name = "001 One @100.3 unsure"
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6)], [0]))
+        waits.name = "001 One @100.3"
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6)], [0]))
+        self.assertIn("a later take", self.said())
+
     def test_while_live_plays_nothing_is_done(self):
         self.record(0, 100.0, 16.5)
         self.song.start_playing()

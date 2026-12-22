@@ -17,7 +17,8 @@ For each take, in the order of their starts:
 - **it stays in its slot, and is named with the reason,** when its start is
   ``unsure``, the hub's log does not say how it ended or may lack a jump, it
   ends on a whole beat (that may be its old loop's end), something lies in
-  its range already, or another take in the slots overlaps it. Without
+  its range already, or another take in the slots overlaps it (with
+  ``--replace-old`` the later one goes over the earlier). Without
   ``--replace-old`` nothing that lies in the arrangement is ever overwritten
   or shortened;
 - when only its last 0.05 beats run into what comes next, the take is cut
@@ -28,7 +29,9 @@ For each take, in the order of their starts:
 
 ``--replace-old`` lets a take replace what already lies in its own range, as
 arrangement record does: a clip inside it goes, one that reaches in keeps its
-part outside. Every other reason to leave a take stays one. The plan names
+part outside. Of several takes of one place (a rehearsal, then the event) the
+later one replaces the earlier in the same way, and an earlier one never goes
+over a later one that lies there. Every other reason to leave a take stays one. The plan names
 each clip that is replaced, with its range before and after; a take that would
 replace something else than that when its turn comes is left (its real length
 is known only once its loop is off: start again, the plan is right then).
