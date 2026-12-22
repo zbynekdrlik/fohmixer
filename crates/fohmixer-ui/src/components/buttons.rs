@@ -23,13 +23,11 @@ use super::{
 };
 use crate::behave::colour::colour_style;
 use crate::behave::fader_link::Flink;
-use crate::behave::hold::HINT_MS;
+use crate::behave::hold::{HINT_MS, Held, held};
 use crate::behave::label::{label_chars, strip_label};
 use crate::behave::marks::marks_look;
-use crate::behave::mute::{
-    Linked, MUTE_HOLD_MS, Reach, chain_compact, hold_line, mute_fill, mute_press,
-};
-use crate::behave::rail::{Fill, hold_step};
+use crate::behave::mute::{Linked, MUTE_HOLD_MS, Reach, chain_compact, hold_line, mute_press};
+use crate::behave::rail::{Fill, fill_of};
 use crate::binding::{SubSpec, mute_sub, solo_sub};
 use crate::store::{LiveStore, Slot};
 
@@ -170,7 +168,8 @@ pub struct Corner {
 /// `components::press`): the fill grows across the button for
 /// `MUTE_HOLD_MS`, the line saying what the hold will do (on a strip in the
 /// marks line's place, on the detail's MUTE in the label's), and at its end,
-/// the finger still down, it writes once (#298); a lift before that shows
+/// the finger still down, it writes once (#298), what the line said since the
+/// down (nothing when another tablet did it meanwhile); a lift before that shows
 /// the `hold` hint for `HINT_MS` and writes nothing, and a slide past 10 px,
 /// a cancel, a lost capture, a hidden page or the next primary down of its
 /// type elsewhere (#124) end the
@@ -294,16 +293,18 @@ pub fn MuteView(
     let specs = StoredValue::new(specs);
     let slots = StoredValue::new(all);
     let failed = RwSignal::new(false);
-    // The write a tap or a hold makes, from what the button
-    // shows now (P2).
-    let write = move || {
+    // What the button's tracks show now, and what a tap or a hold would
+    // write from it (P2): all muted unmutes them, else they are muted.
+    let state_now = move || {
+        slots
+            .try_with_value(|s| linked_now(s, false).state)
+            .unwrap_or(Linked::Unknown)
+    };
+    let wanted = move || state_now().tap();
+    let write = move |muted: bool| {
         if linked {
-            // Over the tracks with Live's value: all muted unmutes them,
-            // else they are muted.
-            let reach = slots.try_with_value(|s| linked_now(s, false));
-            if let Some(reach) = reach
-                && let Some(muted) = reach.state.tap()
-            {
+            // Over the tracks with Live's value.
+            if let Some(reach) = slots.try_with_value(|s| linked_now(s, false)) {
                 let _ = specs.try_with_value(|s| {
                     let targets: Vec<SubSpec> = reach
                         .targets
@@ -314,7 +315,16 @@ pub fn MuteView(
                 });
             }
         } else {
-            let _ = spec.try_with_value(|s| toggle_flag(store, s, slot, failed));
+            let _ = spec.try_with_value(|s| {
+                store.set(
+                    &s.instance,
+                    &s.target,
+                    &s.prop,
+                    json!(muted),
+                    true,
+                    Some(fail_flash(failed)),
+                )
+            });
         }
     };
     let step = move |what: &str, pointer: i32| {
@@ -343,30 +353,29 @@ pub fn MuteView(
         );
         let _ = hint_timer.try_set_value(timer.ok());
     };
-    // The hold's act: the write, or refused (the strip's own track has no
+    // The hold's act: the mute it meant at its down (`to`), nothing when
+    // every track is so already, or refused (the strip's own track has no
     // value).
-    let held = move |pointer: i32| {
-        let value = slots
-            .try_with_value(|s| linked_now(s, false).state.tap())
-            .flatten();
-        step(hold_step(value), pointer);
-        match value {
-            Some(_) => write(),
-            None => fail_flash(failed)(MUTE_REFUSAL.to_string()),
+    let acts = move |pointer: i32, to: Option<bool>| {
+        let state = state_now();
+        let done = to.is_some_and(|to| state.is_all(to));
+        let held = held(to, state.tap().is_some(), done);
+        step(held.step(), pointer);
+        match held {
+            Held::Act(muted) => write(muted),
+            Held::Already => {}
+            Held::Refused => fail_flash(failed)(MUTE_REFUSAL.to_string()),
         }
     };
     // Only a guarded mute has a press (and its page listeners).
-    let press = guarded.then(|| HoldPress::new(mute_press(), step, held, hinted));
+    let press = guarded.then(|| HoldPress::new(mute_press(), step, wanted, acts, hinted));
     let fill = Memo::new(move |_| {
-        mute_fill(
-            press.is_some_and(HoldPress::filling),
-            shown.try_get().and_then(Linked::tap),
-        )
+        let can = shown.try_get().and_then(Linked::tap).is_some();
+        press.map_or(Fill::None, |p| fill_of(p.filling(), p.target(), can))
     });
     let said = Memo::new(move |_| {
         hold_line(
             fill.try_get().unwrap_or(Fill::None),
-            shown.try_get().and_then(Linked::tap),
             hint.try_get().unwrap_or(false),
         )
     });
@@ -377,7 +386,9 @@ pub fn MuteView(
         ev.prevent_default();
         let Some(press) = press else {
             let _ = keys.try_with_value(|k| trace_touch("tap", k, ev.pointer_id()));
-            write();
+            if let Some(muted) = wanted() {
+                write(muted);
+            }
             return;
         };
         if press.down(&ev) {

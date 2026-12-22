@@ -13,7 +13,9 @@
 //! never came ends at the next primary down of its type anywhere on the
 //! page (`stale_press`); a hold acts only while the page is connected and
 //! the hub's flag of this connection is known (`hold_value`), else it shows
-//! no fill and is refused (`hold_step`); a mismatch of
+//! no fill and is refused; what it turns the mode to is what it said at its
+//! down, also when another tablet turns it meanwhile (`behave::hold::held`);
+//! a mismatch of
 //! the transport and the mics reads as a tap's override only once it
 //! outlasts the transport's last change by `SETTLE_MS` (`settling`).
 
@@ -134,7 +136,8 @@ pub fn ready_hold(aut: Option<bool>, ready: bool) -> Option<bool> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fill {
     None,
-    Filling,
+    /// With what the hold will write (#298: fixed at its down).
+    Filling(bool),
 }
 
 impl Fill {
@@ -144,26 +147,14 @@ impl Fill {
     }
 }
 
-/// The fill of a press `filling` (down, not acted yet): only a press that
-/// can act shows one (`hold_value`).
-pub fn fill_of(filling: bool, aut: Option<bool>, connected: bool) -> Fill {
-    press_fill(filling, hold_value(aut, connected).is_some())
-}
-
-/// The fill of a button's press (#172, #90): `filling` (down, not acted
-/// yet), shown only when the button `can` act.
-pub fn press_fill(filling: bool, can: bool) -> Fill {
-    if filling && can {
-        Fill::Filling
-    } else {
-        Fill::None
+/// The fill of a press `filling` (down, not acted yet) that will write
+/// `target` (none: it could not act at its down): shown only while it `can`
+/// act.
+pub fn fill_of(filling: bool, target: Option<bool>, can: bool) -> Fill {
+    match target {
+        Some(to) if filling && can => Fill::Filling(to),
+        _ => Fill::None,
     }
-}
-
-/// The flight recorder's step of a hold that acts: `hold`, or `refused`
-/// when it could not act.
-pub fn hold_step(value: Option<bool>) -> &'static str {
-    if value.is_some() { "hold" } else { "refused" }
 }
 
 /// Whether a new transport value is a change: from one known value to the
@@ -218,12 +209,13 @@ pub struct RailLook {
     pub mixed: bool,
 }
 
-/// The second line while a hold fills the button.
-pub fn hold_text(aut_on: bool) -> &'static str {
-    if aut_on {
-        "hold… AUTO off"
-    } else {
+/// The second line while a hold fills the button that will turn the
+/// automatic mode `on` or off.
+pub fn hold_text(on: bool) -> &'static str {
+    if on {
         "hold… AUTO on"
+    } else {
+        "hold… AUTO off"
     }
 }
 
@@ -250,7 +242,7 @@ pub fn stage_look(
         (true, _) => Aut::Run,
     };
     let sub = match (fill, on) {
-        (Fill::Filling, _) => Some(hold_text(on).to_string()),
+        (Fill::Filling(to), _) => Some(hold_text(to).to_string()),
         (Fill::None, true) => known.map(|state| stage_sub(state).to_string()),
         (Fill::None, false) => None,
     };
@@ -287,10 +279,11 @@ mod tests {
         assert_eq!(ready_hold(None, true), None);
         // Not ready: no fill, the hold refused.
         assert_eq!(
-            fill_of(true, ready_hold(Some(false), false), true),
-            Fill::None
+            hold_value(ready_hold(Some(false), false), true),
+            None,
+            "nothing to mean at the down"
         );
-        assert_eq!(hold_value(ready_hold(Some(false), false), true), None);
+        assert_eq!(fill_of(true, None, true), Fill::None);
     }
 
     #[test]
@@ -331,8 +324,8 @@ mod tests {
 
     #[test]
     fn the_hold_says_what_it_will_do() {
-        assert_eq!(hold_text(false), "hold… AUTO on");
-        assert_eq!(hold_text(true), "hold… AUTO off");
+        assert_eq!(hold_text(true), "hold… AUTO on");
+        assert_eq!(hold_text(false), "hold… AUTO off");
         assert_eq!(
             [Aut::Off.name(), Aut::Run.name(), Aut::Held.name()],
             ["off", "run", "held"]
@@ -350,7 +343,16 @@ mod tests {
         assert!(stage_look(Some(true), Some(true), Some(false), Fill::None, false).lit);
         assert!(!stage_look(Some(true), Some(false), Some(true), Fill::None, false).lit);
         assert!(!stage_look(Some(true), Some(true), Some(false), Fill::None, false).low);
-        assert!(!stage_look(Some(true), Some(false), Some(false), Fill::Filling, false).low);
+        assert!(
+            !stage_look(
+                Some(true),
+                Some(false),
+                Some(false),
+                Fill::Filling(false),
+                false
+            )
+            .low
+        );
     }
 
     #[test]
@@ -439,25 +441,50 @@ mod tests {
     #[test]
     fn a_hold_in_progress_replaces_the_line() {
         assert_eq!(
-            stage_look(Some(false), Some(true), Some(true), Fill::Filling, false)
+            stage_look(
+                Some(false),
+                Some(true),
+                Some(true),
+                Fill::Filling(true),
+                false
+            )
+            .sub
+            .as_deref(),
+            Some("hold… AUTO on")
+        );
+        assert_eq!(
+            stage_look(
+                Some(true),
+                Some(true),
+                Some(true),
+                Fill::Filling(false),
+                false
+            )
+            .sub
+            .as_deref(),
+            Some("hold… AUTO off")
+        );
+        assert_eq!(
+            stage_look(None, None, None, Fill::Filling(true), false)
                 .sub
                 .as_deref(),
             Some("hold… AUTO on")
         );
+        // What the hold meant at its down, also when AUT turned meanwhile.
         assert_eq!(
-            stage_look(Some(true), Some(true), Some(true), Fill::Filling, false)
-                .sub
-                .as_deref(),
-            Some("hold… AUTO off")
-        );
-        assert_eq!(
-            stage_look(None, None, None, Fill::Filling, false)
+            stage_look(Some(true), None, None, Fill::Filling(true), false)
                 .sub
                 .as_deref(),
             Some("hold… AUTO on")
         );
         // The pill and the light stay what they were.
-        let look = stage_look(Some(true), Some(true), Some(false), Fill::Filling, false);
+        let look = stage_look(
+            Some(true),
+            Some(true),
+            Some(false),
+            Fill::Filling(false),
+            false,
+        );
         assert_eq!((look.aut, look.lit), (Aut::Held, true));
     }
 
@@ -503,9 +530,15 @@ mod tests {
             None
         );
         assert_eq!(
-            stage_look(Some(true), Some(true), Some(false), Fill::Filling, true)
-                .sub
-                .as_deref(),
+            stage_look(
+                Some(true),
+                Some(true),
+                Some(false),
+                Fill::Filling(false),
+                true
+            )
+            .sub
+            .as_deref(),
             Some("hold… AUTO off")
         );
     }
@@ -558,14 +591,6 @@ mod tests {
     }
 
     #[test]
-    fn a_keys_press_shows_its_fill_only_when_the_key_can_act() {
-        assert_eq!(press_fill(true, true), Fill::Filling);
-        assert_eq!(press_fill(false, true), Fill::None);
-        assert_eq!(press_fill(true, false), Fill::None);
-        assert_eq!(press_fill(false, false), Fill::None);
-    }
-
-    #[test]
     fn a_hold_acts_only_connected_with_the_hubs_flag_known() {
         assert_eq!(hold_value(Some(true), true), Some(false));
         assert_eq!(hold_value(Some(false), true), Some(true));
@@ -574,16 +599,13 @@ mod tests {
         assert_eq!(hold_value(Some(false), false), None);
         assert_eq!(hold_value(None, false), None);
         // The fill and the hold's lines only for a press that can act.
-        assert_eq!(fill_of(true, Some(false), true), Fill::Filling);
-        assert_eq!(fill_of(true, Some(true), true), Fill::Filling);
+        assert_eq!(fill_of(true, Some(false), true), Fill::Filling(false));
+        assert_eq!(fill_of(true, Some(true), true), Fill::Filling(true));
         assert_eq!(fill_of(false, Some(true), true), Fill::None);
         assert_eq!(fill_of(true, None, true), Fill::None);
         assert_eq!(fill_of(true, Some(true), false), Fill::None);
-        assert!(Fill::Filling.holding() && !Fill::None.holding());
-        // The recorder's step at the hold.
-        assert_eq!(hold_step(Some(true)), "hold");
-        assert_eq!(hold_step(Some(false)), "hold");
-        assert_eq!(hold_step(None), "refused");
+        assert!(Fill::Filling(true).holding() && Fill::Filling(false).holding());
+        assert!(!Fill::None.holding());
     }
 
     #[test]

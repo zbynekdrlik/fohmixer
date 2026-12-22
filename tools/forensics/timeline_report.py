@@ -1070,7 +1070,8 @@ def _ableset_table(t):
 RULES_LEGEND = (
     "The rules (#130): each step of a rail button or a guarded mute (button mute, #162) as "
     "the page recorded it (press, tap, hold: the act at the hold's end, full: only in logs before "
-    "1.62.1, where the lift acted, hint: a mute lifted before its hold's end, nothing sent, refused: nothing sent, slid, lost, "
+    "1.62.1, where the lift acted, hint: a mute lifted before its hold's end, nothing sent, already: another tablet did it during the hold, nothing sent, "
+    "refused: nothing sent, slid, lost, "
     "cancel; AUTOTUNE's panel: close, singer) with the keys it writes, and the hub's rule "
     "records in time order: the transport (play, stop, or the error that left the rules blind), STAGE "
     "AUT (flag, write of the stage mics' mute, a failed write), REVERB (every step: aut, "

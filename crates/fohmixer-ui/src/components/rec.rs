@@ -22,7 +22,8 @@ use crate::binding::{SubSpec, arm_spec, record_spec};
 use crate::store::LiveStore;
 
 /// One flag key: `spec`, a flag of Live, a hold writes the other
-/// way. `current` reads that flag from the hub's state; the press may
+/// way than its down found it (#298: turned elsewhere meanwhile, it is left
+/// so). `current` reads that flag from the hub's state; the press may
 /// act only while the page is connected and the flag is known
 /// (`hold_value`).
 #[component]
@@ -54,6 +55,7 @@ where
             .flatten();
         hold_value(flag, store.connected.try_get_untracked().unwrap_or(false))
     };
+    let already = move |on: &bool| wanted() != Some(*on);
     let act = move |on: bool, flash: Flash| {
         let _ = spec.try_with_value(|s| {
             store.set(
@@ -70,6 +72,7 @@ where
         <HoldKey
             keys=keys
             wanted=wanted
+            already=already
             can=can
             act=act
             button=button

@@ -249,7 +249,8 @@ pub fn detail(
 }
 
 /// A rail button's press step (#104, #130, D18): `what` `press`, `slid`,
-/// `tap`, `hold`, `cancel`, `lost`; `button` `stage` or `reverb`, or
+/// `tap`, `hold`, `already` (what the hold meant was done elsewhere
+/// meanwhile: nothing sent, #298), `cancel`, `lost`; `button` `stage` or `reverb`, or
 /// `mute` for a guarded mute's hold (#162, with `refused` and `hint`);
 /// `hold` is the act, at the hold's end (#298); the keys it writes (none for REVERB: the hub writes); the
 /// pointer. Essential: rare, and what a "STAGE AUT switched by itself" or
