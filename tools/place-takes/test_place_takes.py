@@ -184,12 +184,12 @@ class Placing(unittest.TestCase):
         # whose end marker of a looped take is the loop's.
         clip = self.record(0, 100.0, 16.5)
         self.lay(116.2, 130.0)
-        clip._v["end_marker"] = 16.0
+        clip._v["end_marker"] = clip._end = 16.0
         real = clip._sim_set
 
         def unloop(name, value):
             if name == "looping" and value is False:
-                clip._v["end_marker"] = 16.5
+                clip._v["end_marker"] = clip._end = 16.5
             real(name, value)
 
         object.__setattr__(clip, "_sim_set", unloop)
@@ -254,7 +254,7 @@ class Placing(unittest.TestCase):
         self.assertIn("placed 1, already there 1, left 0", self.said())
 
     def test_a_run_cut_before_or_in_the_copy_starts_again(self):
-        for word in ("set_prop looping", "set_prop end_marker", COPY):
+        for word in ("set_prop looping", "set_prop loop_end", COPY):
             with self.subTest(word=word):
                 self.setUp()
                 self.record(0, 100.0, 16.5, jump=112.25)
@@ -311,7 +311,7 @@ class Placing(unittest.TestCase):
 
     def test_live_started_before_the_copy_gets_no_copy(self):
         self.record(0, 100.0, 16.5, jump=112.25)
-        for word in ("set_prop looping", "set_prop end_marker"):
+        for word in ("set_prop looping", "set_prop loop_end"):
             with self.subTest(word=word):
                 self.song.stop_playing()
                 self.conn.names.clear()
@@ -353,21 +353,26 @@ class Placing(unittest.TestCase):
         self.assertEqual((self.spans(), self.filled()), ([(200.0, 208.5)], [0]))
         self.assertIn("changed since the plan", self.said())
 
-    def test_a_loop_or_an_end_that_live_does_not_take_leaves_the_take(self):
-        for prop, word in (("looping", "loop does not go off"), ("end_marker", "its end was set")):
-            with self.subTest(prop=prop):
-                self.setUp()
-                clip = self.record(0, 100.0, 16.5, jump=112.25)
-                real = clip._sim_set
+    def test_a_loop_that_does_not_go_off_leaves_the_take(self):
+        clip = self.record(0, 100.0, 16.5, jump=112.25)
+        real = clip._sim_set
 
-                def deaf(name, value, prop=prop, real=real):
-                    if name != prop:
-                        real(name, value)
+        def deaf(name, value):
+            if name != "looping":
+                real(name, value)
 
-                object.__setattr__(clip, "_sim_set", deaf)
-                self.assertEqual(self.run_it(), place_takes.LEFT)
-                self.assertEqual((self.spans(), self.filled()), ([], [0]))
-                self.assertIn(word, self.said())
+        object.__setattr__(clip, "_sim_set", deaf)
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([], [0]))
+        self.assertIn("loop does not go off", self.said())
+
+    def test_an_end_that_live_does_not_take_leaves_the_take(self):
+        clip = self.record(0, 100.0, 16.5, jump=112.25)
+        deaf = property(type(clip).loop_end.fget, lambda clip, value: None)
+        with mock.patch.object(type(clip), "loop_end", deaf):
+            self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([], [0]))
+        self.assertIn("its end was set", self.said())
 
     def test_a_slot_that_does_not_empty_ends_the_run(self):
         self.record(0, 100.0, 16.5)
@@ -390,7 +395,7 @@ class Placing(unittest.TestCase):
 
     def test_a_take_that_may_end_at_its_old_loop_stays(self):
         clip = self.record(0, 100.0, 16.5)
-        clip._v["end_marker"] = 16.0
+        clip._v["end_marker"] = clip._end = 16.0
         self.ends = {key: end._replace(beats=15.5) for key, end in self.ends.items()}
         self.assertEqual(self.run_it(), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([], [0]))
@@ -475,12 +480,12 @@ class Placing(unittest.TestCase):
         clip = self.record(0, 100.0, 16.5)
         self.lay(110.0, 111.0)
         self.lay(116.2, 130.0, "next")
-        clip._v["end_marker"] = 16.0
+        clip._v["end_marker"] = clip._end = 16.0
         real = clip._sim_set
 
         def unloop(name, value):
             if name == "looping" and value is False:
-                clip._v["end_marker"] = 16.5
+                clip._v["end_marker"] = clip._end = 16.5
             real(name, value)
 
         object.__setattr__(clip, "_sim_set", unloop)
@@ -497,7 +502,7 @@ class Placing(unittest.TestCase):
         def gone():
             raise ProbeError("the script closed the connection")
 
-        for word in ("set_prop looping", "set_prop end_marker", COPY, "delete_clip"):
+        for word in ("set_prop looping", "set_prop loop_end", COPY, "delete_clip"):
             with self.subTest(word=word):
                 self.setUp()
                 self.record(0, 100.0, 16.5, jump=112.25)

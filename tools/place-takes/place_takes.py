@@ -318,7 +318,7 @@ class Run:
                 )
                 verdict = dataclasses.replace(verdict, act=LEAVE, why=why)
         beats = 0.0 if verdict.act == LEAVE else verdict.end - verdict.start
-        if verdict.act == PLACE and not same(beats, take.end_marker):
+        if verdict.act == PLACE and not same(beats, take.end):
             self._stands()
             ends = self._script.cut(take, beats)
             if not same(ends, beats):
