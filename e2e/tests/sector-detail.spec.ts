@@ -266,6 +266,24 @@ test.describe("The channel detail with the sectors on", () => {
     await layouts.getByTestId("lay-add").click();
     await sheet.locator('[data-testid="lay-pick"][data-layout="ld-1"]').click();
     await expect.poll(() => layoutRows(layouts)).toEqual(["LD|HANDS"]);
+    // Held past 1 s, the row's ✕ and a pick act only at the lift: they are
+    // taps, not holds (#298), so a finger resting before it scrolls the
+    // list picks nothing.
+    const held = Date.now();
+    const cross = layouts.locator('[data-testid="lay-row"][data-layout="ld-1"]').getByTestId("lay-remove");
+    await dispatchPointer(cross, [{ type: "pointerdown" }, { wait: 1200 }]);
+    expect(await layoutRows(layouts), "nothing under the finger").toEqual(["LD|HANDS"]);
+    await dispatchPointer(cross, [{ type: "pointerup" }]);
+    await expect.poll(() => layoutRows(layouts)).toEqual([]);
+    await layouts.getByTestId("lay-add").click();
+    const resting = sheet.locator('[data-testid="lay-pick"][data-layout="ld-1"]');
+    await dispatchPointer(resting, [{ type: "pointerdown" }, { wait: 1200 }]);
+    await expect(sheet, "nothing picked under the finger").toHaveCount(1);
+    expect(await layoutRows(layouts)).toEqual([]);
+    await dispatchPointer(resting, [{ type: "pointerup" }]);
+    await expect(sheet).toHaveCount(0);
+    await expect.poll(() => layoutRows(layouts)).toEqual(["LD|HANDS"]);
+    expect(await until(() => sectorSteps(held), (s) => s.length >= 2, "the two ticks' records"), "one tick a press").toEqual(["tick", "tick"]);
     await expect(layouts.getByTestId("lay-empty")).toHaveCount(0);
     await expect.poll(() => stripsOf(page, "ld")).toEqual(["master|Hand1 #", "master|Hand4 #"]);
   });

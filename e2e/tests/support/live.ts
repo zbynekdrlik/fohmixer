@@ -728,10 +728,10 @@ export type PointerStep =
 /**
  * A rail button's or a guarded mute's look at a `{ snap: true }` step, read
  * in the page (PR #133's review, M1): `at` ms after the sequence started, its
- * `data-holding` and `data-full`, its second line (`.btn-sub`; a guarded
+ * `data-holding`, its second line (`.btn-sub`; a guarded
  * mute's hold line `.mute-hold`, #162) and whether it flashes `failed`.
  */
-export type ButtonSnap = { at: number; holding: string | null; full: string | null; sub: string; failed: boolean };
+export type ButtonSnap = { at: number; holding: string | null; sub: string; failed: boolean };
 
 /**
  * `dispatchPointer`, which also gives the page clock (`performance.now()`)
@@ -751,7 +751,7 @@ export async function dispatchSnapped(
   return control.evaluate(
     async (el, { clientX, clientY, list, id, isPrimary }) => {
       const start = performance.now();
-      const snaps: { at: number; holding: string | null; full: string | null; sub: string; failed: boolean }[] = [];
+      const snaps: { at: number; holding: string | null; sub: string; failed: boolean }[] = [];
       for (const step of list) {
         if ("wait" in step) {
           await new Promise((done) => setTimeout(done, step.wait));
@@ -761,7 +761,6 @@ export async function dispatchSnapped(
           snaps.push({
             at: performance.now() - start,
             holding: el.getAttribute("data-holding"),
-            full: el.getAttribute("data-full"),
             sub: el.querySelector(".btn-sub, .mute-hold")?.textContent ?? "",
             failed: el.classList.contains("failed"),
           });

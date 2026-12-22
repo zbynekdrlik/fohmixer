@@ -26,7 +26,7 @@ import {
 // REVERB and REVERB AUT on the surface (#130, D18; mockup reverb-link-v2):
 // the REVERB rail button (right after STAGE) lowers both reverb faders
 // 10 dB on a tap and returns them exactly on the next; its 1 s hold turns
-// REVERB AUT on or off at its lift (as the merged STAGE button's). The hub
+// REVERB AUT on or off (as the merged STAGE button's). The hub
 // runs the rule (PR 4): Live's stop lowers them after 2 s, its start
 // returns them, the hand wins. The faders show where they return (the
 // dashed mark), `AUTO −10` and `MAN`; nothing takes a fader's height. The
@@ -142,16 +142,13 @@ async function travelsPinned(page: Page, state: string) {
   }
 }
 
-/** A 1 s hold, full at 1.2 s (read in the page before the lift, PR #133's review M1), then its lift. */
+/** A 1 s hold: its line while it fills, REVERB AUT switched with the finger down (#298), then its lift. */
 async function hold(button: Locator, line: string, live: LiveClient, aut: boolean) {
-  const press = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 1200 }, { snap: true }]);
-  expect(press.snaps[0]).toMatchObject({ holding: "true", full: "true", sub: line, failed: false });
-  await expect(button).toHaveAttribute("data-full", "true");
-  await fits(button, line);
-  expect(live.reverb.aut, "nothing before the lift").toBe(!aut);
-  await dispatchPointer(button, [{ type: "pointerup" }]);
+  const press = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 300 }, { snap: true }]);
+  expect(press.snaps[0]).toMatchObject({ holding: "true", sub: line, failed: false });
   await until(async () => live.reverb.aut, (v: boolean) => v === aut, `REVERB AUT ${aut ? "on" : "off"}`);
-  await expect(button).toHaveAttribute("data-full", "false");
+  await expect(button).toHaveAttribute("data-holding", "false");
+  await dispatchPointer(button, [{ type: "pointerup" }]);
 }
 
 test.describe("REVERB and REVERB AUT", () => {
@@ -297,13 +294,13 @@ test.describe("REVERB and REVERB AUT", () => {
     expect(await railSteps(since, (s) => s.filter((w) => w === "tap").length >= 2)).toEqual(["press", "tap", "press", "tap"]);
   });
 
-  test("REVERB AUT: a 1 s hold and its lift turn it on, Live's stop lowers after 2 s, its start returns, the hand wins until the next stop", async ({ page }) => {
+  test("REVERB AUT: a 1 s hold turns it on, Live's stop lowers after 2 s, its start returns, the hand wins until the next stop", async ({ page }) => {
     await live.set("band", ST, "value", 0.85);
     await live.set("band", PA, "value", 0.6);
     await live.call("band", "live_set", "start_playing");
     const button = await setUp(page);
     const sincePage = await pageNow(page);
-    await hold(button, "release — AUTO on", live, true);
+    await hold(button, "hold… AUTO on", live, true);
     await expect(button).toHaveAttribute("data-aut", "run");
     await expect(button.getByTestId("aut-badge")).toHaveText("AUTO");
     await fits(button, "PLAY · normal");
@@ -362,8 +359,8 @@ test.describe("REVERB and REVERB AUT", () => {
     await expect(strip(page, "Rev PA").getByTestId("hand-mark")).toHaveClass(/\bshown\b/);
     await fits(button, "PLAY · normal");
 
-    // A second hold turns it off at its lift.
-    await hold(button, "release — AUTO off", live, false);
+    // A second hold turns it off.
+    await hold(button, "hold… AUTO off", live, false);
     await expect(button).toHaveAttribute("data-aut", "off");
     await expect(button.getByTestId("aut-badge")).toHaveCount(0);
     await expect(strip(page, "Rev PA").getByTestId("hand-mark")).toHaveClass(/\bshown\b/);
@@ -382,14 +379,12 @@ test.describe("REVERB and REVERB AUT", () => {
     for (const want of ["wait", "lower", "hand", "return", "aut"]) expect(steps).toContain(want);
     expect(await railSteps(sincePage, (s) => s.filter((w) => w === "hold").length >= 2)).toEqual([
       "press",
-      "full",
       "hold",
       "press",
       "tap",
       "press",
       "tap",
       "press",
-      "full",
       "hold",
     ]);
   });
@@ -591,9 +586,9 @@ test.describe("REVERB and REVERB AUT", () => {
       { type: "pointerup" },
       { wait: 100 },
     ]);
-    expect(press.snaps[0]).toMatchObject({ holding: "false", full: "false" });
-    expect(press.snaps[0].sub).not.toMatch(/hold…|release —/);
-    expect(press.snaps[1].full).toBe("false");
+    expect(press.snaps[0]).toMatchObject({ holding: "false" });
+    expect(press.snaps[0].sub).not.toMatch(/hold…/);
+    expect(press.snaps[1].holding).toBe("false");
     await expect.poll(() => page.evaluate(() => (window as any).reverbFlashes)).toBe(2);
     await page.waitForTimeout(600);
     expect(await page.evaluate(() => (window as any).reverbFlashes)).toBe(2);

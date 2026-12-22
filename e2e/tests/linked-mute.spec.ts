@@ -25,7 +25,7 @@ import {
 // (#151, mockup v8; a muted strip's chain without its count): grey while
 // all play, red while all are muted, amber "m/N" while m of them are muted by
 // hand in Live. A tap mutes all, or unmutes all when all are muted; a
-// guarded one (+MG) does it by a 1 s hold, at the lift (#162).
+// guarded one (+MG) does it by a 0.5 s hold (#162, #298).
 
 const LAYOUT = join(__dirname, "..", "..", "tools", "import-tosc", "fixtures", "expected-layout.json");
 
@@ -239,7 +239,7 @@ test.describe("A linked mute", () => {
     await expect(strips).toHaveCount(0, { timeout: 10_000 });
   });
 
-  test("a guarded linked mute (+MG): a tap only hints and writes nothing, a 1 s hold mutes all three in one batch at its lift (#162)", async ({ page }) => {
+  test("a guarded linked mute (+MG): a tap only hints and writes nothing, a hold mutes all three in one batch with the finger down (#162, #298)", async ({ page }) => {
     for (const t of LINKED) await live.set("band", t, "mute", false);
     await openSurface(page);
     const strips = page.locator('.slot[data-group="markers"] [data-testid="strip"]');
@@ -256,24 +256,22 @@ test.describe("A linked mute", () => {
       await ready(mute);
       await expect(mute).toHaveAttribute("data-guarded", "true");
       const since = Date.now();
-      // A tap (a lift before the hold's 1 s): the hint, nothing written.
+      // A tap (a lift before the hold's 0.5 s): the hint, nothing written.
       await dispatchPointer(mute, [{ type: "pointerdown" }, { wait: 100 }, { type: "pointerup" }]);
       await expect(mute.getByTestId("mute-hold")).toHaveText("hold");
       await expect(mute.getByTestId("mute-hold")).toHaveCount(0);
       expect(await mutes(live)).toEqual([false, false, false]);
       await expect(chain).toHaveAttribute("data-state", "all");
-      // A hold to full: the lift's line, still nothing written; the lift
-      // mutes all three.
-      const held = await dispatchSnapped(mute, [{ type: "pointerdown" }, { wait: 1300 }, { snap: true }]);
-      expect(held.snaps[0]).toMatchObject({ holding: "true", full: "true", sub: "lift: mute" });
-      expect(await mutes(live), "nothing before the lift").toEqual([false, false, false]);
+      // A hold: its line, then all three muted with the finger down.
+      const held = await dispatchSnapped(mute, [{ type: "pointerdown" }, { wait: 250 }, { snap: true }]);
+      expect(held.snaps[0]).toMatchObject({ holding: "true", sub: "hold… mute" });
+      for (const t of LINKED) await until(() => live.get("band", t, "mute"), (v) => v === true, `${t} muted with the finger down`);
       await dispatchPointer(mute, [{ type: "pointerup" }]);
-      for (const t of LINKED) await until(() => live.get("band", t, "mute"), (v) => v === true, `${t} muted at the hold's lift`);
       await expect(chain).toHaveAttribute("data-state", "muted");
       await expect(mute).toHaveAttribute("data-muted", "true");
-      // The hub's only batch of the three since the tap is the lift's: the
-      // tap and the press wrote nothing.
-      const batches = await until(() => linkedBatches(since), (b) => b.length >= 1, "the lift's batch");
+      // The hub's only batch of the three since the tap is the hold's: the
+      // tap and the lift wrote nothing.
+      const batches = await until(() => linkedBatches(since), (b) => b.length >= 1, "the hold's batch");
       expect(batches.length).toBe(1);
       expect(batches[0].n).toBe(3);
       expect(batches[0].sent.map((item: any) => item.key).sort()).toEqual(KEYS);

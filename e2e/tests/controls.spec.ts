@@ -158,25 +158,14 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     await until(() => live.get("band", mics, "mute"), (v) => v === false, "live by the tap");
     await expect(button).toHaveClass(/\bon\b/);
 
-    // A 1 s hold (the owner's ruling on #104) turns AUT on at its lift: the
-    // fill (over RAIL_HOLD_MS, its CSS time from `--hold-ms`) and its line
-    // before the full mark, the full line after it (both read in the page's
-    // timer order, PR #133's review, M1), nothing sent and the mics untouched
-    // until the lift.
-    const on = await dispatchSnapped(button, [
-      { type: "pointerdown" },
-      { wait: 300 },
-      { snap: true },
-      { wait: 1000 },
-      { snap: true },
-    ]);
-    expect(on.snaps[0]).toMatchObject({ holding: "true", full: "false", sub: "hold… AUTO on" });
-    expect(on.snaps[1]).toMatchObject({ holding: "true", full: "true", sub: "release — AUTO on" });
-    expect(await button.locator(".hold").evaluate((el) => getComputedStyle(el).transitionDuration)).toBe("1s");
-    expect(live.hub.get("stage_aut")).toBe(false);
-    expect(await live.get("band", mics, "mute")).toBe(false);
-    await dispatchPointer(button, [{ type: "pointerup" }]);
+    // A 1 s hold (the owner's rulings on #104 and #298) turns AUT on with the
+    // finger down: the fill (over RAIL_HOLD_MS, its CSS time from
+    // `--hold-ms`) and its line before that.
+    const on = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 300 }, { snap: true }]);
+    expect(on.snaps[0]).toMatchObject({ holding: "true", sub: "hold… AUTO on" });
+    expect(await button.locator(".hold").evaluate((el) => getComputedStyle(el).getPropertyValue("--hold-ms"))).toBe("1000ms");
     await until(async () => live.hub.get("stage_aut"), (v) => v === true, "STAGE AUT on");
+    await dispatchPointer(button, [{ type: "pointerup" }]);
     await expect(button).toHaveAttribute("data-aut", "run");
     await expect(button.getByTestId("aut-badge")).toHaveText("AUTO");
     await expect(button).toHaveAttribute("data-holding", "false");
@@ -237,20 +226,11 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     expect(await live.get("band", mics, "mute")).toBe(false);
     await expect(button).toHaveAttribute("data-aut", "run");
 
-    // A second 1 s hold turns AUT off at its lift (its lines read in the
-    // page's timer order, PR #133's review, M1); the mics stay as they are.
-    const off = await dispatchSnapped(button, [
-      { type: "pointerdown" },
-      { wait: 300 },
-      { snap: true },
-      { wait: 1000 },
-      { snap: true },
-    ]);
-    expect(off.snaps[0]).toMatchObject({ holding: "true", full: "false", sub: "hold… AUTO off" });
-    expect(off.snaps[1]).toMatchObject({ holding: "true", full: "true", sub: "release — AUTO off" });
-    expect(live.hub.get("stage_aut")).toBe(true);
-    await dispatchPointer(button, [{ type: "pointerup" }]);
+    // A second 1 s hold turns AUT off; the mics stay as they are.
+    const off = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 300 }, { snap: true }]);
+    expect(off.snaps[0]).toMatchObject({ holding: "true", sub: "hold… AUTO off" });
     await until(async () => live.hub.get("stage_aut"), (v) => v === false, "STAGE AUT off");
+    await dispatchPointer(button, [{ type: "pointerup" }]);
     await expect(button).toHaveAttribute("data-aut", "off");
     await expect(button.getByTestId("aut-badge")).toHaveCount(0);
     await expect(button.getByTestId("btn-sub")).toHaveText("");
@@ -291,80 +271,6 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     } finally {
       await live.set("band", volume, "value", level);
     }
-  });
-
-  test("a hold with no lift stays full and sends nothing; the next primary finger ends it lost (#104)", async ({ page }) => {
-    await live.call("band", "live_set", "stop_playing");
-    await live.set("band", mics, "mute", false);
-    live.setHub("stage_aut", false);
-    const volume = `${track("Hand2 #")} mixer_device volume`;
-    const level = await live.get("band", volume, "value");
-    try {
-      await openSurface(page);
-      const since = await pageNow(page);
-      const button = page.getByTestId("stage-mics");
-      await ready(button);
-      const fader = strip(page, "Hand2 #").getByTestId("fader");
-      await ready(fader);
-      // A finger on STAGE whose end never comes (a dispatched pointer
-      // captures nothing, #124's state), and nothing else touched.
-      await dispatchPointer(button, [{ type: "pointerdown" }, { wait: 1200 }], 21);
-      await expect(button).toHaveAttribute("data-full", "true");
-      await expect(button).toHaveAttribute("data-holding", "true");
-      await expect(button.getByTestId("btn-sub")).toHaveText("release — AUTO on");
-      expect(live.hub.get("stage_aut")).toBe(false);
-      expect(await live.get("band", mics, "mute")).toBe(false);
-      expect(await railSteps(since, (s) => s.includes("full"))).toEqual(["press", "full"]);
-      // At 3 s still nothing.
-      await page.waitForTimeout(1800);
-      await expect(button).toHaveAttribute("data-full", "true");
-      expect(live.hub.get("stage_aut")).toBe(false);
-      expect(await live.get("band", mics, "mute")).toBe(false);
-      // The next primary finger, on a fader's cap, ends it with nothing done.
-      await dispatchPointer(fader.locator(".fader-cap"), [{ type: "pointerdown" }, { wait: 50 }, { type: "pointerup" }], 22);
-      await expect(button).toHaveAttribute("data-full", "false");
-      await expect(button).toHaveAttribute("data-holding", "false");
-      await page.waitForTimeout(300);
-      expect(live.hub.get("stage_aut")).toBe(false);
-      await expect(button).toHaveAttribute("data-aut", "off");
-      expect(await railSteps(since, (s) => s.includes("lost"))).toEqual(["press", "full", "lost"]);
-    } finally {
-      await live.set("band", volume, "value", level);
-    }
-  });
-
-  test("a hold turns STAGE AUT on and off at its lift once full, never before (#104)", async ({ page }) => {
-    await live.call("band", "live_set", "stop_playing");
-    await live.set("band", mics, "mute", false);
-    live.setHub("stage_aut", false);
-    await openSurface(page);
-    const since = await pageNow(page);
-    const button = page.getByTestId("stage-mics");
-    await ready(button);
-    const sub = button.getByTestId("btn-sub");
-    // On: full at 1 s, unchanged until the lift (about 1.3 s).
-    await dispatchPointer(button, [{ type: "pointerdown" }, { wait: 1100 }]);
-    await expect(button).toHaveAttribute("data-full", "true");
-    await expect(sub).toHaveText("release — AUTO on");
-    await page.waitForTimeout(200);
-    expect(live.hub.get("stage_aut"), "nothing before the lift").toBe(false);
-    await dispatchPointer(button, [{ type: "pointerup" }]);
-    await until(async () => live.hub.get("stage_aut"), (v) => v === true, "STAGE AUT on at the lift");
-    await expect(button).toHaveAttribute("data-full", "false");
-    await expect(button).toHaveAttribute("data-aut", "run");
-    // Off the same way.
-    await dispatchPointer(button, [{ type: "pointerdown" }, { wait: 1100 }]);
-    await expect(button).toHaveAttribute("data-full", "true");
-    await expect(sub).toHaveText("release — AUTO off");
-    await page.waitForTimeout(200);
-    expect(live.hub.get("stage_aut"), "nothing before the lift").toBe(true);
-    await dispatchPointer(button, [{ type: "pointerup" }]);
-    await until(async () => live.hub.get("stage_aut"), (v) => v === false, "STAGE AUT off at the lift");
-    await expect(button).toHaveAttribute("data-aut", "off");
-    expect(await live.get("band", mics, "mute")).toBe(false);
-    expect(
-      await railSteps(since, (s) => s.filter((w) => w === "hold").length >= 2),
-    ).toEqual(["press", "full", "hold", "press", "full", "hold"]);
   });
 
   test("a hold turns STAGE AUT on and off once at 1 s with the finger still down; the rest of the press sends nothing (#298)", async ({ page }) => {
@@ -414,7 +320,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
   test.describe("at the iPad's size", () => {
     test.use({ viewport: { width: 1194, height: 834 } });
 
-    test("with STAGE AUT on, each of its four lines, the full press's two and the pill fit the button", async ({ page }) => {
+    test("with STAGE AUT on, each of its four lines, a hold's two and the pill fit the button", async ({ page }) => {
       await live.call("band", "live_set", "stop_playing");
       await live.set("band", mics, "mute", false);
       live.setHub("stage_aut", true);
@@ -443,15 +349,18 @@ test.describe("The merged STAGE button (#104, D18)", () => {
       await button.click();
       await until(() => live.get("band", mics, "mute"), (v) => v === false, "live by the tap");
       await fits("MAN · until STOP", "held");
-      // The full press's two lines (#104): a hold to full, then its lift.
-      await dispatchPointer(button, [{ type: "pointerdown" }, { wait: 1200 }]);
-      await fits("release — AUTO off", "held");
-      await dispatchPointer(button, [{ type: "pointerup" }]);
-      await until(async () => live.hub.get("stage_aut"), (v) => v === false, "STAGE AUT off");
-      await dispatchPointer(button, [{ type: "pointerdown" }, { wait: 1200 }]);
-      await fits("release — AUTO on", "off");
-      await dispatchPointer(button, [{ type: "pointerup" }]);
-      await until(async () => live.hub.get("stage_aut"), (v) => v === true, "STAGE AUT on");
+      // A hold's two lines, set as the button writes them while it fills
+      // (they last under 1 s on the real button).
+      for (const text of ["hold… AUTO off", "hold… AUTO on"]) {
+        const cut = await sub.evaluate((el, said) => {
+          const before = el.textContent;
+          el.textContent = said;
+          const box = [el.scrollWidth, el.clientWidth];
+          el.textContent = before;
+          return box;
+        }, text);
+        expect(cut[0], `its line "${text}"`).toBeLessThanOrEqual(cut[1]);
+      }
     });
   });
 });

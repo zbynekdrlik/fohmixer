@@ -1,13 +1,13 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
-import { HARNESS, LiveClient, dispatchPointer, frames, harness, hubEvents, openSurface, pageEvents, rightHalfLive, until } from "./support/live";
+import { HARNESS, LiveClient, dispatchPointer, dispatchSnapped, frames, harness, hubEvents, openSurface, pageEvents, rightHalfLive, until } from "./support/live";
 
 // Presenter's stage tab (#90; the owner's approved
 // docs/mockups/presenter-stage-v1.html): the PRESENTER tab under IEM MIXER
 // opens over the left half: a live preview of the stage display (Presenter's
 // own stage page through the hub, scaled from 1920 x 1080), the layout on
 // stage named in the header, and Presenter's layouts as keys, the one on
-// stage lit. A key's 1 s hold switches the stage at its lift; a tap does
+// stage lit. A key's 1 s hold switches the stage; a tap does
 // nothing. Presenter down: the preview says so and the keys dim; it comes
 // back by itself. The e2e job's harness runs the fake Presenter
 // (e2e/harness/fake_presenter.py), the hub's [presenter].
@@ -104,7 +104,7 @@ test.describe("Presenter's stage tab", () => {
     await until(fakeState, (s) => s.sockets === 2, "the hub's and the pane's sockets");
   });
 
-  test("a key's 1 s hold switches the stage at the lift, a tap does nothing, and every page follows", async ({ page }) => {
+  test("a key's 1 s hold switches the stage with the finger down, a tap does nothing, and every page follows", async ({ page }) => {
     await restore();
     await openSurface(page);
     await openPresenter(page);
@@ -115,17 +115,13 @@ test.describe("Presenter's stage tab", () => {
     await page.waitForTimeout(400);
     expect((await fakeState()).current).toBe("worship");
     await expect(timer).toHaveAttribute("data-state", "off");
-    // A hold: the fill, "release — switch" once full, nothing sent yet.
-    await dispatchPointer(timer, [{ type: "pointerdown" }, { wait: 300 }], 32);
-    await expect(timer).toHaveAttribute("data-holding", "true");
-    await expect(timer).toHaveAttribute("data-full", "true", { timeout: 3000 });
-    await expect(timer.locator(".pst-release")).toBeVisible();
-    await expect(timer.locator(".pst-release")).toHaveText("release — switch");
-    await expect(timer.locator(".pst-note")).toBeHidden();
-    expect((await fakeState()).current).toBe("worship");
-    // The lift switches it.
-    await dispatchPointer(timer, [{ type: "pointerup" }], 32);
+    // A hold: the fill, nothing sent yet, then the switch with the finger
+    // still down; the lift adds nothing.
+    const held = await dispatchSnapped(timer, [{ type: "pointerdown" }, { wait: 300 }, { snap: true }], 32);
+    expect(held.snaps[0]).toMatchObject({ holding: "true", failed: false });
     await until(fakeState, (s) => s.current === "timer", "the stage on TIMER");
+    await expect(timer).toHaveAttribute("data-holding", "false");
+    await dispatchPointer(timer, [{ type: "pointerup" }], 32);
     await expect(timer).toHaveAttribute("data-state", "on");
     await expect(keyOf(page, "worship")).toHaveAttribute("data-state", "off");
     await expect(page.getByTestId("presenter-now")).toHaveText("on stage: TIMER");
@@ -136,9 +132,9 @@ test.describe("Presenter's stage tab", () => {
     await expect(keyOf(page, "bible")).toHaveAttribute("data-state", "on");
     await expect(page.getByTestId("presenter-now")).toHaveText("on stage: BIBLE");
     await expect(stageFrame(page).locator("#fake-stage")).toHaveText("bible");
-    // The page's steps: the tap, then the press, full, hold.
+    // The page's steps: the tap, then the press and its hold.
     const recorded = await until(() => steps(since), (s) => s.includes("hold"), "the hold's steps", 15000);
-    expect(recorded).toEqual(["press", "tap", "press", "full", "hold"]);
+    expect(recorded).toEqual(["press", "tap", "press", "hold"]);
     // The hub recorded the switch with the page that asked.
     const records = await until(
       hubEvents,
@@ -172,7 +168,7 @@ test.describe("Presenter's stage tab", () => {
     await dispatchPointer(preach, slide, 33);
     await page.waitForTimeout(400);
     expect((await fakeState()).current).toBe("worship");
-    await expect(preach).toHaveAttribute("data-full", "false");
+    await expect(preach).toHaveAttribute("data-holding", "false");
   });
 
   test("with Presenter down the preview says so and the keys dim, and it comes back by itself", async ({ page }) => {
