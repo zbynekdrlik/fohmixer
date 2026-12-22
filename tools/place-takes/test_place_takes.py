@@ -487,6 +487,7 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([(110.0, 111.0), (116.2, 130.0)], [0]))
         self.assertIn("something else than the plan says", self.said())
+        self.assertIn("WOULD REPLACE 'next' 116.200 to 130.000: 116.500 to 130.000", self.said())
         # Its loop is off now, so the next plan names both.
         self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
         self.assertEqual(self.spans(), [(100.0, 116.5), (116.5, 130.0)])
@@ -526,6 +527,33 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.run_it(replace=True), place_takes.ENDED)
         self.assertEqual(self.filled(), [0, 1])
         self.assertIn("the read-back differs", self.said())
+        # A new start does not take the copy under the old clip as done.
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual(self.filled(), [0])
+        self.assertIn("a copy of it lies there, and 'old' over it", self.said())
+
+    def test_a_take_after_a_refused_one_replaces_only_what_was_planned(self):
+        self.record(0, 100.0, 16.5)
+        self.record(1, 200.0, 8.5)
+        self.lay(90.0, 300.0)
+        refusals = [RuntimeError("Track is frozen")]
+
+        def refuse():
+            if refusals:
+                raise refusals.pop()
+
+        self.conn.on[COPY] = refuse
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(90.0, 300.0)], [0, 1]))
+        self.assertIn("WOULD REPLACE 'old' 90.000 to 300.000", self.said())
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+
+    def test_the_order_live_lists_the_clips_in_does_not_matter(self):
+        self.record(0, 100.0, 16.5)
+        self.lay(90.0, 101.0)
+        self.lay(110.0, 130.0)
+        self.vocal._arrangement_clips.reverse()
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
 
     def test_no_answer_does_nothing_more(self):
         self.record(0, 100.0, 16.5)
@@ -599,7 +627,7 @@ class Copy(unittest.TestCase):
             (self.set, self.set, "the set file itself"),
             (link, self.set, "the set file itself"),
             (self.file("d.als", b"", 3000), self.set, "is empty"),
-            (self.file("e.als", b"x", 1999), self.set, "older than the set"),
+            (self.file("e.als", b"x", 1999), self.set, "saved after its copy"),
         ):
             with self.subTest(word=word), self.assertRaises(place_takes.SetupError) as caught:
                 place_takes.check_copy(copy, set_file)

@@ -424,6 +424,60 @@ fn only_a_sure_take_seen_on_its_line_decides_a_doubt() {
 }
 
 #[test]
+fn a_look_after_a_heard_jump_decides_no_doubt() {
+    let (mut takes, mut head) = Head::start(10.0);
+    head.pos += 1.0;
+    head.on(&mut takes, 0.05);
+    head.pos = 150.0;
+    assert!(logged(&head.on(&mut takes, 0.05), "jump").is_some());
+    look(
+        &mut takes,
+        1,
+        &[recording(150.05, 139.0), recording(150.05, 139.25)],
+    );
+    assert_eq!(at_the_stop(&mut takes).0, json!(false));
+}
+
+#[test]
+fn a_look_read_before_a_small_jump_back_decides_nothing() {
+    let (mut takes, mut head) = Head::start(10.0);
+    let was = head.pos;
+    head.pos -= 0.2;
+    head.on(&mut takes, 0.05);
+    on_line(&mut takes, was + 0.04);
+    assert_eq!(at_the_stop(&mut takes).0, json!(false));
+}
+
+#[test]
+fn a_doubt_ends_with_its_takes() {
+    let (mut takes, mut head) = Head::start(10.0);
+    head.pos += 1.0;
+    head.on(&mut takes, 0.05);
+    takes.transport(Some(false), head.ms);
+    takes.transport(Some(true), head.ms);
+    head.on(&mut takes, 1.0);
+    for _ in 0..MEASURES {
+        look(
+            &mut takes,
+            2,
+            &[recording(112.0, 111.0), recording(112.0, 111.0)],
+        );
+    }
+    assert_eq!(at_the_stop(&mut takes), (json!(true), Vec::new()));
+}
+
+#[test]
+fn two_clocks_that_drift_make_no_doubt_while_the_looks_agree() {
+    let (mut takes, mut head) = Head::start(10.0);
+    for _ in 0..4 {
+        // 0.06 beat slower than the hub's clock.
+        head.ms += 30.0;
+        assert!(head.on(&mut takes, 1.0).is_empty());
+        on_line(&mut takes, head.pos);
+    }
+}
+
+#[test]
 fn a_heard_jump_does_not_take_a_drift_back() {
     let (mut takes, mut head) = Head::start(10.0);
     for _ in 0..DRIFTS {

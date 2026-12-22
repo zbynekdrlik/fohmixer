@@ -8,6 +8,7 @@ from takes_plan import (
     JOIN,
     LEAVE,
     PLACE,
+    SAME,
     Laid,
     Take,
     decide,
@@ -144,6 +145,10 @@ class Overlaps(unittest.TestCase):
         self.assertEqual((got.act, got.why), (LEAVE, "a copy of it lies there with another end"))
         both = decide(HELPER, [take()], [copy, short], end())[0]
         self.assertEqual(both.act, LEAVE)
+        for replace in (False, True):
+            over = decide(HELPER, [take()], [copy, laid(90.0, 101.0)], end(), replace)[0]
+            self.assertEqual((over.act, over.changes), (LEAVE, ()))
+            self.assertIn("'Vox 1' over it", over.why)
 
 
 class WholeBeats(unittest.TestCase):
@@ -191,7 +196,8 @@ class Replacing(unittest.TestCase):
         self.assertEqual(rests(got.changes), want)
         (got,) = self.act([take()], [laid(90.0, 130.0)], end())
         self.assertEqual(rests(got.changes), [("x", (90.0, 100.0), (116.5, 130.0))])
-        self.assertEqual(overwritten([laid(100.0, 116.5)], 100.0, 116.5)[0].kept, ())
+        near = laid(100.0 - SAME / 2, 116.5 + SAME / 2)
+        self.assertEqual(overwritten([near], 100.0, 116.5)[0].kept, ())
 
     def test_a_take_left_for_another_reason_replaces_nothing(self):
         there = [laid(90.0, 130.0)]

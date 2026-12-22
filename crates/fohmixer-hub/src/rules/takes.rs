@@ -379,8 +379,7 @@ impl Takes {
         };
         // A look read before the jump may still be on its way: it saw a
         // place not much past `was`.
-        let proof = was.max(pos) + BACK_BEATS;
-        let known = run.doubt.replace(proof);
+        let known = run.doubt.replace(was + BACK_BEATS);
         if known.is_some() {
             return Vec::new();
         }
@@ -736,7 +735,10 @@ impl Takes {
                     Some(true) => {
                         let jumped = jump.is_some();
                         acts.extend(measure(take, seen, &helper.name, shot, &song, from, jumped));
-                        proof = take.on_line(seen).or(proof);
+                        // After a heard jump the song time is of elsewhere.
+                        if !jumped {
+                            proof = take.on_line(seen).or(proof);
+                        }
                         continue;
                     }
                     Some(false) => {

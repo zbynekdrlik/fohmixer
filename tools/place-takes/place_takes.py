@@ -128,7 +128,7 @@ def check_copy(copy, set_file):
     if there.st_size == 0:
         raise SetupError(f"the copy of the set is empty: {copy}")
     if there.st_mtime_ns < saved.st_mtime_ns:
-        raise SetupError("the copy of the set is older than the set file: copy it again")
+        raise SetupError("the set was saved after its copy: make another copy, keep this one")
 
 
 def _words(error):
@@ -149,11 +149,11 @@ def _where(verdict):
     return text
 
 
-def _changed(change):
+def _changed(change, word="REPLACES"):
     """One clip that a take replaces, with its range before and after."""
     clip = change.clip
     kept = " and ".join(f"{_beats(s)} to {_beats(e)}" for s, e in change.kept) or "nothing"
-    return f"REPLACES {clip.name!r} {_beats(clip.start)} to {_beats(clip.end)}: {kept} stays"
+    return f"{word} {clip.name!r} {_beats(clip.start)} to {_beats(clip.end)}: {kept} stays"
 
 
 class Pair:
@@ -270,9 +270,14 @@ class Run:
                 before, after, verdict.take, verdict.start, verdict.end, verdict.changes
             )
             if why is not None:
-                raise Halt(f"the read-back differs, its slot stays: {why}")
+                raise Halt(
+                    f"the read-back differs, its slot stays: {why}. A new start does not "
+                    "look for that again; the set's saved file has what was there"
+                )
         elif verdict.act == LEAVE:
             self._say(f"  LEAVE: {_where(verdict)} ({verdict.why})")
+            for change in verdict.changes:
+                self._say(f"    {_changed(change, 'WOULD REPLACE')}")
             return self._leave(pair.helper_name, verdict)
         self._stands()
         if not self._script.empty(verdict.take):
@@ -307,7 +312,10 @@ class Run:
             changes = overwritten(before, verdict.start, verdict.end)
             verdict = dataclasses.replace(verdict, changes=changes)
             if not same_changes(planned.changes, changes):
-                why = "it would replace something else than the plan says: start again"
+                why = (
+                    "it would replace something else than the plan says: start again, "
+                    "without the slot of a take before it that Live refuses"
+                )
                 verdict = dataclasses.replace(verdict, act=LEAVE, why=why)
         beats = 0.0 if verdict.act == LEAVE else verdict.end - verdict.start
         if verdict.act == PLACE and not same(beats, take.end_marker):

@@ -117,13 +117,12 @@ def span_of(helper, take, ends):
     return start, start + beats, cut
 
 
-def _at_loop_end(take, start, end, stops):
-    """Whether ``end`` may be the end of the take's old loop: a whole beat,
-    the marker's own, and none of ``stops`` (the jump, what comes next) is the
-    reason for it. No recording ends on a beat by itself; if Live kept the
+def _at_loop_end(take, end, stops):
+    """Whether ``end`` may be the end of the take's old loop: its marker
+    stands on a whole beat, and none of ``stops`` (the jump, what comes next)
+    is the reason for ``end``. No recording ends on a beat by itself; if Live kept the
     marker there, up to a beat of it would be missing."""
-    beats = take.end_marker
-    whole = same(beats, round(beats)) and same(end - start, beats)
+    whole = same(take.end_marker, round(take.end_marker))
     return not take.looping and whole and not any(same(stop, end) for stop in stops)
 
 
@@ -212,7 +211,7 @@ def decide(helper, takes, laid, ends, replace=False):
         named = NAME.fullmatch(takes[i].name)
         ended = ends[key_of(helper, takes[i].slot, named["song"], span[0])]
         stops = others if ended.jump is None else [*others, ended.jump]
-        if _at_loop_end(takes[i], *spans[i][:2], stops):
+        if _at_loop_end(takes[i], spans[i][1], stops):
             looped.add(i)
     verdicts = []
     planned = laid
@@ -222,13 +221,16 @@ def decide(helper, takes, laid, ends, replace=False):
         def leave(why, take=take, start=start, end=end):
             left.append(Verdict(take, LEAVE, start, end, why))
 
+        clips = [c for c in laid if c not in copies[i] and _meets(start, end, c.start, c.end)]
         if copies[i]:
-            if len(copies[i]) == 1 and same(copies[i][0].end, end):
+            if clips:
+                # A run that ended there because the read-back differed.
+                leave(f"a copy of it lies there, and {clips[0].name!r} over it")
+            elif len(copies[i]) == 1 and same(copies[i][0].end, end):
                 verdicts.append(Verdict(take, EMPTY, start, end, cut))
             else:
                 leave("a copy of it lies there with another end")
             continue
-        clips = [c for c in laid if _meets(start, end, c.start, c.end)]
         rivals = [takes[j] for j, (s, e, _) in spans.items() if j != i and _meets(start, end, s, e)]
         if clips and not replace:
             more = f" and {len(clips) - 1} more" if len(clips) > 1 else ""

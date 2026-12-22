@@ -128,7 +128,8 @@ class Script:
         return Take(index, slot, clip, name, True, recording, *values)
 
     def laid(self, vocal):
-        """The clips in the arrangement of the track ``vocal``."""
+        """The clips in the arrangement of the track ``vocal``, by their
+        starts."""
         clips = self._do(_get(_target(vocal), "arrangement_clips"))
         props = ("name", "start_time", "end_time", "file_path")
         slots = self._answers([_get(_target(clip), prop) for clip in clips for prop in props])
@@ -138,7 +139,7 @@ class Script:
             # A MIDI clip has no file.
             path = file["data"] if file.get("ok") else None
             laid.append(Laid(clip["$ref"], _value(name), _value(start), _value(end), path))
-        return laid
+        return sorted(laid, key=lambda clip: clip.start)
 
     # --- writes ---
 
