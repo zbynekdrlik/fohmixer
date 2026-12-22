@@ -243,6 +243,18 @@ fn each_cause_of_an_early_end_has_its_words() {
 }
 
 #[test]
+fn whether_the_ended_clip_plays_is_in_the_cause() {
+    for (plays, want) in [(true, "the recording ended"), (false, "the track's clips")] {
+        let mut takes = playing();
+        let mut ended = recording(101.0, 100.0);
+        ended.recording = Some(false);
+        ended.playing = Some(plays);
+        let acts = look(&mut takes, 1, &[ended, recording(101.0, 100.0)]);
+        assert!(why(&acts, "early_end").starts_with(want), "{plays}");
+    }
+}
+
+#[test]
 fn a_disarmed_track_is_the_cause_of_its_end() {
     let mut takes = playing();
     takes.set_arm(0, Ok(false));
