@@ -47,6 +47,8 @@ mod song;
 mod take;
 #[path = "takes/track.rs"]
 mod track;
+#[path = "takes/watch.rs"]
+mod watch;
 
 pub use song::{
     BACK_BEATS, FASTEST, JUMP_BEATS, LATE, LEAD_BEATS, OFF_BEATS, Song, jumped, song_at, songs_of,
@@ -425,12 +427,16 @@ impl Takes {
         words.join("; ")
     }
 
+    /// Whether Live still plays by a fire that came after its stop.
+    fn halting(&self) -> bool {
+        self.halted.is_some_and(|at| self.now - at < HALT_MS)
+    }
+
     /// What the state asks for now: takes of the song at the playhead
     /// started, the running ones ended, or nothing.
     fn judge(&mut self) -> Vec<Act> {
-        let ours = self.halted.is_some_and(|at| self.now - at < HALT_MS);
-        let (Some(true), Some((pos, _)), false) = (self.playing, self.heard, self.settling || ours)
-        else {
+        let waits = self.settling || self.halting();
+        let (Some(true), Some((pos, _)), false) = (self.playing, self.heard, waits) else {
             return Vec::new();
         };
         let jump = std::mem::take(&mut self.jump);

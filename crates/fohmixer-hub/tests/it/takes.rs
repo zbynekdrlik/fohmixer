@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use fohmixer_hub::config::{Config, TakesCfg, TakesPair};
-use fohmixer_proto::takes::{TakesPhase, TakesStatus};
+use fohmixer_proto::client::{RecState, RecWatch, ServerMsg};
+use fohmixer_proto::takes::{TakesPhase, TakesStatus, TakesWatch};
 use serde_json::{Value, json};
 
 use crate::support::{Client, Host, TestHub, runtime, serial};
@@ -25,26 +26,9 @@ const TAKE_1: u32 = 3;
 const TAKE_2: u32 = 4;
 
 /// Song 1 runs into song 2; a gap before song 3. The first helper's slot 0
-/// holds an old take.
-fn site(dir: &Path) -> PathBuf {
-    let input = |channel: &str| json!({"type": "Ext. In", "channel": channel});
-    let set = json!({"name": "Takes Site", "scenes": 6, "current_song_time": 0.0,
-        "tracks": [
-            {"name": "TAKES #"},
-            {"name": "Vox 1", "input": input("3")},
-            {"name": "Vox 2", "input": input("4")},
-            {"name": "Vox 1 REC take", "input": input("3"), "arm": true,
-             "clip_slots": [{"slot": 0, "name": "old"}]},
-            {"name": "Vox 2 REC take", "input": input("4"), "arm": true}],
-        "cue_points": [
-            {"name": "001 One {C 120}", "time": 0.0},
-            {"name": "002 Two {D 120}", "time": 200.0},
-            {"name": "SONG END", "time": 300.0},
-            {"name": "003 Three {E 120}", "time": 400.0},
-            {"name": "SONG END", "time": 500.0}]});
-    let path = dir.join("takes-site.json");
-    std::fs::write(&path, set.to_string()).unwrap();
-    path
+/// holds an old take. The E2E's set too (`e2e/tests/rec.spec.ts`).
+fn site() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sim/fixtures/takes-site.json")
 }
 
 fn pairs() -> Vec<TakesPair> {
@@ -128,7 +112,7 @@ fn a_song_is_recorded_named_and_stopped_and_the_next_start_plays_no_take() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let host = Host::start_site("band", &site(), 0, 0.0);
         let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
         let mut c = hub.client().await;
         c.instance_state("band", true, Some(false), SECS_5).await;
@@ -190,7 +174,7 @@ fn a_jump_the_next_song_and_a_songs_end_each_do_their_part() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let mut host = Host::start_site("band", &site(), 0, 0.0);
         let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
         let mut c = hub.client().await;
         c.instance_state("band", true, Some(false), SECS_5).await;
@@ -235,7 +219,7 @@ fn the_switch_the_record_button_and_a_wrong_input_hold_it_back_aloud() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let host = Host::start_site("band", &site(), 0, 0.0);
         let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
         let mut c = hub.client().await;
         c.instance_state("band", true, Some(false), SECS_5).await;
@@ -281,7 +265,7 @@ fn takes_that_somebody_ends_in_the_song_are_said_with_the_cause() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let host = Host::start_site("band", &site(), 0, 0.0);
         let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
         let mut c = hub.client().await;
         c.instance_state("band", true, Some(false), SECS_5).await;
@@ -323,7 +307,7 @@ fn a_stop_between_two_fires_of_one_batch_leaves_live_stopped() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let mut host = Host::start_site("band", &site(), 0, 0.0);
         let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
         let mut c = hub.client().await;
         c.instance_state("band", true, Some(false), SECS_5).await;
@@ -356,7 +340,7 @@ fn a_take_left_by_a_hub_that_went_is_stopped_by_the_next() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let mut host = Host::start_site("band", &site(), 0, 0.0);
         let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
         let mut c = hub.client().await;
         c.instance_state("band", true, Some(false), SECS_5).await;
@@ -387,7 +371,7 @@ fn a_small_jump_right_before_the_stop_leaves_the_takes_unsure() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let mut host = Host::start_site("band", &site(), 0, 0.0);
         let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
         let mut c = hub.client().await;
         c.instance_state("band", true, Some(false), SECS_5).await;
@@ -417,7 +401,7 @@ fn the_placing_tool_puts_the_hubs_takes_into_the_arrangement() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let mut host = Host::start_site("band", &site(), 0, 0.0);
         let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
         let mut c = hub.client().await;
         c.instance_state("band", true, Some(false), SECS_5).await;
@@ -484,12 +468,101 @@ pairs = [
     });
 }
 
+/// The first `rec` message that says `takes` and `watch`; what came before
+/// the next step is forgotten.
+async fn rec_until(c: &mut Client, takes: TakesWatch, watch: RecWatch) -> RecState {
+    let told = c
+        .wait(SECS_5, |m| match m {
+            ServerMsg::Rec(s) if s.takes == Some(takes) && s.watch() == watch => Some(s.clone()),
+            _ => None,
+        })
+        .await;
+    c.clear();
+    told
+}
+
+#[test]
+fn the_recording_watch_says_what_the_takes_do_and_logs_it() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::start_site("band", &site(), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+
+        // Live stands, the switch on: ready, with arrangement record off.
+        let told = rec_until(&mut c, TakesWatch::Ready, RecWatch::Ready).await;
+        assert_eq!(told.playing, Some(false));
+        live(&mut c, "live_set", "start_playing").await;
+        let told = rec_until(&mut c, TakesWatch::Recording, RecWatch::Recording).await;
+        assert_eq!(told.record_mode, Some(false));
+        // Every take ended by somebody while the song goes on.
+        c.set("band", "live_set", "back_to_arranger", json!(false))
+            .await;
+        rec_until(&mut c, TakesWatch::NotRec, RecWatch::NotRec).await;
+        // Into the gap: nothing is to be recorded there.
+        host.song_time(350.0);
+        rec_until(&mut c, TakesWatch::Ready, RecWatch::Ready).await;
+        // The third song: it records again, up to the stop.
+        host.song_time(420.0);
+        rec_until(&mut c, TakesWatch::Recording, RecWatch::Recording).await;
+        live(&mut c, "live_set", "stop_playing").await;
+        let told = rec_until(&mut c, TakesWatch::Ready, RecWatch::Ready).await;
+        assert_eq!(told.playing, Some(false));
+
+        // The switch muted: off, though helper tracks are armed and Live
+        // plays.
+        let switch = format!("live_set tracks {SWITCH}");
+        c.set("band", &switch, "mute", json!(true)).await;
+        rec_until(&mut c, TakesWatch::Off, RecWatch::Off).await;
+        live(&mut c, "live_set", "start_playing").await;
+        let told = c
+            .wait(SECS_5, |m| match m {
+                ServerMsg::Rec(s) if s.playing == Some(true) => Some(s.clone()),
+                _ => None,
+            })
+            .await;
+        assert_eq!((told.watch(), told.armed()), (RecWatch::Off, 2));
+        // Arrangement record on: the old way's word.
+        c.set("band", "live_set", "record_mode", json!(true)).await;
+        rec_until(&mut c, TakesWatch::Off, RecWatch::Recording).await;
+
+        let rec: Vec<Value> = hub
+            .events_until(SECS_5, |all| {
+                all.iter().any(|r| {
+                    r["ev"] == "rec" && r["state"] == "recording" && r["record_mode"] == true
+                })
+            })
+            .await
+            .into_iter()
+            .filter(|r| r["ev"] == "rec")
+            .collect();
+        let has = |state: &str, prev: &str, why: &str, takes: &str| {
+            rec.iter().any(|r| {
+                r["state"] == state && r["prev"] == prev && r["why"] == why && r["takes"] == takes
+            })
+        };
+        assert!(has("recording", "ready", "takes", "recording"), "{rec:?}");
+        assert!(has("not_rec", "recording", "takes", "not_rec"), "{rec:?}");
+        // The stop is told with its cause, never as a recording that stands.
+        assert!(has("ready", "recording", "transport", "ready"), "{rec:?}");
+        assert!(
+            !rec.iter()
+                .any(|r| r["is_playing"] == false && r["state"] == "recording"),
+            "{rec:?}"
+        );
+        hub.stop().await;
+    });
+}
+
 #[test]
 fn without_the_table_the_hub_follows_and_records_nothing_for_it() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let mut host = Host::start_site("band", &site(), 0, 0.0);
         let hub = TestHub::start_config(config(dir.path(), &host, false)).await;
         let mut c = hub.client().await;
         c.instance_state("band", true, Some(false), SECS_5).await;
@@ -500,6 +573,15 @@ fn without_the_table_the_hub_follows_and_records_nothing_for_it() {
         })
         .await;
         assert_eq!(hub.status().await.takes, None);
+        // The recording watch says nothing of takes: the helper tracks are
+        // armed tracks as any other.
+        let told = c
+            .wait(SECS_5, |m| match m {
+                ServerMsg::Rec(s) if s.armed() == 2 && s.playing == Some(true) => Some(s.clone()),
+                _ => None,
+            })
+            .await;
+        assert_eq!((told.takes, told.watch()), (None, RecWatch::NotRec));
         assert_eq!(host.listeners("tempo", "live_set"), 0);
         assert_eq!(
             host.listeners("mute", &format!("live_set tracks {SWITCH}")),

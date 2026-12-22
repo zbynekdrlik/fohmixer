@@ -55,7 +55,8 @@ pub fn arm_look(state: Option<&RecState>, strip: &Strip) -> ArmLook {
     match strip_track(state, strip) {
         None => ArmLook::None,
         Some(track) if !track.arm => ArmLook::Off,
-        Some(_) if state.watch() == RecWatch::Recording => ArmLook::Recording,
+        // The takes (#299) record on their helper tracks, not on this one.
+        Some(_) if state.arrangement() == RecWatch::Recording => ArmLook::Recording,
         Some(_) => ArmLook::Armed,
     }
 }
@@ -65,9 +66,12 @@ pub fn strip_arm(state: Option<&RecState>, strip: &Strip) -> Option<bool> {
     strip_track(state?, strip).map(|t| t.arm)
 }
 
-/// The record button a hold of the foot's key turns the other way.
+/// The record button a hold of the foot's key turns the other way (none: the
+/// hold is refused). With the takes (#299) it only turns it off: arrangement
+/// record would end them and hold them back in every song after.
 pub fn record_mode(state: Option<&RecState>) -> Option<bool> {
-    state?.record_mode
+    let state = state?;
+    state.record_mode.filter(|on| *on || state.takes.is_none())
 }
 
 /// What the foot's key shows: its `data-state` and its word.
@@ -83,6 +87,7 @@ pub fn foot_look(state: Option<&RecState>) -> (&'static str, &'static str) {
 
 #[cfg(test)]
 mod tests {
+    use fohmixer_proto::takes::TakesWatch;
     use serde_json::{Value, json};
 
     use super::*;
@@ -119,7 +124,15 @@ mod tests {
                     arm: false,
                 },
             ],
+            takes: None,
         }
+    }
+
+    /// The takes' word, everything else as [`state`]'s.
+    fn takes(takes: TakesWatch, playing: bool, record: bool) -> RecState {
+        let mut state = state(playing, record, true);
+        state.takes = Some(takes);
+        state
     }
 
     #[test]
@@ -181,6 +194,41 @@ mod tests {
         assert_eq!(record_mode(Some(&told)), Some(true));
         assert_eq!(record_mode(Some(&RecState::default())), None);
         assert_eq!(record_mode(None), None);
+    }
+
+    #[test]
+    fn with_the_takes_a_hold_only_turns_arrangement_record_off() {
+        for word in [
+            TakesWatch::Unknown,
+            TakesWatch::Off,
+            TakesWatch::Ready,
+            TakesWatch::Recording,
+            TakesWatch::NotRec,
+        ] {
+            assert_eq!(record_mode(Some(&takes(word, true, false))), None);
+            assert_eq!(record_mode(Some(&takes(word, true, true))), Some(true));
+        }
+        assert_eq!(record_mode(Some(&state(true, false, true))), Some(false));
+    }
+
+    #[test]
+    fn the_takes_leave_a_strips_dot_steady() {
+        let told = takes(TakesWatch::Recording, true, false);
+        assert_eq!(arm_look(Some(&told), &at(1)), ArmLook::Armed);
+        let told = takes(TakesWatch::Ready, true, true);
+        assert_eq!(arm_look(Some(&told), &at(1)), ArmLook::Recording);
+    }
+
+    #[test]
+    fn the_foot_says_what_the_takes_do() {
+        let foot = |word, record| foot_look(Some(&takes(word, true, record)));
+        assert_eq!(foot(TakesWatch::Off, false), ("off", "REC"));
+        assert_eq!(foot(TakesWatch::Ready, false), ("ready", "REC"));
+        assert_eq!(foot(TakesWatch::Recording, false), ("recording", "REC"));
+        assert_eq!(foot(TakesWatch::NotRec, false), ("not_rec", "NOT REC"));
+        assert_eq!(foot(TakesWatch::Unknown, false), ("not_rec", "NOT REC"));
+        // Arrangement record on: as ever.
+        assert_eq!(foot(TakesWatch::Ready, true), ("recording", "REC"));
     }
 
     #[test]

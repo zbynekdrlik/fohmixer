@@ -1628,10 +1628,11 @@ impl Router {
                 self.autotune_offline(instance);
                 self.songmap_offline(instance);
                 self.lufs_offline(instance);
-                self.rec_offline(instance);
                 self.scenes_offline(instance);
                 self.claps_offline(instance);
                 self.takes_offline(instance);
+                // The recording watch reads the takes: after them.
+                self.rec_offline(instance);
                 self.broadcast_instance(instance);
             }
             LiveEvent::Busy {
@@ -1837,9 +1838,9 @@ impl Router {
         self.reverb_transport(&instance, playing);
         self.autotune_transport(&instance, playing, prev);
         self.songmap_transport(&instance, prev);
-        self.rec_transport(&instance, Some(playing));
         self.claps_transport(&instance, Some(playing));
         self.takes_transport(&instance, Some(playing));
+        self.rec_transport(&instance, Some(playing));
     }
 
     /// The rules' transport subscription of the hub key `sub` failed: the
@@ -1857,9 +1858,9 @@ impl Router {
             .record("transport", json!({"instance": instance, "error": error}));
         self.reverb_transport_lost(&instance);
         self.autotune_transport_lost(&instance);
-        self.rec_transport(&instance, None);
         self.claps_transport(&instance, None);
         self.takes_transport(&instance, None);
+        self.rec_transport(&instance, None);
     }
 
     /// A transport value for STAGE AUT.
@@ -2100,7 +2101,6 @@ impl Router {
             self.rec_lists();
             self.takes_lists();
         }
-        self.rec_values(rec_items);
         for item in lufs_items {
             self.lufs_value(&item.sub, item.value);
         }
@@ -2110,6 +2110,8 @@ impl Router {
         self.songmap_delivery(songmap_items);
         self.claps_delivery(claps_items, crate::live::wall_ms().unwrap_or(0.0));
         self.takes_delivery(takes_items);
+        // The recording watch reads the takes: after them.
+        self.rec_values(rec_items);
         // The keeper's values before the transport: a list change and a start
         // in one flush must find the read running, so STAGE AUT's write
         // counts as unsure (#104).
@@ -2124,6 +2126,7 @@ impl Router {
             }
         }
         self.unfold_apply(unfold);
+        self.rec_takes();
     }
 }
 

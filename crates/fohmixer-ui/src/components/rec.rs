@@ -7,7 +7,8 @@
 //! type. Each step
 //! goes to the flight recorder as a `rail` step (`button` `arm` or `rec`). A
 //! press that cannot act (the page not connected, the hub's state not known
-//! on this connection) shows no fill and flashes refused at 1 s.
+//! on this connection, or REC with the vocal takes and arrangement record
+//! off, #299: `behave::rec::record_mode`) shows no fill and flashes refused at 1 s.
 
 use fohmixer_proto::client::RecState;
 use fohmixer_proto::layout::Strip;

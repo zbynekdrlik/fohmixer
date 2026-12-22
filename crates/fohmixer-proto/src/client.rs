@@ -31,6 +31,7 @@ use crate::path::canonical_target;
 use crate::scenes::{SceneRule, ScenesDoc};
 use crate::sectors::{Sectors, SectorsDoc, StripRef};
 use crate::songmap::{Counts, Key, ProblemKind, SectionsState, Span};
+use crate::takes::TakesWatch;
 
 /// The client protocol this build speaks.
 pub const UI_PROTO: u32 = 2;
@@ -720,12 +721,15 @@ pub const REC_INSTANCE: &str = "band";
 pub enum RecWatch {
     /// Stopped with the record button off, or playing with neither armed
     /// tracks nor the record button: nothing to record, nothing missing.
+    /// With the takes (#299): their switch is off.
     Off,
     /// Stopped with the record button on: the owner reads the button here.
+    /// With the takes: they start with the next song.
     Ready,
-    /// Playing, the record button on, a track armed.
+    /// Playing, the record button on, a track armed; or the takes record.
     Recording,
-    /// Playing with armed tracks, the record button off.
+    /// Playing with armed tracks, the record button off; or a song goes on
+    /// and a take is missing.
     NotRec,
     /// Playing with the record button on, nothing armed.
     NoArm,
@@ -772,6 +776,10 @@ pub struct RecState {
     pub playing: Option<bool>,
     pub record_mode: Option<bool>,
     pub tracks: Vec<RecTrack>,
+    /// The vocal takes in Session slots (#299); none: the hub has no
+    /// `[takes]` for this Live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<TakesWatch>,
 }
 
 impl RecState {
@@ -780,8 +788,20 @@ impl RecState {
         self.tracks.iter().filter(|t| t.arm).count()
     }
 
-    /// What the watch says now.
+    /// What the watch says now: the takes' word while arrangement record is
+    /// off and their switch is known, else arrangement record's.
     pub fn watch(&self) -> RecWatch {
+        match self.takes.filter(|_| self.record_mode != Some(true)) {
+            None | Some(TakesWatch::Unknown) => self.arrangement(),
+            Some(TakesWatch::Off) => RecWatch::Off,
+            Some(TakesWatch::Ready) => RecWatch::Ready,
+            Some(TakesWatch::Recording) => RecWatch::Recording,
+            Some(TakesWatch::NotRec) => RecWatch::NotRec,
+        }
+    }
+
+    /// What the armed tracks and the record button make, the takes left out.
+    pub fn arrangement(&self) -> RecWatch {
         RecWatch::of(
             self.playing == Some(true),
             self.record_mode == Some(true),

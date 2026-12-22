@@ -31,8 +31,9 @@ what only the harness can do:
     POST /host/<name>/stop               the host stopped (SIGTERM), left stopped:
                                          Live not running (#178)
     POST /host/<name>/start {"site"}     a stopped host started again, with the
-                                         test site or ``"empty"``: a Live with
-                                         a new, empty set (#178); a running
+                                         test site, ``"empty"``: a Live with
+                                         a new, empty set (#178), or ``"takes"``:
+                                         the vocal takes' set (#299); a running
                                          host is restarted with it
     POST /hub/restart {"rotate_secret"}  the hub stopped and started; with
                                          ``rotate_secret`` its JWT secret is new,
@@ -122,6 +123,10 @@ what only the harness can do:
     POST /hub/iem {"on": <bool>}         the hub's config with or without ``[iem]``,
                                          and the hub restarted; {"iem": what it now
                                          holds}: false without ``--iem-url``
+    POST /hub/takes {"on": <bool>}       the hub's config with or without
+                                         ``[takes]`` (#299: the tracks of the site
+                                         ``takes``, ``/host/band/start``), and the
+                                         hub restarted; {"takes": what it now holds}
     POST /hub/ableset {"on": <bool>}     the hub's config with or without
                                          ``[ableset]``, and the hub restarted
                                          (also when it already was so: a
@@ -236,7 +241,17 @@ PIN_FILES = ("pin_hashes.json", "pepper.test", "pepper.dpapi")
 SITES = {
     "test": SITE,
     "empty": os.path.join(REPO, "sim", "fixtures", "empty-set.json"),
+    "takes": os.path.join(REPO, "sim", "fixtures", "takes-site.json"),
 }
+# The vocal takes' tracks on the site ``takes`` (#299).
+TAKES_TABLE = """[takes]
+instance = "band"
+switch = "TAKES #"
+pairs = [
+    { vocal = "Vox 1", helper = "Vox 1 REC take" },
+    { vocal = "Vox 2", helper = "Vox 2 REC take" },
+]
+"""
 TIMELINE = os.path.join(REPO, "tools", "forensics", "timeline.py")
 # The longest a timeline run may take (it reads the window's day files only).
 TIMELINE_S = 120
@@ -282,6 +297,7 @@ def hub_config(
     presenter=None,
     mbc_link=None,
     listen=None,
+    takes=False,
 ):
     """The hub's ``fohmixer-hub.toml`` for the two hosts (layout polled fast) and
     the Pro-Q 4 screen on the simulated window backend (#71 PR E), with the
@@ -296,7 +312,8 @@ def hub_config(
     linked instance ``mbc`` at ``mbc_link`` (``ws://host:port``) when given
     (#184), and ``[listen]`` on ``listen`` (its port) when given (#210: the
     band host's SimLive Listen devices; they ask this hub's ``http_port``
-    whether they are selected)."""
+    whether they are selected), and ``[takes]`` for the site ``takes`` when
+    asked (#299)."""
     text = (
         f"http_port = {http_port}\n"
         'layout = "layout.json"\n'
@@ -334,6 +351,8 @@ def hub_config(
         text += f'[iem]\nurl = "{iem}"\n'
     if presenter:
         text += f'[presenter]\nurl = "{presenter}"\n'
+    if takes:
+        text += TAKES_TABLE
     return text
 
 
@@ -884,6 +903,8 @@ class Harness:
             self.iem_fake.start()
         self.iem = args.iem_url
         self.iem_on = self.iem is not None
+        # [takes] (#299): off until a test asks for it.
+        self.takes_on = False
         self.presenter_fake = None
         if args.fake_presenter_port is not None:
             self.presenter_fake = fake_presenter.Child(args.fake_presenter_port)
@@ -959,6 +980,7 @@ class Harness:
                     self.presenter_url(),
                     f"ws://127.0.0.1:{self.mbc_link_port}" if self.mbc else None,
                     self.listen,
+                    self.takes_on,
                 )
             )
 
@@ -998,6 +1020,15 @@ class Harness:
         if self.hub is not None:
             self.hub.restart(False)
         return self.iem_on
+
+    def set_takes(self, on):
+        """The hub's config with or without ``[takes]`` (#299), the hub
+        restarted when there is one; answers what it now holds."""
+        self.takes_on = bool(on)
+        self.write_config()
+        if self.hub is not None:
+            self.hub.restart(False)
+        return self.takes_on
 
     def write_layout(self, layout):
         """Replaces the layout file whole (the hub never reads half a file)."""
@@ -1172,6 +1203,8 @@ class Harness:
             return 200, {"ableset": self.set_ableset(on_of(body, "/hub/ableset"))}
         if parts == ["hub", "iem"] and self.hub is not None:
             return 200, {"iem": self.set_iem(on_of(body, "/hub/iem"))}
+        if parts == ["hub", "takes"] and self.hub is not None:
+            return 200, {"takes": self.set_takes(on_of(body, "/hub/takes"))}
         if parts and parts[0] == "companion":
             if self.fake is None:
                 return 404, {"error": "no fake Companion"}

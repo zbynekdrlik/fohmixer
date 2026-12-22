@@ -6,6 +6,8 @@ paths:
   - "crates/fohmixer-hub/src/router/takes/**"
   - "crates/fohmixer-hub/tests/it/takes.rs"
   - "crates/fohmixer-proto/src/takes.rs"
+  - "crates/fohmixer-hub/src/r*/rec.rs"
+  - "crates/fohmixer-ui/src/behave/rec.rs"
   - "sim/Live/_session.py"
   - "tools/place-takes/**"
 ---
@@ -25,6 +27,13 @@ The rule (`rules/takes.rs`) and its glue (`router/takes.rs`) say themselves what
 - **The script may run one batch over several of Live's ticks** (`Drain`), so every shot reads `is_playing` before its fire (a fire after a stop starts Live: the rule halts it) and a look reads the song time before and after the position.
 - **Live tells no list change for a rename** (as for the markers): a track renamed into place is found at the next list change or connect.
 - **`pairs` is written as the inline list**, never as `[[takes.pairs]]`: the installer keeps a table only up to the next line that starts with `[`.
+
+## REC and the recording watch (#172)
+
+- **With `[takes]` the takes say what REC shows** while arrangement record is off (`rules/takes/watch.rs`, `RecState::watch`): a helper track that cannot record turns REC to `NOT REC` only once a song plays; before it, its problem is in `/api/status` and the `takes` records (`checked`, a warning).
+- **REC's hold only turns arrangement record off then.** It does not switch the switch track's mute: until track 47's output is changed, an unmuted track 47 is what presses arrangement record, and a mute does not end running takes.
+- **A new song shows REC without its pulse for a moment** (about 0.1 s, until a look saw the new takes record), with two `rec` records.
+- **The E2E's set and the hub test's** is `sim/fixtures/takes-site.json`; the harness's `/hub/takes` writes the table.
 
 ## Placing them afterwards (`tools/place-takes/`)
 

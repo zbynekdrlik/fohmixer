@@ -2453,6 +2453,7 @@ fn the_recording_state_counts_its_armed_tracks_and_says_its_watch() {
         playing: Some(true),
         record_mode: Some(true),
         tracks: vec![track(1, true), track(2, false), track(4, true)],
+        takes: None,
     };
     assert_eq!(state.armed(), 2);
     assert_eq!(state.watch(), RecWatch::Recording);
@@ -2470,14 +2471,57 @@ fn the_recording_state_counts_its_armed_tracks_and_says_its_watch() {
         playing: None,
         record_mode: Some(true),
         tracks: state.tracks.clone(),
+        takes: None,
     };
     assert_eq!(unheard.watch(), RecWatch::Ready);
     let unheard = RecState {
         playing: Some(true),
         record_mode: None,
         tracks: state.tracks,
+        takes: None,
     };
     assert_eq!(unheard.watch(), RecWatch::NotRec);
+}
+
+#[test]
+fn the_takes_say_the_watch_while_arrangement_record_is_off() {
+    // Playing, a helper track armed.
+    let state = |record_mode, takes| RecState {
+        playing: Some(true),
+        record_mode,
+        tracks: vec![RecTrack {
+            index: 5,
+            name: "Vox 1 REC take".into(),
+            arm: true,
+        }],
+        takes: Some(takes),
+    };
+    let cases = [
+        (TakesWatch::Off, RecWatch::Off),
+        (TakesWatch::Ready, RecWatch::Ready),
+        (TakesWatch::Recording, RecWatch::Recording),
+        (TakesWatch::NotRec, RecWatch::NotRec),
+        // The switch is not known: the old way's word.
+        (TakesWatch::Unknown, RecWatch::NotRec),
+    ];
+    for (takes, watch) in cases {
+        for record_mode in [Some(false), None] {
+            let state = state(record_mode, takes);
+            assert_eq!(state.watch(), watch, "{takes:?} {record_mode:?}");
+            assert_eq!(state.arrangement(), RecWatch::NotRec);
+        }
+        // Arrangement record on: as ever, whatever the takes say.
+        assert_eq!(state(Some(true), takes).watch(), RecWatch::Recording);
+        let mut unarmed = state(Some(true), takes);
+        unarmed.tracks.clear();
+        assert_eq!(unarmed.watch(), RecWatch::NoArm);
+    }
+    round_trip_server(
+        ServerMsg::Rec(state(Some(false), TakesWatch::NotRec)),
+        json!({"type": "rec", "playing": true, "record_mode": false, "tracks": [
+            {"index": 5, "name": "Vox 1 REC take", "arm": true},
+        ], "takes": "not_rec"}),
+    );
 }
 
 #[test]
