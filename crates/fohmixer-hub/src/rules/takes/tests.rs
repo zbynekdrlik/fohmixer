@@ -527,6 +527,42 @@ fn a_jump_that_stops_there_fires_nothing() {
 }
 
 #[test]
+fn the_record_of_the_end_says_where_the_first_jump_was() {
+    // Also when a stop follows the jump at once.
+    let mut takes = playing();
+    takes.position(Some(101.0), 1500.0);
+    takes.position(Some(400.0), 1530.0);
+    takes.position(Some(150.0), 1560.0);
+    let acts = takes.transport(Some(false), 1570.0);
+    let (ended, _) = logged(&acts, "ended").unwrap();
+    assert_eq!((&ended["why"], &ended["jump"]), (&json!("stop"), &json!(101.0)));
+    // The next takes have a jump of their own, or none.
+    takes.transport(Some(true), 2000.0);
+    let acts = takes.transport(Some(false), 2100.0);
+    assert_eq!(logged(&acts, "ended").unwrap().0["jump"], Value::Null);
+
+    let mut takes = playing();
+    takes.position(Some(400.0), 1530.0);
+    let acts = takes.position(Some(400.1), 1560.0);
+    assert_eq!(logged(&acts, "ended").unwrap().0["jump"], 100.0);
+}
+
+#[test]
+fn a_take_that_ends_by_itself_after_a_jump_says_so_too() {
+    let mut ended = recording(400.0, 299.0);
+    ended.recording = Some(false);
+    for jump in [None, Some(100.0)] {
+        let mut takes = playing();
+        if jump.is_some() {
+            takes.position(Some(400.0), 1030.0);
+        }
+        let acts = look(&mut takes, 1, &[ended, recording(400.0, 299.0)]);
+        let (early, _) = logged(&acts, "early_end").unwrap();
+        assert_eq!(early["jump"], json!(jump));
+    }
+}
+
+#[test]
 fn a_jump_out_of_every_song_ends_the_takes() {
     let mut takes = playing();
     takes.position(Some(350.0), 1500.0);

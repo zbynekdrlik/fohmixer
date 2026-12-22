@@ -84,6 +84,22 @@ class Ends(unittest.TestCase):
         lost = {"ev": "dropped", "ts": 1, "n": 3}
         self.assertIn("lost", ends(fire(), measured(), lost, ended())[KEY].doubt)
 
+    def test_the_closing_record_says_the_jump_when_its_own_record_is_missing(self):
+        lost = {"ev": "dropped", "ts": 1, "n": 3}
+        for why, records in (("jump", ()), ("stop", ()), ("stop", (lost,))):
+            got = ends(fire(), measured(), *records, ended(why=why) | {"jump": 20.0})
+            self.assertEqual(got, {KEY: End(20.0, 8.0, None)}, (why, records))
+        early = takes("early_end", track=HELPER, slot=0, song=SONG, why="", beats=1.5, jump=11.5)
+        self.assertEqual(ends(fire(), measured(), early), {KEY: End(11.5, 1.5, None)})
+
+    def test_a_closing_record_that_heard_no_jump_is_enough_when_records_were_lost(self):
+        lost = {"ev": "dropped", "ts": 1, "n": 3}
+        got = ends(fire(), measured(), lost, ended() | {"jump": None})
+        self.assertEqual(got, {KEY: End(None, 8.0, None)})
+        # A jump of an older run, whose fire was lost with others.
+        got = ends(fire(), jump(5.0), measured(), ended() | {"jump": None})
+        self.assertIsNone(got[KEY].jump)
+
     def test_a_loss_is_noted_up_to_a_minute_early(self):
         lost = {"ev": "dropped", "ts": 1, "n": 3}
         self.assertIn("lost", ends(lost, fire(), measured(), ended())[KEY].doubt)
