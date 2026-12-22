@@ -16,8 +16,8 @@ loop is switched off before; without a loop the clip ends at ``loop_end``, which
 ``end_marker`` does not move. The loop was of whole beats in the first takes
 (16 of 16.31 recorded) and as long as the recording in the later ones: SimLive
 does the first, the harder case. A copy replaces what lies in its range, as a
-paste in Live does: a clip that reaches in is shortened (measured), a clip
-inside it goes (measured), one around it is split (assumed).
+paste in Live does (measured): a clip that reaches in is shortened, a clip
+inside it goes, one around it is split.
 
 Imported by the package while it loads: it uses the names defined there
 before the tracks.

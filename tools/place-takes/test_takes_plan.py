@@ -24,6 +24,7 @@ SONG = "001 One"
 
 def take(start=100.0, beats=16.5, slot=0, name=None, **fields):
     fields.setdefault("file", f"/takes/{slot}.wav")
+    fields.setdefault("made", 10.0)
     return Take(
         slot,
         {"$ref": f"slot{slot}"},
@@ -40,8 +41,8 @@ def end(start=100.0, slot=0, jump=None, beats=1.0, doubt=None):
     return {(HELPER, slot, SONG, start): End(jump, beats, doubt)}
 
 
-def laid(start, stop, ref="x", file="/other.wav"):
-    return Laid(ref, "Vox 1", start, stop, file)
+def laid(start, stop, ref="x", file="/other.wav", made=1.0):
+    return Laid(ref, "Vox 1", start, stop, file, made)
 
 
 def brief(verdicts):
@@ -214,6 +215,17 @@ class Replacing(unittest.TestCase):
                 self.assertEqual((got.act, got.changes), (LEAVE, ()))
         half = laid(100.0, 114.0, file="/takes/0.wav")
         self.assertEqual(self.act([take()], [half], end())[0].act, LEAVE)
+
+    def test_without_an_order_neither_goes_over_the_other(self):
+        ends = end() | end(101.0, 1)
+        for made in (10.0, None):
+            for one, other in ((10.0, made), (made, 10.0)):
+                takes = [take(made=one), take(101.0, slot=1, made=other)]
+                got = self.act(takes, [], ends)
+                self.assertEqual([v.act for v in got], [LEAVE, LEAVE])
+                there = [laid(90.0, 130.0, made=other)]
+                self.assertEqual(self.act([take(made=one)], there, end())[0].act, LEAVE)
+        self.assertEqual(self.act([take(made=None)], [], end())[0].act, PLACE)
 
     def test_the_last_bit_into_the_next_clip_is_still_cut(self):
         (got,) = self.act([take()], [laid(116.46, 130.0)], end())

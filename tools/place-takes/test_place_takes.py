@@ -96,6 +96,19 @@ class Placing(unittest.TestCase):
         self.ends = {}
         self.lines = []
         self.conn = Conn(self.song)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.files = 0
+
+    def file(self, made):
+        """A recording on the disk, finished at ``made``."""
+        self.files += 1
+        path = os.path.join(self.folder, f"take {self.files}.wav")
+        with open(path, "wb"):
+            pass
+        os.utime(path, (made, made))
+        return path
 
     def record(self, slot, start, beats, helper=None, jump=None, sure=True):
         """A take of ``beats`` at ``start``, named and closed as by the hub."""
@@ -108,11 +121,13 @@ class Placing(unittest.TestCase):
         helper.stop_all_clips(False)
         clip = helper.clip_slots[slot].clip
         clip.name = f"001 One @{start}" + ("" if sure else " unsure")
+        # Each one later than the one before it.
+        clip._v["file_path"] = self.file(1000.0 + self.files)
         self.ends[(helper.name, slot, "001 One", start)] = End(jump, beats, None)
         return clip
 
-    def lay(self, start, end, name="old"):
-        clip = Live.Clip.Clip(name, start, end, file=f"/{name}.wav")
+    def lay(self, start, end, name="old", made=1.0):
+        clip = Live.Clip.Clip(name, start, end, file=self.file(made))
         self.vocal._sim_lay(clip)
         return clip
 
@@ -212,6 +227,64 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.run_it(), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([(116.6, 130.0)], [0]))
         self.assertNotIn(COPY, self.conn.names)
+
+    def twice(self):
+        """A song's rehearsal (100.3 to 116.8), then the event (100.1 to
+        110.6)."""
+        self.record(0, 100.3, 16.5)
+        self.record(1, 100.1, 10.5)
+
+    def test_a_later_take_replaces_an_earlier_one_where_it_ran(self):
+        self.twice()
+        files = [self.helper.clip_slots[i].clip.file_path for i in (0, 1)]
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6), (110.6, 116.8)], []))
+        lie = [c.file_path for c in self.vocal.arrangement_clips]
+        self.assertEqual(lie, [files[1], files[0]])
+
+    def test_without_replace_old_two_takes_of_a_song_stay(self):
+        self.twice()
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([], [0, 1]))
+
+    def test_an_earlier_take_never_goes_over_a_later_one_that_lies_there(self):
+        self.twice()
+        waits = self.helper.clip_slots[0].clip
+        waits.name = "001 One @100.3 unsure"
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6)], [0]))
+        waits.name = "001 One @100.3"
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6)], [0]))
+        self.assertIn("a later recording", self.said())
+
+    def test_a_later_take_laid_by_hand_is_not_replaced_whatever_its_name(self):
+        for name in ("001 One @100.1 unsure", "001 One @100.1", "by hand"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.record(0, 100.3, 16.5)
+                self.lay(100.1, 110.6, name, made=5000.0)
+                self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+                self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6)], [0]))
+                self.assertIn("a later recording", self.said())
+
+    def test_a_clip_of_unknown_age_is_not_replaced(self):
+        self.record(0, 100.3, 16.5)
+        os.remove(self.lay(100.1, 110.6).file_path)
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6)], [0]))
+        self.assertIn("cannot be told", self.said())
+
+    def test_takes_of_one_start_go_over_each_other_as_they_were_recorded(self):
+        # Last week's copy of the same song and start lies there too.
+        self.lay(100.1, 120.1, "001 One @100.1", made=2.0)
+        for slot, beats in enumerate((16.5, 12.5, 10.25)):
+            self.record(slot, 100.1, beats)
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual(self.filled(), [])
+        self.assertEqual(
+            [round(start, 3) for start, _ in self.spans()], [100.1, 110.35, 112.6, 116.6]
+        )
 
     def test_while_live_plays_nothing_is_done(self):
         self.record(0, 100.0, 16.5)
@@ -486,6 +559,8 @@ class Placing(unittest.TestCase):
         self.record(0, 100.0, 16.5, sure=False)
         self.record(1, 200.0, 8.5)
         self.record(2, 204.0, 8.5)
+        for slot in (1, 2):
+            os.utime(self.helper.clip_slots[slot].clip.file_path, (2000.0, 2000.0))
         self.lay(0.0, 300.0)
         self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([(0.0, 300.0)], [0, 1, 2]))
@@ -714,28 +789,23 @@ class Command(unittest.TestCase):
         self.folder = folder.name
         self.logs = os.path.join(self.folder, "logs")
         os.mkdir(self.logs)
-        take = {"slot": 2, "name": "001 One @100.5", "beats": 16.25, "file": "/takes/a.wav"}
+        a_file, old_file = (os.path.join(self.folder, name) for name in ("a.wav", "o.wav"))
+        for path, made in ((a_file, 20.0), (old_file, 10.0)):
+            with open(path, "wb"):
+                pass
+            os.utime(path, (made, made))
+        take = {"slot": 2, "name": "001 One @100.5", "beats": 16.25, "file": a_file}
         # More clips than one message holds commands.
-        old = [
-            {"name": f"old {i}", "start_time": 1000 + i, "end_time": 1000.5 + i, "file": "/o.wav"}
+        self.old = [
+            {"name": f"old {i}", "start_time": 1000 + i, "end_time": 1000.5 + i, "file": old_file}
             for i in range(120)
         ]
         self.set = os.path.join(self.folder, "Takes Site.als")
         with open(self.set, "w", encoding="utf-8") as f:
             f.write("set")
-        site = {
-            "name": "Takes Site",
-            "file_path": self.set,
-            "scenes": 4,
-            "tracks": [
-                {"name": "Vox 1", "arrangement_clips": old},
-                {"name": "Vox 1 REC take", "clip_slots": [take]},
-            ],
-        }
-        self.host = Host(self.folder, site)
-        self.addCleanup(self.host.stop)
+        self.take = take
         self.config = os.path.join(self.folder, "fohmixer-hub.toml")
-        self.configure("band", self.host.port)
+        self.serve(self.old)
         records = [
             {"step": "fire"},
             {"step": "measured", "track": "Vox 1 REC take", "slot": 2, "song": "001 One",
@@ -745,6 +815,21 @@ class Command(unittest.TestCase):
         ]  # fmt: skip
         with open(os.path.join(self.logs, "events-2026-12-24.jsonl"), "w", encoding="utf-8") as f:
             f.writelines(json.dumps({"ev": "takes", "ts": 1, **r}) + "\n" for r in records)
+
+    def serve(self, clips):
+        """Live with ``clips`` on the vocal track and the take in its slot."""
+        site = {
+            "name": "Takes Site",
+            "file_path": self.set,
+            "scenes": 4,
+            "tracks": [
+                {"name": "Vox 1", "arrangement_clips": clips},
+                {"name": "Vox 1 REC take", "clip_slots": [self.take]},
+            ],
+        }
+        self.host = Host(self.folder, site)
+        self.addCleanup(self.host.stop)
+        self.configure("band", self.host.port)
 
     def configure(self, instance, port):
         with open(self.config, "w", encoding="utf-8") as f:
@@ -791,7 +876,9 @@ class Command(unittest.TestCase):
         self.assertEqual(self.clips(), 120)
 
     def test_replacing_asks_for_a_copy_of_the_set_before_it_writes(self):
-        self.assertEqual(self.host.control("clip add 0 101 102 there"), "CLIP 121")
+        self.host.stop()
+        there = {"name": "there", "start_time": 101.0, "end_time": 102.0}
+        self.serve([there | {"file": self.old[0]["file"]}, *self.old])
         code, out = self.main("--replace-old")
         self.assertEqual(code, place_takes.DONE, out)
         self.assertIn("REPLACES 'there' 101.000 to 102.000: nothing stays", out)
