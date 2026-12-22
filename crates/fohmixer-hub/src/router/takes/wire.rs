@@ -26,7 +26,7 @@ pub(super) fn unquantized() -> Value {
 }
 
 /// The commands of one shot, and their count.
-const SHOT: usize = 3;
+pub(super) const SHOT: usize = 3;
 
 /// The fire of `shots`: before each one whether Live plays (the script may
 /// run a batch over several of Live's ticks, and a slot fired while Live
@@ -43,18 +43,19 @@ pub(super) fn fire_commands(shots: &[Shot]) -> Vec<Value> {
     commands
 }
 
-/// A fire's answers: whether Live played at every shot (none: not known),
-/// and each slot's `has_clip` or why it was not fired.
+/// A fire's answers: whether Live played at every shot (false: a slot was
+/// fired while it stood, which started it; none: not known), and each
+/// slot's `has_clip` or why it was not fired.
 pub(super) fn fire_answers(
     shots: usize,
     slots: &[Value],
 ) -> (Option<bool>, Vec<Result<bool, String>>) {
     let flag = |slot: &Value| answered(slot).and_then(mute_of);
-    let plays: Vec<Option<bool>> = slots.chunks(SHOT).map(|of| flag(&of[0])).collect();
-    let played = if plays.contains(&Some(false)) {
+    let started = |of: &[Value]| flag(&of[0]) == Some(false) && refused(of.get(2)).is_none();
+    let played = if slots.chunks(SHOT).any(started) {
         Some(false)
     } else {
-        plays.first().copied().flatten()
+        slots.first().and_then(flag).map(|_| true)
     };
     let each = slots
         .chunks(SHOT)

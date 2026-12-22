@@ -14,6 +14,7 @@ pub const MEASURES: usize = 5;
 pub const SPREAD_MAX: f64 = 1e-4;
 /// How many looks in a row off a take's line make its start unsure.
 pub const DRIFTS: u32 = 2;
+
 /// The distance between the smallest and the largest of `values`.
 pub fn spread(values: &[f64]) -> f64 {
     let least = values.iter().copied().fold(f64::INFINITY, f64::min);

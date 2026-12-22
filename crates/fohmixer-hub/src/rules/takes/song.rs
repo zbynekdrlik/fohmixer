@@ -11,6 +11,7 @@ pub const JUMP_BEATS: f64 = 2.0;
 pub const BACK_BEATS: f64 = 0.25;
 /// Live's fastest tempo, taken while the tempo is not known.
 pub const FASTEST: f64 = 999.0;
+
 /// A song of the song map: its number and name, its first beat, its end.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Song {

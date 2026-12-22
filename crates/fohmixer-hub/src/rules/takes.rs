@@ -201,7 +201,12 @@ impl Takes {
             }
             changed = true;
             self.epoch += 1;
-            helper.due |= helper.track.is_err();
+            if helper.track.is_err() {
+                // New to the list: nothing known of it holds.
+                helper.input = None;
+                helper.empty = None;
+                helper.due = true;
+            }
             helper.arm = None;
             if track.is_err() && helper.take.take().is_some() {
                 gone.push(helper.name.clone());
@@ -834,6 +839,9 @@ impl Takes {
     }
 }
 
+#[cfg(test)]
+#[path = "takes/take_tests.rs"]
+mod take_tests;
 #[cfg(test)]
 #[path = "takes/tests.rs"]
 mod tests;

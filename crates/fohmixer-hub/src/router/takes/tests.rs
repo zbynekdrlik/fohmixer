@@ -5,7 +5,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::super::RouterIo;
 use super::super::tests::records;
-use super::wire::one_time;
+use super::wire::{SHOT, one_time};
 use super::*;
 use crate::config::TakesPair;
 use crate::live::client::{Asked, LiveError, Script, scripted};
@@ -259,6 +259,14 @@ fn a_fires_answers_are_read_slot_by_slot() {
     ]
     .concat();
     assert_eq!(fire_answers(2, &slots).0, Some(false));
+    // A refused fire started nothing.
+    let slots = [
+        shot(on(), ok(json!(false)), ok(Value::Null)),
+        shot(ok(json!(false)), ok(json!(false)), no("cannot fire")),
+    ]
+    .concat();
+    assert_eq!(fire_answers(2, &slots).0, Some(true));
+    assert_eq!(fire_answers(1, &slots[SHOT..]).0, Some(true));
     assert_eq!(fire_answers(0, &[]), (None, vec![]));
 }
 
