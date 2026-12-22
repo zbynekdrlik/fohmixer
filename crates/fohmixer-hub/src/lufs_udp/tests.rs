@@ -265,7 +265,7 @@ fn a_sweep_sends_each_port_each_kinds_poll_once_and_counts_it_apart() {
     // since #264 both kinds send only when polled) answers its kind's
     // sweep poll and is learned; the sweep's sends count apart from the
     // rounds' polls. Port 0 stands for a refused send.
-    let device = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let device = crate::test_ports::outside_socket();
     device
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -412,12 +412,12 @@ fn a_kept_datagram_teaches_its_port_and_a_full_table_teaches_none() {
 
 #[test]
 fn a_round_polls_each_due_port_of_its_kind_once_and_counts_it() {
-    let device = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let device = crate::test_ports::outside_socket();
     device
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     let port = device.local_addr().unwrap().port();
-    let meter = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let meter = crate::test_ports::outside_socket();
     meter
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -505,11 +505,7 @@ fn a_port_two_keys_name_gets_one_move_of_the_hearing_kind_and_is_polled_on() {
     // takes another port, and the port is still polled for the LUFS
     // device, which hears from then on. Its socket lies outside the
     // devices' range (a start sweep of another test polls all of it).
-    let range = wire::POLL_PORT_MIN..wire::POLL_PORT_MIN + wire::POLL_PORT_SPAN;
-    let device = (0..64)
-        .map(|_| std::net::UdpSocket::bind("127.0.0.1:0").unwrap())
-        .find(|s| !range.contains(&s.local_addr().unwrap().port()))
-        .expect("a port outside the devices' range");
+    let device = crate::test_ports::outside_socket();
     device
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -641,11 +637,7 @@ fn a_kept_datagram_on_a_new_port_is_one_moved_record() {
 /// A device socket outside the devices' range (a start sweep of another
 /// test polls all of it), reading for 5 s.
 fn outside_device() -> std::net::UdpSocket {
-    let range = wire::POLL_PORT_MIN..wire::POLL_PORT_MIN + wire::POLL_PORT_SPAN;
-    let device = (0..64)
-        .map(|_| std::net::UdpSocket::bind("127.0.0.1:0").unwrap())
-        .find(|s| !range.contains(&s.local_addr().unwrap().port()))
-        .expect("a port outside the devices' range");
+    let device = crate::test_ports::outside_socket();
     device
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();

@@ -174,10 +174,12 @@ class SessionTest(unittest.TestCase):
         self.assertEqual((clip.start_marker, clip.end_marker, clip.loop_end), (0.0, 4.5, 4.0))
         clip.looping = False
         self.assertEqual(clip.loop_end, 4.5)
-        clip.end_marker = 3.0
-        self.assertEqual(clip.loop_end, 3.0)
+        clip.end_marker = 3.5
+        self.assertEqual(clip.loop_end, 4.5, "the end marker is not the clip's end")
+        clip.loop_end = 3.0
+        self.assertEqual((clip.loop_end, clip.end_marker), (3.0, 3.5))
         with self.assertRaises(RuntimeError):
-            clip.end_marker = 0.0
+            clip.loop_end = 0.0
 
     def test_a_looped_takes_copy_is_cut_to_its_loop(self):
         clip = self._recorded(4.5)

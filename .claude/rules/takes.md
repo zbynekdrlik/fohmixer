@@ -6,6 +6,8 @@ paths:
   - "crates/fohmixer-hub/src/router/takes/**"
   - "crates/fohmixer-hub/tests/it/takes.rs"
   - "crates/fohmixer-proto/src/takes.rs"
+  - "crates/fohmixer-hub/src/r*/rec.rs"
+  - "crates/fohmixer-ui/src/behave/rec.rs"
   - "sim/Live/_session.py"
   - "tools/place-takes/**"
 ---
@@ -26,6 +28,13 @@ The rule (`rules/takes.rs`) and its glue (`router/takes.rs`) say themselves what
 - **Live tells no list change for a rename** (as for the markers): a track renamed into place is found at the next list change or connect.
 - **`pairs` is written as the inline list**, never as `[[takes.pairs]]`: the installer keeps a table only up to the next line that starts with `[`.
 
+## REC and the recording watch (#172)
+
+- **With `[takes]` the takes say what REC shows** while arrangement record is off (`rules/takes/watch.rs`, `RecState::watch`): a helper track that cannot record turns REC to `NOT REC` only once a song plays; before it, its problem is in `/api/status` and the `takes` records (`checked`, a warning).
+- **REC's hold only turns arrangement record off then.** It does not switch the switch track's mute: until track 47's output is changed, an unmuted track 47 is what presses arrangement record, and a mute does not end running takes.
+- **A new song shows REC without its pulse for a moment** (about 0.1 s, until a look saw the new takes record), with two `rec` records.
+- **The E2E's set and the hub test's** is `sim/fixtures/takes-site.json`; the harness's `/hub/takes` writes the table.
+
 ## Placing them afterwards (`tools/place-takes/`)
 
 `place_takes.py`'s docstring says what it does and how to run it. What the code cannot show:
@@ -35,4 +44,6 @@ The rule (`rules/takes.rs`) and its glue (`router/takes.rs`) say themselves what
 - **The `takes` records are an interface now:** the tool reads `fire`, `jump` (`from`), `measured` (`track`, `slot`, `song`, `start`), `drifted`, `early_end` (`jump`, `sure`) and `ended` (`jump`, `takes`: `track`, `slot`, `beats`, `sure`). The closing record's `jump` counts; the `jump` record only speaks when a closing record has no such field. `it takes::the_placing_tool_puts_the_hubs_takes_into_the_arrangement` runs the tool on the real hub's records: keep it when one changes, a renamed `jump` would place tails.
 - **A song that was recorded at an earlier event has clips on the vocal track:** the new take stays in its slot then, on purpose. With `--replace-old` it replaces what lies in its range, as arrangement record does (owner's decision on #299). Writing then needs `--set-copy <file>`: save the set with the takes in its slots, then copy that file (a dated copy beside it), read the plan (`REPLACES …` names each clip), then add `--write`. "Something else than the plan says": start it again and read the new plan.
 - **Save with Save As** afterwards: Live does not mark the set as changed.
-- **Not proven yet on the real Live** (SimLive assumes it): a copy from the helper track to another track, and that the end marker of a take is the recording's end once its loop is off (a take that ends on a whole beat stays in its slot, because that could be the loop's end). For `--replace-old`: that Live gives the set's path (`Song.file_path`), that the copy replaces what lies in its range as a paste does, and that the part of an old clip that stays sounds where it did (the tool reads its place and file, not its content). For the doubt: that a take ended by an ordinary stop is not `unsure` (Live might tell a slightly earlier place at the stop), and that a stop right after a jump never arrives before the jump's place.
+- **Proven on the real Live 12.4.16 (22.12.2026):** a copy from the helper track onto the vocal track lands at the start in its name; Live gives the set's path; a copy replaces what lies in its range and leaves the rest of an old clip where it was (each read back by the tool); a take ended by an ordinary stop is sure. After the recording the loop ended where the end marker did, not on a whole beat; the tool still reads the length again with the loop off.
+- **A clip without a loop ends at `loop_end`**, for a copy too. Setting `end_marker` does not move it.
+- **Not proven yet:** that the part of an old clip that stays sounds where it did (the tool reads its place and file, not its content), and that a stop right after a jump never arrives before the jump's place.

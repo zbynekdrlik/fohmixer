@@ -16,9 +16,13 @@
 //!   resolves), and nothing is told or logged until the new list's arms are
 //!   heard;
 //! - takes the transport from the rules' own (`on_transport`);
+//! - reads what the vocal takes do (#299, `rules/takes/watch.rs`) at each of
+//!   its changes and once per flush ([`Router::rec_takes`]); in a flush it
+//!   hears its values, the transport and a disconnect after the takes did,
+//!   so what one of them changes in both is told once;
 //! - tells every page ([`ServerMsg::Rec`]) on a change and at attach, and
-//!   logs each change of the transport, the record button or the armed
-//!   tracks: one info line and one `rec` record (warn class), so the event
+//!   logs each change of the transport, the record button, the armed
+//!   tracks or the takes: one info line and one `rec` record (warn class), so the event
 //!   log shows when and why a recording stopped.
 //!
 //! It never writes anything to Live: the ARM keys and the foot's REC key
@@ -358,6 +362,13 @@ impl Router {
         self.rec_changed("offline");
     }
 
+    /// The flush is over: a change of the vocal takes is told.
+    pub(super) fn rec_takes(&mut self) {
+        if self.takes_watch(REC_INSTANCE) != self.rec.told.takes {
+            self.rec_changed("takes");
+        }
+    }
+
     /// Logs a change and tells every page.
     fn rec_changed(&mut self, why: &'static str) {
         if self.rec.settling() {
@@ -365,6 +376,8 @@ impl Router {
             return;
         }
         let why = self.rec.held.take().unwrap_or(why);
+        let takes = self.takes_watch(REC_INSTANCE);
+        self.rec.rule.set_takes(takes);
         let now = self.rec.rule.state();
         let armable = self.rec.rule.armable();
         if let Some(fields) = change_fields(&self.rec.told, &now, armable, why) {
@@ -471,6 +484,7 @@ mod tests {
                     arm: false,
                 },
             ],
+            takes: None,
         };
         assert_eq!(page.take(), Some(vec![ServerMsg::Rec(want)]));
         assert!(!router.rec.settling());

@@ -23,8 +23,11 @@ runs:
       run: |
         set -euo pipefail
         prefix="${RUNNER_OS}-playwright-${BROWSERS// /-}-${LOCK}-"
-        # A new runner image may bring newer packages: its own entry, seeded
-        # from the last image's (restore-keys) so only the changed ones download.
+        # Ubuntu brings newer packages with a new runner image and between two
+        # images: an entry is named after the packages it holds (the save
+        # below), and the newest one seeds the next run, so only the changed
+        # ones download. An exact hit that never saved again left every run
+        # after an update to the slow mirror (22.12.2026: 47 packages, 10 min).
         echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
         echo "key=${prefix}${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -33,9 +36,13 @@ runs:
         path: |
           ~/.cache/ms-playwright
           ~/.cache/fohmixer-apt-archives
-        key: ${{ steps.key.outputs.key }}
-        restore-keys: ${{ steps.key.outputs.prefix }}
+        # Never an exact hit: the newest entry of this image, else of any.
+        key: ${{ steps.key.outputs.key }}-newest
+        restore-keys: |
+          ${{ steps.key.outputs.key }}
+          ${{ steps.key.outputs.prefix }}
     - name: Install Playwright and the browsers' system packages
+      id: install
       shell: bash
       working-directory: e2e
       env:
@@ -54,12 +61,16 @@ runs:
         # shellcheck disable=SC2086 # the browser names are separate words
         npx playwright install --with-deps $BROWSERS
         # apt wrote as root; the cache save reads as the runner.
+        # Packages that a newer one replaced leave the cache.
+        sudo apt-get autoclean
         sudo chown -R "$(id -u):$(id -g)" "$archives"
         echo "cached packages after the install: $(find "$archives" -maxdepth 1 -name '*.deb' | wc -l)"
+        held=$(find "$archives" -maxdepth 1 -name '*.deb' -printf '%f\n' | LC_ALL=C sort | sha256sum | cut -c1-16)
+        echo "held=${held}" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: steps.restore.outputs.cache-hit != 'true'
+      if: steps.restore.outputs.cache-matched-key != format('{0}-{1}', steps.key.outputs.key, steps.install.outputs.held)
       with:
         path: |
           ~/.cache/ms-playwright
           ~/.cache/fohmixer-apt-archives
-        key: ${{ steps.key.outputs.key }}
+        key: ${{ steps.key.outputs.key }}-${{ steps.install.outputs.held }}

@@ -11,13 +11,13 @@ and the song time minus the clip's ``playing_position`` is the take's start.
 Seen there on 19.12.2026: a take left in its slot plays back at the next
 start of the transport.
 ``Track.duplicate_clip_to_arrangement(clip, destination_time)`` (measured the
-same day): a take was recorded with a loop of whole beats (16 of 16.31
-recorded), its copy is cut to that loop, and is whole when the loop is
-switched off before. The markers are "independent of the loop state" (LOM);
-that the end marker of a looped take is the recording's end is SimLive's
-assumption. So is that a copy replaces what lies in its range, as a paste in
-Live does: a clip inside it goes, one that reaches in is shortened, one around
-it is split (neither the LOM reference nor the manual says it of this call).
+same day): the copy of a looped take is cut to its loop, and is whole when the
+loop is switched off before; without a loop the clip ends at ``loop_end``, which
+``end_marker`` does not move. The loop was of whole beats in the first takes
+(16 of 16.31 recorded) and as long as the recording in the later ones: SimLive
+does the first, the harder case. A copy replaces what lies in its range, as a
+paste in Live does: a clip that reaches in is shortened (measured), a clip
+inside it goes (measured), one around it is split (assumed).
 
 Imported by the package while it loads: it uses the names defined there
 before the tracks.
@@ -124,16 +124,27 @@ class _SessionClipClass(_LiveObject):
             file_path=file or f"/takes/take {next(_files):04d}.wav",
         )
         self._loop_end = float(beats)
+        self._end = float(beats)
 
     @property
     def loop_end(self):
-        """The loop's end of a looped clip, else the clip's end."""
-        return self._loop_end if self._v["looping"] else self._v["end_marker"]
+        """The loop's end of a looped clip, else the clip's end: what a copy
+        ends at. The end marker does not move it (Live 12.4.16, measured)."""
+        return self._loop_end if self._v["looping"] else self._end
+
+    @loop_end.setter
+    def loop_end(self, value):
+        value = _marker(self, value)
+        if self._v["looping"]:
+            self._loop_end = value
+        else:
+            self._end = value
 
     def _sim_recorded(self):
         """The recording ended: a loop of its whole beats."""
         beats = self._v["playing_position"]
         self._sim_set("end_marker", beats)
+        self._end = beats
         self._loop_end = max(1.0, float(math.floor(beats)))
         self._sim_set("looping", True)
 

@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use fohmixer_proto::client::{RecState, RecTrack};
+use fohmixer_proto::takes::TakesWatch;
 use serde_json::{Value, json};
 
 /// The recording watch's inputs as heard.
@@ -20,9 +21,15 @@ pub struct Rec {
     tracks: BTreeMap<u32, (String, Option<bool>)>,
     /// How many tracks can be armed, heard or not.
     armable: usize,
+    /// What the vocal takes do (#299); none without `[takes]`.
+    takes: Option<TakesWatch>,
 }
 
 impl Rec {
+    pub fn set_takes(&mut self, takes: Option<TakesWatch>) {
+        self.takes = takes;
+    }
+
     pub fn set_playing(&mut self, playing: Option<bool>) {
         self.playing = playing;
     }
@@ -89,6 +96,7 @@ impl Rec {
                     })
                 })
                 .collect(),
+            takes: self.takes,
         }
     }
 }
@@ -137,13 +145,18 @@ pub fn armable(
 /// Whether the watch has heard nothing of the set yet but the transport,
 /// which the `transport` record tells: nothing to say to a page or the log.
 pub fn silent(before: &RecState, now: &RecState) -> bool {
-    let blank = |s: &RecState| s.record_mode.is_none() && s.tracks.is_empty();
+    let blank = |s: &RecState| {
+        s.record_mode.is_none()
+            && s.tracks.is_empty()
+            && matches!(s.takes, None | Some(TakesWatch::Unknown))
+    };
     blank(before) && blank(now)
 }
 
 /// The `rec` record of a change from `before` to `now` (`why`: what
-/// changed): none while the transport, the record button and the armed
-/// tracks all stay (they make the watch), or while the watch is [`silent`].
+/// changed): none while the transport, the record button, the armed tracks
+/// and the takes all stay (they make the watch), or while the watch is
+/// [`silent`]. Its `takes` is there only with `[takes]`.
 pub fn change_fields(
     before: &RecState,
     now: &RecState,
@@ -153,9 +166,10 @@ pub fn change_fields(
     let same = silent(before, now)
         || before.playing == now.playing
             && before.record_mode == now.record_mode
-            && armed_names(before) == armed_names(now);
+            && armed_names(before) == armed_names(now)
+            && before.takes == now.takes;
     (!same).then(|| {
-        json!({
+        let mut fields = json!({
             "state": now.watch().name(),
             "prev": before.watch().name(),
             "why": why,
@@ -164,7 +178,11 @@ pub fn change_fields(
             "armed": now.armed(),
             "armed_tracks": armed_names(now),
             "armable": armable,
-        })
+        });
+        if let Some(takes) = now.takes {
+            fields["takes"] = json!(takes.name());
+        }
+        fields
     })
 }
 
@@ -265,6 +283,51 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_the_takes_is_told_and_recorded_with_its_word() {
+        let mut rec = rec();
+        rec.set_playing(Some(true));
+        rec.set_record_mode(Some(false));
+        rec.set_arm(1, Some(true));
+        let old = rec.state();
+        assert_eq!(old.takes, None);
+        rec.set_takes(Some(TakesWatch::Ready));
+        let ready = rec.state();
+        rec.set_takes(Some(TakesWatch::Recording));
+        let recording = rec.state();
+        assert_eq!(
+            change_fields(&ready, &recording, 2, "takes"),
+            Some(json!({
+                "state": "recording",
+                "prev": "ready",
+                "why": "takes",
+                "is_playing": true,
+                "record_mode": false,
+                "armed": 1,
+                "armed_tracks": ["Vox 1"],
+                "armable": 2,
+                "takes": "recording",
+            }))
+        );
+        assert_eq!(change_fields(&ready, &ready.clone(), 2, "takes"), None);
+        // Without `[takes]` a record holds no word of them.
+        let fields = change_fields(&RecState::default(), &old, 2, "arm").unwrap();
+        assert_eq!(fields.get("takes"), None);
+    }
+
+    #[test]
+    fn takes_whose_switch_is_not_known_are_nothing_heard() {
+        let told = |takes| RecState {
+            playing: None,
+            record_mode: None,
+            tracks: Vec::new(),
+            takes,
+        };
+        let unheard = RecState::default();
+        assert!(silent(&unheard, &told(Some(TakesWatch::Unknown))));
+        assert!(!silent(&unheard, &told(Some(TakesWatch::Off))));
+    }
+
+    #[test]
     fn only_tracks_that_can_be_armed_are_armable_and_a_missing_answer_fails_the_list() {
         let names = vec![Some("Vox 1".to_string()), Some("Group".to_string()), None];
         assert_eq!(
@@ -294,6 +357,7 @@ mod tests {
                     arm: true,
                 })
                 .collect(),
+            takes: None,
         }
     }
 
@@ -323,6 +387,7 @@ mod tests {
             playing: Some(true),
             record_mode: None,
             tracks: Vec::new(),
+            takes: None,
         };
         assert!(silent(&unheard, &playing));
         assert_eq!(change_fields(&unheard, &playing, 0, "transport"), None);
@@ -335,6 +400,7 @@ mod tests {
             playing: None,
             record_mode: None,
             tracks: state(false, false, &["Vox 1"]).tracks,
+            takes: None,
         };
         assert!(!silent(&unheard, &tracks));
     }

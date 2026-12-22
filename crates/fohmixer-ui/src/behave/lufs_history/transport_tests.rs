@@ -248,6 +248,7 @@ fn rec(playing: Option<bool>) -> RecState {
         playing,
         record_mode: None,
         tracks: Vec::new(),
+        takes: None,
     }
 }
 
