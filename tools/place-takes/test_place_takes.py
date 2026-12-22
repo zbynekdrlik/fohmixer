@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -152,14 +153,14 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.conn.writes(), [])
         self.assertIn("PLACE: slot 1 '001 One @100.0': 100.000 to 116.500", self.said())
         self.assertIn("Nothing was changed", self.said())
-        self.record(1, 300.0, 4.0, sure=False)
+        self.record(1, 300.0, 4.5, sure=False)
         self.assertEqual(self.run_it(write=False), place_takes.LEFT)
 
     def test_an_unsure_take_stays_and_is_named(self):
-        self.record(0, 100.0, 16.0, sure=False)
-        self.record(1, 200.0, 8.0)
+        self.record(0, 100.0, 16.5, sure=False)
+        self.record(1, 200.0, 8.5)
         self.assertEqual(self.run_it(), place_takes.LEFT)
-        self.assertEqual((self.spans(), self.filled()), ([(200.0, 208.0)], [0]))
+        self.assertEqual((self.spans(), self.filled()), ([(200.0, 208.5)], [0]))
         self.assertIn("LEFT: 'Vox 1 REC take' slot 1 '001 One @100.0 unsure'", self.said())
 
     def test_a_jumps_tail_does_not_reach_the_arrangement(self):
@@ -169,7 +170,7 @@ class Placing(unittest.TestCase):
         self.assertIn("cut at the jump", self.said())
 
     def test_what_lies_there_stays_as_it_is(self):
-        self.record(0, 100.0, 16.0)
+        self.record(0, 100.0, 16.5)
         self.lay(110.0, 130.0)
         self.assertEqual(self.run_it(), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([(110.0, 130.0)], [0]))
@@ -194,25 +195,25 @@ class Placing(unittest.TestCase):
         self.assertEqual((self.spans(), self.filled()), ([(116.2, 130.0)], [0]))
 
     def test_while_live_plays_nothing_is_done(self):
-        self.record(0, 100.0, 16.0)
+        self.record(0, 100.0, 16.5)
         self.song.start_playing()
         self.assertEqual(self.run_it(), place_takes.NOTHING)
         self.assertEqual(self.conn.names, ["get_prop is_playing"])
         self.assertIn("Live plays", self.said())
 
     def test_a_start_of_live_ends_the_run(self):
-        self.record(0, 100.0, 16.0)
-        self.record(1, 200.0, 8.0)
+        self.record(0, 100.0, 16.5)
+        self.record(1, 200.0, 8.5)
         self.conn.on["delete_clip"] = self.song.start_playing
         self.assertEqual(self.run_it(), place_takes.ENDED)
-        self.assertEqual((self.spans(), self.filled()), ([(100.0, 116.0)], [1]))
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 116.5)], [1]))
         self.assertIn("STOPPED at 'Vox 1 REC take' slot 2", self.said())
         self.assertIn("Live plays", self.said())
 
     def test_a_read_back_that_differs_ends_the_run_with_the_slot_full(self):
-        self.record(0, 100.0, 16.0)
-        self.record(1, 200.0, 8.0)
-        self.record(2, 300.0, 8.0)
+        self.record(0, 100.0, 16.5)
+        self.record(1, 200.0, 8.5)
+        self.record(2, 300.0, 8.5)
         real = self.vocal._sim_lay
 
         def shifted(clip):
@@ -226,17 +227,18 @@ class Placing(unittest.TestCase):
         self.assertNotIn("delete_clip", self.conn.names)
         self.assertIn("STOPPED at 'Vox 1 REC take' slot 1", self.said())
         self.assertIn("the read-back differs", self.said())
-        self.assertIn("not tried: 'Vox 1 REC take' slot 3", self.said())
+        self.assertIn("left 3", self.said())
+        self.assertRegex(self.said(), r"LEFT: 'Vox 1 REC take' slot 3 .*: not tried")
 
     def test_a_clip_that_comes_after_the_plan_is_seen(self):
-        self.record(0, 100.0, 16.0)
+        self.record(0, 100.0, 16.5)
         self.conn.on["set_prop looping"] = lambda: self.lay(105.0, 106.0, "new")
         self.assertEqual(self.run_it(), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([(105.0, 106.0)], [0]))
 
     def test_a_run_cut_after_the_copy_goes_on_without_a_second_one(self):
         self.record(0, 100.0, 16.5, jump=112.25)
-        self.record(1, 200.0, 8.0)
+        self.record(1, 200.0, 8.5)
 
         def gone():
             raise ProbeError("the script closed the connection")
@@ -246,7 +248,7 @@ class Placing(unittest.TestCase):
         self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.25)], [0, 1]))
         self.conn.on.clear()
         self.assertEqual(self.run_it(), place_takes.DONE, self.said())
-        self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.25), (200.0, 208.0)], []))
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.25), (200.0, 208.5)], []))
         self.assertIn("placed 1, already there 1, left 0", self.said())
 
     def test_a_run_cut_before_or_in_the_copy_starts_again(self):
@@ -265,8 +267,8 @@ class Placing(unittest.TestCase):
                 self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.25)], []))
 
     def test_a_copy_live_refuses_leaves_the_take_and_goes_on(self):
-        self.record(0, 100.0, 16.0)
-        self.record(1, 200.0, 8.0)
+        self.record(0, 100.0, 16.5)
+        self.record(1, 200.0, 8.5)
         refusals = [RuntimeError("Track is frozen")]
 
         def refuse():
@@ -275,11 +277,11 @@ class Placing(unittest.TestCase):
 
         self.conn.on[COPY] = refuse
         self.assertEqual(self.run_it(), place_takes.LEFT)
-        self.assertEqual((self.spans(), self.filled()), ([(200.0, 208.0)], [0]))
+        self.assertEqual((self.spans(), self.filled()), ([(200.0, 208.5)], [0]))
         self.assertIn("Track is frozen", self.said())
 
     def test_a_slot_that_holds_another_clip_now_is_not_emptied(self):
-        self.record(0, 100.0, 16.0)
+        self.record(0, 100.0, 16.5)
         slot = self.helper.clip_slots[0]
 
         def swap():
@@ -292,17 +294,124 @@ class Placing(unittest.TestCase):
         self.assertIn("another clip", self.said())
 
     def test_a_missing_track_is_named_and_the_other_pairs_go_on(self):
-        self.record(0, 100.0, 16.0)
+        self.record(0, 100.0, 16.5)
+        self.record(0, 100.0, 16.5, self.helper_2)
         pairs = [("Vox 9", "Vox 2 REC take"), ("Vox 1", "Vox 1 REC take")]
         self.assertEqual(self.run_it(pairs=pairs), place_takes.LEFT)
-        self.assertEqual((self.spans(), self.filled()), ([(100.0, 116.0)], []))
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 116.5)], []))
         self.assertIn("the set has 0 tracks named 'Vox 9'", self.said())
+        self.assertIn(
+            "LEFT: 'Vox 2 REC take' slot 1 '001 One @100.0': it has no vocal", self.said()
+        )
         self.vocal_2._sim_set("name", "Vox 1")
         self.assertEqual(self.run_it(), place_takes.LEFT)
         self.assertIn("the set has 2 tracks named 'Vox 1'", self.said())
 
+    def test_live_started_before_the_copy_gets_no_copy(self):
+        self.record(0, 100.0, 16.5, jump=112.25)
+        for word in ("set_prop looping", "set_prop end_marker"):
+            with self.subTest(word=word):
+                self.song.stop_playing()
+                self.conn.names.clear()
+                self.conn.on = {word: self.song.start_playing}
+                self.assertEqual(self.run_it(), place_takes.ENDED)
+                self.assertNotIn(COPY, self.conn.names)
+                self.assertEqual((self.spans(), self.filled()), ([], [0]))
+                self.assertIn("Live plays", self.said())
+
+    def test_a_foreign_clip_of_the_same_length_is_no_copy_of_it(self):
+        self.record(0, 100.0, 16.5)
+        self.lay(100.0, 116.5)
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual(self.filled(), [0])
+
+    def test_a_take_renamed_after_the_plan_stays(self):
+        clip = self.record(0, 100.0, 16.5)
+        self.record(1, 200.0, 8.5)
+        real = place_takes.Run.write
+
+        def write(run, pairs):
+            clip.name = "001 One @300.0"
+            real(run, pairs)
+
+        with mock.patch.object(place_takes.Run, "write", write):
+            self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(200.0, 208.5)], [0]))
+        self.assertIn("changed since the plan", self.said())
+
+    def test_a_loop_or_an_end_that_live_does_not_take_leaves_the_take(self):
+        for prop, word in (("looping", "loop does not go off"), ("end_marker", "its end was set")):
+            with self.subTest(prop=prop):
+                self.setUp()
+                clip = self.record(0, 100.0, 16.5, jump=112.25)
+                real = clip._sim_set
+
+                def deaf(name, value, prop=prop, real=real):
+                    if name != prop:
+                        real(name, value)
+
+                object.__setattr__(clip, "_sim_set", deaf)
+                self.assertEqual(self.run_it(), place_takes.LEFT)
+                self.assertEqual((self.spans(), self.filled()), ([], [0]))
+                self.assertIn(word, self.said())
+
+    def test_a_slot_that_does_not_empty_ends_the_run(self):
+        self.record(0, 100.0, 16.5)
+        slot = self.helper.clip_slots[0]
+        object.__setattr__(slot, "delete_clip", lambda: None)
+        self.assertEqual(self.run_it(), place_takes.ENDED)
+        self.assertIn("its slot did not empty", self.said())
+
+    def test_a_refused_copy_that_changed_the_track_ends_the_run(self):
+        self.record(0, 100.0, 16.5)
+
+        def half():
+            self.lay(100.0, 101.0, "half")
+            raise RuntimeError("no")
+
+        self.conn.on[COPY] = half
+        self.assertEqual(self.run_it(), place_takes.ENDED)
+        self.assertEqual(self.filled(), [0])
+        self.assertIn("but the vocal track changed", self.said())
+
+    def test_a_take_that_may_end_at_its_old_loop_stays(self):
+        clip = self.record(0, 100.0, 16.5)
+        clip._v["end_marker"] = 16.0
+        self.ends = {key: end._replace(beats=15.5) for key, end in self.ends.items()}
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([], [0]))
+        self.assertIn("ends on a whole beat", self.said())
+
+    def test_whatever_breaks_is_said_and_ends_the_run(self):
+        self.record(0, 100.0, 16.5)
+        for error in (KeyboardInterrupt(), ValueError("odd")):
+            for phase, method in (
+                (place_takes.NOTHING, "tracks"),
+                (place_takes.ENDED, "unloop"),
+            ):
+                with (
+                    self.subTest(error=error, method=method),
+                    mock.patch.object(Script, method, side_effect=error),
+                ):
+                    self.assertEqual(self.run_it(), phase)
+                    self.assertIn(str(error) or "KeyboardInterrupt", self.said())
+                    self.assertEqual((self.spans(), self.filled()), ([], [0]))
+
+    def test_a_script_that_leaves_or_answers_short_did_nothing_known(self):
+        for message, word in (
+            ({"event": "disconnect"}, "closed the connection"),
+            ({"event": "result", "uuid": "place1", "data": []}, "did not take"),
+            ({"event": "error", "uuid": "place1", "data": "bad"}, "did not take"),
+        ):
+            with self.subTest(word=word):
+                self.conn.send = lambda _message, message=message: self.conn._results.append(
+                    message
+                )
+                self.assertEqual(self.run_it(), place_takes.NOTHING)
+                self.assertIn(word, self.said())
+
     def test_no_answer_does_nothing_more(self):
-        self.record(0, 100.0, 16.0)
+        self.record(0, 100.0, 16.5)
         self.conn.send = lambda _message: None
         self.assertEqual(self.run_it(), place_takes.NOTHING)
         self.assertIn("no answer from the script", self.said())

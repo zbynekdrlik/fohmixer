@@ -9,7 +9,7 @@ HELPER = "Vox 1 REC take"
 SONG = "001 One"
 
 
-def take(start=100.0, beats=16.0, slot=0, name=None, **fields):
+def take(start=100.0, beats=16.5, slot=0, name=None, **fields):
     fields.setdefault("file", f"/takes/{slot}.wav")
     return Take(
         slot,
@@ -40,7 +40,7 @@ class Alone(unittest.TestCase):
         return span_of(HELPER, a_take, end() if ends is None else ends)
 
     def test_a_take_lies_from_its_names_start_over_its_length(self):
-        self.assertEqual(self.span(take()), (100.0, 116.0, ""))
+        self.assertEqual(self.span(take()), (100.0, 116.5, ""))
         exact = 22290.686940843
         got = self.span(take(exact, 16.31), end(exact))
         self.assertEqual(got[0], exact)
@@ -49,7 +49,7 @@ class Alone(unittest.TestCase):
     def test_a_song_name_may_hold_the_names_own_marks(self):
         song = "030 Home @2 unsure"
         ends = {(HELPER, 0, song, 5.5): End(None, 1.0, None)}
-        self.assertEqual(self.span(take(name=f"{song} @5.5"), ends), (5.5, 21.5, ""))
+        self.assertEqual(self.span(take(name=f"{song} @5.5"), ends), (5.5, 22.0, ""))
 
     def test_what_is_left(self):
         for a_take, word in (
@@ -74,7 +74,7 @@ class Alone(unittest.TestCase):
         start, stop, cut = self.span(take(), end(jump=112.25, beats=12.6))
         self.assertEqual((start, stop), (100.0, 112.25))
         self.assertIn("jump", cut)
-        self.assertEqual(self.span(take(), end(jump=130.0)), (100.0, 116.0, ""))
+        self.assertEqual(self.span(take(), end(jump=130.0)), (100.0, 116.5, ""))
         self.assertIn("jumped before", self.span(take(), end(jump=99.0)))
 
     def test_a_take_shorter_than_the_hub_saw_is_left_once_its_loop_is_off(self):
@@ -87,30 +87,35 @@ class Alone(unittest.TestCase):
         self.assertIsInstance(self.span(take(beats=15.5 - JOIN / 2), end(beats=15.5)), tuple)
         self.assertEqual(self.span(take(beats=0.0), end(beats=0.0)), "it is empty")
 
+    def test_an_end_on_a_whole_beat_may_be_the_loops(self):
+        self.assertIn("whole beat", self.span(take(beats=16.0)))
+        self.assertIsInstance(self.span(take(beats=16.0, looping=True)), tuple)
+        self.assertIsInstance(self.span(take(beats=16.0), end(jump=116.0)), tuple)
+
 
 class Overlaps(unittest.TestCase):
     def test_what_lies_there_keeps_the_take_in_its_slot(self):
         for start, stop in ((90.0, 101.0), (105.0, 106.0), (110.0, 130.0), (90.0, 130.0)):
             got = decide(HELPER, [take()], [laid(start, stop)], end())
-            self.assertEqual(brief(got), [(0, LEAVE, 100.0, 116.0)])
+            self.assertEqual(brief(got), [(0, LEAVE, 100.0, 116.5)])
             self.assertIn("lies there", got[0].why)
-        near = [laid(90.0, 100.0, "a"), laid(116.0, 120.0, "b")]
+        near = [laid(90.0, 100.0, "a"), laid(116.5, 120.0, "b")]
         self.assertEqual(brief(decide(HELPER, [take()], near, end()))[0][1], PLACE)
 
     def test_only_the_last_bit_into_the_next_clip_is_cut(self):
-        got = decide(HELPER, [take()], [laid(115.96, 130.0)], end())
-        self.assertEqual(brief(got), [(0, PLACE, 100.0, 115.96)])
+        got = decide(HELPER, [take()], [laid(116.46, 130.0)], end())
+        self.assertEqual(brief(got), [(0, PLACE, 100.0, 116.46)])
         self.assertIn("next begins", got[0].why)
-        got = decide(HELPER, [take()], [laid(116.0 - JOIN - 0.001, 130.0)], end())
+        got = decide(HELPER, [take()], [laid(116.5 - JOIN - 0.001, 130.0)], end())
         self.assertEqual(got[0].act, LEAVE)
         # The clip before is never shortened instead.
         got = decide(HELPER, [take()], [laid(90.0, 100.01)], end())
         self.assertEqual(got[0].act, LEAVE)
 
     def test_two_songs_in_a_row_are_both_placed(self):
-        ends = end() | end(115.999, 1)
-        got = decide(HELPER, [take(115.999, slot=1), take()], [], ends)
-        self.assertEqual(brief(got), [(0, PLACE, 100.0, 115.999), (1, PLACE, 115.999, 131.999)])
+        ends = end() | end(116.499, 1)
+        got = decide(HELPER, [take(116.499, slot=1), take()], [], ends)
+        self.assertEqual(brief(got), [(0, PLACE, 100.0, 116.499), (1, PLACE, 116.499, 132.999)])
 
     def test_two_takes_of_one_place_both_stay(self):
         ends = end() | end(101.0, 1) | end(200.0, 2)
@@ -125,7 +130,7 @@ class Overlaps(unittest.TestCase):
         self.assertEqual([v.act for v in got], [PLACE, LEAVE])
 
     def test_a_copy_that_lies_there_leaves_only_the_slot(self):
-        copy = laid(100.00000008, 116.00000008, file="/takes/0.wav")
+        copy = laid(100.00000008, 116.50000008, file="/takes/0.wav")
         self.assertEqual(decide(HELPER, [take()], [copy], end())[0].act, EMPTY)
         short = laid(100.0, 114.0, file="/takes/0.wav")
         got = decide(HELPER, [take()], [short], end())[0]
@@ -135,23 +140,24 @@ class Overlaps(unittest.TestCase):
 
 
 class ReadBack(unittest.TestCase):
-    before = (laid(0.0, 50.0, "a"), laid(116.0, 130.0, "b"))
+    before = (laid(0.0, 50.0, "a"), laid(116.5, 130.0, "b"))
 
     def why(self, *after):
-        return misplaced(self.before, after, take(), 100.0, 116.0)
+        return misplaced(self.before, after, take(), 100.0, 116.5)
 
     def test_one_new_clip_at_its_place_and_nothing_else(self):
         a, b = self.before
-        copy = laid(100.00000008, 116.0, "new", "/takes/0.wav")
+        copy = laid(100.00000008, 116.5, "new", "/takes/0.wav")
         self.assertIsNone(self.why(a, copy, b))
         for after, word in (
             ((a, b), "0 new clips"),
             ((a, copy, laid(1.0, 2.0, "new2"), b), "2 new clips"),
             ((copy, b), "gone"),
-            ((a, copy, laid(116.5, 130.0, "b")), "changed its place"),
+            ((a, copy, laid(117.0, 130.0, "b")), "changed its place"),
             ((laid(0.0, 49.0, "a"), copy, b), "changed its place"),
-            ((a, laid(100.0, 116.0, "new"), b), "another file"),
-            ((a, laid(100.001, 116.0, "new", "/takes/0.wav"), b), "the copy lies"),
+            ((a, laid(100.0, 116.5, "new"), b), "another file"),
+            ((a, laid(100.001, 116.5, "new", "/takes/0.wav"), b), "the copy lies"),
+            ((a, laid(100.00002, 116.5, "new", "/takes/0.wav"), b), "the copy lies"),
             ((a, laid(100.0, 115.0, "new", "/takes/0.wav"), b), "the copy lies"),
         ):
             with self.subTest(word=word):

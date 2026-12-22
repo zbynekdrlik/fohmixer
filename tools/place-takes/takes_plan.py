@@ -103,6 +103,10 @@ def span_of(helper, take, ends):
         return f"it holds {take.end_marker:.3f} beats, the hub saw {held:.3f} recorded"
     if beats <= SAME:
         return "it is empty"
+    # Nothing here ends on a beat by itself. If Live kept the marker at the
+    # loop's end, up to a beat of the recording would be missing.
+    if not take.looping and ended.jump is None and same(beats, round(beats)):
+        return "it ends on a whole beat: that may be its old loop's end, not the recording's"
     return start, start + beats, cut
 
 

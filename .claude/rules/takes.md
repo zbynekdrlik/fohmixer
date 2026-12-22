@@ -31,7 +31,8 @@ The rule (`rules/takes.rs`) and its glue (`router/takes.rs`) say themselves what
 
 - **On the PC** the four files and `tools/live-probe/probe.py` lie in one folder, run with the PC's Python: `python place_takes.py --config <data folder>\fohmixer-hub.toml`, read the plan, then the same with `--write`. Its output and its log hold real track names: never on a ticket.
 - **The hub's log is needed**, not only the names: only its `jump` records tell where a take must be cut, and a take without a closing record there stays in its slot. The log keeps 60 days.
-- **The `takes` records are an interface now:** the tool reads `fire`, `jump` (`from`), `measured` (`track`, `slot`, `song`, `start`), `drifted`, `early_end` and `ended` (`takes`: `track`, `slot`, `beats`). Renaming one leaves every take in its slot.
+- **The `takes` records are an interface now:** the tool reads `fire`, `jump` (`from`), `measured` (`track`, `slot`, `song`, `start`), `drifted`, `early_end` and `ended` (`takes`: `track`, `slot`, `beats`). `it takes::the_placing_tool_puts_the_hubs_takes_into_the_arrangement` runs the tool on the real hub's records: keep it when one changes, a renamed `jump` would place tails.
 - **A song that was recorded at an earlier event has clips on the vocal track:** the new take stays in its slot then, on purpose. Clear the place in Live by hand and run it again.
 - **Save with Save As** afterwards: Live does not mark the set as changed.
-- **Not proven yet on the real Live** (SimLive assumes it): a copy from the helper track to another track, and that the end marker of a take is the recording's end once its loop is off.
+- **Not proven yet on the real Live** (SimLive assumes it): a copy from the helper track to another track, and that the end marker of a take is the recording's end once its loop is off (a take that ends on a whole beat stays in its slot, because that could be the loop's end).
+- **A small jump the rule does not see** (forward under 2 beats, back under 0.25) in the last seconds of a take is in no record: `drifted` needs two looks 2 s apart. That tail then lies off by the size of the jump.

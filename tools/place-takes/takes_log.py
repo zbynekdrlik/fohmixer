@@ -6,6 +6,8 @@ ends a take about one round trip late, and only the log's ``jump`` record
 says where (``from``, the last place heard before it). The ``ended`` record's
 ``why`` is not enough: a jump that a stop follows at once ends as ``stop``.
 So the first ``jump`` between a take's fire and its closing record counts.
+A take whose jump may be missing from the log is in doubt: records that were
+lost or do not read, a jump as the reason of its end with no ``jump`` before.
 A take with no closing record is one the hub lost sight of (Live offline, a
 hub that went, a track that left the list): it has no entry here.
 """
@@ -18,6 +20,9 @@ import typing
 DAY_FILES = "events-*.jsonl"
 # The kinds read; ``dropped`` says that the hub lost records before it.
 KINDS = ("takes", "dropped")
+# The hub notes a loss with its next record, which may have waited in its
+# queue since before the loss: what came this long after the note counts too.
+LOSS_MS = 60_000
 MARKS = tuple(f'"{kind}"'.encode() for kind in KINDS)
 
 
@@ -49,24 +54,32 @@ class Follower:
         self.ends = {}
         self._open = {}
         self._jump = None
+        # Records of the running takes are missing; those until ``_loss`` too.
         self._lossy = False
+        self._loss = None
+
+    def unread(self):
+        """A record that does not read: it may have been a jump."""
+        self._lossy = True
 
     def take(self, record):
         if record.get("ev") == "dropped":
             self._lossy = True
+            self._loss = record["ts"] + LOSS_MS
             return
         step = record.get("step")
         if step == "fire":
             # A take still open here was never closed: the hub lost it.
             self._open.clear()
             self._jump = None
-            self._lossy = False
+            self._lossy = self._loss is not None and record["ts"] <= self._loss
         elif step == "jump" and self._jump is None:
             self._jump = record["from"]
         elif step == "measured":
             helper = record["track"]
             key = key_of(helper, record["slot"], record["song"], record["start"])
             self._open[helper] = _Open(key, False)
+            self.ends.pop(key, None)
         elif step == "drifted" and record["track"] in self._open:
             helper = record["track"]
             self._open[helper] = self._open[helper]._replace(drifted=True)
@@ -74,9 +87,9 @@ class Follower:
             self._close(record)
         elif step == "ended":
             for take in record.get("takes", ()):
-                self._close(take)
+                self._close(take, record.get("why") == "jump")
 
-    def _close(self, record):
+    def _close(self, record, jumped=False):
         found = self._open.pop(record["track"], None)
         if found is None or found.key[1] != record["slot"]:
             return
@@ -85,6 +98,8 @@ class Follower:
             doubt = "the hub saw it leave its line"
         elif self._lossy:
             doubt = "the hub's log lost records while it ran"
+        elif jumped and self._jump is None:
+            doubt = "a jump ended it, and the hub's log does not say where"
         self.ends[found.key] = End(self._jump, record["beats"], doubt)
 
 
@@ -103,5 +118,6 @@ def read_ends(folder):
                     if record["ev"] in KINDS:
                         follower.take(record)
                 except (ValueError, KeyError, TypeError):
+                    follower.unread()
                     skipped += 1
     return follower.ends, skipped

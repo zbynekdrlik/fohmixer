@@ -14,8 +14,9 @@ For each take, in the order of their starts:
 - it goes to the start in its name on the vocal track, with its loop off (a
   copy is cut to the loop) and its end cut at the first jump of the playhead;
 - **it stays in its slot, and is named with the reason,** when its start is
-  ``unsure``, the hub's log does not say how it ended, something lies in its
-  range already, or another take in the slots overlaps it. Nothing that lies
+  ``unsure``, the hub's log does not say how it ended or may lack a jump, it
+  ends on a whole beat (that may be its old loop's end), something lies in
+  its range already, or another take in the slots overlaps it. Nothing that lies
   in the arrangement is ever overwritten or shortened;
 - when only its last 0.05 beats run into what comes next, the take is cut
   there (two songs in a row);
@@ -48,7 +49,7 @@ import tomllib
 
 from takes_live import Lost, Refused, Script
 from takes_log import read_ends
-from takes_plan import LEAVE, PLACE, decide, misplaced, same
+from takes_plan import LEAVE, PLACE, Verdict, decide, misplaced, same
 
 # After takes_live: it puts the probe's folder on the path.
 from probe import Connection, ProbeError, await_connect  # isort: skip
@@ -84,6 +85,12 @@ def read_config(path):
     if len(ports) != 1 or not ports[0]:
         raise SetupError(f"the config gives no port of the instance {instance!r}")
     return instance, ports[0], pairs
+
+
+def _words(error):
+    if isinstance(error, (Halt, Refused, Lost)):
+        return str(error)
+    return f"{type(error).__name__} {error}".rstrip()
 
 
 def _beats(value):
@@ -140,6 +147,8 @@ class Run:
             if absent:
                 self._missing.append("; ".join(absent))
                 self._say(f"PAIR LEFT: {self._missing[-1]}")
+                for take in self._script.takes(helper[0]) if len(helper) == 1 else ():
+                    self._leave(helper_name, Verdict(take, LEAVE, why="it has no vocal track"))
                 continue
             takes = self._script.takes(helper[0])
             laid = self._script.laid(vocal[0])
@@ -172,12 +181,13 @@ class Run:
             step = f"{pair.helper_name!r} {_where(verdict)}"
             try:
                 self._one(pair, verdict)
-            except (Halt, Refused, Lost, KeyboardInterrupt) as e:
-                self._left.append(f"{step}: {e or type(e).__name__}")
-                self._say(f"STOPPED at {step}: {e or type(e).__name__}")
+            except (Exception, KeyboardInterrupt) as e:
+                # Whatever it was, what comes next must not run.
+                self._left.append(f"{step}: {_words(e)}")
+                self._say(f"STOPPED at {step}: {_words(e)}")
                 for other, untried in waiting[1:]:
-                    self._say(f"  not tried: {other.helper_name!r} {_where(untried)}")
-                raise Halt(str(e) or type(e).__name__) from e
+                    self._left.append(f"{other.helper_name!r} {_where(untried)}: not tried")
+                raise Halt(_words(e)) from e
             waiting.pop(0)
 
     def _stands(self):
@@ -234,6 +244,7 @@ class Run:
         verdict = next(v for v in verdicts if v.take.slot == slot)
         beats = 0.0 if verdict.act == LEAVE else verdict.end - verdict.start
         if verdict.act == PLACE and not same(beats, take.end_marker):
+            self._stands()
             ends = self._script.cut(take, beats)
             if not same(ends, beats):
                 raise Refused(f"its end was set to {beats!r} and reads {ends!r}")
@@ -273,8 +284,8 @@ def place(script, pairs, ends, write, say):
             say("Live plays: nothing done. Stop it and start again.")
             return NOTHING
         planned = run.plan(pairs)
-    except (Refused, Lost) as e:
-        say(f"the set did not read, nothing done: {e}")
+    except (Exception, KeyboardInterrupt) as e:
+        say(f"the set did not read, nothing done: {_words(e)}")
         return NOTHING
     if not write:
         clean = run.summary()
