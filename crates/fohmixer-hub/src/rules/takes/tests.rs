@@ -441,7 +441,7 @@ fn a_stop_ends_the_takes_stops_the_clips_and_checks_them() {
     assert_eq!(
         fields["takes"][0],
         json!({"track": "Vox 1 REC take", "slot": 0, "name": "001 One @100.25",
-            "beats": 1.75, "recorded": true})
+            "beats": 1.75, "recorded": true, "sure": true})
     );
     assert_eq!(takes.status("band").phase, TakesPhase::Idle);
     // The next start takes the next slots.
@@ -535,7 +535,10 @@ fn the_record_of_the_end_says_where_the_first_jump_was() {
     takes.position(Some(150.0), 1560.0);
     let acts = takes.transport(Some(false), 1570.0);
     let (ended, _) = logged(&acts, "ended").unwrap();
-    assert_eq!((&ended["why"], &ended["jump"]), (&json!("stop"), &json!(101.0)));
+    assert_eq!(
+        (&ended["why"], &ended["jump"]),
+        (&json!("stop"), &json!(101.0))
+    );
     // The next takes have a jump of their own, or none.
     takes.transport(Some(true), 2000.0);
     let acts = takes.transport(Some(false), 2100.0);

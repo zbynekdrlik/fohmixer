@@ -287,3 +287,160 @@ fn a_look_at_a_stopped_live_a_moved_track_or_an_old_run_says_nothing() {
     takes.transport(Some(false), 2000.0);
     assert!(takes.looks(1).is_empty());
 }
+
+// --- a small jump near the end ---
+
+/// The playhead of [`playing`], moved on as the hub hears it.
+struct Head {
+    pos: f64,
+    ms: f64,
+}
+
+impl Head {
+    /// Heard `beats` further, every 25 ms at 120 bpm; the last acts.
+    fn on(&mut self, takes: &mut Takes, beats: f64) -> Vec<Act> {
+        let mut acts = Vec::new();
+        for _ in 0..(beats / 0.05).round() as u32 {
+            self.pos += 0.05;
+            self.ms += 25.0;
+            acts.extend(takes.position(Some(self.pos), self.ms));
+        }
+        acts
+    }
+
+    /// Takes that ran `beats` with their looks on the line.
+    fn start(beats: f64) -> (Takes, Self) {
+        let mut takes = playing();
+        let mut head = Self {
+            pos: 100.0,
+            ms: 1000.0,
+        };
+        head.on(&mut takes, 1.0);
+        measured(&mut takes);
+        head.on(&mut takes, beats - 1.0);
+        on_line(&mut takes, head.pos);
+        (takes, head)
+    }
+}
+
+/// A look at `time` that finds both takes where they were measured.
+fn on_line(takes: &mut Takes, time: f64) -> Vec<Act> {
+    look(takes, 1, &[recording(time, 100.25), recording(time, 100.5)])
+}
+
+/// How the first take ended by a stop: `sure` in the record, and the names
+/// written then.
+fn at_the_stop(takes: &mut Takes) -> (Value, Vec<String>) {
+    let acts = takes.transport(Some(false), 1e9);
+    let (ended, _) = logged(&acts, "ended").unwrap();
+    let names = names(&acts).into_iter().map(|(_, _, name)| name).collect();
+    (ended["takes"][0]["sure"].clone(), names)
+}
+
+#[test]
+fn a_small_jump_before_the_end_makes_the_takes_unsure() {
+    let unsure = ["001 One @100.25 unsure", "001 One @100.5 unsure"];
+    for (off, after) in [
+        (2.0, 0.0),
+        (0.2, 0.0),
+        (0.2, 1.0),
+        (-0.2, 0.0),
+        (-0.12, 0.3),
+    ] {
+        let (mut takes, mut head) = Head::start(10.0);
+        head.pos += off;
+        let heard = head.on(&mut takes, 0.05 + after);
+        assert!(logged(&heard, "jump").is_none(), "{off}: not a jump's size");
+        let (sure, names) = at_the_stop(&mut takes);
+        assert_eq!(sure, json!(false), "{off}");
+        assert_eq!(names, unsure, "{off}");
+    }
+}
+
+#[test]
+fn a_take_on_its_line_or_heard_late_once_stays_sure() {
+    for late in [0.0, 150.0] {
+        let (mut takes, mut head) = Head::start(10.0);
+        head.ms += late;
+        head.on(&mut takes, 0.05);
+        head.ms -= late;
+        head.on(&mut takes, 1.0);
+        assert_eq!(at_the_stop(&mut takes), (json!(true), Vec::new()), "{late}");
+    }
+}
+
+#[test]
+fn a_look_after_it_decides_a_doubt() {
+    let (mut takes, mut head) = Head::start(10.0);
+    // Live was busy: the playhead is heard late, then on its line again.
+    head.pos -= 0.2;
+    head.on(&mut takes, 0.2);
+    let acts = on_line(&mut takes, head.pos);
+    assert_eq!(look_after(&acts), Some(LOOK_MS), "soon looked at again");
+    let mut before = takes.clone();
+    assert_eq!(at_the_stop(&mut before).0, json!(false), "a look of before");
+    head.on(&mut takes, 0.5);
+    let acts = on_line(&mut takes, head.pos);
+    assert_eq!(look_after(&acts), Some(WATCH_MS));
+    assert_eq!(at_the_stop(&mut takes), (json!(true), Vec::new()));
+}
+
+#[test]
+fn one_look_off_the_line_counts_at_the_end_unless_a_heard_jump_explains_it() {
+    let shifted = |takes: &mut Takes, by: f64| {
+        let time = 112.0;
+        look(
+            takes,
+            1,
+            &[recording(time, 100.25 + by), recording(time, 100.5 + by)],
+        )
+    };
+    for (by, jump, sure) in [
+        (0.05, None, false),
+        (0.05, Some(150.0), false),
+        (-0.05, Some(150.0), false),
+        (40.0, Some(150.0), true),
+        (-8.0, Some(102.0), true),
+        (40.0, None, false),
+    ] {
+        let (mut takes, mut head) = Head::start(10.0);
+        let acts = shifted(&mut takes, by);
+        assert!(logged(&acts, "drifted").is_none());
+        assert_eq!(look_after(&acts), Some(LOOK_MS), "soon looked at again");
+        if let Some(to) = jump {
+            head.pos = to;
+            assert!(logged(&head.on(&mut takes, 0.05), "jump").is_some());
+            // The looks after a heard jump say nothing of the take.
+            for _ in 0..DRIFTS {
+                assert_eq!(shifted(&mut takes, 40.0).len(), 1);
+            }
+        }
+        assert_eq!(at_the_stop(&mut takes).0, json!(sure), "{by} {jump:?}");
+    }
+}
+
+#[test]
+fn a_take_that_ends_by_itself_after_a_small_jump_is_unsure() {
+    let (mut takes, mut head) = Head::start(10.0);
+    head.pos += 1.0;
+    head.on(&mut takes, 0.05);
+    let mut ended = recording(111.0, 100.25);
+    ended.recording = Some(false);
+    let acts = look(&mut takes, 1, &[ended, recording(111.0, 100.5)]);
+    assert_eq!(logged(&acts, "early_end").unwrap().0["sure"], json!(false));
+    assert_eq!(names(&acts)[0].2, "001 One @100.25 unsure");
+}
+
+#[test]
+fn a_new_tempo_is_a_new_line_and_none_is_no_line() {
+    for tempo in [Some(60.0), None] {
+        let (mut takes, mut head) = Head::start(10.0);
+        takes.set_tempo(tempo);
+        for _ in 0..40 {
+            head.pos += 0.025;
+            head.ms += 25.0;
+            takes.position(Some(head.pos), head.ms);
+        }
+        assert_eq!(at_the_stop(&mut takes).0, json!(true), "{tempo:?}");
+    }
+}

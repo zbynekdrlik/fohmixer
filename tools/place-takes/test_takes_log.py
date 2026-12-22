@@ -100,6 +100,14 @@ class Ends(unittest.TestCase):
         got = ends(fire(), jump(5.0), measured(), ended() | {"jump": None})
         self.assertIsNone(got[KEY].jump)
 
+    def test_a_take_the_hub_was_not_sure_of_at_its_end_is_in_doubt(self):
+        for sure in (True, False):
+            record = ended() | {"jump": None}
+            record["takes"][0]["sure"] = sure
+            self.assertEqual(ends(fire(), measured(), record)[KEY].doubt is None, sure)
+        early = takes("early_end", track=HELPER, slot=0, song=SONG, why="", beats=1.5, sure=False)
+        self.assertIn("not sure", ends(fire(), measured(), early)[KEY].doubt)
+
     def test_a_loss_is_noted_up_to_a_minute_early(self):
         lost = {"ev": "dropped", "ts": 1, "n": 3}
         self.assertIn("lost", ends(lost, fire(), measured(), ended())[KEY].doubt)
