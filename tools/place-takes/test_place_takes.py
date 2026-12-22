@@ -96,6 +96,19 @@ class Placing(unittest.TestCase):
         self.ends = {}
         self.lines = []
         self.conn = Conn(self.song)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.files = 0
+
+    def file(self, made):
+        """A recording on the disk, finished at ``made``."""
+        self.files += 1
+        path = os.path.join(self.folder, f"take {self.files}.wav")
+        with open(path, "wb"):
+            pass
+        os.utime(path, (made, made))
+        return path
 
     def record(self, slot, start, beats, helper=None, jump=None, sure=True):
         """A take of ``beats`` at ``start``, named and closed as by the hub."""
@@ -108,11 +121,13 @@ class Placing(unittest.TestCase):
         helper.stop_all_clips(False)
         clip = helper.clip_slots[slot].clip
         clip.name = f"001 One @{start}" + ("" if sure else " unsure")
+        # Each one later than the one before it.
+        clip._v["file_path"] = self.file(1000.0 + self.files)
         self.ends[(helper.name, slot, "001 One", start)] = End(jump, beats, None)
         return clip
 
-    def lay(self, start, end, name="old"):
-        clip = Live.Clip.Clip(name, start, end, file=f"/{name}.wav")
+    def lay(self, start, end, name="old", made=1.0):
+        clip = Live.Clip.Clip(name, start, end, file=self.file(made))
         self.vocal._sim_lay(clip)
         return clip
 
@@ -213,18 +228,11 @@ class Placing(unittest.TestCase):
         self.assertEqual((self.spans(), self.filled()), ([(116.6, 130.0)], [0]))
         self.assertNotIn(COPY, self.conn.names)
 
-    def closed(self, slot, start, at):
-        """The hub's log closed that take at ``at``."""
-        key = (self.helper.name, slot, "001 One", start)
-        self.ends[key] = self.ends[key]._replace(closed=at)
-
     def twice(self):
         """A song's rehearsal (100.3 to 116.8), then the event (100.1 to
         110.6)."""
         self.record(0, 100.3, 16.5)
         self.record(1, 100.1, 10.5)
-        self.closed(0, 100.3, 1.0)
-        self.closed(1, 100.1, 2.0)
 
     def test_a_later_take_replaces_an_earlier_one_where_it_ran(self):
         self.twice()
@@ -248,7 +256,35 @@ class Placing(unittest.TestCase):
         waits.name = "001 One @100.3"
         self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
         self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6)], [0]))
-        self.assertIn("a later take", self.said())
+        self.assertIn("a later recording", self.said())
+
+    def test_a_later_take_laid_by_hand_is_not_replaced_whatever_its_name(self):
+        for name in ("001 One @100.1 unsure", "001 One @100.1", "by hand"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.record(0, 100.3, 16.5)
+                self.lay(100.1, 110.6, name, made=5000.0)
+                self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+                self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6)], [0]))
+                self.assertIn("a later recording", self.said())
+
+    def test_a_clip_of_unknown_age_is_not_replaced(self):
+        self.record(0, 100.3, 16.5)
+        os.remove(self.lay(100.1, 110.6).file_path)
+        self.assertEqual(self.run_it(replace=True), place_takes.LEFT)
+        self.assertEqual((self.spans(), self.filled()), ([(100.1, 110.6)], [0]))
+        self.assertIn("cannot be told", self.said())
+
+    def test_takes_of_one_start_go_over_each_other_as_they_were_recorded(self):
+        # Last week's copy of the same song and start lies there too.
+        self.lay(100.1, 120.1, "001 One @100.1", made=2.0)
+        for slot, beats in enumerate((16.5, 12.5, 10.25)):
+            self.record(slot, 100.1, beats)
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual(self.filled(), [])
+        self.assertEqual(
+            [round(start, 3) for start, _ in self.spans()], [100.1, 110.35, 112.6, 116.6]
+        )
 
     def test_while_live_plays_nothing_is_done(self):
         self.record(0, 100.0, 16.5)
