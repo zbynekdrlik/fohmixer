@@ -1,20 +1,7 @@
+use std::collections::BTreeSet;
+
+use super::song::tests::songs;
 use super::*;
-
-fn song(name: &str, start: f64, end: f64) -> Song {
-    Song {
-        name: name.into(),
-        start,
-        end,
-    }
-}
-
-fn songs() -> Vec<Song> {
-    vec![
-        song("001 One", 100.0, 200.0),
-        song("002 Two", 200.0, 300.0),
-        song("003 Three", 400.0, 500.0),
-    ]
-}
 
 fn slots(slots: &[u32]) -> BTreeSet<u32> {
     slots.iter().copied().collect()
@@ -142,70 +129,7 @@ fn measured(takes: &mut Takes) -> Vec<Act> {
     acts
 }
 
-// --- songs and the playhead ---
-
-#[test]
-fn a_song_begins_eight_beats_early_and_ends_at_its_end() {
-    let songs = songs();
-    let at = |pos| song_at(&songs, pos).map(|s| s.name.as_str());
-    assert_eq!(at(91.9), None);
-    assert_eq!(at(92.0), Some("001 One"));
-    assert_eq!(at(100.0), Some("001 One"));
-    assert_eq!(at(191.9), Some("001 One"));
-    assert_eq!(
-        at(192.0),
-        Some("002 Two"),
-        "a start just before the next song"
-    );
-    assert_eq!(at(299.9), Some("002 Two"));
-    assert_eq!(at(300.0), None);
-    assert!(songs[0].holds(92.0) && !songs[0].holds(91.9));
-    assert!(songs[0].holds(199.9) && !songs[0].holds(200.0));
-    // Two starts within the lead: the nearer one, whatever the list's order.
-    let near = [song("B", 14.0, 20.0), song("A", 12.0, 14.0)];
-    assert_eq!(song_at(&near, 10.0).unwrap().name, "A");
-    assert_eq!(song_at(&near, 12.0).unwrap().name, "B", "the one to come");
-}
-
-#[test]
-fn the_maps_songs_carry_number_and_name_and_an_open_one_lasts_to_the_next() {
-    use fohmixer_proto::songmap::{Cue, build};
-    let cue = |name: &str, time: f64| Cue {
-        name: name.into(),
-        time: Some(time),
-    };
-    let map = build(
-        &[
-            cue("001 One {C 120}", 10.0),
-            cue("SONG END", 20.0),
-            cue("012 Two {D 90}", 30.0),
-            cue("013 Three {D 90}", 40.0),
-        ],
-        &[],
-    );
-    assert_eq!(
-        songs_of(&map),
-        vec![
-            song("001 One", 10.0, 20.0),
-            song("012 Two", 30.0, 40.0),
-            song("013 Three", 40.0, f64::INFINITY),
-        ]
-    );
-}
-
-#[test]
-fn a_jump_is_what_the_tempo_cannot_reach() {
-    // 500 ms at 120 bpm is one beat.
-    assert!(!jumped(10.0, 11.0, 500.0, Some(120.0)));
-    assert!(!jumped(10.0, 13.0, 500.0, Some(120.0)));
-    assert!(jumped(10.0, 13.1, 500.0, Some(120.0)));
-    assert!(!jumped(10.0, 9.75, 500.0, Some(120.0)));
-    assert!(jumped(10.0, 9.7, 500.0, Some(120.0)));
-    assert!(!jumped(10.0, 12.0, -500.0, Some(120.0)), "a clock set back");
-    // With no tempo Live's fastest counts: 500 ms are 8.325 beats.
-    assert!(!jumped(10.0, 20.3, 500.0, None));
-    assert!(jumped(10.0, 20.4, 500.0, None));
-}
+// --- what is compared ---
 
 #[test]
 fn the_spread_is_the_widest_distance() {
@@ -307,6 +231,7 @@ fn it_fires_only_while_live_plays_with_the_switch_on_and_arrangement_record_off(
     assert_eq!(why(&acts, "idle"), "the switch track is muted");
     // Unmuted in the song: the takes begin there, and the tracks are read.
     let acts = off.set_switch(Ok(false));
+    assert_eq!(off.slots_due(), [true; 2]);
     assert_eq!(fires(&acts).len(), 1);
     assert!(acts.contains(&Act::Check { after_ms: 0 }));
 
@@ -321,7 +246,7 @@ fn it_fires_only_while_live_plays_with_the_switch_on_and_arrangement_record_off(
 #[test]
 fn an_input_not_known_yet_is_waited_for() {
     let mut takes = Takes::new(&[("Vox 1".into(), "Vox 1 REC take".into())]);
-    assert!(takes.slots_due());
+    assert_eq!(takes.slots_due(), [false], "it has no track yet");
     takes.position(Some(100.0), 0.0);
     let expect = |acts: &[Act], what: &str| {
         assert!(fires(acts).is_empty());
@@ -335,9 +260,9 @@ fn an_input_not_known_yet_is_waited_for() {
         &takes.set_tracks(vec![Ok(7)], Err("no track is named X".into())),
         "the switch track: no track is named X",
     );
-    assert!(takes.slots_due(), "no slots were read");
+    assert_eq!(takes.slots_due(), [true], "no slots were read");
     takes.transport(Some(false), 0.0);
-    assert!(takes.slots_due(), "still none");
+    assert_eq!(takes.slots_due(), [true], "still none");
     takes.transport(Some(true), 0.0);
     expect(
         &takes.set_switch(Ok(false)),
@@ -357,14 +282,17 @@ fn an_input_not_known_yet_is_waited_for() {
     );
     let acts = takes.checked(Ok(vec![read(-2, Some(&[5]))]));
     assert_eq!(fires(&acts), vec![(1, vec![(7, 5)])]);
-    assert!(!takes.slots_due());
+    assert_eq!(takes.slots_due(), [false]);
 }
 
 // --- refusals ---
 
+/// What makes a helper track unfit.
+type Spoil = fn(&mut Takes);
+
 #[test]
 fn a_track_that_cannot_record_is_refused_aloud_and_the_other_records() {
-    let cases: [(fn(&mut Takes), &str); 4] = [
+    let cases: [(Spoil, &str); 4] = [
         (|t| drop(t.set_arm(0, Ok(false))), "not armed"),
         (
             |t| drop(t.set_arm(0, Err("no listener".into()))),
@@ -459,17 +387,21 @@ fn a_failed_check_refuses_every_track_with_its_words() {
 fn a_slot_that_holds_a_clip_is_passed_over() {
     let mut takes = playing();
     let shots = takes.looks(1);
-    let acts = takes.fired(1, &shots, Some(true), &[Ok(true), Ok(false)], 9);
+    let acts = takes.fired(1, &shots, Some(true), &[Ok(true), Ok(false)], 9, 1500.0);
     assert_eq!(fires(&acts), vec![(1, vec![(184, 1)])]);
     assert!(logged(&acts, "filled").unwrap().1);
     assert_eq!(look_after(&acts), None, "the second fire's answer looks");
-    assert!(takes.slots_due(), "the slots known are wrong");
+    assert_eq!(
+        takes.slots_due(),
+        [true, false],
+        "its slots known are wrong"
+    );
     let shots = vec![takes.looks(1)[0]];
-    let acts = takes.fired(1, &shots, Some(true), &[Ok(true)], 9);
+    let acts = takes.fired(1, &shots, Some(true), &[Ok(true)], 9, 1500.0);
     assert_eq!(fires(&acts), vec![(1, vec![(184, 2)])]);
     // The third one filled: given up, and nothing plays on.
     let shots = vec![takes.looks(1)[0]];
-    let acts = takes.fired(1, &shots, Some(true), &[Ok(true)], 9);
+    let acts = takes.fired(1, &shots, Some(true), &[Ok(true)], 9, 1500.0);
     assert!(fires(&acts).is_empty());
     assert_eq!(stops(&acts), vec![vec![184]]);
     assert!(logged(&acts, "refused").unwrap().1);
@@ -487,7 +419,7 @@ fn a_filled_slot_with_no_other_empty_ends_there() {
     takes.checked(Ok(vec![read(-2, Some(&[3])), read(-2, Some(&[0]))]));
     takes.transport(Some(true), 1000.0);
     let shots = takes.looks(1);
-    let acts = takes.fired(1, &shots, Some(true), &[Ok(true), Ok(false)], 9);
+    let acts = takes.fired(1, &shots, Some(true), &[Ok(true), Ok(false)], 9, 1500.0);
     assert!(fires(&acts).is_empty());
     assert_eq!(stops(&acts), vec![vec![184]]);
 }
@@ -502,6 +434,7 @@ fn a_fire_live_refuses_is_said_and_one_with_no_answer_is_looked_at() {
         Some(true),
         &[Err("live error: no".into()), Ok(false)],
         9,
+        1500.0,
     );
     let (fields, warn) = logged(&acts, "refused").unwrap();
     assert!(warn);
@@ -528,7 +461,7 @@ fn a_fire_live_refuses_is_said_and_one_with_no_answer_is_looked_at() {
 fn a_takes_start_is_the_median_of_its_reads_and_names_it() {
     let mut takes = playing();
     let shots = takes.looks(1);
-    let acts = takes.fired(1, &shots, Some(true), &[Ok(false), Ok(false)], 9);
+    let acts = takes.fired(1, &shots, Some(true), &[Ok(false), Ok(false)], 9, 1500.0);
     assert_eq!(look_after(&acts), Some(LOOK_MS));
     let acts = look(&mut takes, 1, &[recording(101.0, 100.25), NOTHING]);
     assert!(names(&acts).is_empty());
@@ -602,8 +535,10 @@ fn a_start_exactly_at_the_bound_is_sure() {
         acts = look(&mut takes, 1, &[seen, seen]);
     }
     assert_eq!(names(&acts)[0].2, "001 One @0");
-    let acts = look(&mut takes, 1, &[at(SPREAD_MAX), at(0.0)]);
-    assert_eq!(acts.len(), 1, "still on its line");
+    for _ in 0..DRIFTS {
+        let acts = look(&mut takes, 1, &[at(SPREAD_MAX), at(0.0)]);
+        assert_eq!(acts.len(), 1, "still on its line");
+    }
 }
 
 #[test]
@@ -625,6 +560,12 @@ fn a_take_that_leaves_its_line_is_unsure_once() {
     let acts = look(&mut takes, 1, &on);
     assert_eq!(acts.len(), 1, "only the next look: {acts:?}");
     let off = [recording(106.0, 101.25), recording(106.0, 100.5)];
+    // One look off is a jump whose position is on its way; back on the line
+    // it starts over.
+    for seen in [off, on, off] {
+        let acts = look(&mut takes, 1, &seen);
+        assert_eq!(acts.len(), 1, "{acts:?}");
+    }
     let acts = look(&mut takes, 1, &off);
     assert_eq!(
         names(&acts),
@@ -640,12 +581,17 @@ fn a_take_that_leaves_its_line_is_unsure_once() {
 fn a_look_without_both_numbers_measures_nothing() {
     let mut takes = playing();
     let mut seen = recording(101.0, 100.25);
-    seen.position = None;
+    seen.time = None;
     for _ in 0..2 * MEASURES {
         let acts = look(&mut takes, 1, &[seen, seen]);
         assert_eq!(look_after(&acts), Some(LOOK_MS));
         assert_eq!(acts.len(), 1);
     }
+    assert!(
+        takes.status("band").tracks[0].recording,
+        "it records all the same"
+    );
+    assert_eq!(why(&takes.transport(Some(false), 3000.0), "ended"), "stop");
 }
 
 // --- the ends ---
@@ -824,16 +770,36 @@ fn a_track_that_holds_its_clip_after_a_stop_is_stopped_again_then_said() {
     let (fields, warn) = logged(&acts, "plays_back").unwrap();
     assert!(warn);
     assert_eq!(fields["tracks"], json!(["Vox 1 REC take"]));
-    let acts = takes.checked(held());
-    assert!(logged(&acts, "plays_back").is_none(), "said once");
+    // Not proved either way: stopped again, as one that holds its clip.
+    let mut takes = playing();
+    takes.transport(Some(false), 2000.0);
+    let mut unread = read(-2, None);
+    unread.playing = None;
+    let acts = takes.checked(Ok(vec![unread, read(-2, None)]));
+    assert_eq!(stops(&acts), vec![vec![184]]);
+    let acts = takes.checked(Ok(vec![read(-1, None), read(-2, None)]));
+    assert!(stops(&acts).is_empty(), "proved");
+    let mut unread = read(-2, None);
+    unread.playing = None;
+    let acts = takes.checked(Ok(vec![unread, read(-2, None)]));
+    assert!(stops(&acts).is_empty(), "none owed");
 }
 
 #[test]
-fn a_clip_the_rule_did_not_start_is_not_stopped() {
+fn a_clip_left_from_before_a_lost_connection_is_stopped() {
     let mut takes = ready();
-    let acts = takes.checked(Ok(vec![read(2, None), read(-1, None)]));
-    assert!(stops(&acts).is_empty());
-    // Nor its own running take, which a check finds playing.
+    let acts = takes.checked(Ok(vec![read(0, None), read(-1, None)]));
+    assert_eq!(stops(&acts), vec![vec![184]]);
+    let (fields, warn) = logged(&acts, "left").unwrap();
+    assert!(warn);
+    assert_eq!(
+        fields["tracks"],
+        json!([{"track": "Vox 1 REC take", "slot": 0}])
+    );
+    assert!(acts.contains(&Act::Check { after_ms: CHECK_MS }));
+    let acts = takes.checked(Ok(vec![read(-2, None), read(-1, None)]));
+    assert!(stops(&acts).is_empty() && logged(&acts, "left").is_none());
+    // Not its own running take, which a check finds playing.
     let mut takes = playing();
     let acts = takes.checked(Ok(vec![read(0, Some(&[0, 1])), read(0, None)]));
     assert!(stops(&acts).is_empty());
@@ -966,7 +932,7 @@ fn a_fire_that_started_live_is_halted_and_its_start_is_not_a_song() {
     // The stop was heard while the fire was on its way.
     let acts = takes.transport(Some(false), 1050.0);
     assert_eq!(stops(&acts).len(), 1);
-    let acts = takes.fired(1, &shots, Some(false), &[Ok(false), Ok(false)], 9);
+    let acts = takes.fired(1, &shots, Some(false), &[Ok(false), Ok(false)], 9, 1500.0);
     assert_eq!(acts[0], Act::Halt);
     assert!(logged(&acts, "halt").unwrap().1);
     assert!(
@@ -981,13 +947,14 @@ fn a_fire_that_started_live_is_halted_and_its_start_is_not_a_song() {
 fn a_fire_that_started_live_before_the_stop_is_heard_ends_the_run() {
     let mut takes = playing();
     let shots = takes.looks(1);
-    let acts = takes.fired(1, &shots, Some(false), &[Ok(false), Ok(false)], 9);
+    let acts = takes.fired(1, &shots, Some(false), &[Ok(false), Ok(false)], 9, 1500.0);
     assert_eq!(acts[0], Act::Halt);
     assert_eq!(stops(&acts), vec![vec![184, 185]]);
     assert_eq!(takes.status("band").phase, TakesPhase::Idle);
     // Live plays on after all (the halt was lost): the takes come back.
-    assert!(takes.position(Some(101.0), 1999.0).is_empty());
-    assert_eq!(fires(&takes.position(Some(101.1), 2000.0)).len(), 1);
+    let last = 1500.0 + HALT_MS;
+    assert!(takes.position(Some(101.0), last - 1.0).is_empty());
+    assert_eq!(fires(&takes.position(Some(101.1), last)).len(), 1);
 }
 
 #[test]
@@ -996,11 +963,25 @@ fn an_answer_of_an_old_run_does_nothing() {
     let shots = takes.looks(1);
     takes.transport(Some(false), 2000.0);
     takes.transport(Some(true), 3000.0);
-    let acts = takes.fired(1, &shots, Some(true), &[Err("no".into()), Ok(true)], 9);
+    let acts = takes.fired(
+        1,
+        &shots,
+        Some(true),
+        &[Err("no".into()), Ok(true)],
+        9,
+        1500.0,
+    );
     assert!(acts.is_empty());
     assert_eq!(takes.looks(2).len(), 2);
     // An answer for a slot the track left is passed over.
-    let acts = takes.fired(2, &shots, Some(true), &[Err("no".into()), Ok(true)], 9);
+    let acts = takes.fired(
+        2,
+        &shots,
+        Some(true),
+        &[Err("no".into()), Ok(true)],
+        9,
+        1500.0,
+    );
     assert!(stops(&acts).is_empty() && fires(&acts).is_empty());
 }
 
@@ -1012,7 +993,7 @@ fn a_moved_track_keeps_its_take_and_its_arm_is_heard_again() {
     let epoch = takes.epoch();
     let acts = takes.set_tracks(vec![Ok(185), Ok(185)], Ok(()));
     assert!(acts.contains(&Act::Check { after_ms: 0 }));
-    assert!(!takes.slots_due(), "its slots moved with it");
+    assert_eq!(takes.slots_due(), [false; 2], "its slots moved with it");
     assert_eq!(takes.epoch(), epoch + 1, "one track moved");
     assert_eq!(takes.looks(1)[0].track, 185);
     assert_eq!(takes.status("band").tracks[0].slot, Some(0));
@@ -1029,20 +1010,28 @@ fn a_list_that_leaves_the_tracks_where_they_are_reads_nothing() {
     let mut takes = playing();
     assert!(takes.set_tracks(vec![Ok(184), Ok(185)], Ok(())).is_empty());
     takes.set_tracks(vec![Ok(184), Err("gone".into())], Ok(()));
-    assert!(!takes.slots_due());
+    assert_eq!(takes.slots_due(), [false; 2]);
     takes.set_tracks(vec![Ok(184), Ok(190)], Ok(()));
-    assert!(takes.slots_due(), "a new track's slots are not known");
+    assert_eq!(
+        takes.slots_due(),
+        [false, true],
+        "a new track's slots are not known"
+    );
 }
 
 #[test]
 fn slots_that_ran_out_are_read_again_after_the_stop() {
     let mut takes = playing();
     takes.transport(Some(false), 2000.0);
-    assert!(!takes.slots_due());
+    assert_eq!(takes.slots_due(), [false; 2]);
     takes.checked(Ok(vec![read(-2, Some(&[7])), read(-2, Some(&[7, 8]))]));
     takes.transport(Some(true), 3000.0);
     takes.transport(Some(false), 4000.0);
-    assert!(takes.slots_due());
+    assert_eq!(
+        takes.slots_due(),
+        [true, false],
+        "only the one that ran out"
+    );
 }
 
 #[test]
@@ -1072,8 +1061,17 @@ fn a_deleted_helper_is_said_with_its_take() {
     assert!(warn);
     assert_eq!(fields["tracks"], json!(["Vox 1 REC take"]));
     assert_eq!(takes.looks(1).len(), 1);
+    assert_eq!(
+        takes.status("band").tracks[0].problem.as_deref(),
+        Some("the track went from the list")
+    );
     let acts = takes.transport(Some(false), 2000.0);
     assert_eq!(stops(&acts), vec![vec![185]]);
+    let status = takes.status("band");
+    assert_eq!(
+        status.tracks[0].problem.as_deref(),
+        Some("no track of that name")
+    );
     // Without a take its going is only its problem.
     let acts = takes.set_tracks(vec![Ok(1), Err("gone".into())], Ok(()));
     assert!(logged(&acts, "gone").is_none());
@@ -1084,7 +1082,14 @@ fn the_same_switch_heard_again_says_nothing() {
     let mut takes = ready();
     assert!(takes.set_switch(Ok(false)).is_empty());
     let acts = takes.set_switch(Ok(true));
-    assert_eq!(acts, vec![log(json!({"step": "switch", "on": false}))]);
+    assert_eq!(
+        acts,
+        vec![log(json!({"step": "switch", "on": false, "error": null}))]
+    );
+    let acts = takes.set_switch(Err("no listener".into()));
+    let (fields, warn) = logged(&acts, "switch").unwrap();
+    assert!(warn);
+    assert_eq!(fields["error"], "no listener");
 }
 
 #[test]
@@ -1094,7 +1099,6 @@ fn offline_forgets_everything_but_the_numbers() {
     let acts = takes.offline();
     assert_eq!(why(&acts, "ended"), "Live went offline");
     assert!(takes.epoch() > epoch);
-    assert!(takes.slots_due());
     let status = takes.status("band");
     assert_eq!(status.phase, TakesPhase::Idle);
     assert_eq!(status.tracks[0].helper, "Vox 1 REC take");

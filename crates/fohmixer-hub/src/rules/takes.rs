@@ -20,7 +20,9 @@
 //! - **A new fire replaces the old take**: Live plays one slot per track, so
 //!   the old one ends at the same moment. Every other end stops the track's
 //!   clips without quantization, else the take would play back at the next
-//!   start; a read afterwards proves it ([`Takes::checked`]).
+//!   start; a read afterwards proves it ([`Takes::checked`]). The helper
+//!   tracks are the rule's own: a clip that runs there with no take of the
+//!   rule (from before a lost connection) is stopped too.
 //! - **A take's start** is the song time minus the clip's
 //!   `playing_position`, read [`MEASURES`] times: the median, and `unsure`
 //!   in its name when the reads spread by more than [`SPREAD_MAX`].
@@ -31,26 +33,23 @@
 
 use std::collections::BTreeSet;
 
-use fohmixer_proto::songmap::SongMap;
-use fohmixer_proto::takes::{TakeTrack, TakesPhase, TakesStatus, take_name};
+use fohmixer_proto::takes::{TakeTrack, TakesPhase, TakesStatus};
 use serde_json::{Value, json};
 
-use super::claps::median;
+#[path = "takes/song.rs"]
+mod song;
+#[path = "takes/take.rs"]
+mod take;
+#[path = "takes/track.rs"]
+mod track;
 
-/// A playhead at most this far before a song's start is in that song.
-pub const LEAD_BEATS: f64 = 8.0;
-/// A playhead this far past where the tempo puts it jumped forward: well
-/// above what a late tick of Live or a slow turn of the hub makes.
-pub const JUMP_BEATS: f64 = 2.0;
-/// A playhead this far back jumped back.
-pub const BACK_BEATS: f64 = 0.25;
-/// Live's fastest tempo, taken while the tempo is not known.
-pub const FASTEST: f64 = 999.0;
-/// How many reads give a take's start.
-pub const MEASURES: usize = 5;
-/// The reads of one take's start lie closer than this (beats; measured
-/// 2.5e-7), or the start is not sure.
-pub const SPREAD_MAX: f64 = 1e-4;
+pub use song::{BACK_BEATS, FASTEST, JUMP_BEATS, LEAD_BEATS, Song, jumped, song_at, songs_of};
+pub use take::{DRIFTS, MEASURES, SPREAD_MAX, Seen, cause_of, spread};
+pub use track::{Checked, Shot, find_track, same_input};
+
+use take::measure;
+use track::{Helper, Ready};
+
 /// Looks at a fired slot that hold no clip before it counts as not started.
 pub const MISSES: u32 = 5;
 /// The wait between two looks while a start is measured, and after.
@@ -62,125 +61,9 @@ pub const CHECK_MS: u64 = 200;
 pub const STOPS: u32 = 3;
 /// How many filled slots in a row a fire passes over.
 pub const FIRES: u32 = 3;
-/// How long after a halt ([`Act::Halt`]) a start of Live is the fire's own.
-pub const HALT_MS: f64 = 1000.0;
-
-/// A song of the song map: its number and name, its first beat, its end.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Song {
-    pub name: String,
-    pub start: f64,
-    pub end: f64,
-}
-
-impl Song {
-    /// Whether a run of this song's takes goes on at `pos`.
-    fn holds(&self, pos: f64) -> bool {
-        pos >= self.start - LEAD_BEATS && pos < self.end
-    }
-}
-
-/// The map's songs. One that never ended (a missing `SONG END`) lasts until
-/// the next one starts.
-pub fn songs_of(map: &SongMap) -> Vec<Song> {
-    let next = |after: f64| {
-        map.spans
-            .iter()
-            .map(|s| s.start)
-            .filter(|start| *start > after)
-            .fold(f64::INFINITY, f64::min)
-    };
-    map.spans
-        .iter()
-        .map(|span| Song {
-            name: format!("{:03} {}", span.number, span.name)
-                .trim_end()
-                .to_string(),
-            start: span.start,
-            end: span.end.unwrap_or_else(|| next(span.start)),
-        })
-        .collect()
-}
-
-/// The song at `pos`: the one that starts within [`LEAD_BEATS`], else the
-/// one around it.
-pub fn song_at(songs: &[Song], pos: f64) -> Option<&Song> {
-    songs
-        .iter()
-        .filter(|s| s.start > pos && s.start - pos <= LEAD_BEATS)
-        .min_by(|a, b| a.start.total_cmp(&b.start))
-        .or_else(|| songs.iter().find(|s| s.start <= pos && pos < s.end))
-}
-
-/// Whether the playhead jumped from `was` to `pos` in `ms` at `tempo`.
-pub fn jumped(was: f64, pos: f64, ms: f64, tempo: Option<f64>) -> bool {
-    let on = ms.max(0.0) * tempo.unwrap_or(FASTEST) / 60_000.0;
-    pos < was - BACK_BEATS || pos > was + on + JUMP_BEATS
-}
-
-/// The distance between the smallest and the largest of `values`.
-pub fn spread(values: &[f64]) -> f64 {
-    let least = values.iter().copied().fold(f64::INFINITY, f64::min);
-    let most = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    (most - least).max(0.0)
-}
-
-/// The index of the one track of `names` that is called `name`.
-pub fn find_track(names: &[Option<String>], name: &str) -> Result<u32, String> {
-    let mut found = (0_u32..)
-        .zip(names)
-        .filter(|(_, n)| n.as_deref() == Some(name))
-        .map(|(index, _)| index);
-    match (found.next(), found.next()) {
-        (Some(index), None) => Ok(index),
-        (Some(_), Some(_)) => Err(format!("two tracks are named {name:?}")),
-        (None, _) => Err(format!("no track is named {name:?}")),
-    }
-}
-
-/// What a helper track's inputs say against its vocal track's: each the
-/// routing's type and channel as Live shows them.
-pub fn same_input(helper: (&str, &str), vocal: (&str, &str)) -> Result<(), String> {
-    if helper == vocal {
-        return Ok(());
-    }
-    Err(format!(
-        "its input {} {} is not the vocal track's {} {}",
-        helper.0, helper.1, vocal.0, vocal.1
-    ))
-}
-
-/// What one look saw of a fired slot (each none: Live gave no answer, as for
-/// a slot that holds no clip yet).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Seen {
-    pub time: Option<f64>,
-    pub position: Option<f64>,
-    pub recording: Option<bool>,
-    pub playing: Option<bool>,
-}
-
-/// What Live's state says ended a take: the words of the record.
-pub fn cause_of(armed: bool, back_to_arranger: Option<bool>, playing: bool) -> &'static str {
-    if !armed {
-        "the track is not armed any more"
-    } else if back_to_arranger == Some(false) {
-        "Back to Arrangement: every Session clip ended"
-    } else if playing {
-        "the recording ended and the clip plays (its slot fired again, or Session Record)"
-    } else {
-        "the track's clips were stopped"
-    }
-}
-
-/// A slot to fire or fired: the helper (its place in the list), its track's
-/// index and the slot's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Shot {
-    pub helper: usize,
-    pub track: u32,
-    pub slot: u32,
-}
+/// How long after a halt ([`Act::Halt`]) Live still plays by the fire's own
+/// start (a stop heard ends it at once): Live's longest answer.
+pub const HALT_MS: f64 = 3000.0;
 
 /// What the glue does for the rule.
 #[derive(Debug, Clone, PartialEq)]
@@ -213,116 +96,6 @@ fn warn(fields: Value) -> Act {
     Act::Log { fields, warn: true }
 }
 
-/// A fired slot.
-#[derive(Debug, Clone, PartialEq)]
-struct Take {
-    slot: u32,
-    /// The start by each look, [`MEASURES`] at most.
-    starts: Vec<f64>,
-    /// Looks without a clip.
-    misses: u32,
-    /// Filled slots passed over before this one.
-    fires: u32,
-    /// Whether it was seen recording, and its length then (beats).
-    recording: bool,
-    beats: f64,
-    named: bool,
-    /// Whether its start left the line it was measured on.
-    drifted: bool,
-}
-
-impl Take {
-    fn new(slot: u32, fires: u32) -> Self {
-        Self {
-            slot,
-            starts: Vec::new(),
-            misses: 0,
-            fires,
-            recording: false,
-            beats: 0.0,
-            named: false,
-            drifted: false,
-        }
-    }
-
-    fn start(&self) -> Option<f64> {
-        median(&self.starts)
-    }
-
-    fn sure(&self) -> bool {
-        self.starts.len() == MEASURES && spread(&self.starts) <= SPREAD_MAX && !self.drifted
-    }
-
-    fn name(&self, song: &str) -> String {
-        take_name(song, self.start(), self.sure())
-    }
-}
-
-/// Whether a helper track can record now.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Ready {
-    Yes,
-    /// Its arm or its input is not known yet.
-    Unknown,
-    No(String),
-}
-
-/// One helper track.
-#[derive(Debug, Clone, PartialEq)]
-struct Helper {
-    name: String,
-    vocal: String,
-    /// Its index in the track list, or why it has none.
-    track: Result<u32, String>,
-    /// Its `arm`; none until heard.
-    arm: Option<Result<bool, String>>,
-    /// Whether its input is the vocal track's; none until read.
-    input: Option<Result<(), String>>,
-    empty: BTreeSet<u32>,
-    take: Option<Take>,
-    /// Why this run's take ended early or never started.
-    lost: Option<String>,
-    /// Stops asked since its last take; 0: none owed.
-    stops: u32,
-}
-
-impl Helper {
-    fn ready(&self) -> Ready {
-        if let Err(why) = &self.track {
-            return Ready::No(why.clone());
-        }
-        match (&self.arm, &self.input) {
-            (None, _) | (_, None) => Ready::Unknown,
-            (Some(Err(why)), _) | (_, Some(Err(why))) => Ready::No(why.clone()),
-            (Some(Ok(false)), _) => Ready::No("not armed".to_string()),
-            _ if self.empty.is_empty() => Ready::No("no empty slot".to_string()),
-            _ => Ready::Yes,
-        }
-    }
-
-    /// Why it cannot record, where that is known.
-    fn problem(&self) -> Option<String> {
-        match self.ready() {
-            Ready::No(why) => Some(why),
-            Ready::Yes | Ready::Unknown => None,
-        }
-    }
-
-    /// Its next empty slot, taken for a fire.
-    fn shot(&mut self, helper: usize, fires: u32) -> Option<Shot> {
-        let track = *self.track.as_ref().ok()?;
-        let slot = self.empty.pop_first()?;
-        self.take = Some(Take::new(slot, fires));
-        self.lost = None;
-        self.stops = 0;
-        Some(Shot {
-            helper,
-            track,
-            slot,
-        })
-    }
-}
-
 /// One song's takes.
 #[derive(Debug, Clone, PartialEq)]
 struct Run {
@@ -332,18 +105,8 @@ struct Run {
     from: f64,
 }
 
-/// What a read of one helper track gave.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Checked {
-    pub input: Result<(), String>,
-    /// Live's `playing_slot_index`: a slot, or below 0 for none.
-    pub playing: Option<i64>,
-    /// Its empty slots, when the read asked for them.
-    pub empty: Option<BTreeSet<u32>>,
-}
-
 /// The rule.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Takes {
     playing: Option<bool>,
     /// The switch track's `mute`, or why it is not known.
@@ -364,8 +127,6 @@ pub struct Takes {
     helpers: Vec<Helper>,
     /// The track list's version: a look asked before it changed is void.
     epoch: u64,
-    /// Whether the next check reads the slots.
-    slots_due: bool,
     run: Option<Run>,
     runs: u64,
     /// Why nothing records, as last recorded since the start.
@@ -384,7 +145,8 @@ impl Takes {
                     track: Err("the track list is not read yet".to_string()),
                     arm: None,
                     input: None,
-                    empty: BTreeSet::new(),
+                    empty: None,
+                    due: true,
                     take: None,
                     lost: None,
                     stops: 0,
@@ -401,16 +163,16 @@ impl Takes {
             settling: false,
             halted: None,
             epoch: 0,
-            slots_due: true,
             run: None,
             runs: 0,
             told: None,
         }
     }
 
-    /// Whether the next check reads the slots too.
-    pub fn slots_due(&self) -> bool {
-        self.slots_due
+    /// Whose slots the next check reads too (in the helpers' order).
+    pub fn slots_due(&self) -> Vec<bool> {
+        let due = |h: &Helper| h.due && h.track.is_ok();
+        self.helpers.iter().map(due).collect()
     }
 
     pub fn epoch(&self) -> u64 {
@@ -439,10 +201,11 @@ impl Takes {
             }
             changed = true;
             self.epoch += 1;
-            self.slots_due |= helper.track.is_err();
+            helper.due |= helper.track.is_err();
             helper.arm = None;
             if track.is_err() && helper.take.take().is_some() {
                 gone.push(helper.name.clone());
+                helper.lost = Some("the track went from the list".to_string());
             }
             helper.track = track;
         }
@@ -474,10 +237,16 @@ impl Takes {
             return Vec::new();
         }
         let on = muted == Some(Ok(false));
+        let error = muted.as_ref().and_then(|m| m.as_ref().err()).cloned();
         self.switch = muted;
-        let mut acts = vec![log(json!({"step": "switch", "on": on}))];
+        let mut acts = vec![Act::Log {
+            warn: error.is_some(),
+            fields: json!({"step": "switch", "on": on, "error": error}),
+        }];
         if on {
-            self.slots_due = true;
+            for helper in &mut self.helpers {
+                helper.due = true;
+            }
             acts.push(Act::Check { after_ms: 0 });
         }
         acts.extend(self.judge());
@@ -534,7 +303,9 @@ impl Takes {
             "the transport is not known"
         });
         // The slots known ran out: some may be empty again.
-        self.slots_due |= self.helpers.iter().any(|h| h.empty.is_empty());
+        for helper in &mut self.helpers {
+            helper.due |= helper.empty.as_ref().is_some_and(BTreeSet::is_empty);
+        }
         // Also with no take: an input changed between two songs is known
         // before the next one.
         acts.push(Act::Check { after_ms: CHECK_MS });
@@ -754,9 +525,9 @@ impl Takes {
         acts
     }
 
-    /// A fire's answer: whether Live played when it came (`played`), and for
-    /// each shot whether its slot held a clip already, or why Live refused
-    /// it. `ms`: how long the answer took.
+    /// A fire's answer at hub time `now`: whether Live played at every shot
+    /// (`played`), and for each shot whether its slot held a clip already,
+    /// or why Live refused it. `ms`: how long the answer took.
     pub fn fired(
         &mut self,
         run: u64,
@@ -764,7 +535,9 @@ impl Takes {
         played: Option<bool>,
         answers: &[Result<bool, String>],
         ms: u64,
+        now: f64,
     ) -> Vec<Act> {
+        self.now = now;
         let mut acts = Vec::new();
         if played == Some(false) {
             // Live stopped before the fire came: the fire started it again.
@@ -772,7 +545,7 @@ impl Takes {
             acts.push(warn(
                 json!({"step": "halt", "run": run, "why": "a fire came after the stop and started Live"}),
             ));
-            self.halted = Some(self.now);
+            self.halted = Some(now);
             if self.run.as_ref().is_some_and(|r| r.no == run) {
                 acts.extend(self.end("stop"));
             }
@@ -814,7 +587,9 @@ impl Takes {
         }
         let refired = !again.is_empty();
         if refired {
-            self.slots_due = true;
+            for shot in &again {
+                self.helpers[shot.helper].due = true;
+            }
             let slots = self.slots_of(&again);
             acts.push(Act::Fire { run, shots: again });
             acts.push(warn(json!({"step": "filled", "run": run, "slots": slots})));
@@ -972,23 +747,29 @@ impl Takes {
         };
         let mut stops = Vec::new();
         let mut kept = Vec::new();
+        // Clips on a helper track that no take of this run explains: one the
+        // hub fired before it lost the connection. It would play back at the
+        // next start, or record on without an end.
+        let mut left = Vec::new();
         for (helper, read) in self.helpers.iter_mut().zip(read) {
             helper.input = Some(read.input);
             if let Some(empty) = read.empty {
-                helper.empty = empty;
-                if let Some(take) = &helper.take {
-                    helper.empty.remove(&take.slot);
-                }
-                self.slots_due = false;
+                let ours = helper.take.as_ref().map(|take| take.slot);
+                helper.empty = Some(empty.into_iter().filter(|s| Some(*s) != ours).collect());
+                helper.due = false;
             }
-            let holds = read.playing.is_some_and(|slot| slot >= 0);
             let Ok(track) = helper.track else { continue };
-            if helper.stops == 0 || helper.take.is_some() {
+            if helper.take.is_some() {
                 continue;
             }
-            if !holds {
+            if helper.stops == 0 && read.playing.is_some_and(|slot| slot >= 0) {
+                left.push(json!({"track": helper.name, "slot": read.playing}));
+            } else if helper.stops == 0 || read.playing.is_some_and(|slot| slot < 0) {
                 helper.stops = 0;
-            } else if helper.stops < STOPS {
+                continue;
+            }
+            // It holds a clip, or its stop is not proved.
+            if helper.stops < STOPS {
                 helper.stops += 1;
                 stops.push(track);
             } else {
@@ -1001,11 +782,19 @@ impl Takes {
             acts.push(Act::Stop { tracks: stops });
             acts.push(Act::Check { after_ms: CHECK_MS });
         }
+        if !left.is_empty() {
+            acts.push(warn(json!({"step": "left", "tracks": left,
+                "why": "a clip runs that this hub did not start: stopped"})));
+        }
         if !kept.is_empty() {
             acts.push(warn(json!({"step": "plays_back", "tracks": kept,
-                "why": "the track still holds its clip after every stop: it would play at the next start"})));
+                "why": "no stop is proved to have ended the track's clip: it can play at the next start"})));
         }
-        let free: Vec<usize> = self.helpers.iter().map(|h| h.empty.len()).collect();
+        let free: Vec<Option<usize>> = self
+            .helpers
+            .iter()
+            .map(|h| h.empty.as_ref().map(BTreeSet::len))
+            .collect();
         let problems = self.words();
         acts.push(Act::Log {
             warn: !problems.is_empty() && self.switch == Some(Ok(false)),
@@ -1043,64 +832,6 @@ impl Takes {
                 .collect(),
         }
     }
-}
-
-/// A look saw the take record: its start measured until [`MEASURES`] looks
-/// did (then named), and watched after that.
-fn measure(
-    take: &mut Take,
-    seen: &Seen,
-    helper: &str,
-    shot: &Shot,
-    song: &Song,
-    from: f64,
-) -> Vec<Act> {
-    let (Some(time), Some(position)) = (seen.time, seen.position) else {
-        return Vec::new();
-    };
-    take.recording = true;
-    take.misses = 0;
-    take.beats = position;
-    let start = time - position;
-    if take.starts.len() < MEASURES {
-        take.starts.push(start);
-        if take.starts.len() < MEASURES {
-            return Vec::new();
-        }
-        take.named = true;
-        let start = take.start().unwrap_or(start);
-        return vec![
-            Act::Name {
-                track: shot.track,
-                slot: shot.slot,
-                name: take.name(&song.name),
-            },
-            Act::Log {
-                fields: json!({"step": "measured", "track": helper, "slot": shot.slot,
-                    "song": song.name, "start": start, "spread": spread(&take.starts),
-                    "sure": take.sure(), "after_play": start - from,
-                    "into_song": start - song.start}),
-                warn: !take.sure(),
-            },
-        ];
-    }
-    let off = (start - take.start().unwrap_or(start)).abs();
-    if take.drifted || off <= SPREAD_MAX {
-        return Vec::new();
-    }
-    // A jump too small for `jumped`: the rest of the take lies elsewhere.
-    take.drifted = true;
-    vec![
-        Act::Name {
-            track: shot.track,
-            slot: shot.slot,
-            name: take.name(&song.name),
-        },
-        warn(
-            json!({"step": "drifted", "track": helper, "slot": shot.slot,
-            "song": song.name, "beats": position, "off": off}),
-        ),
-    ]
 }
 
 #[cfg(test)]

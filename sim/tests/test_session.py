@@ -169,6 +169,16 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.song.current_song_time, 12.0)
         self.assertEqual(_take(self.song).playing_position, 2.0)
 
+    def test_the_host_presses_play_and_stop(self):
+        class Now:
+            def call(self, act):
+                return act()
+
+        self.assertEqual(host.control(Now(), self.song, "song play", {}), "SONG 1")
+        self.assertTrue(self.song.is_playing)
+        self.assertEqual(host.control(Now(), self.song, "song stop", {}), "SONG 0")
+        self.assertFalse(self.song.is_playing)
+
 
 if __name__ == "__main__":
     unittest.main()

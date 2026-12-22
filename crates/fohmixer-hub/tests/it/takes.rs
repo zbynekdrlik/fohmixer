@@ -306,6 +306,82 @@ fn takes_that_somebody_ends_in_the_song_are_said_with_the_cause() {
     });
 }
 
+/// Steps the held drain until it ran a command of `word` (its name and
+/// prop).
+async fn step_past(host: &mut Host, word: &str) {
+    for _ in 0..500 {
+        if host.drain("step") == word {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the script never ran {word}");
+}
+
+#[test]
+fn a_stop_between_two_fires_of_one_batch_leaves_live_stopped() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+        // The script runs the batch over several of Live's ticks: the first
+        // slot fired, then somebody stops, then the second slot is fired,
+        // which starts Live again.
+        assert_eq!(host.drain("hold"), "held");
+        assert!(host.transport(true));
+        step_past(&mut host, "fire -").await;
+        assert!(!host.transport(false));
+        assert_eq!(host.drain("resume"), "resumed");
+        let halt = step(&hub, "halt", 1).await;
+        assert_eq!(
+            halt[0]["why"],
+            "a fire came after the stop and started Live"
+        );
+        takes_until(&hub, |s| s.phase == TakesPhase::Idle).await;
+        // The halt's stop and the slots' own go through; Live stays so.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(c.get("band", "live_set", "is_playing").await, json!(false));
+        nothing_waits(&mut c).await;
+        assert_eq!(steps(&hub.events(), "fire").len(), 1, "no start of its own");
+        hub.stop().await;
+    });
+}
+
+#[test]
+fn a_take_left_by_a_hub_that_went_is_stopped_by_the_next() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Host::start_site("band", &site(dir.path()), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+        live(&mut c, "live_set", "start_playing").await;
+        takes_until(&hub, |s| s.tracks.iter().all(|t| t.recording)).await;
+        hub.stop().await;
+        // Live stops while no hub is there: the slots would play back.
+        assert!(!host.transport(false));
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        let left = step(&hub, "left", 1).await;
+        assert_eq!(left[0]["tracks"].as_array().unwrap().len(), 2);
+        // The check after the stop proves it.
+        hub.events_until(SECS_5, |r| {
+            let at = r.iter().position(|r| r["step"] == "left").unwrap();
+            steps(&r[at + 1..], "checked").len() >= 2
+        })
+        .await;
+        nothing_waits(&mut c).await;
+        hub.stop().await;
+    });
+}
+
 #[test]
 fn without_the_table_the_hub_follows_and_records_nothing_for_it() {
     let _serial = serial();

@@ -1,14 +1,16 @@
-use std::collections::BTreeMap as Map;
+use std::collections::{BTreeMap as Map, BTreeSet};
 
 use fohmixer_proto::songmap::{Cue, build};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::super::RouterIo;
 use super::super::tests::records;
+use super::wire::one_time;
 use super::*;
 use crate::config::TakesPair;
 use crate::live::client::{Asked, LiveError, Script, scripted};
 use crate::rules::HubState;
+use crate::rules::takes::Seen;
 
 fn ok(data: Value) -> Value {
     json!({"ok": true, "data": data})
@@ -209,6 +211,7 @@ fn the_commands_are_lives_own_calls_without_quantization() {
             get("live_set", "back_to_arranger"),
             get("live_set", "current_song_time"),
             get(clip, "playing_position"),
+            get("live_set", "current_song_time"),
             get(clip, "is_recording"),
             get(clip, "is_playing"),
         ]
@@ -227,68 +230,88 @@ fn the_commands_are_lives_own_calls_without_quantization() {
 
 #[test]
 fn a_fires_answers_are_read_slot_by_slot() {
+    let shot = |plays: Value, has: Value, fire: Value| [plays, has, fire];
+    let on = || ok(json!(true));
+    let gone = || no("no such slot");
     let slots = [
-        ok(json!(true)),
-        ok(json!(false)),
-        ok(Value::Null),
-        ok(json!(true)),
-        ok(Value::Null),
-        ok(json!(false)),
-        no("cannot fire"),
-        no("no such slot"),
-        no("no such slot"),
-    ];
+        shot(on(), ok(json!(false)), ok(Value::Null)),
+        shot(on(), ok(json!(true)), ok(Value::Null)),
+        shot(on(), ok(json!(false)), no("cannot fire")),
+        shot(on(), gone(), gone()),
+    ]
+    .concat();
+    let (played, each) = fire_answers(5, &slots);
+    assert_eq!(played, Some(true));
     assert_eq!(
-        fire_answers(5, &slots),
-        (
-            Some(true),
-            vec![
-                Ok(false),
-                Ok(true),
-                Err("cannot fire".into()),
-                Err("no such slot".into()),
-                Err("no answer".into())
-            ]
-        )
+        each,
+        [
+            Ok(false),
+            Ok(true),
+            Err("cannot fire".into()),
+            Err("no such slot".into()),
+            Err("no answer".into())
+        ]
     );
-    assert_eq!(fire_answers(0, &[no("x")]), (None, vec![]));
+    // Live stopped between two shots of one batch.
+    let slots = [
+        shot(on(), ok(json!(false)), ok(Value::Null)),
+        shot(ok(json!(false)), ok(json!(false)), ok(Value::Null)),
+    ]
+    .concat();
+    assert_eq!(fire_answers(2, &slots).0, Some(false));
+    assert_eq!(fire_answers(0, &[]), (None, vec![]));
 }
 
 #[test]
 fn a_looks_answers_are_read_clip_by_clip() {
-    let slots = [
-        ok(json!(true)),
-        ok(json!(false)),
-        ok(json!(10.5)),
-        ok(json!(0.5)),
-        ok(json!(true)),
-        ok(json!(false)),
+    let look = |before: f64, after: f64| {
+        [
+            ok(json!(before)),
+            ok(json!(0.5)),
+            ok(json!(after)),
+            ok(json!(true)),
+            ok(json!(false)),
+        ]
+    };
+    let empty = [
         ok(json!(10.5)),
         no("no clip"),
+        ok(json!(10.5)),
         no("no clip"),
         no("no clip"),
     ];
+    let slots: Vec<Value> = [ok(json!(true)), ok(json!(false))]
+        .into_iter()
+        .chain(look(10.5, 10.5))
+        .chain(look(10.5, 10.52))
+        .chain(empty)
+        .collect();
+    let (played, back, seen) = look_answers(&slots);
+    assert_eq!((played, back), (Some(true), Some(false)));
+    let of = |time, position, recording, playing| Seen {
+        time,
+        position,
+        recording,
+        playing,
+    };
     assert_eq!(
-        look_answers(&slots),
-        (
-            Some(true),
-            Some(false),
-            vec![
-                Seen {
-                    time: Some(10.5),
-                    position: Some(0.5),
-                    recording: Some(true),
-                    playing: Some(false),
-                },
-                Seen {
-                    time: Some(10.5),
-                    position: None,
-                    recording: None,
-                    playing: None,
-                }
-            ]
-        )
+        seen,
+        [
+            of(Some(10.5), Some(0.5), Some(true), Some(false)),
+            // Read over two of Live's ticks: no time belongs to the position.
+            of(None, Some(0.5), Some(true), Some(false)),
+            of(Some(10.5), None, None, None),
+        ]
     );
+}
+
+#[test]
+fn the_song_time_counts_only_when_it_stood_still() {
+    assert_eq!(one_time(Some(0.0), Some(1e-4)), Some(0.0));
+    assert_eq!(one_time(Some(0.0), Some(1.1e-4)), None);
+    assert_eq!(one_time(Some(8.0), Some(4.0)), None, "a jump back");
+    assert_eq!(one_time(None, Some(4.0)), None);
+    assert_eq!(one_time(Some(4.0), None), None);
 }
 
 #[test]
@@ -329,6 +352,7 @@ async fn a_start_fires_the_slot_looks_at_it_names_it_and_a_stop_ends_it() {
             ok(json!(true)),
             ok(json!(3.0)),
             ok(json!(1.75)),
+            ok(json!(3.0)),
             ok(json!(true)),
             ok(json!(true)),
         ]);
@@ -539,6 +563,59 @@ async fn slots_read_before_a_fire_are_old() {
         json!([2]),
         "one was fired"
     );
+    assert_eq!(rig.io().checks, no + 1, "and they are read once more");
+    // Without slots there is nothing to read again.
+    let mut light = answer();
+    light.as_mut().unwrap()[0].empty = None;
+    rig.router.takes_checked(no + 1, light);
+    assert_eq!(rig.io().checks, no + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_moved_vocal_track_alone_is_compared_anew() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path());
+    rig.list(&["TAKES #", "Vox 1 REC take", "Vox 1", "Other"]);
+    let checks = rig.io().checks;
+    assert_eq!(checks, 1, "one check for all that changed");
+    rig.list(&["TAKES #", "Vox 1 REC take", "Other", "Vox 1"]);
+    assert_eq!(rig.io().checks, checks + 1);
+    rig.list(&["TAKES #", "Vox 1 REC take", "New", "Vox 1"]);
+    assert_eq!(rig.io().checks, checks + 1, "none of ours changed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_name_is_not_written_again_once_the_tracks_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path());
+    rig.ready().await;
+    let epoch = rig.io().rule.epoch();
+    let msg = |epoch| TakesMsg::Name {
+        target: "live_set tracks 2 clip_slots 0 clip".into(),
+        name: "001 One @1".into(),
+        epoch,
+        tries: 2,
+    };
+    rig.router.takes_msg(msg(epoch));
+    assert!(rig.script.try_call().is_some());
+    rig.list(&["TAKES #", "New", "Vox 1", "Vox 1 REC take"]);
+    let _ = records(&rig.records);
+    rig.router.takes_msg(msg(epoch));
+    assert!(rig.script.try_call().is_none());
+    assert_eq!(rig.steps("failed").len(), 1);
+    // Nor is a refused one put off to a later write.
+    while rig.own.try_recv().is_ok() {}
+    rig.router.takes_msg(TakesMsg::Named {
+        target: String::new(),
+        name: String::new(),
+        epoch,
+        tries: 1,
+        outcome: Err("busy".into()),
+    });
+    tokio::time::sleep(Duration::from_millis(2 * RETRY_MS)).await;
+    while let Ok(msg) = rig.own.try_recv() {
+        assert!(!matches!(msg, RouterMsg::Takes(TakesMsg::Name { .. })));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -608,6 +685,7 @@ fn every_step_has_its_words() {
         "ended",
         "gone",
         "plays_back",
+        "left",
         "failed",
     ];
     let words: BTreeSet<&str> = steps

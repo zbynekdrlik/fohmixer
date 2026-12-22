@@ -19,3 +19,7 @@ The rule (`rules/takes.rs`) and its glue (`router/takes.rs`) say themselves what
 - **Live's facts the rule rests on** (measured on 12.4.16): firing an empty slot of an armed track starts a recording on a whole sample; firing any slot while Live stands starts the transport; a slot left recording at a stop plays back at the next start, so every end is `stop_all_clips(false)`. `ClipSlot.stop()` takes no quantization argument and would follow the set's.
 - **A take is one straight piece** of the arrangement: position 0 of the clip lies at the beat in its name. A take ended by a jump runs on for about one round trip after it: that tail belongs to the place jumped to, so the placing must cut it (the `jump` record's `from`).
 - **`unsure` in a name** means: do not place it by its number.
+- **The helper tracks belong to the rule:** a clip found running there with no take of its own (left by a hub that went) is stopped at the next check.
+- **The script may run one batch over several of Live's ticks** (`Drain`), so every shot reads `is_playing` before its fire (a fire after a stop starts Live: the rule halts it) and a look reads the song time before and after the position.
+- **Live tells no list change for a rename** (as for the markers): a track renamed into place is found at the next list change or connect.
+- **`pairs` is written as the inline list**, never as `[[takes.pairs]]`: the installer keeps a table only up to the next line that starts with `[`.

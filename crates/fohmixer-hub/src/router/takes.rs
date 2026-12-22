@@ -18,7 +18,7 @@
 //!   `has_clip`, in calls of at most `TIME_CHUNK` commands.
 //! - Every step is one `takes` record (warn class) and one log line.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use fohmixer_proto::client::{ValueItem, hub_key};
@@ -36,8 +36,14 @@ use crate::config::TakesCfg;
 use crate::eq::walk::{answered, get, refused};
 use crate::live::client::LiveHandle;
 use crate::live::subs::{Cached, ClientId};
-use crate::rules::takes::{
-    Act, Checked, Seen, Shot, Takes, WATCH_MS, find_track, same_input, songs_of,
+use crate::rules::takes::{Act, Checked, Shot, Takes, WATCH_MS, find_track, same_input, songs_of};
+
+#[path = "takes/wire.rs"]
+mod wire;
+
+use wire::{
+    empty_of, fire_answers, fire_commands, input_of, look_answers, look_commands, pair_reads,
+    slot_target, stop_command, track_target,
 };
 
 /// The rule's own subscriber.
@@ -84,10 +90,12 @@ pub enum TakesMsg {
         no: u64,
         outcome: Result<Vec<Checked>, String>,
     },
-    /// A name's answer; `tries` counts its writes.
+    /// A name's answer; `tries` counts its writes, `epoch` is the track
+    /// list's its path is of.
     Named {
         target: String,
         name: String,
+        epoch: u64,
         tries: u32,
         outcome: Result<Vec<Value>, String>,
     },
@@ -95,6 +103,7 @@ pub enum TakesMsg {
     Name {
         target: String,
         name: String,
+        epoch: u64,
         tries: u32,
     },
     /// The answer of a command that gives nothing back (a stop).
@@ -104,139 +113,10 @@ pub enum TakesMsg {
     },
 }
 
-/// The LOM path of track `index`, and of a slot on it.
-fn track_target(index: u32) -> String {
-    format!("{SONG} {TRACKS} {index}")
-}
-
-fn slot_target(track: u32, slot: u32) -> String {
-    format!("{} clip_slots {slot}", track_target(track))
-}
-
-/// Live's quantization "none" as a call's argument.
-fn unquantized() -> Value {
-    json!({"$enum": "Live.Song.Quantization.q_no_q"})
-}
-
-/// The fire of `shots`: whether Live plays first, then each slot's
-/// `has_clip` and its fire.
-fn fire_commands(shots: &[Shot]) -> Vec<Value> {
-    let mut commands = vec![get(SONG, "is_playing")];
-    for shot in shots {
-        let slot = slot_target(shot.track, shot.slot);
-        commands.push(get(&slot, "has_clip"));
-        commands.push(json!({"target": slot, "name": "fire",
-            "args": {"launch_quantization": unquantized(), "force_legato": false}}));
-    }
-    commands
-}
-
-/// A fire's answers: whether Live played, and each slot's `has_clip` or why
-/// it was not fired.
-fn fire_answers(shots: usize, slots: &[Value]) -> (Option<bool>, Vec<Result<bool, String>>) {
-    let played = slots.first().and_then(answered).and_then(mute_of);
-    let rest = slots.get(1..).unwrap_or_default();
-    let each = rest
-        .chunks(2)
-        .map(|two| {
-            if let Some(why) = two.iter().find_map(|slot| refused(Some(slot))) {
-                return Err(why);
-            }
-            Ok(answered(&two[0]).and_then(mute_of) == Some(true))
-        })
-        .chain(std::iter::repeat_with(|| Err("no answer".to_string())))
-        .take(shots)
-        .collect();
-    (played, each)
-}
-
-/// The end of a track's clips, without quantization.
-fn stop_command(track: u32) -> Value {
-    json!({"target": track_target(track), "name": "stop_all_clips", "args": [false]})
-}
-
-/// The props a look reads of each slot's clip, the song time beside its
-/// position: a take's start is their difference, so both belong into one of
-/// Live's ticks.
-const CLIP_PROPS: [&str; 3] = ["playing_position", "is_recording", "is_playing"];
-
-fn look_commands(shots: &[Shot]) -> Vec<Value> {
-    let mut commands = vec![get(SONG, "is_playing"), get(SONG, "back_to_arranger")];
-    for shot in shots {
-        let clip = format!("{} clip", slot_target(shot.track, shot.slot));
-        commands.push(get(SONG, SONG_TIME));
-        commands.extend(CLIP_PROPS.iter().map(|prop| get(&clip, prop)));
-    }
-    commands
-}
-
-/// A look's answers: whether Live played, its Back to Arrangement, each
-/// slot's.
-fn look_answers(slots: &[Value]) -> (Option<bool>, Option<bool>, Vec<Seen>) {
-    let flag = |slot: Option<&Value>| slot.and_then(answered).and_then(mute_of);
-    let number = |slot: Option<&Value>| slot.and_then(answered).and_then(Value::as_f64);
-    let seen = slots
-        .get(2..)
-        .unwrap_or_default()
-        .chunks(1 + CLIP_PROPS.len())
-        .map(|of| Seen {
-            time: number(of.first()),
-            position: number(of.get(1)),
-            recording: flag(of.get(2)),
-            playing: flag(of.get(3)),
-        })
-        .collect();
-    (flag(slots.first()), flag(slots.get(1)), seen)
-}
-
-/// The tracks a check reads: a helper's index (none: not in the set) and
-/// its vocal track's, or why it has none.
-type Pair = (Option<u32>, Result<u32, String>);
-
-/// The reads of a track's input: its type's and its channel's name.
-fn input_reads(track: u32) -> [Value; 2] {
-    let track = track_target(track);
-    ["input_routing_type", "input_routing_channel"]
-        .map(|box_| get(&format!("{track} {box_}"), "display_name"))
-}
-
-/// A track's input by its two reads.
-fn input_of(slots: &[Value]) -> Result<(&str, &str), String> {
-    let text = |i: usize| {
-        slots
-            .get(i)
-            .and_then(answered)
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                format!(
-                    "its input did not read: {}",
-                    refused(slots.get(i)).unwrap_or_else(|| "no name".to_string())
-                )
-            })
-    };
-    Ok((text(0)?, text(1)?))
-}
-
-/// A check's first call of one pair: the helper's input, the vocal's, the
-/// slot that plays and (`slots`) the slots' list.
-fn pair_reads(helper: u32, vocal: u32, slots: bool) -> Vec<Value> {
-    let mut reads = Vec::from(input_reads(helper));
-    reads.extend(input_reads(vocal));
-    reads.push(get(&track_target(helper), "playing_slot_index"));
-    if slots {
-        reads.push(get(&track_target(helper), "clip_slots"));
-    }
-    reads
-}
-
-/// The slots of a track whose `has_clip` read false.
-fn empty_of(slots: &[Value]) -> BTreeSet<u32> {
-    (0_u32..)
-        .zip(slots)
-        .filter(|(_, slot)| answered(slot).and_then(mute_of) == Some(false))
-        .map(|(index, _)| index)
-        .collect()
-}
+/// The tracks a check reads: a helper's index (none: not in the set), its
+/// vocal track's, or why it has none, and whether the helper's slots are
+/// read too.
+type Pair = (Option<u32>, Result<u32, String>, bool);
 
 /// One call, its failure in words.
 async fn call(live: &LiveHandle, commands: Vec<Value>) -> Result<Vec<Value>, String> {
@@ -244,8 +124,8 @@ async fn call(live: &LiveHandle, commands: Vec<Value>) -> Result<Vec<Value>, Str
 }
 
 /// Reads one helper track against its vocal track.
-async fn read_pair(live: &LiveHandle, pair: Pair, slots: bool) -> Result<Checked, String> {
-    let (Some(helper), vocal) = pair else {
+async fn read_pair(live: &LiveHandle, pair: Pair) -> Result<Checked, String> {
+    let (Some(helper), vocal, slots) = pair else {
         // Its missing track is the rule's to say.
         return Ok(Checked {
             input: Ok(()),
@@ -303,6 +183,7 @@ fn step_words(fields: &Value) -> &'static str {
         Some("early_end") => "takes: a take ended while its song goes on",
         Some("ended") => "takes: the takes ended",
         Some("gone") => "takes: a recording helper track went",
+        Some("left") => "takes: a clip from before ran on a helper track, stopped",
         Some("plays_back") => "takes: a take would play at the next start",
         Some("failed") => "takes: a command failed",
         _ => "takes",
@@ -704,19 +585,21 @@ impl Router {
                 }
                 Act::Name { track, slot, name } => {
                     let target = format!("{} clip", slot_target(track, slot));
-                    self.takes_name(target, name, 1);
+                    let epoch = self.takes.as_ref().map_or(0, |io| io.rule.epoch());
+                    self.takes_name(target, name, epoch, 1);
                 }
                 Act::Log { fields, warn } => self.takes_record(fields, warn),
             }
         }
     }
 
-    fn takes_name(&self, target: String, name: String, tries: u32) {
+    fn takes_name(&self, target: String, name: String, epoch: u64, tries: u32) {
         let command = json!({"target": target, "name": "set_prop",
             "args": {"prop": "name", "value": name}});
         self.takes_call(vec![command], move |_, outcome| TakesMsg::Named {
             target,
             name,
+            epoch,
             tries,
             outcome,
         });
@@ -742,14 +625,15 @@ impl Router {
             .iter()
             .copied()
             .zip(io.vocals.iter().cloned())
+            .zip(io.rule.slots_due())
+            .map(|((helper, vocal), slots)| (helper, vocal, slots))
             .collect();
-        let slots = io.rule.slots_due();
         let tx = self.io.tx.clone();
         tokio::spawn(async move {
             let mut read = Vec::new();
             let mut failed = None;
             for pair in pairs {
-                match read_pair(&live, pair, slots).await {
+                match read_pair(&live, pair).await {
                     Ok(checked) => read.push(checked),
                     Err(why) => {
                         failed = Some(why);
@@ -777,16 +661,20 @@ impl Router {
                 return;
             }
         }
+        let mut again = false;
         if let Ok(read) = &mut outcome
             && io.checked_from != io.fires
         {
-            // A slot fired meanwhile may have read empty.
+            // A slot fired meanwhile may have read empty: read once more.
             for checked in read {
-                checked.empty = None;
+                again |= checked.empty.take().is_some();
             }
         }
         let acts = io.rule.checked(outcome);
         self.takes_do(acts);
+        if again {
+            self.takes_check_later(0);
+        }
     }
 
     /// A look is due: the run's slots are read, if it still runs.
@@ -827,7 +715,7 @@ impl Router {
             } => match outcome {
                 Ok(slots) => {
                     let (played, answers) = fire_answers(shots.len(), &slots);
-                    io.rule.fired(run, &shots, played, &answers, ms)
+                    io.rule.fired(run, &shots, played, &answers, ms, now_ms())
                 }
                 Err(why) => io.rule.fire_failed(run, &why),
             },
@@ -860,16 +748,19 @@ impl Router {
             TakesMsg::Named {
                 target,
                 name,
+                epoch,
                 tries,
                 outcome,
             } => {
                 let Some(why) = why_not(&outcome) else { return };
-                if tries < NAME_TRIES {
+                // Another track may have the path's index now.
+                if tries < NAME_TRIES && epoch == io.rule.epoch() {
                     self.takes_later(
                         RETRY_MS,
                         TakesMsg::Name {
                             target,
                             name,
+                            epoch,
                             tries: tries + 1,
                         },
                     );
@@ -879,8 +770,14 @@ impl Router {
             TakesMsg::Name {
                 target,
                 name,
+                epoch,
                 tries,
-            } => return self.takes_name(target, name, tries),
+            } => {
+                if epoch == io.rule.epoch() {
+                    return self.takes_name(target, name, epoch, tries);
+                }
+                vec![failed("name", &format!("{name:?}: the tracks moved"))]
+            }
             TakesMsg::Done { what, outcome } => why_not(&outcome)
                 .map(|why| failed(what, &why))
                 .into_iter()
