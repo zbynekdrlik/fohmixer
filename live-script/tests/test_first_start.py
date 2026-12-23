@@ -216,6 +216,7 @@ class FirstStartTest(unittest.TestCase):
         self.song.record_mode = True
         self.finish()
         self.assertEqual(self.song.calls, [])
+        self.assertEqual(self.song.place(), self.saved)
 
     def test_a_song_started_right_after_the_stop_is_left_alone(self):
         self.play()
