@@ -52,6 +52,40 @@ class LiveSong:
         return (self.start_time, self.current_song_time)
 
 
+class LateSong(LiveSong):
+    """A Live that shows a playhead written while it stands only from the
+    second tick after (seen on the PC, 23.12.2026)."""
+
+    LATE_TICKS = 2
+
+    def __init__(self):
+        self._at = 0.0
+        self._coming = []
+        super().__init__()
+        self.settle()
+
+    @property
+    def current_song_time(self):
+        return self._at
+
+    @current_song_time.setter
+    def current_song_time(self, value):
+        if self.is_playing:
+            self._at, self._coming = value, []
+        else:
+            self._coming = [self.LATE_TICKS, value]
+
+    def settle(self):
+        while self._coming:
+            self.a_tick()
+
+    def a_tick(self):
+        if self._coming:
+            self._coming[0] -= 1
+            if self._coming[0] <= 0:
+                self._at, self._coming = self._coming[1], []
+
+
 class Lines(logging.Handler):
     def __init__(self):
         super().__init__()
@@ -149,6 +183,55 @@ class FirstStartTest(unittest.TestCase):
             self.assertTrue(self.tick())
         self.assertEqual(self.song.place(), self.saved)
         self.assertFalse(self.tick())
+
+    def late(self):
+        """A Live that shows a written playhead late; its ticks."""
+        self.song = LateSong()
+        self.saved = self.song.place()
+
+        def tick():
+            self.song.a_tick()
+            return self.tick()
+
+        return tick
+
+    def test_nobody_is_served_before_live_shows_the_place_back(self):
+        """The hub read the place behind the last event and then the saved
+        one, took that for a song start and wrote the song's key again."""
+        tick = self.late()
+        played = False
+        for _ in range(int((CALM_S + PLAY_S + 4 * SETTLE_S) / TICK)):
+            own = tick()
+            played = played or self.song.is_playing
+            if not own:
+                self.assertEqual(self.song.place(), self.saved)
+        self.assertTrue(played)
+        self.assertTrue(self.first.done)
+        self.assertEqual(len(self.handler.lines), 1)
+
+    def test_a_live_that_never_shows_the_place_back_is_served_again(self):
+        tick = self.late()
+        while not self.handler.lines:
+            tick()
+        self.song.LATE_TICKS = 10**6
+        self.song.current_song_time = self.saved[1]
+        written = self.now
+        while tick():
+            self.assertLess(self.now - written, 1.0, "never served again")
+        self.assertAlmostEqual(self.now - written, SETTLE_S, delta=3 * TICK)
+        self.assertTrue(self.first.done)
+        self.assertEqual(len(self.handler.lines), 1)
+
+    def test_the_script_going_while_the_place_comes_back_says_nothing_more(self):
+        tick = self.late()
+        while not self.handler.lines:
+            tick()
+        self.assertFalse(self.first.done)
+        self.first.cancel()
+        self.assertTrue(self.first.done)
+        self.assertEqual(len(self.handler.lines), 1)
+        self.song.settle()
+        self.assertEqual(self.song.place(), self.saved)
 
     def test_a_live_never_calm_is_left_alone(self):
         self.tick()
