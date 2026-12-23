@@ -87,7 +87,7 @@
 				"box": {
 					"id": "obj-pack",
 					"maxclass": "newobj",
-					"text": "pack /fohmixer/meter 2 0 v1.66.1 - - - - -700 -700 0",
+					"text": "pack /fohmixer/meter 2 0 v1.66.2 - - - - -700 -700 0",
 					"numinlets": 11,
 					"numoutlets": 1,
 					"outlettype": [
@@ -477,7 +477,7 @@
 						60.0,
 						18.0
 					],
-					"text": "v1.66.1",
+					"text": "v1.66.2",
 					"varname": "version"
 				}
 			},
