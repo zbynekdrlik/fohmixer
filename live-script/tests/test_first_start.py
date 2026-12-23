@@ -254,6 +254,41 @@ class FirstStartTest(unittest.TestCase):
         self.assertTrue(self.first.done)
         self.assertEqual(self.song.calls, [])
 
+    def test_a_start_by_somebody_at_the_silent_place_is_not_started_again(self):
+        self.placed()
+        self.song.is_playing = True
+        self.finish()
+        self.assertEqual(self.song.calls, [])
+        self.assertGreaterEqual(self.song.current_song_time, SILENT)
+
+    def test_a_playhead_moved_right_after_the_stop_stays(self):
+        self.play()
+        self.until(lambda: not self.song.is_playing)
+        self.song.current_song_time = 80865.0
+        self.finish()
+        self.assertEqual(self.song.place(), (self.saved[0], 80865.0))
+
+    def test_a_live_that_answers_nothing_ends_it_with_one_line(self):
+        self.tick()
+        del self.song.record_mode
+        self.finish()
+        self.assertEqual(self.song.calls, [])
+        self.assertEqual(self.song.place(), self.saved)
+        self.assertEqual(len(self.handler.lines), 1)
+
+    def test_the_script_going_before_its_start_never_stops_a_playing_live(self):
+        self.tick()
+        self.song.is_playing = True
+        self.first.cancel()
+        self.assertEqual(self.song.calls, [])
+        self.assertEqual(self.handler.lines, [])
+
+    def test_the_script_going_does_not_stop_a_standing_live(self):
+        self.play()
+        self.song.is_playing = False
+        self.first.cancel()
+        self.assertEqual([call[0] for call in self.song.calls], ["start"])
+
 
 class SurfaceFirstStartTest(unittest.TestCase):
     """The surface ticked by hand: its port opens after the first start."""
