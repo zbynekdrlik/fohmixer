@@ -30,7 +30,9 @@ GIVE_UP_S = 600.0
 PLAY_S = 2.0
 # Live takes a new place and a stop in a moment of its own: between moving the
 # playhead and the start, and between the stop and moving it back (moved while
-# the stop is under way, a piece of a song could sound).
+# the stop is under way, a piece of a song could sound). Also the longest wait
+# for Live to show the place back: a hub that read the old place first took the
+# saved one for a song start and wrote its key (23.12.2026).
 SETTLE_S = 0.3
 # How far (beats) a place read back may be from the one set; the last event is
 # a whole beat away.
@@ -45,6 +47,7 @@ class FirstStart:
         self._log = log
         self._phase = self._wait
         self._since = None
+        self._now = None
         self._began = None
         self._previous = None
         self._saved = None
@@ -57,7 +60,8 @@ class FirstStart:
 
     def step(self, now):
         """One tick at ``now`` (``time.monotonic()`` seconds); whether it is the
-        silent start's own: from the moved place to the place back."""
+        silent start's own: until Live shows the place back."""
+        self._now = now
         own = self._saved is not None and not self.done
         if self._phase is not None:
             try:
@@ -70,7 +74,7 @@ class FirstStart:
         """The script goes: its own start does not run on without it."""
         if self._phase is None:
             return
-        if self._saved is None:
+        if self._saved is None or self._phase == self._arrive:
             self._phase = None
             return
         what, stopping = "the script went meanwhile", False
@@ -143,6 +147,10 @@ class FirstStart:
         else:
             self._finish(self._what)
 
+    def _arrive(self, song, now):
+        if not self._behind(song) or now - self._since >= SETTLE_S:
+            self._phase = None
+
     def _next(self, phase, now):
         self._phase = phase
         self._since = now
@@ -167,17 +175,19 @@ class FirstStart:
         """Over: what is still the script's own goes back, then the one line."""
         self._phase = None
         try:
-            if self._saved is not None:
-                self._put_back(self._song(), playhead)
+            if self._saved is not None and self._put_back(self._song(), playhead):
+                self._next(self._arrive, self._now)
         except Exception as e:  # noqa: BLE001 - logged; the hub must be served
             what = f"{what}; the place did not go back: {e}"
         self._log.warning("first start after the load: %s", what)
 
     def _put_back(self, song, playhead):
         """A marker somebody moved stays, and the playhead with it; a playhead
-        that plays, or was moved, stays."""
+        that plays, or was moved, stays. Whether the playhead went back."""
         if not self._marked(song):
-            return
+            return False
         song.start_time = self._saved[0]
-        if playhead and not song.is_playing and self._behind(song):
-            song.current_song_time = self._saved[1]
+        if not playhead or song.is_playing or not self._behind(song):
+            return False
+        song.current_song_time = self._saved[1]
+        return True
