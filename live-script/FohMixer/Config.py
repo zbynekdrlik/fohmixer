@@ -1,5 +1,6 @@
 # ruff: noqa: N999 - Live remote scripts conventionally name this module Config
-"""Per-instance settings. Each Windows user's copy edits ``INSTANCE`` and ``PORT``.
+"""Per-instance settings. Each Windows user's copy edits ``INSTANCE``, ``PORT``
+and ``FIRST_START``.
 
 Defaults: band 39101, master 39102. Never 39031 (the ableton-js default,
 which AbleSet may adopt). The script always binds 127.0.0.1.
@@ -7,6 +8,9 @@ which AbleSet may adopt). The script always binds 127.0.0.1.
 
 INSTANCE = "band"
 PORT = 39101
+# One silent start after each load of the set (first_start.py, #304). The
+# installer writes True for band.
+FIRST_START = False
 
 TIMER_INTERVAL_MS = 10
 DRAIN_BUDGET_MS = 5

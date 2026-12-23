@@ -65,8 +65,8 @@ foreach ($bad in @('10.0.0.5', '10.0.0.5 :39201', '"x":1', '10.0.0.5:port')) {
     Assert ((ErrorOf { New-FohMbcHubToml -HttpPort 1 -MbcPort 2 -LinkListen $bad }) -like '*link address refused*') "mbc-hub-toml-refuses-a-link-address-[$bad]"
 }
 # Config.py's log folder: the script's own folder is Live's (Program Files), which Live's user cannot write.
-$cfg = "INSTANCE = `"band`"`r`nPORT = 39101`r`nLOG_DIR = None`r`n"
-Assert ((Set-FohConfigText -Text $cfg -Instance 'mbc' -Port 39103 -LogDir 'C:\ProgramData\fohmixer\logs') -ceq "INSTANCE = `"mbc`"`r`nPORT = 39103`r`nLOG_DIR = `"C:/ProgramData/fohmixer/logs`"`r`n") 'mbc-config-py-log-dir'
+$cfg = "INSTANCE = `"band`"`r`nPORT = 39101`r`nFIRST_START = True`r`nLOG_DIR = None`r`n"
+Assert ((Set-FohConfigText -Text $cfg -Instance 'mbc' -Port 39103 -LogDir 'C:\ProgramData\fohmixer\logs') -ceq "INSTANCE = `"mbc`"`r`nPORT = 39103`r`nFIRST_START = False`r`nLOG_DIR = `"C:/ProgramData/fohmixer/logs`"`r`n") 'mbc-config-py-log-dir'
 Assert ((Set-FohConfigText -Text $cfg -Instance 'band' -Port 39101) -ceq $cfg) 'config-py-log-dir-untouched-without-one'
 Assert ((ErrorOf { Set-FohConfigText -Text $cfg -Instance 'mbc' -Port 1 -LogDir 'C:\a"b' }) -like '*log folder refused*') 'mbc-config-py-refuses-a-quote-in-the-log-dir'
 
