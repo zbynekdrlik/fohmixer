@@ -187,7 +187,10 @@ class FohMixer(ControlSurface):
         )
         self._heartbeats = Heartbeats(Config.HEARTBEAT_INTERVAL_MS / 1000.0, self.last_main_tick)
         self._last_write_point = self.last_main_tick
-        self._first_start = FirstStart(self.song, self._log) if Config.FIRST_START else None
+        # Read with a default: an install broken off between this file and
+        # Config.py must not keep the script from loading.
+        first_start = getattr(Config, "FIRST_START", False)
+        self._first_start = FirstStart(self.song, self._log) if first_start else None
         if self._first_start is None:
             self._server.start()
         self._timer = Live.Base.Timer(

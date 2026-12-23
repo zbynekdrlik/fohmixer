@@ -220,9 +220,10 @@ function Show-StopDiagnostics([string]$DataDir, $StopPs) {
 }
 
 function Assert-Copy([string]$Copy, [string]$Bundle, [string]$Instance, [int]$Port, [string]$What) {
-    # A user's FohMixer copy: the bundle's files, Config.py with this user's INSTANCE and PORT.
+    # A user's FohMixer copy: the bundle's files, Config.py with this user's INSTANCE, PORT and FIRST_START.
     $cfg = [IO.File]::ReadAllText((Join-Path $Copy 'Config.py'))
     Assert ($cfg -cmatch ('(?m)^INSTANCE = "' + $Instance + '"\r?$') -and $cfg -cmatch ('(?m)^PORT = ' + $Port + '\r?$')) "$What-config-py-instance-$Instance-port-$Port"
+    Assert ($cfg -cmatch ('(?m)^FIRST_START = ' + ($Instance -ceq 'band') + '\r?$')) "$What-config-py-first-start-only-for-band"
     $other = @()
     foreach ($f in @(Get-FohRelativeFiles -Root $Bundle)) {
         if ($f.rel -ceq 'Config.py') { continue }

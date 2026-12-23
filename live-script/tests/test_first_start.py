@@ -127,13 +127,22 @@ class FirstStartTest(unittest.TestCase):
 
     def test_a_live_never_calm_is_left_alone(self):
         self.tick()
-        began = self.now
+        ticks = 0
         while not self.first.done:
             self.tick(MAX_GAP_S * 1.5)
-            self.assertLess(self.now - began, GIVE_UP_S + 2.0)
-        self.assertGreaterEqual(self.now - began, GIVE_UP_S)
+            ticks += 1
+            self.assertLess(ticks, 100, "the port must open")
+        # A gap counts as MAX_GAP_S at most.
+        self.assertAlmostEqual(ticks * MAX_GAP_S, GIVE_UP_S, delta=MAX_GAP_S)
         self.assertEqual(self.song.calls, [])
         self.assertIn("never calm", self.handler.lines[0])
+        self.assertNotIn("did not go back", self.handler.lines[0])
+
+    def test_one_long_stall_of_the_load_does_not_use_up_the_wait(self):
+        self.tick()
+        self.assertFalse(self.tick(GIVE_UP_S * 4))
+        self.play()
+        self.assertEqual(self.song.calls, [("start", SILENT)])
 
     def test_somebody_playing_already_is_left_alone(self):
         self.tick()
@@ -146,9 +155,10 @@ class FirstStartTest(unittest.TestCase):
 
     def test_nothing_is_started_while_arrangement_record_is_on(self):
         self.song.record_mode = True
-        self.finish()
+        while not self.first.done:
+            self.tick()
+            self.assertEqual(self.song.place(), self.saved)
         self.assertEqual(self.song.calls, [])
-        self.assertEqual(self.song.place(), self.saved)
         self.assertIn("arrangement record is on", self.handler.lines[0])
 
     def test_a_song_started_meanwhile_is_never_stopped(self):
@@ -168,6 +178,39 @@ class FirstStartTest(unittest.TestCase):
         self.song.current_song_time = self.song.start_time = 34412.0
         self.finish()
         self.assertEqual(self.song.start_time, 34412.0)
+        self.assertTrue(self.song.is_playing)
+
+    def test_a_start_marker_moved_before_the_start_starts_nothing(self):
+        # Live starts at the marker: there a song would play through the PA.
+        self.placed()
+        self.song.start_time = 34412.0
+        self.finish()
+        self.assertEqual(self.song.calls, [])
+        self.assertEqual(self.song.start_time, 34412.0)
+        self.assertIn("somebody", self.handler.lines[0])
+
+    def test_a_start_marker_moved_while_it_plays_stays(self):
+        self.play()
+        self.song.start_time = 34412.0
+        self.finish()
+        self.assertEqual([call[0] for call in self.song.calls], ["start", "stop"])
+        self.assertEqual(self.song.start_time, 34412.0)
+        self.assertIn("somebody", self.handler.lines[0])
+
+    def test_a_song_started_meanwhile_is_noticed_at_once(self):
+        self.play()
+        self.song.current_song_time = 80865.0
+        self.tick()
+        self.assertTrue(self.first.done)
+
+    def test_arrangement_record_switched_on_while_it_plays_stops_it(self):
+        self.play()
+        self.song.record_mode = True
+        self.tick()
+        self.assertFalse(self.song.is_playing)
+        self.finish()
+        self.assertEqual(self.song.place(), self.saved)
+        self.assertIn("arrangement record", self.handler.lines[0])
 
     def test_a_live_stopped_meanwhile_is_not_stopped_twice(self):
         # A stop while Live stands jumps to the set's start and runs what lies there.
@@ -190,6 +233,8 @@ class FirstStartTest(unittest.TestCase):
         self.assertIn("failed", self.handler.lines[0])
         self.assertTrue(self.song.is_playing)
         self.assertGreaterEqual(self.song.current_song_time, SILENT)
+        self.assertEqual(self.song.start_time, self.saved[0])
+        self.assertEqual(len(self.handler.lines), 1)
 
     def placed(self):
         self.until(lambda: self.song.start_time == SILENT)
@@ -225,15 +270,27 @@ class FirstStartTest(unittest.TestCase):
         self.finish()
         self.assertTrue(self.song.is_playing)
         self.assertGreaterEqual(self.song.current_song_time, SILENT)
-        self.assertIn("somebody", self.handler.lines[0])
+        self.assertEqual(self.song.start_time, self.saved[0])
+        self.assertIn("Live plays behind the last event", self.handler.lines[0])
 
     def test_the_script_going_meanwhile_stops_its_own_start(self):
         self.play()
         self.first.cancel()
         self.assertFalse(self.song.is_playing)
         self.assertTrue(self.first.done)
+        # The marker goes back; the playhead stays while the stop is under way.
+        self.assertEqual(self.song.start_time, self.saved[0])
+        self.assertGreaterEqual(self.song.current_song_time, SILENT)
         self.first.cancel()
         self.assertEqual(len(self.song.calls), 2)
+        self.assertEqual(len(self.handler.lines), 1)
+        self.assertIn("the script went", self.handler.lines[0])
+
+    def test_the_script_going_before_the_start_puts_the_place_back(self):
+        self.placed()
+        self.first.cancel()
+        self.assertEqual(self.song.calls, [])
+        self.assertEqual(self.song.place(), self.saved)
 
     def test_the_script_going_never_stops_somebody_elses_song(self):
         self.play()
@@ -260,6 +317,7 @@ class FirstStartTest(unittest.TestCase):
         self.finish()
         self.assertEqual(self.song.calls, [])
         self.assertGreaterEqual(self.song.current_song_time, SILENT)
+        self.assertIn("Live plays behind the last event", self.handler.lines[0])
 
     def test_a_playhead_moved_right_after_the_stop_stays(self):
         self.play()
@@ -267,6 +325,7 @@ class FirstStartTest(unittest.TestCase):
         self.song.current_song_time = 80865.0
         self.finish()
         self.assertEqual(self.song.place(), (self.saved[0], 80865.0))
+        self.assertIn("somebody", self.handler.lines[0])
 
     def test_a_live_that_answers_nothing_ends_it_with_one_line(self):
         self.tick()
@@ -282,6 +341,13 @@ class FirstStartTest(unittest.TestCase):
         self.first.cancel()
         self.assertEqual(self.song.calls, [])
         self.assertEqual(self.handler.lines, [])
+
+    def test_the_script_going_never_stops_a_start_that_is_not_its_own(self):
+        self.placed()
+        self.song.is_playing = True
+        self.first.cancel()
+        self.assertEqual(self.song.calls, [])
+        self.assertTrue(self.song.is_playing)
 
     def test_the_script_going_does_not_stop_a_standing_live(self):
         self.play()

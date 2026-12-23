@@ -19,7 +19,8 @@ the playhead) and the playhead go back. Each outcome is one log line.
 # Live is calm after this long without a tick gap over MAX_GAP_S.
 CALM_S = 2.0
 MAX_GAP_S = 0.5
-# Not calm by then: no start, the hub waits for the port.
+# Not calm by then: no start, the hub waits for the port. A gap counts as
+# MAX_GAP_S at most.
 GIVE_UP_S = 15.0
 # As measured: 2 s took every missed block (#304).
 PLAY_S = 2.0
@@ -27,6 +28,9 @@ PLAY_S = 2.0
 # playhead and the start, and between the stop and moving it back (moved while
 # the stop is under way, a piece of a song could sound).
 SETTLE_S = 0.3
+# How far (beats) a place read back may be from the one set; the last event is
+# a whole beat away.
+TOLERANCE = 0.1
 
 
 class FirstStart:
@@ -37,10 +41,11 @@ class FirstStart:
         self._log = log
         self._phase = self._wait
         self._since = None
-        self._began = None
+        self._waited = 0.0
         self._previous = None
         self._saved = None
         self._silent = None
+        self._what = None
 
     @property
     def done(self):
@@ -52,42 +57,50 @@ class FirstStart:
             try:
                 self._phase(self._song(), now)
             except Exception as e:  # noqa: BLE001 - logged; the port must open
-                self._fail(e)
+                self._finish(f"failed: {e}")
         return self.done
 
     def cancel(self):
         """The script goes: its own start does not run on without it."""
-        phase, self._phase = self._phase, None
-        if phase != self._play:
+        if self._phase is None:
             return
+        if self._saved is None:
+            self._phase = None
+            return
+        what, stopping = "the script went meanwhile", False
         try:
             song = self._song()
-            if song.is_playing and self._mine(song):
+            if self._phase == self._play and song.is_playing and self._behind(song):
+                stopping = True
                 song.stop_playing()
         except Exception as e:  # noqa: BLE001 - logged; the script must unload
-            self._finish(f"failed: {e}")
+            what = f"failed: {e}"
+        self._finish(what, playhead=not stopping)
 
     # --- the phases, one call per tick ---
 
     def _wait(self, song, now):
-        if self._began is None:
-            self._began = self._since = now
-        elif now - self._previous > MAX_GAP_S:
-            self._since = now
+        if self._previous is None:
+            self._previous = self._since = now
+        gap = now - self._previous
         self._previous = now
+        if gap > MAX_GAP_S:
+            self._since = now
+        # One long stall of a load does not use up the wait.
+        self._waited += min(gap, MAX_GAP_S)
         if song.is_playing:
             self._finish("none, Live plays already")
         elif now - self._since >= CALM_S:
             self._place(song, now)
-        elif now - self._began >= GIVE_UP_S:
+        elif self._waited >= GIVE_UP_S:
             self._finish(f"none, Live was never calm in {GIVE_UP_S:.0f} s")
 
     def _place(self, song, now):
         if song.record_mode:
             self._finish("none, arrangement record is on")
             return
-        self._saved = (song.start_time, song.current_song_time)
         self._silent = song.last_event_time + 1.0
+        self._saved = (song.start_time, song.current_song_time)
         song.current_song_time = self._silent
         song.start_time = self._silent
         self._next(self._start, now)
@@ -95,17 +108,23 @@ class FirstStart:
     def _start(self, song, now):
         if now - self._since < SETTLE_S:
             return
-        if song.is_playing or song.record_mode or not self._mine(song):
+        # Live starts at the marker, so the marker counts, not only the playhead.
+        if song.is_playing or not (self._behind(song) and self._marked(song)):
             self._leave(song)
-            return
-        song.start_playing()
-        self._next(self._play, now)
+        elif song.record_mode:
+            self._finish("none, arrangement record is on")
+        else:
+            song.start_playing()
+            self._what = f"played {PLAY_S:.0f} s at beat {self._silent:.1f}"
+            self._next(self._play, now)
 
     def _play(self, song, now):
-        if now - self._since < PLAY_S:
-            return
-        if not self._mine(song):
+        if not self._behind(song):
             self._leave(song)
+            return
+        if song.record_mode:
+            self._what = "arrangement record came on, stopped"
+        elif now - self._since < PLAY_S:
             return
         # Only a playing Live: a stop while it stands jumps to the set's start.
         if song.is_playing:
@@ -115,11 +134,10 @@ class FirstStart:
     def _go_back(self, song, now):
         if now - self._since < SETTLE_S:
             return
-        if song.is_playing or not self._mine(song):
+        if song.is_playing or not (self._behind(song) and self._marked(song)):
             self._leave(song)
-            return
-        self._put_back(song)
-        self._finish(f"played {PLAY_S:.0f} s at beat {self._silent:.1f}")
+        else:
+            self._finish(self._what)
 
     def _next(self, phase, now):
         self._phase = phase
@@ -127,32 +145,35 @@ class FirstStart:
 
     # --- the ends ---
 
-    def _mine(self, song):
-        """Whether the playhead is still behind the last event."""
-        return song.current_song_time >= self._silent
+    def _behind(self, song):
+        """Whether the playhead is (still) behind the last event."""
+        return song.current_song_time >= self._silent - TOLERANCE
+
+    def _marked(self, song):
+        """Whether the start marker is (still) where the script set it."""
+        return abs(song.start_time - self._silent) <= TOLERANCE
 
     def _leave(self, song):
-        """Somebody uses Live: only what is still ours goes back, and the
-        playhead never while Live plays."""
-        self._finish("somebody uses Live meanwhile, left alone")
-        if not song.is_playing and self._mine(song):
-            song.current_song_time = self._saved[1]
-        if song.start_time == self._silent:
-            song.start_time = self._saved[0]
+        if song.is_playing and self._behind(song):
+            self._finish("Live plays behind the last event, left alone")
+        else:
+            self._finish("somebody uses Live meanwhile, left alone")
 
-    def _put_back(self, song):
-        song.start_time, song.current_song_time = self._saved
-
-    def _fail(self, error):
-        self._finish(f"failed: {error}")
-        try:
-            song = self._song()
-            # Never move a playing playhead into a song.
-            if self._saved is not None and not song.is_playing:
-                self._put_back(song)
-        except Exception as e:  # noqa: BLE001 - logged; the port must open
-            self._log.warning("first start: the playhead did not go back: %s", e)
-
-    def _finish(self, what):
+    def _finish(self, what, playhead=True):
+        """Over: what is still the script's own goes back, then the one line."""
         self._phase = None
+        try:
+            if self._saved is not None:
+                self._put_back(self._song(), playhead)
+        except Exception as e:  # noqa: BLE001 - logged; the port must open
+            what = f"{what}; the place did not go back: {e}"
         self._log.warning("first start after the load: %s", what)
+
+    def _put_back(self, song, playhead):
+        """A marker somebody moved stays, and the playhead with it; a playhead
+        that plays, or was moved, stays."""
+        if not self._marked(song):
+            return
+        song.start_time = self._saved[0]
+        if playhead and not song.is_playing and self._behind(song):
+            song.current_song_time = self._saved[1]
