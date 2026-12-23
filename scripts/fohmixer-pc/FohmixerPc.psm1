@@ -431,7 +431,8 @@ function Test-FohHubLayout {
 }
 
 function Set-FohConfigText {
-    # Config.py's text with INSTANCE and PORT set, and LOG_DIR when -LogDir is
+    # Config.py's text with INSTANCE and PORT set, FIRST_START on for band only
+    # (#304: the set's silent first start), and LOG_DIR when -LogDir is
     # given (#184: a copy in Live's own folder, which Live's user cannot
     # write, logs into the data folder; forward slashes, a plain Python
     # string). Exactly one assignment of each must exist; everything else is
@@ -441,7 +442,8 @@ function Set-FohConfigText {
     if ($Instance -cnotmatch '^[a-z][a-z0-9_-]*\z') { throw "instance name refused: $Instance" }
     $rules = @(
         @{ key = 'INSTANCE'; value = ('INSTANCE = "{0}"' -f $Instance) },
-        @{ key = 'PORT'; value = ('PORT = {0}' -f $Port) })
+        @{ key = 'PORT'; value = ('PORT = {0}' -f $Port) },
+        @{ key = 'FIRST_START'; value = ('FIRST_START = {0}' -f ($Instance -ceq 'band')) })
     if ($LogDir) {
         if ($LogDir -cnotmatch '\A[^"\r\n]+\z') { throw "log folder refused: [$LogDir]" }
         $rules += @{ key = 'LOG_DIR'; value = ('LOG_DIR = "{0}"' -f $LogDir.Replace('\', '/')) }

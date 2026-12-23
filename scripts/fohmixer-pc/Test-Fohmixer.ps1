@@ -220,9 +220,10 @@ function Show-StopDiagnostics([string]$DataDir, $StopPs) {
 }
 
 function Assert-Copy([string]$Copy, [string]$Bundle, [string]$Instance, [int]$Port, [string]$What) {
-    # A user's FohMixer copy: the bundle's files, Config.py with this user's INSTANCE and PORT.
+    # A user's FohMixer copy: the bundle's files, Config.py with this user's INSTANCE, PORT and FIRST_START.
     $cfg = [IO.File]::ReadAllText((Join-Path $Copy 'Config.py'))
     Assert ($cfg -cmatch ('(?m)^INSTANCE = "' + $Instance + '"\r?$') -and $cfg -cmatch ('(?m)^PORT = ' + $Port + '\r?$')) "$What-config-py-instance-$Instance-port-$Port"
+    Assert ($cfg -cmatch ('(?m)^FIRST_START = ' + ($Instance -ceq 'band') + '\r?$')) "$What-config-py-first-start-only-for-band"
     $other = @()
     foreach ($f in @(Get-FohRelativeFiles -Root $Bundle)) {
         if ($f.rel -ceq 'Config.py') { continue }
@@ -393,11 +394,12 @@ try {
 
     $realConfig = [IO.File]::ReadAllText((Join-Path $repo 'live-script\FohMixer\Config.py'))
     $c = Set-FohConfigText -Text $realConfig -Instance 'master' -Port 39102
-    Assert ($c -cmatch '(?m)^INSTANCE = "master"\r?$' -and $c -cmatch '(?m)^PORT = 39102\r?$') 'config-sets-instance-and-port-in-the-real-config-py'
-    $rest = { param($t) (($t -split "`n") | Where-Object { $_ -notmatch '^(INSTANCE|PORT)[ \t]*=' }) -join "`n" }
+    Assert ($c -cmatch '(?m)^INSTANCE = "master"\r?$' -and $c -cmatch '(?m)^PORT = 39102\r?$' -and $c -cmatch '(?m)^FIRST_START = False\r?$') 'config-sets-instance-and-port-in-the-real-config-py'
+    Assert ((Set-FohConfigText -Text $realConfig -Instance 'band' -Port 39101) -cmatch '(?m)^FIRST_START = True\r?$') 'config-switches-the-first-start-on-for-band'
+    $rest = { param($t) (($t -split "`n") | Where-Object { $_ -notmatch '^(INSTANCE|PORT|FIRST_START)[ \t]*=' }) -join "`n" }
     Assert ((& $rest $c) -ceq (& $rest $realConfig)) 'config-keeps-every-other-line'
-    $crlf = Set-FohConfigText -Text "A = 1`r`nINSTANCE = 'x'`r`nPORT = 1`r`nPORT_B = 2`r`n" -Instance 'band' -Port 39101
-    Assert ($crlf -ceq "A = 1`r`nINSTANCE = `"band`"`r`nPORT = 39101`r`nPORT_B = 2`r`n") 'config-keeps-crlf-and-similar-names'
+    $crlf = Set-FohConfigText -Text "A = 1`r`nINSTANCE = 'x'`r`nPORT = 1`r`nPORT_B = 2`r`nFIRST_START = 0`r`n" -Instance 'band' -Port 39101
+    Assert ($crlf -ceq "A = 1`r`nINSTANCE = `"band`"`r`nPORT = 39101`r`nPORT_B = 2`r`nFIRST_START = True`r`n") 'config-keeps-crlf-and-similar-names'
     Assert ((ErrorOf { Set-FohConfigText -Text "INSTANCE = 'x'`n" -Instance 'band' -Port 1 }) -like '*0 assignments of PORT*') 'config-refuses-a-missing-port'
     Assert ((ErrorOf { Set-FohConfigText -Text "INSTANCE = 1`nINSTANCE = 2`nPORT = 1`n" -Instance 'band' -Port 1 }) -like '*2 assignments of INSTANCE*') 'config-refuses-two-instances'
     Assert ((ErrorOf { Set-FohConfigText -Text "INSTANCE = 1`nPORT = 1`n" -Instance 'Band"' -Port 1 }) -like '*instance name refused*') 'config-refuses-a-bad-instance-name'

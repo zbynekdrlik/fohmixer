@@ -11,6 +11,8 @@ subscriptions, makes the heartbeat when one is due (``Heartbeats``), and
 writes the sockets (``poll_out``); a step that fails is logged and the
 others still run. A connection that ends makes the DRY writes its hub
 registered first (``SafeWrites``, #140 PR 3a), then drops its subscriptions.
+With ``Config.FIRST_START`` the ticks after a load belong to the set's silent
+first start (``FirstStart``, #304); the port opens when it is over.
 """
 
 import collections
@@ -21,6 +23,7 @@ import Live
 from _Framework.ControlSurface import ControlSurface
 
 from . import Config, log
+from .first_start import FirstStart
 from .lom import ops
 from .lom.errors import FohError
 from .lom.registry import Registry
@@ -184,7 +187,12 @@ class FohMixer(ControlSurface):
         )
         self._heartbeats = Heartbeats(Config.HEARTBEAT_INTERVAL_MS / 1000.0, self.last_main_tick)
         self._last_write_point = self.last_main_tick
-        self._server.start()
+        # Read with a default: an install broken off between this file and
+        # Config.py must not keep the script from loading.
+        first_start = getattr(Config, "FIRST_START", False)
+        self._first_start = FirstStart(self.song, self._log) if first_start else None
+        if self._first_start is None:
+            self._server.start()
         self._timer = Live.Base.Timer(
             callback=self._on_timer, interval=Config.TIMER_INTERVAL_MS, repeat=True
         )
@@ -242,6 +250,11 @@ class FohMixer(ControlSurface):
         self.last_main_tick = now
         if gap_s * 1000.0 > STALL_LOG_MS:
             self._log.warning("Live's main thread stalled for %d ms", gap_s * 1000.0)
+        if self._first_start is not None:
+            if not self._first_start.step(now):
+                return
+            self._first_start = None
+            self._server.start()
         # Each step on its own: one that fails must not stop the others (a
         # heartbeat that stops makes the hub report Live busy for ever).
         self._guarded("socket reads failed", self._server.poll_in)
@@ -327,6 +340,8 @@ class FohMixer(ControlSurface):
         selectors are saved with it (#140 PR 3a)."""
         self.connected = False
         self._timer.stop()
+        if self._first_start is not None:
+            self._first_start.cancel()
         self._server.broadcast("disconnect")
         self._server.shutdown(SHUTDOWN_GRACE_S)
         self._safe.clear()

@@ -28,7 +28,7 @@ to make in Live (it never edits Live's preferences). Then, in order:
      [takes] table, the vocal takes' tracks (#299), after that);
   4. copies -Layout (the import's output) to <DataDir>\layout.json;
   5. installs FohMixer into each Live user's User Library\Remote Scripts with
-     that user's INSTANCE and PORT in Config.py (replaced only when version.py
+     that user's INSTANCE, PORT and FIRST_START in Config.py (replaced only when version.py
      differs), and the five Max for Live devices (#151, FohMixer LUFS.amxd
      and FohMixer Meter.amxd; #210, FohMixer Listen.amxd; #289, FohMixer
      Pilot.amxd, the master set's pilot tone) into each User

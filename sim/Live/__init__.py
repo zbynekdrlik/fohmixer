@@ -899,6 +899,11 @@ class _SongClass(_LiveObject):
     # #140 PR 2: the playhead (beats; a set is a jump, the host's song clock
     # moves it while playing) and Live's bar's key and scale.
     current_song_time = _Prop(coerce=_song_time)
+    # #304: the start marker (Live's `start_playing` begins there; SimLive's
+    # leaves the playhead where it is) and the end of the set's last clip,
+    # automation or locator.
+    start_time = _Prop(coerce=_song_time)
+    last_event_time = _Prop(readonly=True, observable=False)
     # The open set's file, "" while it was never saved.
     file_path = _Prop(readonly=True, observable=False)
     root_note = _Prop(coerce=_root_note)
@@ -922,6 +927,8 @@ class _SongClass(_LiveObject):
             tempo=120.0,
             name=name,
             current_song_time=0.0,
+            start_time=0.0,
+            last_event_time=0.0,
             file_path="",
             root_note=0,
             scale_name="Major",
