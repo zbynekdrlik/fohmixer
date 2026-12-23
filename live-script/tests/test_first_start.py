@@ -1,6 +1,6 @@
 """The silent first start after a load of the set (#304): the rule on a song
-that starts at its start marker as Live does, and the surface that opens its
-port only afterwards."""
+that starts at its start marker as Live does, and the surface that serves
+nobody while it runs."""
 
 import logging
 import shutil
@@ -74,7 +74,8 @@ class FirstStartTest(unittest.TestCase):
         self.first = FirstStart(lambda: self.song, log)
 
     def tick(self, seconds=TICK):
-        """One tick after ``seconds``; the song runs on meanwhile."""
+        """One tick after ``seconds``, the song runs on meanwhile; whether the
+        tick belongs to the silent start."""
         self.now += seconds
         if self.song.is_playing:
             self.song.current_song_time += seconds * 95.0 / 60.0
@@ -112,7 +113,7 @@ class FirstStartTest(unittest.TestCase):
         self.assertIn("played 2 s at beat 94203.6", self.handler.lines[0])
         # Once per load: nothing more, whatever comes.
         for _ in range(500):
-            self.assertTrue(self.tick())
+            self.assertFalse(self.tick())
         self.assertEqual(len(self.song.calls), 2)
         self.assertEqual(len(self.handler.lines), 1)
 
@@ -125,29 +126,53 @@ class FirstStartTest(unittest.TestCase):
         waited = self.until(lambda: self.song.is_playing)
         self.assertAlmostEqual(waited, CALM_S + SETTLE_S, delta=3 * TICK)
 
+    def test_the_pauses_of_a_load_are_not_its_end(self):
+        """The stalls over 200 ms of the band set's load after a boot of the
+        PC, seconds after the script's start (23.12.2026); 16 s lie between
+        two of them, and Live's memory grew until the last."""
+        stalls = [8.0, 14.0, 19.0, 28.0, 44.0, 47.0, 53.0, 58.0, 63.0]
+        began = self.now
+        for at in stalls:
+            self.until(lambda at=at: self.now - began >= at - 0.25)
+            self.assertFalse(self.tick(0.25))
+        self.assertEqual(self.song.calls, [])
+        waited = self.until(lambda: self.song.is_playing)
+        self.assertAlmostEqual(waited, CALM_S + SETTLE_S, delta=3 * TICK)
+
+    def test_the_ticks_of_its_own_start_are_its_own(self):
+        """Nobody is served from the moved place to the tick after the place
+        is back, so nobody hears of it; before and after everybody is."""
+        while self.song.place() == self.saved:
+            before = self.tick()
+        self.assertTrue(before, "the tick that moved the place")
+        while not self.first.done:
+            self.assertTrue(self.tick())
+        self.assertEqual(self.song.place(), self.saved)
+        self.assertFalse(self.tick())
+
     def test_a_live_never_calm_is_left_alone(self):
         self.tick()
-        ticks = 0
+        began = self.now
         while not self.first.done:
-            self.tick(MAX_GAP_S * 1.5)
-            ticks += 1
-            self.assertLess(ticks, 100, "the port must open")
-        # A gap counts as MAX_GAP_S at most.
-        self.assertAlmostEqual(ticks * MAX_GAP_S, GIVE_UP_S, delta=MAX_GAP_S)
+            self.assertFalse(self.tick(MAX_GAP_S * 1.5))
+            self.assertLess(self.now - began, 2 * GIVE_UP_S, "never gave up")
+        self.assertAlmostEqual(self.now - began, GIVE_UP_S, delta=2 * MAX_GAP_S)
         self.assertEqual(self.song.calls, [])
         self.assertIn("never calm", self.handler.lines[0])
         self.assertNotIn("did not go back", self.handler.lines[0])
 
-    def test_one_long_stall_of_the_load_does_not_use_up_the_wait(self):
+    def test_a_save_during_the_wait_does_not_end_it(self):
         self.tick()
-        self.assertFalse(self.tick(GIVE_UP_S * 4))
+        # The longest measured: a save of the band set, 46 s.
+        self.assertFalse(self.tick(46.0))
         self.play()
         self.assertEqual(self.song.calls, [("start", SILENT)])
 
     def test_somebody_playing_already_is_left_alone(self):
         self.tick()
         self.song.is_playing = True
-        self.assertTrue(self.tick())
+        self.assertFalse(self.tick())
+        self.assertTrue(self.first.done)
         self.assertEqual(self.song.calls, [])
         self.assertTrue(self.song.is_playing)
         self.assertEqual(self.song.start_time, self.saved[0])
@@ -357,7 +382,7 @@ class FirstStartTest(unittest.TestCase):
 
 
 class SurfaceFirstStartTest(unittest.TestCase):
-    """The surface ticked by hand: its port opens after the first start."""
+    """The surface ticked by hand: it serves nobody during the silent start."""
 
     def setUp(self):
         self.log_dir = tempfile.mkdtemp(prefix="fohmixer-test-")
@@ -383,19 +408,30 @@ class SurfaceFirstStartTest(unittest.TestCase):
         self.addCleanup(lambda: surface.connected and surface.disconnect())
         return surface
 
-    def test_the_port_opens_once_the_first_start_is_over(self):
+    def test_the_port_is_open_and_nobody_is_served_while_it_plays(self):
         surface = self.surface(True)
-        played = False
+        self.assertTrue(surface.server.wait_bound(0), "no wait for the load")
+        served = []
+        reads = surface.server.poll_in
+        surface.server.poll_in = lambda: (served.append(self.song.is_playing), reads())
+        before = played = 0
         for _ in range(int((CALM_S + PLAY_S + 2 * SETTLE_S) / TICK) + 10):
-            if surface.server.wait_bound(0):
-                break
             self.clock += TICK
+            count = len(served)
             surface._on_timer()
-            played = played or self.song.is_playing
-            self.assertFalse(self.song.is_playing and surface.server.wait_bound(0))
-        self.assertTrue(surface.server.wait_bound(0))
-        self.assertTrue(played)
+            if self.song.is_playing:
+                played += 1
+                self.assertEqual(len(served), count)
+            elif not played:
+                before += len(served) - count
+        self.assertGreater(before, CALM_S / TICK - 10, "served while it waits")
+        self.assertGreater(played, PLAY_S / TICK - 5)
+        self.assertNotIn(True, served)
         self.assertFalse(self.song.is_playing)
+        count = len(served)
+        self.clock += TICK
+        surface._on_timer()
+        self.assertEqual(len(served), count + 1, "served again")
 
     def test_without_the_setting_the_port_is_open_at_once_and_nothing_plays(self):
         self.assertFalse(Config.FIRST_START, "off unless the installer writes it")
