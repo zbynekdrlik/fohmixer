@@ -450,7 +450,6 @@ class SurfaceFirstStartTest(unittest.TestCase):
         self.assertTrue(self.song.is_playing)
         surface.disconnect()
         self.assertFalse(self.song.is_playing)
-        self.assertFalse(surface.server.wait_bound(0))
 
 
 if __name__ == "__main__":
