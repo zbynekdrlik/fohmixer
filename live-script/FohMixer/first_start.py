@@ -3,25 +3,29 @@
 The first time playback starts beyond the furthest point reached since a load,
 Live works through all automation up to there and misses audio blocks (33 to
 42 on the band set, whichever song it was). So the script makes that start
-itself, before it opens its port: one beat behind the set's last event, where
-no clip, automation or locator lies, for ``PLAY_S``. The script lives as long
-as the set is loaded, so this is once per load; the hub connects afterwards,
-and none of its rules hears a playing Live.
+itself: one beat behind the set's last event, where no clip, automation or
+locator lies, for ``PLAY_S``. The script lives as long as the set is loaded,
+so this is once per load. The surface serves nobody during the ticks of the
+start (``step`` says which), so no rule of the hub hears a playing Live.
 
-It starts only once Live's main thread is calm (a set still loading holds it),
-while Live stands and arrangement record is off, and it ends only its own
+A start while Live still loads leaves a part of the blocks to the first song
+(13 and 14 of about 50, 23.12.2026). Live stalls its main thread as long as it
+loads: the last stall over 200 ms came 3 and 6 s before its memory stopped
+growing. So it starts only once Live is calm, while Live stands and
+arrangement record is off, and it ends only its own
 start: when the playhead is no longer behind the last event somebody plays,
 and is left alone. The start marker (``start_playing`` begins there, not at
 the playhead) and the playhead go back. Each outcome is one log line.
 ``Config.FIRST_START`` switches it on. Runs on Live's main thread only.
 """
 
-# Live is calm after this long without a tick gap over MAX_GAP_S.
-CALM_S = 2.0
-MAX_GAP_S = 0.5
-# Not calm by then: no start, the hub waits for the port. A gap counts as
-# MAX_GAP_S at most.
-GIVE_UP_S = 15.0
+# Live is calm after this long without a tick gap over MAX_GAP_S: during a load
+# the pauses between such gaps were up to 16 s (14 loads, 23.12.2026).
+CALM_S = 30.0
+MAX_GAP_S = 0.2
+# Not calm by then (the slowest load took under 4 minutes): no start, so that
+# none comes long after, in the middle of somebody's work.
+GIVE_UP_S = 600.0
 # As measured: 2 s took every missed block (#304).
 PLAY_S = 2.0
 # Live takes a new place and a stop in a moment of its own: between moving the
@@ -41,7 +45,7 @@ class FirstStart:
         self._log = log
         self._phase = self._wait
         self._since = None
-        self._waited = 0.0
+        self._began = None
         self._previous = None
         self._saved = None
         self._silent = None
@@ -52,13 +56,15 @@ class FirstStart:
         return self._phase is None
 
     def step(self, now):
-        """One tick at ``now`` (``time.monotonic()`` seconds); whether it is over."""
+        """One tick at ``now`` (``time.monotonic()`` seconds); whether it is the
+        silent start's own: from the moved place to the place back."""
+        own = self._saved is not None and not self.done
         if self._phase is not None:
             try:
                 self._phase(self._song(), now)
-            except Exception as e:  # noqa: BLE001 - logged; the port must open
+            except Exception as e:  # noqa: BLE001 - logged; the hub must be served
                 self._finish(f"failed: {e}")
-        return self.done
+        return own or (self._saved is not None and not self.done)
 
     def cancel(self):
         """The script goes: its own start does not run on without it."""
@@ -81,18 +87,16 @@ class FirstStart:
 
     def _wait(self, song, now):
         if self._previous is None:
-            self._previous = self._since = now
+            self._previous = self._since = self._began = now
         gap = now - self._previous
         self._previous = now
         if gap > MAX_GAP_S:
             self._since = now
-        # One long stall of a load does not use up the wait.
-        self._waited += min(gap, MAX_GAP_S)
         if song.is_playing:
             self._finish("none, Live plays already")
         elif now - self._since >= CALM_S:
             self._place(song, now)
-        elif self._waited >= GIVE_UP_S:
+        elif now - self._began >= GIVE_UP_S:
             self._finish(f"none, Live was never calm in {GIVE_UP_S:.0f} s")
 
     def _place(self, song, now):
@@ -165,7 +169,7 @@ class FirstStart:
         try:
             if self._saved is not None:
                 self._put_back(self._song(), playhead)
-        except Exception as e:  # noqa: BLE001 - logged; the port must open
+        except Exception as e:  # noqa: BLE001 - logged; the hub must be served
             what = f"{what}; the place did not go back: {e}"
         self._log.warning("first start after the load: %s", what)
 

@@ -11,8 +11,9 @@ subscriptions, makes the heartbeat when one is due (``Heartbeats``), and
 writes the sockets (``poll_out``); a step that fails is logged and the
 others still run. A connection that ends makes the DRY writes its hub
 registered first (``SafeWrites``, #140 PR 3a), then drops its subscriptions.
-With ``Config.FIRST_START`` the ticks after a load belong to the set's silent
-first start (``FirstStart``, #304); the port opens when it is over.
+With ``Config.FIRST_START`` the set gets one silent start once it is loaded
+(``FirstStart``, #304); its ticks do nothing else, so the hub sees Live busy
+for them and reads what changed when everything is back.
 """
 
 import collections
@@ -191,8 +192,7 @@ class FohMixer(ControlSurface):
         # Config.py must not keep the script from loading.
         first_start = getattr(Config, "FIRST_START", False)
         self._first_start = FirstStart(self.song, self._log) if first_start else None
-        if self._first_start is None:
-            self._server.start()
+        self._server.start()
         self._timer = Live.Base.Timer(
             callback=self._on_timer, interval=Config.TIMER_INTERVAL_MS, repeat=True
         )
@@ -250,11 +250,8 @@ class FohMixer(ControlSurface):
         self.last_main_tick = now
         if gap_s * 1000.0 > STALL_LOG_MS:
             self._log.warning("Live's main thread stalled for %d ms", gap_s * 1000.0)
-        if self._first_start is not None:
-            if not self._first_start.step(now):
-                return
-            self._first_start = None
-            self._server.start()
+        if self._first_start is not None and self._first_start.step(now):
+            return
         # Each step on its own: one that fails must not stop the others (a
         # heartbeat that stops makes the hub report Live busy for ever).
         self._guarded("socket reads failed", self._server.poll_in)
