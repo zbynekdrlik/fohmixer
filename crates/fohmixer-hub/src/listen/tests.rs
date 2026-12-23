@@ -256,16 +256,24 @@ async fn packets_reach_every_subscriber_and_are_counted() {
 }
 
 /// A TCP listener on a free port and a UDP socket held on its number
-/// (#256): a pick whose UDP number is taken. Found from a TCP port, never
-/// a UDP one: Windows refuses a TCP bind on some numbers a UDP socket can
-/// take (10013, its per-protocol excluded ranges; CI of a59888e5).
+/// (#256): a pick whose UDP number is taken. Windows keeps blocks of numbers
+/// from one protocol only (10013, its per-protocol excluded ranges; CI of
+/// a59888e5) and hands out port 0 in sequence, so 64 picks in a row can all
+/// lie in one such block (CI of v1.66.1, #304): a refused number is left with
+/// a stride wider than a block.
 fn pick_with_its_udp_number_taken() -> (std::net::TcpListener, std::net::UdpSocket) {
+    const FIRST: u16 = 49_152;
+    const COUNT: u16 = 16_384;
+    const STRIDE: u16 = 1_021;
+    let mut port = 0;
     for _ in 0..64 {
-        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = tcp.local_addr().unwrap().port();
-        if let Ok(udp) = std::net::UdpSocket::bind(("127.0.0.1", port)) {
-            return (tcp, udp);
+        if let Ok(tcp) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+            port = tcp.local_addr().unwrap().port();
+            if let Ok(udp) = std::net::UdpSocket::bind(("127.0.0.1", port)) {
+                return (tcp, udp);
+            }
         }
+        port = FIRST + (port.max(FIRST) - FIRST + STRIDE) % COUNT;
     }
     panic!("no free TCP port whose UDP number could be held");
 }
