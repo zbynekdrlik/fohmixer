@@ -10,7 +10,7 @@ use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::support::{TestHub, runtime, serial};
+use crate::support::{TestHub, free_port, runtime, serial};
 use fohmixer_hub::config::Config;
 use fohmixer_proto::client::HubStatus;
 use fohmixer_proto::listen::jitnet::{Order, encode_matrix, encode_message};
@@ -20,19 +20,6 @@ use fohmixer_proto::listen::wire::{
 use fohmixer_proto::lufs::wire::{POLL_PORT_MIN, POLL_PORT_SPAN};
 
 const SECS_10: Duration = Duration::from_secs(10);
-
-/// A port free now on 127.0.0.1 for both UDP and TCP (the hub binds it right
-/// after).
-fn free_port() -> u16 {
-    for _ in 0..64 {
-        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let port = udp.local_addr().unwrap().port();
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
-    panic!("no port free for both UDP and TCP");
-}
 
 async fn hub(dir: &Path, port: u16) -> TestHub {
     let mut config = Config::defaults(dir);

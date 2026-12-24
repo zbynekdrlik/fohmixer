@@ -11,16 +11,11 @@ use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::support::{Host, TestHub, repo, runtime, serial};
+use crate::support::{Host, TestHub, free_port, repo, runtime, serial};
 use fohmixer_hub::config::Config;
 use serde_json::{Value, json};
 
 const SECS_5: Duration = Duration::from_secs(5);
-
-fn free_port() -> u16 {
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket.local_addr().unwrap().port()
-}
 
 /// A poll port of the devices' range that nothing holds now.
 fn free_poll_port() -> u16 {
