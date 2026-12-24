@@ -59,6 +59,9 @@ pub const CA_CHECK: Duration = Duration::from_secs(120);
 /// limit of their own) ends the attempt there, which frees the turn for the
 /// other name.
 pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// How long the CA is asked for the reason of a refusal: the refusal itself
+/// is known by then, and must not wait for [`ATTEMPT_LIMIT`].
+pub const REASON_LIMIT: Duration = Duration::from_secs(30);
 /// The account file's name without its extension.
 pub const ACCOUNT_STEM: &str = "acme_account";
 /// Why nothing happens without a token.
@@ -94,10 +97,46 @@ fn cut_off(limit: Duration) -> String {
     format!("the attempt did not end within {limit:?}")
 }
 
+/// What an attempt says when the CA refused the proof: the order's `status`
+/// and the CA's own `reasons` ([`refusals`]).
+fn not_accepted(status: OrderStatus, reasons: Result<Vec<String>, String>) -> String {
+    let plain = format!("the CA did not accept the DNS record (order {status:?})");
+    match reasons {
+        Ok(reasons) if reasons.is_empty() => plain,
+        Ok(reasons) => format!("{plain}: {}", reasons.join("; ")),
+        Err(why) => format!("{plain}; its reason could not be read: {why}"),
+    }
+}
+
+/// Why the CA refused the challenges of `order`. The order itself does not
+/// say it: the reason stands in the challenge, in the authorization read
+/// again after the check.
+async fn refusals(order: &mut Order) -> Result<Vec<String>, String> {
+    let mut reasons = Vec::new();
+    let mut authorizations = order.authorizations();
+    while let Some(next) = authorizations.next().await {
+        let mut authz = next.map_err(|e| e.to_string())?;
+        let state = authz.refresh().await.map_err(|e| e.to_string())?;
+        let errors = state.challenges.iter().filter_map(|c| c.error.as_ref());
+        reasons.extend(errors.map(ToString::to_string));
+    }
+    Ok(reasons)
+}
+
 /// The stored account when it belongs to `directory`. A file that does not
-/// parse is logged ([`parse_problem`]) and replaced by a new account.
-fn stored_account(bytes: &[u8], directory: &str) -> Option<StoredAccount> {
-    match serde_json::from_slice::<StoredAccount>(bytes) {
+/// unseal (DPAPI lost the key: the user's password was reset, the data
+/// folder came from another user or Windows, #309) or does not parse
+/// ([`parse_problem`]) is logged and replaced by a new account: an order
+/// needs nothing of the old one.
+fn stored_account(unsealed: std::io::Result<Vec<u8>>, directory: &str) -> Option<StoredAccount> {
+    let bytes = match unsealed {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            tracing::warn!("ACME: the stored account does not unseal ({e}); making a new one");
+            return None;
+        }
+    };
+    match serde_json::from_slice::<StoredAccount>(&bytes) {
         Ok(account) => (account.directory == directory).then_some(account),
         Err(e) => {
             let problem = parse_problem(&e);
@@ -160,6 +199,8 @@ pub struct Acme {
     pub turn: Arc<tokio::sync::Mutex<()>>,
     /// Where an attempt is cut off ([`ATTEMPT_LIMIT`]; shorter in the tests).
     pub attempt_limit: Duration,
+    /// [`REASON_LIMIT`] (shorter in the tests).
+    pub reason_limit: Duration,
 }
 
 impl Acme {
@@ -182,6 +223,7 @@ impl Acme {
             retry: RetryPolicy::new().timeout(CA_CHECK),
             turn: Arc::default(),
             attempt_limit: ATTEMPT_LIMIT,
+            reason_limit: REASON_LIMIT,
         }
     }
 
@@ -210,9 +252,11 @@ impl Acme {
     /// (stored at once).
     async fn account(&self) -> Result<Account, String> {
         let path = self.account_path();
-        let stored = crate::sealed::read(&path)
+        // A file that cannot be read stays an error: it could not be replaced
+        // either, and every retry would make one more account at the CA.
+        let stored = crate::sealed::stored(&path)
             .map_err(|e| format!("reading the ACME account {}: {e}", path.display()))?
-            .and_then(|bytes| stored_account(&bytes, &self.cfg.directory));
+            .and_then(|sealed| stored_account(crate::sealed::unseal(&sealed), &self.cfg.directory));
         if let Some(account) = stored {
             return self
                 .builder()?
@@ -287,9 +331,11 @@ impl Acme {
         if status == OrderStatus::Ready {
             Ok(())
         } else {
-            Err(format!(
-                "the CA did not accept the DNS record (order {status:?})"
-            ))
+            let limit = self.reason_limit;
+            let reasons = tokio::time::timeout(limit, refusals(order))
+                .await
+                .unwrap_or_else(|_| Err(format!("no answer within {limit:?}")));
+            Err(not_accepted(status, reasons))
         }
     }
 

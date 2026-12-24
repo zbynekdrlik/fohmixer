@@ -159,6 +159,67 @@ async fn a_refused_challenge_is_an_error_and_the_record_still_goes() {
 }
 
 #[tokio::test]
+async fn a_proof_refused_after_the_answer_is_told_in_the_cas_own_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (acme, cf_api, ca) = setup(dir.path(), true).await;
+    {
+        let mut ca = ca.lock().unwrap();
+        ca.refuse_challenges = true;
+        ca.check_later = true;
+    }
+    let error = acme.issue().await.unwrap_err();
+    assert!(
+        error.starts_with("the CA did not accept the DNS record (order Invalid): "),
+        "{error}"
+    );
+    assert!(
+        error.contains("no TXT record with the key authorization"),
+        "{error}"
+    );
+    assert!(cf_api.lock().unwrap().records.is_empty());
+}
+
+/// The CA stops answering after it refused: the refusal is told soon, not
+/// at the attempt's limit, and the record goes.
+#[tokio::test]
+async fn a_reason_that_never_comes_does_not_hold_the_refusal_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut acme, cf_api, ca) = setup(dir.path(), true).await;
+    assert_eq!(acme.reason_limit, REASON_LIMIT);
+    acme.reason_limit = Duration::from_millis(200);
+    {
+        let mut ca = ca.lock().unwrap();
+        ca.refuse_challenges = true;
+        ca.check_later = true;
+        ca.stall_checked = true;
+    }
+    let error = tokio::time::timeout(Duration::from_secs(20), acme.issue())
+        .await
+        .expect("the attempt ends by itself")
+        .unwrap_err();
+    assert_eq!(
+        error,
+        "the CA did not accept the DNS record (order Invalid); \
+         its reason could not be read: no answer within 200ms"
+    );
+    assert!(cf_api.lock().unwrap().records.is_empty());
+}
+
+#[test]
+fn a_refusal_without_a_reason_keeps_the_orders_status() {
+    let plain = "the CA did not accept the DNS record (order Invalid)";
+    assert_eq!(not_accepted(OrderStatus::Invalid, Ok(vec![])), plain);
+    assert_eq!(
+        not_accepted(OrderStatus::Invalid, Ok(vec!["a".into(), "b".into()])),
+        format!("{plain}: a; b")
+    );
+    assert_eq!(
+        not_accepted(OrderStatus::Invalid, Err("timed out".into())),
+        format!("{plain}; its reason could not be read: timed out")
+    );
+}
+
+#[tokio::test]
 async fn without_a_token_nothing_is_asked_of_anyone() {
     let dir = tempfile::tempdir().unwrap();
     let (acme, cf_api, ca) = setup(dir.path(), false).await;
@@ -225,6 +286,21 @@ async fn another_directory_or_a_corrupt_file_gets_a_new_account() {
             .unwrap_err()
             .starts_with("reading the ACME account")
     );
+}
+
+/// On Windows DPAPI refuses these bytes; elsewhere nothing seals and they
+/// only do not parse, so the unit test below has the decision itself.
+#[tokio::test]
+async fn an_account_that_cannot_be_unsealed_is_made_anew() {
+    let dir = tempfile::tempdir().unwrap();
+    let (acme, _cf_api, ca) = setup(dir.path(), true).await;
+    acme.issue().await.unwrap();
+    std::fs::write(acme.account_path(), b"sealed for somebody else").unwrap();
+    acme.issue().await.unwrap();
+    assert_eq!(count(&ca, "POST /new-account"), 2);
+    // The new one is stored: the next certificate uses it.
+    acme.issue().await.unwrap();
+    assert_eq!(count(&ca, "POST /new-account"), 2);
 }
 
 #[test]
@@ -677,9 +753,12 @@ fn a_stored_account_counts_for_its_own_directory_only() {
         },
     }))
     .unwrap();
-    assert!(stored_account(&bytes, directory).is_some());
-    assert!(stored_account(&bytes, "https://other.example/directory").is_none());
-    assert!(stored_account(b"{not json", directory).is_none());
+    assert!(stored_account(Ok(bytes.clone()), directory).is_some());
+    assert!(stored_account(Ok(bytes), "https://other.example/directory").is_none());
+    assert!(stored_account(Ok(b"{not json".to_vec()), directory).is_none());
+    // DPAPI does not open it for this user any more.
+    let sealed = std::io::Error::other("the data is invalid");
+    assert!(stored_account(Err(sealed), directory).is_none());
     // The key in a file of another shape never reaches the log.
     let quoted = "QUOTEDVALUE";
     let odd = format!(r#"{{"directory": "{directory}", "credentials": "{quoted}"}}"#);
