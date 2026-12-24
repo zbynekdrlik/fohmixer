@@ -179,6 +179,32 @@ async fn a_proof_refused_after_the_answer_is_told_in_the_cas_own_words() {
     assert!(cf_api.lock().unwrap().records.is_empty());
 }
 
+/// The CA stops answering after it refused: the refusal is told soon, not
+/// at the attempt's limit, and the record goes.
+#[tokio::test]
+async fn a_reason_that_never_comes_does_not_hold_the_refusal_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut acme, cf_api, ca) = setup(dir.path(), true).await;
+    assert_eq!(acme.reason_limit, REASON_LIMIT);
+    acme.reason_limit = Duration::from_millis(200);
+    {
+        let mut ca = ca.lock().unwrap();
+        ca.refuse_challenges = true;
+        ca.check_later = true;
+        ca.stall_checked = true;
+    }
+    let error = tokio::time::timeout(Duration::from_secs(20), acme.issue())
+        .await
+        .expect("the attempt ends by itself")
+        .unwrap_err();
+    assert_eq!(
+        error,
+        "the CA did not accept the DNS record (order Invalid); \
+         its reason could not be read: no answer within 200ms"
+    );
+    assert!(cf_api.lock().unwrap().records.is_empty());
+}
+
 #[test]
 fn a_refusal_without_a_reason_keeps_the_orders_status() {
     let plain = "the CA did not accept the DNS record (order Invalid)";

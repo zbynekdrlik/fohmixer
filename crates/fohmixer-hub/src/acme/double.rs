@@ -34,6 +34,8 @@ pub struct Ca {
     /// When set, an answered challenge is `processing` in the reply and its
     /// result only stands in the authorization, as at Let's Encrypt.
     pub check_later: bool,
+    /// When set, a checked authorization is never answered.
+    pub stall_checked: bool,
     /// Names whose challenge check fails (the record is ignored): a DNS-01
     /// error of that name only.
     pub refused: BTreeSet<String>,
@@ -235,6 +237,17 @@ async fn acme_post(
     _h: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let stalls = {
+        let ca = ca.lock().unwrap();
+        let checked = path
+            .strip_prefix("authz/")
+            .and_then(|id| ca.authzs.get(&id.parse().ok()?))
+            .is_some_and(|(_, _, status, _)| *status != "pending");
+        ca.stall_checked && checked
+    };
+    if stalls {
+        std::future::pending::<()>().await;
+    }
     let mut guard = ca.lock().unwrap();
     let ca = &mut *guard;
     ca.requests.push(format!("POST /{path}"));
@@ -396,6 +409,7 @@ pub async fn start(dns: Dns) -> (String, SharedCa) {
         test_ca: TestCa::new(),
         refuse_challenges: false,
         check_later: false,
+        stall_checked: false,
         refused: BTreeSet::new(),
         rate_limited: BTreeSet::new(),
         accounts: BTreeMap::new(),
