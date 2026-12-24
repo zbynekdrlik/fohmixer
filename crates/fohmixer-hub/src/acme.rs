@@ -59,6 +59,9 @@ pub const CA_CHECK: Duration = Duration::from_secs(120);
 /// limit of their own) ends the attempt there, which frees the turn for the
 /// other name.
 pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// How long the CA is asked for the reason of a refusal: the refusal itself
+/// is known by then, and must not wait for [`ATTEMPT_LIMIT`].
+pub const REASON_LIMIT: Duration = Duration::from_secs(30);
 /// The account file's name without its extension.
 pub const ACCOUNT_STEM: &str = "acme_account";
 /// Why nothing happens without a token.
@@ -196,6 +199,8 @@ pub struct Acme {
     pub turn: Arc<tokio::sync::Mutex<()>>,
     /// Where an attempt is cut off ([`ATTEMPT_LIMIT`]; shorter in the tests).
     pub attempt_limit: Duration,
+    /// [`REASON_LIMIT`] (shorter in the tests).
+    pub reason_limit: Duration,
 }
 
 impl Acme {
@@ -218,6 +223,7 @@ impl Acme {
             retry: RetryPolicy::new().timeout(CA_CHECK),
             turn: Arc::default(),
             attempt_limit: ATTEMPT_LIMIT,
+            reason_limit: REASON_LIMIT,
         }
     }
 
@@ -325,7 +331,11 @@ impl Acme {
         if status == OrderStatus::Ready {
             Ok(())
         } else {
-            Err(not_accepted(status, refusals(order).await))
+            let limit = self.reason_limit;
+            let reasons = tokio::time::timeout(limit, refusals(order))
+                .await
+                .unwrap_or_else(|_| Err(format!("no answer within {limit:?}")));
+            Err(not_accepted(status, reasons))
         }
     }
 
