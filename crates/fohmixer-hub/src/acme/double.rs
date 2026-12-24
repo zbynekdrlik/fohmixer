@@ -31,6 +31,9 @@ pub struct Ca {
     pub test_ca: TestCa,
     /// When set, the check of every challenge fails (the record is ignored).
     pub refuse_challenges: bool,
+    /// When set, an answered challenge is `processing` in the reply and its
+    /// result only stands in the authorization, as at Let's Encrypt.
+    pub check_later: bool,
     /// Names whose challenge check fails (the record is ignored): a DNS-01
     /// error of that name only.
     pub refused: BTreeSet<String>,
@@ -332,7 +335,11 @@ async fn acme_post(
                 "invalid"
             };
             ca.authzs.get_mut(&id).unwrap().2 = status;
-            let body = ca.challenge_json(id);
+            let mut body = ca.challenge_json(id);
+            if ca.check_later {
+                body["status"] = json!("processing");
+                body.as_object_mut().unwrap().remove("error");
+            }
             reply(ca, StatusCode::OK, None, body)
         }
         "order" => {
@@ -388,6 +395,7 @@ pub async fn start(dns: Dns) -> (String, SharedCa) {
         dns,
         test_ca: TestCa::new(),
         refuse_challenges: false,
+        check_later: false,
         refused: BTreeSet::new(),
         rate_limited: BTreeSet::new(),
         accounts: BTreeMap::new(),
