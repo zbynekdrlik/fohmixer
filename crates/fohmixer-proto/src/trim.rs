@@ -23,6 +23,9 @@ pub const TRIM_NAME: &str = "Trim IN";
 pub const TRIM_CLASS: &str = "StereoGain";
 /// Its gain parameter's name in the LOM.
 pub const TRIM_PARAM: &str = "Output";
+/// Why a page's write has no result: Live did not answer in time and does
+/// the write once it goes on.
+pub const UNANSWERED: &str = "Live has not answered";
 /// The gain in dB of the parameter's 1.0.
 pub const DB_PER_UNIT: f64 = 35.0;
 /// The lowest and the highest trim a page may write.

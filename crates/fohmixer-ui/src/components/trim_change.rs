@@ -15,8 +15,8 @@ use super::owns_touches;
 use super::sheet::close_later;
 use crate::behave::trim::when::{Moment, wrong_time};
 use crate::behave::trim::{
-    CHANGE_HOLD_MS, Suggested, db_text, effects, key_text, opens_on, stepped, suggested,
-    suggestion_for, way_back, words, writes,
+    CHANGE_HOLD_MS, Suggested, db_text, effects, failed_text, key_text, opens_on, stepped,
+    suggested, suggestion_for, way_back, words, writes,
 };
 
 /// A line of the warning, its strong words drawn so.
@@ -302,8 +302,8 @@ fn TrimWrite(
         }
     };
     let why = move || {
-        let why = failed.try_get().flatten()?;
-        Some(view! { <p class="tw-failed" data-testid="tw-failed">"NOT CHANGED: " {why}</p> })
+        let why = failed_text(&failed.try_get().flatten()?);
+        Some(view! { <p class="tw-failed" data-testid="tw-failed">{why}</p> })
     };
     let recorded = mic
         .key

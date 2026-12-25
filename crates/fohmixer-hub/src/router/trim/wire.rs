@@ -4,12 +4,12 @@
 
 use std::collections::BTreeMap;
 
-use fohmixer_proto::trim::{TRIM_CLASS, TRIM_NAME, TRIM_PARAM, tenths_of, value_of};
+use fohmixer_proto::trim::{TRIM_CLASS, TRIM_NAME, TRIM_PARAM, UNANSWERED, tenths_of, value_of};
 use serde_json::{Value, json};
 
 use super::super::autotune::PARAMETER_CLASS;
 use crate::eq::walk::{answered, items, refused};
-use crate::live::client::LiveHandle;
+use crate::live::client::{LiveError, LiveHandle};
 use crate::rules::lufs::verdict::Monitoring;
 
 /// A trim found: its device's name, and its gain parameter's reference
@@ -104,21 +104,43 @@ pub(super) fn write_commands(id: &str, tenths: i16) -> Vec<Value> {
     ]
 }
 
-/// What the trim reads after a write of `tenths`; why it is not that.
-pub(super) fn write_answer(tenths: i16, slots: &[Value]) -> Result<i16, String> {
-    if let Some(why) = refused(slots.first()) {
-        return Err(why);
+/// Why a write is not known to be done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failed {
+    /// The trim has not the value.
+    Refused(String),
+    /// Nobody said: a Live that hangs does the write once it goes on.
+    Unanswered(String),
+}
+
+impl Failed {
+    /// What the page is told.
+    pub(super) fn told(&self) -> String {
+        match self {
+            Self::Refused(why) => why.clone(),
+            Self::Unanswered(_) => UNANSWERED.to_string(),
+        }
     }
-    let read = slots
-        .get(1)
-        .and_then(answered)
-        .and_then(Value::as_f64)
-        .map(tenths_of)
-        .ok_or("the trim did not read back")?;
-    if read == tenths {
-        Ok(read)
-    } else {
-        Err(format!("Live reads {} dB", db(read)))
+}
+
+/// What the trim reads after a write of `tenths`; why it is not that.
+pub(super) fn write_answer(
+    tenths: i16,
+    answer: Result<Vec<Value>, LiveError>,
+) -> Result<i16, Failed> {
+    let slots = match answer {
+        Ok(slots) => slots,
+        Err(LiveError::Refused(why)) => return Err(Failed::Refused(why)),
+        Err(why) => return Err(Failed::Unanswered(why.to_string())),
+    };
+    if let Some(why) = refused(slots.first()) {
+        return Err(Failed::Refused(why));
+    }
+    let read = slots.get(1).and_then(answered).and_then(Value::as_f64);
+    match read.map(tenths_of) {
+        Some(read) if read == tenths => Ok(read),
+        Some(read) => Err(Failed::Refused(format!("Live reads {} dB", db(read)))),
+        None => Err(Failed::Unanswered("the trim did not read back".to_string())),
     }
 }
 

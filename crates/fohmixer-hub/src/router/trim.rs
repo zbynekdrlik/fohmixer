@@ -11,14 +11,17 @@
 //!   connect. What failed is due again after [`RETRY_MS`] (`trim/tries.rs`).
 //! - A followed value sits on an index path, which can come to name another
 //!   object when a list changes; so while a mic's list or its walk is out
-//!   ([`MicIo::settled`]) nothing heard counts and nothing is written.
+//!   ([`MicIo::settled`]), and from a change of the set's tracks until the
+//!   layout follows it, nothing heard counts and nothing is written.
 //! - Once a second ([`Router::trim_tick`], on the LUFS tick) each mic's
 //!   reading as its strip shows it goes to the verdict when the second
-//!   counts; a trim turned in Live is taken once it rests [`REST_MS`].
+//!   counts; what Live said of the trims is taken ([`Router::trim_take`]).
 //! - **The one write**: a page's `set_trim`, checked, then the value set
 //!   and read back in one call, through the parameter's own reference and
 //!   never its path; the page hears `result` once Live says the
-//!   value, else `error`. The verdict starts anew with it.
+//!   value, else `error`. The verdict starts anew with it. A Live that does
+//!   not answer in time does the write once it goes on: the value is on its
+//!   way (`TrimIo::late`) and is the page's when Live says it.
 //! - The pages get the whole list (`Trims`) at attach and at a second whose
 //!   list differs from the last told. The kept lines go to the store at a
 //!   change and every [`KEEP_MS`] while somebody sings.
@@ -51,7 +54,7 @@ mod wire;
 
 use tries::Tries;
 pub use wire::Found;
-use wire::{db, monitoring_of, named, trim_walk, write_answer, write_commands};
+use wire::{Failed, db, monitoring_of, named, trim_walk, write_answer, write_commands};
 
 /// The trims' own subscriber.
 pub const TRIM_CLIENT: ClientId = ClientId::MAX - 10;
@@ -84,11 +87,11 @@ pub enum TrimMsg {
     /// Live's answer to a write.
     Written {
         write: Write,
-        outcome: Result<i16, String>,
+        outcome: Result<i16, Failed>,
     },
 }
 
-/// A write on its way: who asked, and which trim.
+/// A write on its way: who asked, which trim, and its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Write {
     client: ClientId,
@@ -96,6 +99,14 @@ pub struct Write {
     instance: String,
     label: String,
     device: String,
+    tenths: i16,
+}
+
+/// A trim: its Live set, its mic's label and its device.
+type TrimKey = (String, String, String);
+
+fn key_of(id: &TrimId<'_>) -> TrimKey {
+    (id.instance.into(), id.label.into(), id.device.into())
 }
 
 /// What a subscription follows of the mic (its place in the layout's list).
@@ -145,7 +156,8 @@ impl MicIo {
         })
     }
 
-    /// Whether its trims are those of its track's devices as they are now.
+    /// Whether its trims are those of its track's devices as they are now
+    /// (its track itself: [`Router::trim_settled`]).
     fn settled(&self) -> bool {
         !self.stale && self.walk.is_none()
     }
@@ -204,9 +216,11 @@ pub(super) struct TrimIo {
     judge: Judge,
     known: KnownTrims,
     store: TrimStore,
-    /// The trims (Live set, label, device) heard since their set connected:
-    /// their first value is what the set opened with, a later one is not.
-    opened: BTreeSet<(String, String, String)>,
+    /// The trims heard since their set connected: their first value is what
+    /// the set opened with, a later one is not.
+    opened: BTreeSet<TrimKey>,
+    /// The writes Live did not answer, with their values.
+    late: BTreeMap<TrimKey, i16>,
     walks: u64,
     tries: Tries,
     /// The second last judged, and when the day was last kept.
@@ -369,13 +383,15 @@ impl Router {
     }
 
     /// `key` of `instance` failed: it is due again after a while, within
-    /// the connect-time bound.
-    fn trim_failed(&mut self, instance: &str, key: &str) {
-        if self.trim.tries.failed(key) {
+    /// the connect-time bound. Whether it is.
+    fn trim_failed(&mut self, instance: &str, key: &str) -> bool {
+        let again = self.trim.tries.failed(key);
+        if again {
             self.trim_later(instance.to_string(), key.to_string());
         } else {
             tracing::warn!(key = %key, "input trims: cannot be read until the next connect");
         }
+        again
     }
 
     fn trim_later(&self, instance: String, key: String) {
@@ -498,43 +514,34 @@ impl Router {
             Err(why) => {
                 tracing::warn!(label = %label, error = %why, "input trims: a mic's trims could not be read");
                 mic.stale = true;
-                // The next follow lists them again.
                 let (instance, key) = (mic.point.instance.clone(), mic.list_key());
-                self.trim_unfollow(&key);
-                self.trim_failed(&instance, &key);
+                // The next follow lists them again; given up, the list stays
+                // followed: another one is walked.
+                if self.trim_failed(&instance, &key) {
+                    self.trim_unfollow(&key);
+                }
             }
         }
     }
 
-    /// A trim's gain as Live says it. The first one since its set connected
-    /// is what the set opened with; every other counts once it rests
-    /// ([`Router::trim_rested`]), also the first after its track's devices
-    /// changed: until the layout follows a track that was put in before it,
-    /// its place is the neighbour's.
+    /// A trim's gain as Live says it: the first one since it was found is
+    /// taken at once, the others with the next second.
     fn trim_gain(&mut self, at: usize, place: usize, gain: i16) {
         let ms = crate::events::now_ms();
-        let trim = &mut self.trim;
-        let mic = &mut trim.mics[at];
-        let Some(followed) = mic.trims.get_mut(place) else {
+        let Some(followed) = self.trim.mics[at].trims.get_mut(place) else {
             return;
         };
-        let first = followed.heard.replace((gain, ms)).is_none();
-        if !first {
-            return;
+        if followed.heard.replace((gain, ms)).is_none() {
+            self.trim_take(ms);
+            self.trim_tell();
         }
-        let name = followed.found.name.clone();
-        let (instance, label) = (mic.point.instance.clone(), mic.point.label.clone());
-        if trim.opened.insert((instance, label, name.clone())) {
-            let before = trim.known.clone();
-            let change = trim.known.opened(&mic.id(&name), gain, ms);
-            if trim.known != before {
-                self.trim_keep_known();
-            }
-            if let Some(change) = change {
-                self.trim_changed(change);
-            }
-        }
-        self.trim_tell();
+    }
+
+    /// Whether `mic`'s trims are its own as they are now: its track's
+    /// devices are read, and its track is where the layout has it (as REVERB
+    /// asks before it writes a strip).
+    fn trim_settled(&self, mic: &MicIo) -> bool {
+        mic.settled() && self.reverb_settled(&mic.point.instance)
     }
 
     /// The trims' values go to the store.
@@ -590,7 +597,7 @@ impl Router {
             return;
         }
         self.trim.second = second;
-        self.trim_rested(ms);
+        self.trim_take(ms);
         let day = day_files::ymd(day_files::date_of(ms));
         let due = ms - self.trim.kept_ms >= KEEP_MS || self.trim.judge.day() != day;
         if self.trim.unkept && due {
@@ -601,24 +608,50 @@ impl Router {
         self.trim_tell();
     }
 
-    /// The trims turned in Live that rest now.
-    fn trim_rested(&mut self, ms: i64) {
+    /// Takes what Live said of the trims by now: the value of a write it had
+    /// not answered is the page's; the first one since the set connected is
+    /// what the set opened with; any other was turned in Live, once it rests
+    /// [`REST_MS`]. A set that closed meanwhile was saved or left, so its
+    /// first value is the set's in any case.
+    fn trim_take(&mut self, ms: i64) {
+        let settled: Vec<bool> = self
+            .trim
+            .mics
+            .iter()
+            .map(|mic| self.trim_settled(mic))
+            .collect();
         let trim = &mut self.trim;
+        let before = trim.known.clone();
         let mut changes = Vec::new();
-        for mic in trim.mics.iter().filter(|m| m.settled()) {
+        for (mic, _) in trim
+            .mics
+            .iter()
+            .zip(settled)
+            .filter(|(_, settled)| *settled)
+        {
             for followed in mic.trims.iter().filter(|f| !f.writing) {
-                if let Some((gain, at)) = followed.heard
-                    && ms - at >= REST_MS
-                {
-                    let id = mic.id(&followed.found.name);
-                    changes.extend(trim.known.turned(&id, gain, ms));
+                let Some((gain, at)) = followed.heard else {
+                    continue;
+                };
+                let id = mic.id(&followed.found.name);
+                let key = key_of(&id);
+                let closed = trim.known.get(&id).is_some_and(|k| k.closed);
+                let ours = trim.late.get(&key) == Some(&gain) && !closed;
+                let first = trim.opened.insert(key.clone());
+                if ours || first {
+                    trim.late.remove(&key);
                 }
+                changes.extend(match (ours, first) {
+                    (true, _) => trim.known.written(&id, gain, ms),
+                    (false, true) => trim.known.opened(&id, gain, ms),
+                    (false, false) if ms - at >= REST_MS => trim.known.turned(&id, gain, ms),
+                    (false, false) => None,
+                });
             }
         }
-        if changes.is_empty() {
-            return;
+        if trim.known != before {
+            self.trim_keep_known();
         }
-        self.trim_keep_known();
         for change in changes {
             self.trim_changed(change);
         }
@@ -796,15 +829,19 @@ impl Router {
         if !offered(tenths) {
             return Err(format!("no trim to offer: {} dB", db(tenths)));
         }
-        let mic = self
+        let at = self
             .trim
             .mics
-            .iter_mut()
-            .find(|m| m.point.instance == instance && m.point.target == target)
+            .iter()
+            .position(|m| m.point.instance == instance && m.point.target == target)
             .ok_or("unknown mic")?;
-        if !mic.settled() {
-            return Err("the track's devices changed and are being read".to_string());
+        if !self.trim_settled(&self.trim.mics[at]) {
+            return Err("the track or its devices changed and are being read".to_string());
         }
+        if self.retry_due(instance) == Due::Wait {
+            return Err("Live is busy".to_string());
+        }
+        let mic = &mut self.trim.mics[at];
         let label = mic.point.label.clone();
         let followed = mic
             .trims
@@ -826,20 +863,19 @@ impl Router {
             instance: instance.to_string(),
             label,
             device: device.to_string(),
+            tenths,
         };
         let tx = self.io.tx.clone();
         tokio::spawn(async move {
-            let outcome = match answer.await {
-                Ok(slots) => write_answer(tenths, &slots),
-                Err(e) => Err(e.to_string()),
-            };
+            let outcome = write_answer(tenths, answer.await);
             let _ = tx.send(RouterMsg::Trim(TrimMsg::Written { write, outcome }));
         });
         Ok(())
     }
 
-    /// Live's answer to a write: the value taken, the asker told.
-    fn trim_written(&mut self, write: Write, outcome: Result<i16, String>) {
+    /// Live's answer to a write: the value taken, the asker told. Without
+    /// one the value can have come or come yet, and the asker is told so.
+    fn trim_written(&mut self, write: Write, outcome: Result<i16, Failed>) {
         let ms = crate::events::now_ms();
         let followed = self
             .trim
@@ -853,13 +889,14 @@ impl Router {
                 followed.heard = Some((*gain, ms));
             }
         }
+        let id = TrimId {
+            instance: &write.instance,
+            label: &write.label,
+            device: &write.device,
+        };
         match outcome {
             Ok(gain) => {
-                let id = TrimId {
-                    instance: &write.instance,
-                    label: &write.label,
-                    device: &write.device,
-                };
+                self.trim.late.remove(&key_of(&id));
                 let change = self.trim.known.written(&id, gain, ms);
                 self.trim_keep_known();
                 if let Some(change) = change {
@@ -873,8 +910,19 @@ impl Router {
                 self.trim_answer(write.client, write.id, Ok(gain));
             }
             Err(why) => {
-                tracing::warn!(write = ?write, error = %why, "input trims: a write failed");
-                self.trim_answer(write.client, write.id, Err(why));
+                tracing::warn!(write = ?write, error = ?why, "input trims: a write failed");
+                let mut told = Err(why.told());
+                if matches!(why, Failed::Unanswered(_)) {
+                    self.trim.late.insert(key_of(&id), write.tenths);
+                    // Live can have said the value without the answer.
+                    self.trim_take(ms);
+                    self.trim_tell();
+                    let has = self.trim.known.get(&id).map(|k| k.tenths);
+                    if has == Some(write.tenths) {
+                        told = Ok(write.tenths);
+                    }
+                }
+                self.trim_answer(write.client, write.id, told);
             }
         }
     }

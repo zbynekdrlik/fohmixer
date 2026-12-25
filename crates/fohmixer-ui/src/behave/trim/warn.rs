@@ -4,8 +4,10 @@
 //! `−` and `+` give, what it says and what the hold may write.
 
 use fohmixer_proto::trim::{
-    MAX_TENTHS, MIN_TENTHS, STEP_TENTHS, TrimChange, TrimDevice, TrimItem, text,
+    MAX_TENTHS, MIN_TENTHS, STEP_TENTHS, TrimChange, TrimDevice, TrimItem, UNANSWERED, text,
 };
+
+use crate::store::CONNECTION_CLOSED;
 
 use super::{NONE, Suggested, changes_of, suggestion_text, whole};
 
@@ -34,6 +36,16 @@ pub fn suggestion_for(
     match trims.get(at + 1..).and_then(<[TrimDevice]>::last) {
         Some(last) => (NONE.to_string(), format!("made for {}", last.name)),
         None => (suggestion_text(suggested), source_text(suggested)),
+    }
+}
+
+/// What the warning says of a write that failed. Without an answer the
+/// trim can have changed or change yet.
+pub fn failed_text(why: &str) -> String {
+    if why == UNANSWERED || why == CONNECTION_CLOSED {
+        "NO ANSWER: THE TRIM CAN STILL CHANGE".to_string()
+    } else {
+        format!("NOT CHANGED: {why}")
     }
 }
 

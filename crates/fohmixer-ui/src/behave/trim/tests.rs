@@ -604,6 +604,14 @@ fn the_warning_opens_on_the_old_value_the_suggestion_or_the_trim() {
 }
 
 #[test]
+fn a_write_without_an_answer_is_not_called_undone() {
+    let open = "NO ANSWER: THE TRIM CAN STILL CHANGE";
+    assert_eq!(failed_text(fohmixer_proto::trim::UNANSWERED), open);
+    assert_eq!(failed_text(crate::store::CONNECTION_CLOSED), open);
+    assert_eq!(failed_text("Live is busy"), "NOT CHANGED: Live is busy");
+}
+
+#[test]
 fn a_step_is_one_db_inside_the_range() {
     assert_eq!((stepped(0, true), stepped(0, false)), (10, -10));
     assert_eq!((stepped(240, true), stepped(-180, false)), (240, -180));

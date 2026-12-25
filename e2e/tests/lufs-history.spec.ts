@@ -389,8 +389,9 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     // An upright tablet moves the right box over the graph (#319): there is
     // none here, so its three columns stay.
     await page.setViewportSize({ width: 820, height: 1180 });
-    const left = async (of: Locator) => (await of.boundingBox())!;
-    const [one, two] = [await left(middle), await left(detail.locator(".detail-right"))];
+    await expect.poll(() => page.evaluate(() => document.documentElement.clientWidth)).toBe(820);
+    const box = async (of: Locator) => (await of.boundingBox())!;
+    const [one, two] = [await box(middle), await box(detail.locator(".detail-right"))];
     expect(two.x).toBeGreaterThanOrEqual(one.x + one.width);
     expect(Math.abs(two.y - one.y)).toBeLessThan(2);
   });
