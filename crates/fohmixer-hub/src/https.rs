@@ -4,10 +4,11 @@
 //! from the `[tls]` name's first certificate on (the stored one at the
 //! start, else the first the ACME client gets), a renewed certificate
 //! swapped in without a restart, and stopped with the HTTP listener
-//! (graceful, open requests get the same drain). AbleSet's name (#90) gets
-//! its own certificate on the same listener, chosen by SNI (`tls::SniCerts`):
-//! nothing about it ever holds back or replaces the `[tls]` name's.
+//! (graceful, open requests get the same drain). AbleSet's name (#90) and
+//! each `[sites]` name (#317) get their own certificate on the same listener, chosen by SNI (`tls::SniCerts`):
+//! nothing about them ever holds back or replaces the `[tls]` name's.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -26,8 +27,9 @@ use crate::tls::{Pem, Slot, SniCerts};
 #[derive(Default)]
 struct Served {
     primary: Option<Arc<CertifiedKey>>,
-    /// AbleSet's name and certificate (#90).
-    ableset: Option<(String, Arc<CertifiedKey>)>,
+    /// The further names' (AbleSet's, #90, the `[sites]` ones', #317), each
+    /// with its name.
+    others: BTreeMap<Slot, (String, Arc<CertifiedKey>)>,
     /// `None` until the `[tls]` name's first certificate.
     config: Option<RustlsConfig>,
 }
@@ -89,34 +91,33 @@ impl Https {
         lock(&self.served).config.is_some()
     }
 
-    /// Whether it serves the certificate of `slot` (AbleSet's: once the
+    /// Whether it serves the certificate of `slot` (a further name's: once the
     /// server runs with it).
     pub fn serves(&self, slot: Slot) -> bool {
         let served = lock(&self.served);
-        served.config.is_some() && (slot == Slot::Primary || served.ableset.is_some())
+        served.config.is_some() && (slot == Slot::Primary || served.others.contains_key(&slot))
     }
 
-    /// Serves `pem` as the certificate of `slot` (`name`: AbleSet's name).
+    /// Serves `pem` as the certificate of `slot` (`name`: that name).
     /// A pair that does not go together is refused and changes nothing. The
     /// `[tls]` name's first certificate starts the server on the bound
-    /// socket (AbleSet's, when it comes first, waits for it); after that a
+    /// socket (another's, when it comes first, waits for it); after that a
     /// new one is swapped in for new connections. Inside a tokio runtime.
     pub fn set_cert(&self, slot: Slot, name: &str, pem: &Pem) -> Result<(), String> {
         let key = crate::tls::certified_key(&pem.chain, &pem.key)?;
         let mut served = lock(&self.served);
         match slot {
             Slot::Primary => served.primary = Some(key),
-            Slot::AbleSet => served.ableset = Some((name.to_string(), key)),
+            Slot::AbleSet | Slot::Site(_) => {
+                served.others.insert(slot, (name.to_string(), key));
+            }
         }
         let Some(primary) = served.primary.clone() else {
-            tracing::info!(
-                name,
-                "HTTPS: AbleSet's certificate waits for the [tls] name's"
-            );
+            tracing::info!(name, "HTTPS: this certificate waits for the [tls] name's");
             return Ok(());
         };
-        let ableset = served.ableset.clone();
-        let config = crate::tls::sni_config(SniCerts { primary, ableset })?;
+        let others = served.others.values().cloned().collect();
+        let config = crate::tls::sni_config(SniCerts { primary, others })?;
         self.serve(&mut served, config)
             .map_err(|e| format!("starting the HTTPS listener: {e}"))
     }
@@ -327,6 +328,18 @@ mod tests {
             .unwrap();
         assert_eq!(end(NAME).await, Ok(now + 40 * day));
         assert_eq!(end(ABLESET).await, Ok(now + 30 * day));
+        // Two sites' names (#317) beside them, each with its own.
+        for (n, name, days) in [(0, "a.example.org", 50), (1, "b.example.org", 60)] {
+            assert!(!https.serves(Slot::Site(n)));
+            https
+                .set_cert(Slot::Site(n), name, &pem(&[name], days))
+                .unwrap();
+            assert!(https.serves(Slot::Site(n)));
+        }
+        assert_eq!(end("a.example.org").await, Ok(now + 50 * day));
+        assert_eq!(end("b.example.org").await, Ok(now + 60 * day));
+        assert_eq!(end(ABLESET).await, Ok(now + 30 * day));
+        assert_eq!(end(NAME).await, Ok(now + 40 * day));
         // A pair that does not go together is refused and changes nothing.
         let mut foreign = pem(&[ABLESET], 50);
         foreign.key = pem(&[ABLESET], 50).key;

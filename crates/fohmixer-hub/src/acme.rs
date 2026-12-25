@@ -433,7 +433,7 @@ impl Acme {
 
 /// Keeps the name's certificate for the hub's life (see the module doc).
 pub async fn keep(acme: Acme, https: Arc<Https>, state: Arc<RemoteState>) {
-    let store = CertStore::slot(&acme.data_dir, acme.slot);
+    let store = CertStore::slot(&acme.data_dir, acme.slot, &acme.name);
     loop {
         let now = crate::auth::now_secs() as i64;
         let wait = match plan(&crate::remote::stored(&store, &acme.name), now) {

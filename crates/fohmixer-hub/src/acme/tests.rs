@@ -491,7 +491,7 @@ async fn a_failing_ableset_order_leaves_the_tls_names_certificate_and_its_renewa
                 "Zone > DNS > Edit",
             ),
         };
-        let ableset_store = CertStore::slot(dir.path(), Slot::AbleSet);
+        let ableset_store = CertStore::slot(dir.path(), Slot::AbleSet, ABLESET);
         let ableset = ableset_client(&acme, name);
         assert_eq!(
             ableset.renew(&ableset_store, &https, &state).await,
@@ -572,7 +572,7 @@ async fn a_failing_tls_name_order_leaves_ablesets_certificate_and_status_alone()
     let primary_store = CertStore::new(dir.path());
     // AbleSet's certificate: the CA's, in its own store, served beside the
     // [tls] name's, which stays as it was.
-    let ableset_store = CertStore::slot(dir.path(), Slot::AbleSet);
+    let ableset_store = CertStore::slot(dir.path(), Slot::AbleSet, ABLESET);
     let ableset = ableset_client(&acme, ABLESET);
     assert_eq!(ableset.renew(&ableset_store, &https, &state).await, Ok(()));
     assert!(matches!(
@@ -627,7 +627,7 @@ async fn an_attempt_that_never_ends_is_cut_off_and_frees_the_turn() {
     ableset.attempt_limit = Duration::from_millis(300);
     let hung = {
         let (https, state) = (Arc::clone(&https), Arc::clone(&state));
-        let store = CertStore::slot(dir.path(), Slot::AbleSet);
+        let store = CertStore::slot(dir.path(), Slot::AbleSet, ABLESET);
         tokio::spawn(async move { ableset.renew(&store, &https, &state).await })
     };
     for _ in 0..500 {
@@ -688,7 +688,7 @@ async fn two_keepers_on_a_fresh_folder_share_one_account_and_keep_their_own_stor
     assert!(cf_api.lock().unwrap().records.is_empty(), "no record stays");
     let ca_pem = ca.lock().unwrap().test_ca.pem.clone();
     for (slot, name) in [(Slot::Primary, NAME), (Slot::AbleSet, ABLESET)] {
-        match crate::remote::stored(&CertStore::slot(dir.path(), slot), name) {
+        match crate::remote::stored(&CertStore::slot(dir.path(), slot, name), name) {
             Stored::Serve(pem) => assert_eq!(pem.info.names, vec![name.to_string()]),
             other => panic!("{name}: {other:?}"),
         }

@@ -3,9 +3,12 @@
 //! client's last result for each, the tunnel's readiness; and the start of
 //! the HTTPS listener on the stored certificates.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use fohmixer_proto::client::{AbleSetStatus, CertStatus, HttpsStatus, RemoteStatus, TunnelStatus};
+use fohmixer_proto::client::{
+    AbleSetStatus, CertStatus, HttpsStatus, RemoteStatus, SiteStatus, TunnelStatus,
+};
 
 use crate::config::Config;
 use crate::https::Https;
@@ -48,6 +51,8 @@ struct Inner {
     bind_error: Option<String>,
     primary: NameState,
     ableset: NameState,
+    /// The `[sites]` names' (#317), by their place in the table.
+    sites: BTreeMap<usize, NameState>,
     tunnel: Option<TunnelStatus>,
 }
 
@@ -56,6 +61,7 @@ impl Inner {
         match slot {
             Slot::Primary => &mut self.primary,
             Slot::AbleSet => &mut self.ableset,
+            Slot::Site(n) => self.sites.entry(n).or_default(),
         }
     }
 }
@@ -165,6 +171,24 @@ impl RemoteState {
             sockets: 0,
         })
     }
+
+    /// The `sites` part of `/api/status` at `now` (#317): one per `[sites]`
+    /// name, in the table's order (`sockets` is the sites' own,
+    /// `sites::Sites::fill`).
+    pub fn sites(&self, config: &Config, https: Option<&Https>, now: i64) -> Vec<SiteStatus> {
+        let mut inner = self.inner();
+        let one = |(n, (name, upstream)): (usize, (&String, &String))| {
+            let slot = Slot::Site(n);
+            let serving = https.is_some_and(|https| https.serves(slot));
+            SiteStatus {
+                name: name.clone(),
+                upstream: upstream.clone(),
+                cert: inner.name(slot).status(serving, now),
+                sockets: 0,
+            }
+        };
+        config.sites.iter().enumerate().map(one).collect()
+    }
 }
 
 /// What the start does with the stored certificate of `name`.
@@ -212,14 +236,14 @@ pub fn serve_stored(
     slot: Slot,
     name: &str,
 ) {
-    let store = CertStore::slot(data_dir, slot);
+    let store = CertStore::slot(data_dir, slot, name);
     let outcome = match stored(&store, name) {
         Stored::Serve(pem) => serve(https, state, slot, name, &pem).err(),
         Stored::Missing => Some(match slot {
             Slot::Primary => format!(
                 "no certificate for {name} yet: HTTPS starts with the first one (plain HTTP serves meanwhile)"
             ),
-            Slot::AbleSet => format!(
+            Slot::AbleSet | Slot::Site(_) => format!(
                 "no certificate for {name} yet: it is served beside the [tls] name's once it is there"
             ),
         }),
@@ -330,6 +354,32 @@ mod tests {
     }
 
     #[test]
+    fn each_site_has_a_status_and_a_store_of_its_own() {
+        let two = config(
+            "[tls]\nname = \"foh.example.org\"\n[sites]\n\"b.example.org\" = \"http://127.0.0.1:8491\"\n\"a.example.org\" = \"http://127.0.0.1:8490\"\n",
+        );
+        let state = RemoteState::default();
+        state.acme_failed(Slot::Site(1), "limit".into());
+        let sites = state.sites(&two, None, 0);
+        let seen: Vec<_> = sites
+            .iter()
+            .map(|s| (&*s.name, &*s.upstream, s.cert.acme_failures))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("a.example.org", "http://127.0.0.1:8490", 0),
+                ("b.example.org", "http://127.0.0.1:8491", 1)
+            ]
+        );
+        assert!(state.sites(&config(""), None, 0).is_empty());
+        // The folder is the name's, whatever its place in the table.
+        let store = CertStore::slot(std::path::Path::new("/d"), Slot::Site(7), "A.example.org");
+        let folder = std::path::Path::new("/d/tls/sites/site-a.example.org");
+        assert_eq!(store.cert_path().parent(), Some(folder));
+    }
+
+    #[test]
     fn each_names_acme_results_are_its_own() {
         let state = RemoteState::default();
         let both = config(
@@ -344,6 +394,7 @@ mod tests {
                 let cert = state.ableset(&both, None, 0).unwrap().cert;
                 (cert.acme_error, cert.acme_failures, cert.last_issued)
             }
+            Slot::Site(_) => panic!("no site here"),
         };
         let failed = |why: &str, failures: u32| -> (Option<String>, u32, Option<i64>) {
             (Some(why.to_string()), failures, None)
@@ -422,7 +473,7 @@ mod tests {
         );
         let (chain, key) = ca.leaf(&["ableset.example.org"], now() - DAY, now() + 60 * DAY);
         let pem = crate::tls::checked(chain, key, "ableset.example.org").unwrap();
-        CertStore::slot(dir.path(), Slot::AbleSet)
+        CertStore::slot(dir.path(), Slot::AbleSet, "")
             .save(&pem)
             .unwrap();
         serve_stored(

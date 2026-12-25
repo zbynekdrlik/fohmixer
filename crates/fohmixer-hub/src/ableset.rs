@@ -95,6 +95,9 @@ pub mod proxy;
 
 use proxy::{Failure, Proxy};
 
+/// The app's name in the shared proxy's and tunnel's texts.
+const APP: &str = "AbleSet";
+
 /// Hop-by-hop headers (RFC 9110 §7.6.1): never forwarded either way, with
 /// every header the `Connection` header names.
 pub const HOP_BY_HOP: [&str; 9] = [
@@ -349,7 +352,7 @@ impl AbleSet {
         gate: Option<Arc<AccessGate>>,
         events: EventLog,
     ) -> Self {
-        let proxy = Proxy::new(&cfg.upstream, proxy::HEAD_TIMEOUT, proxy::MAX_BODY);
+        let proxy = Proxy::new(APP, &cfg.upstream, proxy::HEAD_TIMEOUT, proxy::MAX_BODY);
         Self::with_proxy(&cfg.name, tls, gate, events, proxy)
     }
 
@@ -585,7 +588,7 @@ impl AbleSet {
         let ended = match upgraded(page, ableset, bound, &mut stop).await {
             Ok((page, ableset)) => {
                 let (page, ableset) = (TokioIo::new(page), TokioIo::new(ableset));
-                pipe(page, ableset, &mut stop, HALF_CLOSE_GRACE).await
+                pipe(APP, page, ableset, &mut stop, HALF_CLOSE_GRACE).await
             }
             Err(why) => Ended {
                 up: 0,
@@ -1137,19 +1140,19 @@ impl Way {
         }
     }
 
-    /// The way, as a record's `why` names it.
-    pub fn name(self) -> &'static str {
+    /// The way, as a record's `why` names it (`app`: the other end).
+    pub fn name(self, app: &str) -> String {
         match self {
-            Self::Up => "the page to AbleSet",
-            Self::Down => "AbleSet to the page",
+            Self::Up => format!("the page to {app}"),
+            Self::Down => format!("{app} to the page"),
         }
     }
 
     /// The end its bytes come from.
-    pub fn source(self) -> &'static str {
+    pub fn source(self, app: &str) -> &str {
         match self {
             Self::Up => "the page",
-            Self::Down => "AbleSet",
+            Self::Down => app,
         }
     }
 }
@@ -1160,6 +1163,7 @@ impl Way {
 /// ends were dropped). Both closed: `closed`; else the first error, named
 /// by its way; else the end that did not close in time.
 pub fn why_ended(
+    app: &str,
     first: Way,
     how: &io::Result<()>,
     then: Option<&io::Result<()>>,
@@ -1167,14 +1171,14 @@ pub fn why_ended(
 ) -> String {
     let other = first.other();
     match (how, then) {
-        (Err(e), _) => format!("{}: {e}", first.name()),
-        (Ok(()), Some(Err(e))) => format!("{}: {e}", other.name()),
+        (Err(e), _) => format!("{}: {e}", first.name(app)),
+        (Ok(()), Some(Err(e))) => format!("{}: {e}", other.name(app)),
         (Ok(()), Some(Ok(()))) => "closed".to_string(),
         (Ok(()), None) => format!(
             "{} did not close within {} ms of {}'s close",
-            other.source(),
+            other.source(app),
             grace.as_millis(),
-            first.source()
+            first.source(app)
         ),
     }
 }
@@ -1305,6 +1309,7 @@ where
 /// down together (#90 review 8), bounded by [`CLOSE_BOUND`]. How it ended,
 /// with the bytes each way so far.
 pub(crate) async fn pipe<P, A>(
+    app: &str,
     page: P,
     ableset: A,
     stop: &mut watch::Receiver<bool>,
@@ -1336,8 +1341,8 @@ where
                 };
                 match after {
                     Rest::Stop => None,
-                    Rest::Ended(then) => Some(why_ended(way, &how, Some(&then), grace)),
-                    Rest::Open => Some(why_ended(way, &how, None, grace)),
+                    Rest::Ended(then) => Some(why_ended(app, way, &how, Some(&then), grace)),
+                    Rest::Open => Some(why_ended(app, way, &how, None, grace)),
                 }
             }
         }
@@ -1692,4 +1697,4 @@ pub fn down_answer(dest: Option<&str>, timed_out: bool) -> Response {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

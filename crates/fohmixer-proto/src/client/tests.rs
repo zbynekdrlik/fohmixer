@@ -799,6 +799,12 @@ fn api_bodies_round_trip() {
             },
             sockets: 2,
         }),
+        sites: vec![SiteStatus {
+            name: "mixer.example.org".into(),
+            upstream: "http://127.0.0.1:8490".into(),
+            cert: CertStatus::default(),
+            sockets: 2,
+        }],
         presenter: Some(PresenterStatus {
             url: "http://10.0.0.9:8080".into(),
             online: Some(true),
@@ -2247,6 +2253,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         client_reports: vec![],
         companion: None,
         ableset: None,
+        sites: vec![],
         presenter: None,
         reverb: ReverbStatus::default(),
         fader_links: vec![],

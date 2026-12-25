@@ -26,6 +26,8 @@ pub const CERT_FILE: &str = "cert.pem";
 pub const KEY_FILE: &str = "key.pem";
 /// AbleSet's store inside the `[tls]` name's folder (#90).
 pub const ABLESET_DIR: &str = "ableset";
+/// The folder of the `[sites]` names' folders in it (#317).
+pub const SITES_DIR: &str = "sites";
 /// A certificate is renewed when it has less than this left: 30 days.
 pub const RENEW_BEFORE_SECS: i64 = 30 * 24 * 60 * 60;
 
@@ -119,32 +121,34 @@ pub fn certified_key(chain: &str, key: &str) -> Result<Arc<CertifiedKey>, String
 }
 
 /// Which name a certificate is for (#90).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Slot {
     /// The `[tls]` name's: served to every client that names no other.
     Primary,
     /// AbleSet's name's (`[ableset]`).
     AbleSet,
+    /// A `[sites]` name's (#317), by its place in the table.
+    Site(usize),
 }
 
-/// The served certificates, chosen by the client's SNI: AbleSet's for its
-/// name, the `[tls]` name's for anything else, no SNI included (rustls's own
+/// The served certificates, chosen by the client's SNI: a further name's
+/// (AbleSet's, a `[sites]` one's) for that name, the `[tls]` name's for anything else, no SNI included (rustls's own
 /// `ResolvesServerCertUsingSni` answers none there, which would fail clients
 /// that work today).
 #[derive(Debug, Clone)]
 pub struct SniCerts {
     pub primary: Arc<CertifiedKey>,
-    /// AbleSet's name and certificate.
-    pub ableset: Option<(String, Arc<CertifiedKey>)>,
+    /// Every further name with its certificate.
+    pub others: Vec<(String, Arc<CertifiedKey>)>,
 }
 
 impl ResolvesServerCert for SniCerts {
     fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let key = match (&self.ableset, hello.server_name()) {
-            (Some((name, key)), Some(sni)) if sni.eq_ignore_ascii_case(name) => key,
-            _ => &self.primary,
-        };
-        Some(Arc::clone(key))
+        let key = hello.server_name().and_then(|sni| {
+            let named = |(name, _): &&(String, _)| sni.eq_ignore_ascii_case(name);
+            self.others.iter().find(named).map(|(_, key)| key)
+        });
+        Some(Arc::clone(key.unwrap_or(&self.primary)))
     }
 }
 
@@ -175,7 +179,8 @@ pub fn checked(chain: String, key: String, name: &str) -> Result<Pem, String> {
     Ok(Pem { chain, key, info })
 }
 
-/// The certificate store in `<data>/tls/` (AbleSet's: `<data>/tls/ableset/`).
+/// The certificate store in `<data>/tls/` (AbleSet's: `<data>/tls/ableset/`, a
+/// `[sites]` name's: `<data>/tls/sites/site-<name>/`).
 #[derive(Debug, Clone)]
 pub struct CertStore {
     dir: PathBuf,
@@ -184,16 +189,22 @@ pub struct CertStore {
 impl CertStore {
     /// The `[tls]` name's store of the data folder `data_dir`.
     pub fn new(data_dir: &Path) -> Self {
-        Self::slot(data_dir, Slot::Primary)
+        Self::slot(data_dir, Slot::Primary, "")
     }
 
-    /// The store of `slot` in the data folder `data_dir`.
-    pub fn slot(data_dir: &Path, slot: Slot) -> Self {
+    /// The store of `slot` in the data folder `data_dir`. A site's folder is
+    /// its `name` (a DNS name, `config.rs`; prefixed, as Windows reserves
+    /// folder names like `aux.example.org`), so a change of the table never
+    /// gives one name another's files.
+    pub fn slot(data_dir: &Path, slot: Slot, name: &str) -> Self {
         let tls = data_dir.join(TLS_DIR);
         Self {
             dir: match slot {
                 Slot::Primary => tls,
                 Slot::AbleSet => tls.join(ABLESET_DIR),
+                Slot::Site(_) => tls
+                    .join(SITES_DIR)
+                    .join(format!("site-{}", name.to_ascii_lowercase())),
             },
         }
     }
@@ -435,7 +446,7 @@ mod tests {
         let primary = certified_key(&chain, &key).unwrap();
         let config = sni_config(SniCerts {
             primary,
-            ableset: None,
+            others: Vec::new(),
         })
         .unwrap();
         assert_eq!(config.alpn_protocols, vec![b"http/1.1".to_vec()]);
