@@ -1786,6 +1786,10 @@ pub struct HubStatus {
     /// (and in an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takes: Option<crate::takes::TakesStatus>,
+    /// The recording of the band's mix (#320); none without `[review]` (and in an
+    /// older hub's answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::review::ReviewStatus>,
     /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
     /// defaults in an older hub's answer.
     #[serde(default)]

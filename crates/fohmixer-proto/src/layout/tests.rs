@@ -1376,6 +1376,73 @@ fn the_lufs_points_are_the_strips_with_lufs_each_track_once() {
     );
 }
 
+#[test]
+fn the_review_strips_are_every_strips_track_once_with_its_label_and_kind() {
+    let strip = |instance: &str, anchor: Value, kind: &str, label: Option<&str>| {
+        let mut v = json!({"kind": "strip", "binding": {"instance": instance, "anchor": anchor},
+            "strip_kind": kind});
+        if let Some(label) = label {
+            v["label"] = json!(label);
+        }
+        v
+    };
+    let layout = parse(json!({"schema": 2, "default_page": "p", "pages": [
+        {"id": "p", "title": "P", "rows": [{"sections": [
+            {"kind": "group", "id": "fx", "controls": [
+                strip("band", json!({"kind": "track_at", "index": 3}), "standard", Some("Vox 1")),
+                strip("band", json!({"kind": "track", "name": "Vocals bus"}), "standard", None),
+                strip("master", json!({"kind": "return", "name": "A-Hall long"}), "return", None),
+                strip("master", json!({"kind": "track_at", "index": 3}), "standard", None)]}]}]},
+        {"id": "view-FX", "title": "FX", "view": true, "rows": [{"sections": [
+            {"kind": "group", "id": "view-fx", "controls": [
+                strip("band", json!({"kind": "track_at", "index": 3}), "standard", Some("Again"))]}]}]}]}));
+    assert!(layout.validate().is_empty(), "{:?}", layout.validate());
+    let of =
+        |instance: &str, anchor: Anchor, target: &str, label: &str, kind: StripKind| ReviewStrip {
+            instance: instance.into(),
+            anchor,
+            target: target.into(),
+            label: label.into(),
+            kind,
+        };
+    let track = |name: &str| Anchor::Track { name: name.into() };
+    assert_eq!(
+        layout.review_strips(),
+        vec![
+            of(
+                "band",
+                Anchor::TrackAt { index: 3 },
+                "live_set tracks 3",
+                "Vox 1",
+                StripKind::Standard
+            ),
+            of(
+                "band",
+                track("Vocals bus"),
+                "live_set tracks[name=Vocals bus]",
+                "Vocals",
+                StripKind::Standard
+            ),
+            of(
+                "master",
+                Anchor::Return {
+                    name: "A-Hall long".into()
+                },
+                "live_set return_tracks[name=A-Hall long]",
+                "Hall",
+                StripKind::Return
+            ),
+            of(
+                "master",
+                Anchor::TrackAt { index: 3 },
+                "live_set tracks 3",
+                "live_set tracks 3",
+                StripKind::Standard
+            ),
+        ]
+    );
+}
+
 /// A binding of the band that names the `+CTRL` id `id` (#104).
 fn ctrl(id: &str) -> Value {
     json!({"instance": "band", "anchor": {"kind": "ctrl", "id": id}})
