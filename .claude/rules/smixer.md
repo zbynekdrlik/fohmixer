@@ -13,3 +13,4 @@ paths:
 - **Never `-MbcPort` for it:** that is the port of Live's own control script, in the toml and in the script's copy. The installer never touches `smixer.json`.
 - **Both hubs from 2.0.0.** An older FOH hub works through the link but says "start Live" and logs one unreadable frame a link; an older MBC hub does not know the file: a rollback below 2.0.0 is back on Live by itself, whatever the file says.
 - **Live's own LUFS devices go on sending to the hub beside smixer:** in a rehearsal the readings are Live's, by agreement with smixer (#314).
+- **The FOH hub comes back a little later:** about 0.3 s when the mixer it leaves answered; when that one was down, up to 2 s more (the FOH hub's own retry wait runs out first).

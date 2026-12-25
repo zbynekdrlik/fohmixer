@@ -322,6 +322,18 @@ fn an_instance_back_online_gets_its_writes_again() {
 }
 
 #[test]
+fn a_switch_between_live_and_smixer_is_another_mixer() {
+    // #314.
+    let live = view(false, "Show");
+    let mut smixer = view(false, "Show");
+    smixer.smixer = true;
+    assert!(other_mixer(Some(&live), &smixer));
+    assert!(other_mixer(Some(&smixer), &live));
+    assert!(!other_mixer(Some(&smixer), &smixer));
+    assert!(!other_mixer(None, &smixer), "its first report");
+}
+
+#[test]
 fn pings_carry_their_number_the_page_time_and_the_latest_round_trip() {
     // #43: the hub logs every ping; 100 ms apart they resolve a short stall.
     assert_eq!(PING_MS, 100);

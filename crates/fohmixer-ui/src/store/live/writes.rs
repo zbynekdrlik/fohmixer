@@ -39,6 +39,15 @@ impl LiveStore {
         }
     }
 
+    /// `instance` is another mixer now (#314): what the old one did not
+    /// confirm stays unsent.
+    pub(super) fn keep_back(self, instance: &str) {
+        let _ = self
+            .inner
+            .try_update_value(|i| i.intents.other_mixer(instance, dom::epoch_now()));
+        self.note_intents();
+    }
+
     /// `instance` is back (#43, L4): its open writes go again, as new
     /// writes in one `sets` message (#127: a linked tap's in one batch); a
     /// release too old to send blindly is `not_sent` now.

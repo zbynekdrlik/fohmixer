@@ -488,6 +488,32 @@ async fn a_switched_mixer_ends_the_link_and_the_next_one_gets_the_other() {
 }
 
 #[tokio::test]
+async fn a_switch_does_not_wait_for_a_mixer_that_hangs() {
+    // #314: it takes the connection and never answers.
+    let hangs = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = hangs.local_addr().unwrap().port();
+    let (switch, target) = watch::channel(Target { port, smixer: true });
+    let served = serve_target("127.0.0.1:0", target, Some(secret(1))).await;
+    let mut link = open_raw(served.addr, bearer(&secret(1))).await.unwrap();
+    next_text(&mut link).await;
+    let _open = hangs.accept().await.unwrap();
+    switch
+        .send(Target {
+            port: 1,
+            smixer: false,
+        })
+        .unwrap();
+    let frame = tokio::time::timeout(Duration::from_secs(1), link.next()).await;
+    match frame.expect("closed at once") {
+        Some(Ok(Message::Close(Some(close)))) => {
+            assert_eq!(close.reason.as_str(), "the mixer switched");
+        }
+        other => panic!("{other:?}"),
+    }
+    served.task.abort();
+}
+
+#[tokio::test]
 async fn a_link_that_lags_the_lufs_tap_counts_what_it_dropped() {
     let script = fake_script().await;
     let served = serve(script.port, Some(secret(1))).await;

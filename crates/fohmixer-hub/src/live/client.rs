@@ -1364,9 +1364,14 @@ mod tests {
         assert_eq!(handle.port(), port(&other));
         // Nothing listens: the retries come to wait 2 s.
         switch.send(to(dead, true)).unwrap();
-        while handle.snapshot().connect_failures < 4 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        let retried = async {
+            while handle.snapshot().connect_failures < 4 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), retried)
+            .await
+            .expect("four attempts");
         switch.send(to(port(&other), false)).unwrap();
         let taken = tokio::time::timeout(soon, other.accept()).await;
         assert!(taken.is_ok(), "the wait was given up");

@@ -452,6 +452,7 @@ impl HubInner {
             .instances
             .iter()
             .map(|cfg| {
+                let smixer = self.live.get(&cfg.name).is_some_and(LiveHandle::smixer);
                 let snap = self
                     .live
                     .get(&cfg.name)
@@ -475,8 +476,9 @@ impl HubInner {
                     script_missing: router::script_shown(
                         snap.online,
                         router.script_missing.contains(&cfg.name),
+                        smixer,
                     ),
-                    smixer: self.live.get(&cfg.name).is_some_and(LiveHandle::smixer),
+                    smixer,
                 }
             })
             .collect();

@@ -409,10 +409,11 @@ impl Server {
         {
             return "the link stalled";
         }
-        let script = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url))
-            .await
-            .ok()
-            .and_then(Result::ok);
+        let dial = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url));
+        let script = tokio::select! {
+            script = dial => script.ok().and_then(Result::ok),
+            () = moved(&mut target) => return switched(&mut to_link).await,
+        };
         let Some((script, _)) = script else {
             let close = CloseFrame {
                 code: CloseCode::Error,
@@ -455,14 +456,7 @@ impl Server {
                     }
                     Some(Ok(_)) => {}
                 },
-                () = moved(&mut target) => {
-                    let close = CloseFrame {
-                        code: CloseCode::Restart,
-                        reason: MIXER_SWITCHED.into(),
-                    };
-                    let _ = send(&mut to_link, Message::Close(Some(close))).await;
-                    return MIXER_SWITCHED;
-                }
+                () = moved(&mut target) => return switched(&mut to_link).await,
                 datagram = lufs.recv() => match datagram {
                     Ok(datagram) => {
                         if !send(&mut to_link, Message::Text(lufs_frame(&datagram).into())).await {
@@ -479,6 +473,19 @@ impl Server {
             }
         }
     }
+}
+
+/// Closes a link whose instance is another mixer now (#314).
+async fn switched<S>(to_link: &mut S) -> &'static str
+where
+    S: Sink<Message, Error = WsError> + Unpin,
+{
+    let close = CloseFrame {
+        code: CloseCode::Restart,
+        reason: MIXER_SWITCHED.into(),
+    };
+    let _ = send(to_link, Message::Close(Some(close))).await;
+    MIXER_SWITCHED
 }
 
 /// One write, ended after [`LINK_STALL`]: whether it went.

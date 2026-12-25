@@ -322,9 +322,20 @@ pub async fn walk(live: &LiveHandle) -> Result<Set, String> {
     Ok(set)
 }
 
-/// A cached answer and when its walk ended.
+/// Which mixer a walk reads (#314): smixer or Live, and its local port.
+type Mixer = (bool, u16);
+
+fn mixer_of(live: &LiveHandle) -> Mixer {
+    (live.smixer(), live.port())
+}
+
+/// Why a walk that spans a switch proves nothing.
+pub const SWITCHED: &str = "the mbc mixer was switched during the read";
+
+/// A cached answer, which mixer it is about and when its walk ended.
 #[derive(Debug, Clone)]
 struct Cached {
+    mixer: Mixer,
     at: Instant,
     answer: Answer,
 }
@@ -384,6 +395,7 @@ impl StreamProofs {
     pub async fn answer(&self, live: Option<&LiveHandle>, events: &EventLog) -> Answer {
         let mut last = self.last.lock().await;
         if let Some(cached) = last.as_ref()
+            && live.is_none_or(|live| mixer_of(live) == cached.mixer)
             && let Some(age_ms) = age_within(cached.at, Instant::now(), self.window)
         {
             let mut answer = cached.answer.clone();
@@ -399,7 +411,11 @@ impl StreamProofs {
             }
         };
         let started = Instant::now();
-        let result = walk(live).await.and_then(|set| decide(&set));
+        let mixer = mixer_of(live);
+        let mut result = walk(live).await.and_then(|set| decide(&set));
+        if mixer_of(live) != mixer {
+            result = Err(SWITCHED.to_string());
+        }
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let answer = Answer::of(result, now_ms());
         match &answer.reason {
@@ -413,6 +429,7 @@ impl StreamProofs {
         }
         events.record("stream_proof", record_fields(&answer, ms));
         *last = Some(Cached {
+            mixer,
             at: Instant::now(),
             answer: answer.clone(),
         });

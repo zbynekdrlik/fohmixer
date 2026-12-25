@@ -1686,6 +1686,7 @@ impl Router {
     /// An instance's state for one client.
     fn send_instance(&self, outbox: &Outbox, name: &str) {
         let state = self.states.get(name).cloned().unwrap_or_default();
+        let smixer = self.live.get(name).is_some_and(LiveHandle::smixer);
         outbox.instance(
             name,
             state.online,
@@ -1695,8 +1696,12 @@ impl Router {
                 busy: state.busy,
                 set_name: state.set_name,
                 linked: self.live.get(name).is_some_and(LiveHandle::linked),
-                script_missing: script::shown(state.online, self.script_missing.contains(name)),
-                smixer: self.live.get(name).is_some_and(LiveHandle::smixer),
+                script_missing: script::shown(
+                    state.online,
+                    self.script_missing.contains(name),
+                    smixer,
+                ),
+                smixer,
             },
         );
     }

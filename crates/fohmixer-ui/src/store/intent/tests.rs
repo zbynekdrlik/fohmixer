@@ -448,6 +448,35 @@ fn a_number_is_the_same_value_within_one_millionth() {
 }
 
 #[test]
+fn a_write_for_the_old_mixer_never_goes_to_the_new_one() {
+    // #314: a release still on its way and a held control, at a switch.
+    let mut intents = Intents::<&str>::default();
+    let (key, _) = intents.set(AT, json!(0.6), 0.0, true, None);
+    let (held, _) = intents.set(
+        ("band", "live_set tracks 1", "mute"),
+        json!(true),
+        50.0,
+        false,
+        None,
+    );
+    let (other, _) = intents.set(("master", TARGET, "value"), json!(0.1), 60.0, true, None);
+    intents.other_mixer("band", 100.0);
+    assert_eq!(intents.resend("band", 200.0), Resend::default());
+    assert_eq!(intents.state(&key, 200.0), State::NotSent);
+    assert_eq!(intents.state(&held, 200.0), State::NotSent);
+    assert_eq!(intents.state(&other, 200.0), State::Sending);
+    // The finger moves on: that goes to the new mixer.
+    intents.set(
+        ("band", "live_set tracks 1", "mute"),
+        json!(false),
+        300.0,
+        false,
+        None,
+    );
+    assert_eq!(intents.resend("band", 400.0).sets.len(), 1);
+}
+
+#[test]
 fn a_not_sent_write_live_already_holds_is_closed_by_its_value() {
     let mut intents = Intents::<&str>::default();
     let (key, _) = intents.set(AT, json!(0.6), 0.0, true, Some("flash"));

@@ -21,9 +21,10 @@ pub(super) fn smixer_fields(instance: &str, on: bool, port: u16) -> Value {
 }
 
 /// Whether an instance is told and shown `script_missing`: only while it
-/// is offline (the watch's verdict trails a connect by up to one look).
-pub fn shown(online: bool, missing: bool) -> bool {
-    !online && missing
+/// is offline (the watch's verdict trails a connect by up to one look) and
+/// never while it is smixer (#314, a switch likewise).
+pub fn shown(online: bool, missing: bool, smixer: bool) -> bool {
+    !online && missing && !smixer
 }
 
 impl Router {
@@ -150,10 +151,11 @@ mod tests {
 
     #[test]
     fn script_missing_is_shown_only_while_offline() {
-        assert!(super::shown(false, true));
-        assert!(!super::shown(true, true));
-        assert!(!super::shown(false, false));
-        assert!(!super::shown(true, false));
+        assert!(super::shown(false, true, false));
+        assert!(!super::shown(true, true, false));
+        assert!(!super::shown(false, false, false));
+        assert!(!super::shown(true, false, false));
+        assert!(!super::shown(false, true, true), "smixer has none");
     }
 
     #[tokio::test]
