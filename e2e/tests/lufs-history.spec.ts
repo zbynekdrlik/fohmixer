@@ -68,6 +68,36 @@ async function runsOf(graph: Locator): Promise<number> {
   return Number(await graph.getAttribute("data-runs"));
 }
 
+/**
+ * What is wrong with the visible texts `selector` names under `root`: each one
+ * cut off by its own box or outside `root`'s, and each two that lie over each
+ * other (over half a pixel).
+ */
+function crowded(root: Locator, selector: string): Promise<string[]> {
+  return root.evaluate((el, selector) => {
+    const outer = el.getBoundingClientRect();
+    const all = [...el.querySelectorAll<HTMLElement>(selector)].filter((e) => e.offsetParent !== null && (e.textContent ?? "").trim() !== "");
+    const wrong = all.flatMap((e) => {
+      const box = e.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(e);
+      const ink = text.getBoundingClientRect();
+      const cut = e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0;
+      const out = [box, ink].some((b) => b.left < outer.left - 0.5 || b.right > outer.right + 0.5);
+      return cut || out ? [`cut: ${e.textContent}`] : [];
+    });
+    all.forEach((a, i) => {
+      const x = a.getBoundingClientRect();
+      for (const b of all.slice(i + 1)) {
+        const y = b.getBoundingClientRect();
+        const over = Math.min(x.right, y.right) - Math.max(x.left, y.left) > 0.5 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 0.5;
+        if (over) wrong.push(`over each other: ${a.textContent} | ${b.textContent}`);
+      }
+    });
+    return wrong;
+  }, selector);
+}
+
 test.describe("A fader's LUFS history in its channel detail", () => {
   test.use({ viewport: { width: 1194, height: 834 } });
   let live: LiveClient;
@@ -324,6 +354,27 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await tap(third.getByTestId("detail-tab").nth(0));
     await expect(third.getByTestId("detail-pane-eq")).toBeVisible();
     await expect(third.getByTestId("lufs-history")).toHaveCount(0);
+  });
+
+  // The tablet upright (#319): the head's texts and keys were cut or lay over
+  // each other (the FADER readout under the chips), the time labels too.
+  test("on an upright tablet (820 x 1180) the head's texts and keys and the time labels are whole and apart", async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await openSurface(page);
+    await harness("/hub/layout", { layout: withLufs() });
+    expect(await hostLine("band", "maxdev lufs track 1 add rack")).toBe("MAXDEV 1");
+    expect(await hostLine("band", `tuner track 1 set '"Vox 1" +G:LUFS +LUFS:-25 +PIN'`)).toBe("TUNER 1");
+    expect(await hostLine("band", "lufs track 1 -250 -100")).toBe("LUFS 1");
+    await expect(lufsStrip(page, "Vox 1").getByTestId("lufs")).toHaveText("−25.0", { timeout: 10_000 });
+    const detail = await openVox(page);
+    await tap(detail.getByTestId("detail-tab").nth(1));
+    const history = detail.getByTestId("lufs-history");
+    await expect(history.getByTestId("lufs-history-now")).toHaveText("−25.0");
+    await expect(history.getByTestId("lufs-history-fader")).toHaveText(/^FADER /);
+    await expect(history.getByTestId("lufs-x").first()).toBeAttached();
+    expect(await crowded(history, ".lh-head > :not(.lh-chips), .lh-head .lh-chip")).toEqual([]);
+    expect(await crowded(history, ".lh-x span, .lh-axis")).toEqual([]);
+    expect(await crowded(detail.getByTestId("detail-middle"), ".mtab")).toEqual([]);
   });
 
   test("a strip without +LUFS keeps its middle box as before: no tabs, the EQ cards", async ({ page }) => {
