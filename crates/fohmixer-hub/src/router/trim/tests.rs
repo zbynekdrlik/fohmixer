@@ -867,6 +867,24 @@ async fn while_the_sets_tracks_are_read_a_mic_can_be_its_neighbour() {
         rig.router.trim.known.get(&vox()).map(|k| k.tenths),
         Some(-40)
     );
+    // The set opened again: the value known is the set's before, no page
+    // is told it as the trim's nor writes over what the set opened with.
+    rig.router.trim_set_closed("band");
+    rig.disconnect();
+    rig.connect();
+    rig.router.markers_pending = Some(Vec::new());
+    rig.found(-50).await;
+    assert_eq!(rig.device().tenths, None);
+    rig.router.markers_pending = None;
+    rig.set(0);
+    assert_eq!(refused_with(&page), "the trim is not known yet");
+    rig.router.trim_take(crate::events::now_ms());
+    rig.router.trim_tell();
+    assert_eq!(
+        (rig.device().tenths, rig.device().was),
+        (Some(-50), Some(-40))
+    );
+    assert_eq!(rig.changes(), [(-40, -50, ChangeBy::Set)]);
     // A track put in before it: the neighbour's trim has the same name.
     rig.router.markers_pending = Some(Vec::new());
     rig.gain(30);
@@ -896,6 +914,18 @@ async fn a_list_given_up_is_walked_again_once_its_devices_change() {
     rig.asked().await.answer(refuse());
     rig.turn().await;
     assert!(rig.keys().contains(&key), "it stays followed");
+    // A new layout asks Live for it again.
+    rig.router.subs.connected("band");
+    let asked = |rig: &mut Rig| {
+        let out = rig.router.subs.drain_outgoing();
+        out.iter()
+            .flat_map(|o| &o.commands)
+            .any(|c| c["args"]["prop"] == "devices")
+    };
+    assert!(asked(&mut rig));
+    assert!(!asked(&mut rig));
+    rig.router.trim_layout();
+    assert!(asked(&mut rig));
     rig.heard(TRACK, "devices", devices(&["Trim IN 1", "Echo"]));
     rig.walked().await;
     rig.gain(-40);

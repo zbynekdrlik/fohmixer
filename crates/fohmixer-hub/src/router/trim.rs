@@ -43,7 +43,7 @@ use crate::day_files;
 use crate::eq::walk::DEVICES;
 use crate::live::subs::{Cached, ClientId};
 use crate::outbox::Outbox;
-use crate::rules::lufs::known::{KnownTrims, TrimId};
+use crate::rules::lufs::known::{Known, KnownTrims, TrimId};
 use crate::rules::lufs::verdict::{Judge, Mic, Monitoring, counts, passes};
 use crate::trims::{Job, KNOWN, TODAY, TrimStore};
 
@@ -281,6 +281,17 @@ impl Router {
             self.trim_unfollow_where(|mic, _| *mic == of);
         }
         self.trim.tries.anew(|_| true);
+        // A list whose walk failed is listed again, a given-up one too.
+        let stale: Vec<String> = self
+            .trim
+            .mics
+            .iter()
+            .filter(|m| m.stale)
+            .map(MicIo::list_key)
+            .collect();
+        for key in stale {
+            self.trim_unfollow(&key);
+        }
         self.trim_follow();
         self.trim_tell();
     }
@@ -689,16 +700,24 @@ impl Router {
         self.trim.unkept |= counted;
     }
 
+    /// What is known of `mic`'s trim: nothing until Live said its value and
+    /// that was taken ([`Router::trim_take`]); before, the value known can be
+    /// that of the set before.
+    fn trim_known(&self, mic: &MicIo, followed: &Followed) -> Option<&Known> {
+        followed.heard?;
+        let id = mic.id(&followed.found.name);
+        let known = self.trim.known.get(&id)?;
+        self.trim.opened.contains(&key_of(&id)).then_some(known)
+    }
+
     /// A mic's trims as the pages are told of them.
     fn trim_devices_of(&self, mic: &MicIo) -> Vec<TrimDevice> {
         mic.trims
             .iter()
             .map(|followed| {
-                let name = &followed.found.name;
-                let known = self.trim.known.get(&mic.id(name));
-                let known = known.filter(|_| followed.heard.is_some());
+                let known = self.trim_known(mic, followed);
                 TrimDevice {
-                    name: name.clone(),
+                    name: followed.found.name.clone(),
                     tenths: known.map(|k| k.tenths),
                     was: known.and_then(|k| k.was),
                     unsaved: known.and_then(|k| k.unsaved),
@@ -841,16 +860,17 @@ impl Router {
         if self.retry_due(instance) == Due::Wait {
             return Err("Live is busy".to_string());
         }
-        let mic = &mut self.trim.mics[at];
+        let mic = &self.trim.mics[at];
         let label = mic.point.label.clone();
-        let followed = mic
+        let place = mic
             .trims
-            .iter_mut()
-            .find(|t| t.found.name == device)
+            .iter()
+            .position(|t| t.found.name == device)
             .ok_or("unknown trim")?;
-        if followed.heard.is_none() {
+        if self.trim_known(mic, &mic.trims[place]).is_none() {
             return Err("the trim is not known yet".to_string());
         }
+        let followed = &mut self.trim.mics[at].trims[place];
         if followed.writing {
             return Err("another change is on its way".to_string());
         }
