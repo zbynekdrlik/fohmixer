@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
 import {
+  HUB_SOCKET,
   LiveClient,
   MBC_BASE,
   frames,
@@ -290,6 +291,43 @@ test.describe("The MBC hub and its instance link (#184)", () => {
     await expect.poll(() => faderValue(fader), { timeout: UP }).toBeCloseTo(0.42, 3);
     await mbc.close();
     expect(errors).toEqual([]);
+  });
+
+  test("a write the old mixer never confirmed is not sent to the new one (#314)", async ({ page }) => {
+    // The page hears no ack, so its write stays open across the switch, and
+    // the finger stays on the fader, so its age keeps nothing back.
+    const writes: string[] = [];
+    await page.routeWebSocket(HUB_SOCKET, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        if (typeof message === "string" && /"type":"sets?"/.test(message)) writes.push(message);
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        if (typeof message === "string" && message.includes('"type":"ack"')) return;
+        ws.send(message);
+      });
+    });
+    await openMbc(page);
+    const fader = mbcStrip(page, "Hand 1").getByTestId("fader");
+    await expect.poll(() => faderValue(fader), { timeout: UP }).toBeCloseTo(0.85, 2);
+    const box = (await fader.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    try {
+      for (let i = 1; i <= 4; i++) await page.mouse.move(x, y + 8 * i);
+      await expect.poll(() => writes.length).toBeGreaterThan(0);
+      await harness("/mbc-hub/smixer", { on: true });
+      await mbcStripsSayStartOnTheMbcPc(page, SMIXER_HINT);
+      const before = writes.length;
+      await harness("/mbc-hub/smixer", { on: false });
+      await expect(page.getByTestId("strip-hint")).toHaveCount(0, { timeout: UP });
+      await frames(page);
+      expect(writes.slice(before), "nothing sent again to the other mixer").toEqual([]);
+    } finally {
+      await page.mouse.up();
+    }
   });
 
   for (const size of [IPAD, { width: 844, height: 390 }]) {
