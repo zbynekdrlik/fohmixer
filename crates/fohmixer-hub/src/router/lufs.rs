@@ -548,6 +548,8 @@ impl Router {
                 let acts = self.lufs.rule.named(instance, &set, now);
                 self.lufs_apply(acts);
                 self.lufs_lists();
+                // The recording may name the main track (#320).
+                self.review_lists();
             }
             Err(why) => {
                 let failures = self.lufs.failures.entry(instance.to_string()).or_insert(0);

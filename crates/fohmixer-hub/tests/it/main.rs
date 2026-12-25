@@ -42,6 +42,7 @@ mod presenter;
 mod rec;
 mod remote;
 mod reverb;
+mod review;
 mod roles;
 mod scenes;
 mod sectors;

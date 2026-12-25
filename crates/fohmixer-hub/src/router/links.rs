@@ -95,6 +95,7 @@ mod tests {
             autotune: Vec::new(),
             lufs: Vec::new(),
             claps: None,
+            review: Vec::new(),
         }
     }
 

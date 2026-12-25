@@ -93,6 +93,8 @@ mod rec;
 mod retries;
 #[path = "router/reverb.rs"]
 mod reverb;
+#[path = "router/review.rs"]
+mod review;
 mod script;
 #[path = "router/takes.rs"]
 mod takes;
@@ -122,6 +124,8 @@ mod unfold;
 pub use claps::{CLAPS_CLIENT, ClapsSetup};
 pub use lufs::LUFS_TICK;
 pub(crate) use lufs::lufs_ticks;
+pub use review::REVIEW_CLIENT;
+pub(crate) use review::review_ticks;
 pub use scenes::SCENES_CLIENT;
 pub use songmap::Missing as SongMapMissing;
 pub use takes::{TAKES_CLIENT, TakesMsg};
@@ -248,6 +252,8 @@ pub enum RouterMsg {
         autotune: Vec<AutotuneTarget>,
         /// The loudness points (`Layout::lufs_points`, #151).
         lufs: Vec<fohmixer_proto::layout::LufsPoint>,
+        /// The strips' tracks (`Layout::review_strips`, #320).
+        review: Vec<fohmixer_proto::layout::ReviewStrip>,
         /// The Claps track (`Layout::claps_track`, #220).
         claps: Option<fohmixer_proto::layout::ClapsTrack>,
     },
@@ -668,6 +674,8 @@ pub enum RouterMsg {
     },
     /// The vocal takes' own messages (#299).
     Takes(takes::TakesMsg),
+    /// The recording of the band's mix is told what is new (#320).
+    ReviewTick,
     /// The claps' tick (#220): the device's words again.
     ClapsTick,
     /// The hello listener bound (its address) or not (why) (#220).
@@ -814,6 +822,8 @@ pub struct Router {
     claps: claps::ClapsIo,
     /// The vocal takes (#299); none without `[takes]`.
     takes: Option<takes::TakesIo>,
+    /// The recording of the band's mix (#320); none without `[review]`.
+    review: Option<review::ReviewIo>,
     /// Every instance's transport (#104, D18), by instance.
     transport: BTreeMap<String, TransportWatch>,
     layout_rev: u64,
@@ -946,6 +956,7 @@ impl Router {
             scenes,
             claps: claps::ClapsIo::default(),
             takes: None,
+            review: None,
             state,
             transport,
             layout_rev: 0,
@@ -1204,6 +1215,7 @@ impl Router {
                 autotune,
                 lufs,
                 claps,
+                review,
             } => {
                 // Two producers (the file's poll and the markers, #68): an
                 // older revision arriving late never replaces a newer one.
@@ -1221,6 +1233,7 @@ impl Router {
                 self.links_layout(fader_leaders);
                 self.scenes_watch();
                 self.claps_layout(claps);
+                self.review_layout(review);
                 let actions = self.unfold.set_strips(strips);
                 self.unfold_apply(actions);
                 self.names.set_targets(targets);
@@ -1263,6 +1276,7 @@ impl Router {
                                 scenes::SCENES_CLIENT,
                                 claps::CLAPS_CLIENT,
                                 takes::TAKES_CLIENT,
+                                review::REVIEW_CLIENT,
                             ];
                             (n.clone(), self.subs.subscriptions_besides(n, &own))
                         })
@@ -1283,6 +1297,7 @@ impl Router {
                                 scenes::SCENES_CLIENT,
                                 claps::CLAPS_CLIENT,
                                 takes::TAKES_CLIENT,
+                                review::REVIEW_CLIENT,
                             ];
                             (n.clone(), self.subs.listeners_besides(n, &own))
                         })
@@ -1556,6 +1571,7 @@ impl Router {
             RouterMsg::ClapStop { client } => self.claps_stop(client),
             RouterMsg::ClapsHello { hello } => self.claps_hello(hello, std::time::Instant::now()),
             RouterMsg::Takes(msg) => self.takes_msg(msg),
+            RouterMsg::ReviewTick => self.review_tick(),
             RouterMsg::ClapsTick => self.claps_tick(std::time::Instant::now()),
             RouterMsg::ClapsListen { addr, error } => self.claps_listen(&addr, error),
             RouterMsg::ClapsClips { read, outcome, ms } => self.claps_clips(read, outcome, ms),
@@ -1907,6 +1923,7 @@ impl Router {
             "args": {"prop": "mute", "value": mute},
         })]);
         let what = target.target.clone();
+        let (instance, stage) = (target.instance.clone(), target.target.clone());
         let events = self.io.events.clone();
         tokio::spawn(async move {
             if let Some(problem) = write_failure(&result.await) {
@@ -1917,6 +1934,7 @@ impl Router {
                 );
             }
         });
+        self.review_stage_wrote(&instance, &stage);
     }
 
     /// Carries out the unfold keeper's actions (#58): its subscriptions
@@ -2055,6 +2073,7 @@ impl Router {
         let mut rec_items: Vec<ValueItem> = Vec::new();
         let mut claps_items: Vec<ValueItem> = Vec::new();
         let mut takes_items: Vec<ValueItem> = Vec::new();
+        let mut review_items: Vec<ValueItem> = Vec::new();
         for (client, item) in self.subs.take_deliveries() {
             if client == RULES_CLIENT {
                 if let Some(heard) = transport_heard(item.value, item.error) {
@@ -2091,6 +2110,8 @@ impl Router {
                 claps_items.push(item);
             } else if client == takes::TAKES_CLIENT {
                 takes_items.push(item);
+            } else if client == review::REVIEW_CLIENT {
+                review_items.push(item);
             } else if let Some(outbox) = self.clients.get(&client) {
                 // A meter key that carries a point's levels (#151 §3.4)
                 // never gets Live's own value.
@@ -2112,7 +2133,10 @@ impl Router {
             self.lufs_lists();
             self.rec_lists();
             self.takes_lists();
+            // The recording's tracks found and its strips named again (#320).
+            self.review_lists();
         }
+        self.review_values(review_items);
         for item in lufs_items {
             self.lufs_value(&item.sub, item.value);
         }
@@ -2161,6 +2185,7 @@ pub fn layout_msg(rev: u64, served: Option<&Layout>, stage_ctrl: Option<CtrlId>)
         autotune: served.map(Layout::autotune_targets).unwrap_or_default(),
         lufs: served.map(Layout::lufs_points).unwrap_or_default(),
         claps: served.and_then(Layout::claps_track),
+        review: served.map(Layout::review_strips).unwrap_or_default(),
     }
 }
 
@@ -3248,6 +3273,7 @@ mod tests {
             fader_leaders: Vec::new(),
             autotune: Vec::new(),
             lufs: Vec::new(),
+            review: Vec::new(),
             claps: None,
         });
         assert_eq!(first.take().unwrap(), vec![ServerMsg::Layout { rev: 1 }]);
@@ -3281,6 +3307,7 @@ mod tests {
             fader_leaders: Vec::new(),
             autotune: Vec::new(),
             lufs: Vec::new(),
+            review: Vec::new(),
             claps: None,
         };
         router.handle(layout(2));
@@ -3303,6 +3330,7 @@ mod tests {
             fader_leaders: Vec::new(),
             autotune: Vec::new(),
             lufs: Vec::new(),
+            review: Vec::new(),
             claps: None,
         };
         router.handle(layout(1, vec![("band".into(), "Keys 1".into())]));
@@ -3342,6 +3370,7 @@ mod tests {
             fader_leaders: Vec::new(),
             autotune: Vec::new(),
             lufs: Vec::new(),
+            review: Vec::new(),
             claps: None,
         });
         // The read goes to an offline instance: its failure comes back…
