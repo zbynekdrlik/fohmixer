@@ -238,6 +238,34 @@ mod tests {
         assert_eq!(last_granule(file.ogg.inner()), Some(50 * 960));
     }
 
+    /// Counts the times it is told to write out what it holds.
+    #[derive(Default)]
+    struct Out(usize);
+
+    impl Write for Out {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0 += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_disk_gets_whole_pages_only() {
+        let mut file = OpusFile::new(Out::default(), 7, 120, "v", "t").unwrap();
+        assert_eq!(file.ogg.inner().0, 2, "its two heads");
+        for n in 0..50 {
+            file.push(vec![0xFC, n]).unwrap();
+        }
+        assert_eq!(file.ogg.inner().0, 2);
+        file.push(vec![0xFC, 50]).unwrap();
+        assert_eq!(file.ogg.inner().0, 3, "a second");
+        assert_eq!(file.finish().unwrap().0, 4);
+    }
+
     #[test]
     fn a_file_without_a_packet_is_one_silent_packet_long() {
         let bytes = file(0);

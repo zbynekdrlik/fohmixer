@@ -289,16 +289,18 @@ fn a_song_is_a_file_of_the_mixs_tone_with_the_faders_and_who_moved_them() {
         assert_eq!(rig.master.listendev("listenrack track 0"), 1);
 
         // A page's fader, STAGE AUT's mute, then Live's own move and a
-        // page's mute of the PA, which ends nothing.
+        // page's mute of the PA, which ends nothing, and its end.
         c.write("band", VOX, "value", json!(0.6), 1, true).await;
         stage_aut(&mut c, true).await;
         tokio::time::sleep(Duration::from_millis(900)).await;
         assert!((rig.band.param(VOX, "value", 0.4) - 0.4).abs() < 1e-3);
-        c.write("master", HALL_PATH, "mute", json!(true), 2, true)
-            .await;
-        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        for (muted, seq) in [(true, 2), (false, 3)] {
+            c.write("master", HALL_PATH, "mute", json!(muted), seq, true)
+                .await;
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        }
 
-        // The next song ends the file and starts its own, muted or not.
+        // The next song ends the file and starts its own.
         rig.band.song_time(510.0);
         rig.recording("057 Quiet Hill").await;
         let files = rig.files();
@@ -375,9 +377,9 @@ fn a_song_is_a_file_of_the_mixs_tone_with_the_faders_and_who_moved_them() {
             [(&json!(true), "rule:stage_aut")]
         );
         let muted = changes(&lines, ReviewPlace::Path(2), ReviewPart::Mute);
-        assert_eq!(muted.len(), 1, "{muted:?}");
-        assert_eq!(muted[0].v, json!(true));
-        assert!(muted[0].by.starts_with("page "), "{muted:?}");
+        let values: Vec<_> = muted.iter().map(|c| c.v.clone()).collect();
+        assert_eq!(values, [json!(true), json!(false)]);
+        assert!(muted.iter().all(|c| c.by.starts_with("page ")), "{muted:?}");
         // How loud each second is: the tone's -11.1 dB from its start on.
         let loud: Vec<(u64, f64)> = lines
             .iter()
@@ -394,8 +396,9 @@ fn a_song_is_a_file_of_the_mixs_tone_with_the_faders_and_who_moved_them() {
             "{loud:?}"
         );
         let (head, _) = files.history(&two.file);
-        assert_eq!(head.path[2].state.mute, Some(true), "the whole state again");
+        assert_eq!(head.path[2].state.mute, Some(false));
         assert!(near(&json!(head.strips[0].state.volume), 0.4), "{head:?}");
+        assert_eq!(head.strips[1].state.mute, Some(true), "the whole state");
         assert!(head.mark.beat.is_some_and(|b| b >= 510.0), "{head:?}");
 
         let steps: Vec<&Value> = records

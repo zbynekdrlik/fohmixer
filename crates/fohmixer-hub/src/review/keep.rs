@@ -4,14 +4,14 @@
 //! seen here: anything else in the folder is never read or deleted.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewHead};
 use time::OffsetDateTime;
 
 use super::opus_file::{last_granule, len_ms};
-use crate::day_files::{UtcDate, expired, parse_ymd, ymd};
+use crate::day_files::{UtcDate, expired, last_byte, needs_newline, parse_ymd, ymd};
 
 /// The files' names begin with it.
 pub const STEM: &str = "song";
@@ -104,38 +104,51 @@ pub fn path_of(dir: &Path, name: &str, ending: &str) -> PathBuf {
     dir.join(format!("{name}.{ending}"))
 }
 
-/// Deletes a recording's files (one that is not there is no error).
-pub fn remove(dir: &Path, name: &str) -> io::Result<()> {
+/// Deletes a recording's files; whether none is there any more. One that
+/// cannot be deleted (a player or a backup holds it) stops nothing: the next
+/// sweep tries again.
+pub fn remove(dir: &Path, name: &str) -> bool {
+    let mut gone = true;
     for ending in [SOUND, HISTORY] {
         match std::fs::remove_file(path_of(dir, name, ending)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => {
+                tracing::warn!(file = %name, ending, error = %e, "review: a recording's file cannot be deleted");
+                gone = false;
+            }
         }
     }
-    Ok(())
+    gone
 }
 
-/// The index (a line that does not parse is left out).
+/// The index (a line that is torn or does not parse is left out).
 pub fn index(dir: &Path) -> io::Result<Vec<Recording>> {
-    match std::fs::read_to_string(dir.join(REVIEW_INDEX)) {
-        Ok(text) => Ok(text
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
+    match std::fs::read(dir.join(REVIEW_INDEX)) {
+        Ok(bytes) => Ok(bytes
+            .split(|b| *b == b'\n')
+            .filter_map(|line| serde_json::from_slice(line).ok())
             .collect()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e),
     }
 }
 
-/// One line more in the index.
+/// One line more in the index, on a line of its own after a torn one.
 pub fn append(dir: &Path, recording: &Recording) -> io::Result<()> {
-    let mut line = serde_json::to_vec(recording)?;
-    line.push(b'\n');
-    std::fs::OpenOptions::new()
+    let mut file = std::fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
-        .open(dir.join(REVIEW_INDEX))?
-        .write_all(&line)
+        .open(dir.join(REVIEW_INDEX))?;
+    let size = file.metadata()?.len();
+    let mut line = Vec::new();
+    if needs_newline(last_byte(&mut file, size)?) {
+        line.push(b'\n');
+    }
+    line.extend(serde_json::to_vec(recording)?);
+    line.push(b'\n');
+    file.write_all(&line)
 }
 
 /// Writes the whole index.
@@ -152,8 +165,10 @@ pub fn write_index(dir: &Path, recordings: &[Recording]) -> io::Result<()> {
 /// start from its history's first line, its length from its last whole page;
 /// none when either cannot be read.
 pub fn recovered(dir: &Path, name: &str, stored: Stored, pre_skip: u16) -> Option<Recording> {
-    let history = std::fs::read_to_string(path_of(dir, name, HISTORY)).ok()?;
-    let head: ReviewHead = serde_json::from_str(history.lines().next()?).ok()?;
+    let history = std::fs::File::open(path_of(dir, name, HISTORY)).ok()?;
+    let mut line = Vec::new();
+    BufReader::new(history).read_until(b'\n', &mut line).ok()?;
+    let head: ReviewHead = serde_json::from_slice(&line).ok()?;
     let granule = last_granule(&tail(&path_of(dir, name, SOUND)).ok()?)?;
     Some(Recording {
         day: ymd(stored.day),
@@ -189,11 +204,13 @@ pub fn sweep(
 ) -> io::Result<(u64, u64)> {
     let mut kept = stored(dir)?;
     let old = gone(kept.values().copied(), today, keep_days, max_bytes);
-    for (name, _) in kept.iter().filter(|(_, s)| old.contains(&s.day)) {
-        remove(dir, name)?;
-        tracing::info!(file = %name, "review: an old recording deleted");
-    }
-    kept.retain(|_, s| !old.contains(&s.day));
+    kept.retain(|name, s| {
+        let goes = old.contains(&s.day) && remove(dir, name);
+        if goes {
+            tracing::info!(file = %name, "review: an old recording deleted");
+        }
+        !goes
+    });
     let before = index(dir)?;
     let mut now: Vec<Recording> = before
         .iter()
@@ -411,6 +428,64 @@ mod tests {
         );
         assert_eq!(index(dir.path()).unwrap(), []);
         assert!(!dir.path().join(REVIEW_INDEX).exists(), "nothing to say");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_deleted_stops_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let names = [NOON - 4 * DAY_MS, NOON - 3 * DAY_MS, NOON].map(|at| write(dir, at, 1));
+        // A folder in a sound file's place: no file to delete.
+        std::fs::remove_file(path_of(dir, &names[0], SOUND)).unwrap();
+        std::fs::create_dir(path_of(dir, &names[0], SOUND)).unwrap();
+        let today = day("2026-12-27");
+        assert_eq!(sweep(dir, today, (2, u64::MAX), None).unwrap().0, 2);
+        assert!(
+            !path_of(dir, &names[1], SOUND).exists(),
+            "the next one goes"
+        );
+        assert!(path_of(dir, &names[2], SOUND).exists());
+        assert!(!remove(dir, &names[0]), "still there");
+        assert!(remove(dir, "song-2020-01-01-000000000"), "none there");
+    }
+
+    #[test]
+    fn an_index_that_cannot_be_read_is_an_error_and_none_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(index(dir.path()).unwrap(), []);
+        std::fs::create_dir(dir.path().join(REVIEW_INDEX)).unwrap();
+        assert!(index(dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_torn_line_costs_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let name = write(dir, NOON, 1);
+        let history = path_of(dir, &name, HISTORY);
+        let mut bytes = std::fs::read(&history).unwrap();
+        // Cut inside a letter of two bytes, as a crash may leave it.
+        bytes.extend("\n{\"t\":4,\"c\":\"\u{e1}".as_bytes());
+        bytes.pop();
+        std::fs::write(&history, &bytes).unwrap();
+        let today = day("2026-12-27");
+        sweep(dir, today, (365, u64::MAX), Some(0)).unwrap();
+        let one = index(dir).unwrap();
+        assert_eq!((one.len(), one[0].file.as_str()), (1, name.as_str()));
+        let path = dir.join(REVIEW_INDEX);
+        let whole = std::fs::read(&path).unwrap();
+        std::fs::write(&path, [&whole, "{\"day\":\"\u{e1}".as_bytes()].concat()).unwrap();
+        let torn = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &torn[..torn.len() - 1]).unwrap();
+        assert_eq!(index(dir).unwrap(), one);
+        append(dir, &one[0]).unwrap();
+        append(dir, &one[0]).unwrap();
+        assert_eq!(
+            index(dir).unwrap(),
+            [one.clone(), one.clone(), one].concat()
+        );
+        let lines = std::fs::read(&path).unwrap();
+        assert_eq!(lines.split(|b| *b == b'\n').count(), 5, "no empty line");
     }
 
     #[test]

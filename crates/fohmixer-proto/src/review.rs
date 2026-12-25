@@ -167,7 +167,7 @@ pub struct ReviewChange {
 }
 
 /// What a tick found new.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReviewLine {
     /// Since the file's start, ms.
     pub t: u64,
@@ -190,6 +190,20 @@ pub struct ReviewLine {
     /// A line of its own, as `rms`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hole_ms: Option<u64>,
+}
+
+impl ReviewLine {
+    /// A line at `t` that says nothing yet.
+    pub fn at(t: u64) -> Self {
+        Self {
+            t,
+            marks: Vec::new(),
+            c: Vec::new(),
+            strips: None,
+            rms: None,
+            hole_ms: None,
+        }
+    }
 }
 
 /// How a file ended.
@@ -421,7 +435,7 @@ mod tests {
                     by: BY_LIVE.into(),
                 },
             ],
-            ..ReviewLine::default()
+            ..ReviewLine::at(0)
         };
         let text = json!({"t": 400, "c": [
             {"strip": 0, "p": "volume", "v": 0.5, "by": "page 3"},
@@ -441,7 +455,7 @@ mod tests {
                     jump: true,
                 },
             ],
-            ..ReviewLine::default()
+            ..ReviewLine::at(0)
         };
         let text = json!({"t": 1000, "marks": [
             {"t": 980, "beat": 67.46, "tempo": 120.0, "playing": true},
@@ -453,7 +467,7 @@ mod tests {
             t: 2000,
             rms: Some(-18.3),
             hole_ms: Some(1000),
-            ..ReviewLine::default()
+            ..ReviewLine::at(0)
         };
         assert_eq!(
             serde_json::to_value(&line).unwrap(),

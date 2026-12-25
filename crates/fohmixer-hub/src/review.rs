@@ -136,8 +136,6 @@ pub fn relisten(sound_ms: u64, asked_ms: u64, now_ms: u64) -> bool {
 struct Now {
     run: Run,
     started: Instant,
-    /// No sound came yet in the listen this file started.
-    trial: bool,
     /// The writes that had failed before it.
     failures: u64,
 }
@@ -156,6 +154,8 @@ pub struct Recorder {
     begun: Instant,
     now: Option<Now>,
     lease: Option<Lease>,
+    /// No sound came yet since the listen began: a file of it is none.
+    trial: bool,
     /// The matrices heard, when the last came and when it was last asked
     /// for.
     sound: (u64, u64, u64),
@@ -187,6 +187,7 @@ impl Recorder {
             begun: Instant::now(),
             now: None,
             lease: None,
+            trial: false,
             sound: (0, 0, 0),
             pause: None,
             refused: None,
@@ -210,6 +211,7 @@ impl Recorder {
         }
         self.marks.append(&mut tick.marks);
         let now_ms = self.ms(tick.at);
+        self.hear_sound(now_ms);
         let (failures, disk) = {
             let disk = self.review.disk.get();
             (disk.failures, disk.shut().map(str::to_string))
@@ -239,9 +241,7 @@ impl Recorder {
             Step::Next(ended) => {
                 self.write(&tick, now_ms);
                 self.end(ended, tick.at);
-                if disk.is_none() {
-                    self.start(&tick, now_ms, failures);
-                }
+                self.start(&tick, now_ms, failures);
             }
             Step::End(ended) => {
                 self.write(&tick, now_ms);
@@ -281,9 +281,9 @@ impl Recorder {
                 strips,
             }),
         });
-        let trial = self.lease.is_none();
-        if trial {
+        if self.lease.is_none() {
             self.listen(now_ms);
+            self.trial = true;
         }
         self.refused = None;
         self.now = Some(Now {
@@ -293,7 +293,6 @@ impl Recorder {
                 played_ms: now_ms,
             },
             started: tick.at,
-            trial,
             failures,
         });
     }
@@ -313,10 +312,16 @@ impl Recorder {
         self.sound = (self.queue.heard(), now_ms, now_ms);
     }
 
+    /// The file ends; one no sound ever came for is none.
     fn end(&mut self, ended: ReviewEnd, at: Instant) {
-        if self.now.take().is_some() {
-            self.queue.order(Order::Close { at, ended });
+        if self.now.take().is_none() {
+            return;
         }
+        self.queue.order(if self.trial {
+            Order::Discard
+        } else {
+            Order::Close { at, ended }
+        });
     }
 
     /// The file is gone, the listen with it.
@@ -325,18 +330,22 @@ impl Recorder {
         self.lease = None;
     }
 
-    /// Whether the file's sound comes: one without any is given up, one
-    /// whose sound went asks for it anew.
-    fn listen_on(&mut self, now_ms: u64) {
-        let Some(now) = &mut self.now else {
-            return;
-        };
+    /// Whether sound came since the last look.
+    fn hear_sound(&mut self, now_ms: u64) {
         let heard = self.queue.heard();
         if heard != self.sound.0 {
             self.sound = (heard, now_ms, self.sound.2);
-            now.trial = false;
+            self.trial = false;
         }
-        if soundless(now.trial, now.run.started_ms, now_ms) {
+    }
+
+    /// Whether the file's sound comes: one without any is given up, one
+    /// whose sound went asks for it anew.
+    fn listen_on(&mut self, now_ms: u64) {
+        let Some(now) = &self.now else {
+            return;
+        };
+        if soundless(self.trial, now.run.started_ms, now_ms) {
             let why = self.soundless_why();
             tracing::warn!(why = %why, "review: the mix's sound does not come: no recording");
             self.queue.order(Order::Discard);
@@ -421,7 +430,9 @@ impl Recorder {
 
     /// The hub stops: the file ends.
     fn stop(&mut self) {
-        self.end(ReviewEnd::HubStopped, Instant::now());
+        let now = Instant::now();
+        self.hear_sound(self.ms(now));
+        self.end(ReviewEnd::HubStopped, now);
         self.lease = None;
         self.queue.order(Order::Stop);
     }

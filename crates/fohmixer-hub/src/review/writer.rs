@@ -259,6 +259,9 @@ impl Writer {
     /// One order; a failed write ends the file.
     fn take(&mut self, order: Order) {
         let done = match order {
+            // The close queued just before it failed: the task hears of it
+            // with its next tick and starts another once the disk works.
+            Order::Open { .. } if self.failed.is_some() => Ok(()),
             Order::Open {
                 name,
                 started,
@@ -267,7 +270,10 @@ impl Writer {
             Order::Sound { at, packets, lost } => self.sound(at, packets, lost),
             Order::Line(line) => self.line(line),
             Order::Close { at, ended } => self.close(at, ended),
-            Order::Discard => self.discard(),
+            Order::Discard => {
+                self.discard();
+                Ok(())
+            }
             Order::Stop => Ok(()),
         };
         if let Err(e) = done {
@@ -298,7 +304,8 @@ impl Writer {
         self.shared.get().writing = Some(Writing {
             file: name.clone(),
             song,
-            ..Writing::default()
+            len_ms: 0,
+            gaps: ReviewGaps::default(),
         });
         self.open = Some(Open {
             day: date_of(i64::try_from(head.started_ms).unwrap_or(0)),
@@ -379,11 +386,13 @@ impl Writer {
         self.sweep(false)
     }
 
-    fn discard(&mut self) -> io::Result<()> {
+    fn discard(&mut self) {
         self.shared.get().writing = None;
-        match self.open.take() {
-            Some(open) => remove(&self.dir, &open.name),
-            None => Ok(()),
+        // Closed before it is deleted.
+        if let Some(name) = self.open.take().map(|open| open.name) {
+            self.events
+                .record("review", json!({"step": "discard", "file": name}));
+            remove(&self.dir, &name);
         }
     }
 
@@ -392,17 +401,20 @@ impl Writer {
     fn fail(&mut self, e: &io::Error) {
         let file = self.open.take().map(|open| open.name);
         self.failed = Some(Instant::now());
-        {
-            let mut disk = self.shared.get();
-            disk.writing = None;
-            disk.failures += 1;
-        }
-        self.problem(Some(format!("the recordings' disk: {e}")), file);
+        // The task sees all of it at once, or nothing yet.
+        let mut disk = self.shared.get();
+        disk.writing = None;
+        disk.failures += 1;
+        self.problem(disk, Some(format!("the recordings' disk: {e}")), file);
     }
 
     /// The disk's problem now; a change is one record.
-    fn problem(&self, problem: Option<String>, file: Option<String>) {
-        let mut disk = self.shared.get();
+    fn problem(
+        &self,
+        mut disk: MutexGuard<'_, Disk>,
+        problem: Option<String>,
+        file: Option<String>,
+    ) {
         if disk.problem == problem {
             return;
         }
@@ -446,13 +458,11 @@ impl Writer {
             self.sweep(cut_off)?;
         }
         let free = fs4::available_space(&self.dir)?;
-        {
-            let mut disk = self.shared.get();
-            disk.free_bytes = Some(free);
-            disk.read = true;
-        }
         self.failed = None;
-        self.problem(too_full(free, self.limits.min_free_bytes), None);
+        let mut disk = self.shared.get();
+        disk.free_bytes = Some(free);
+        disk.read = true;
+        self.problem(disk, too_full(free, self.limits.min_free_bytes), None);
         Ok(())
     }
 
@@ -528,11 +538,9 @@ impl Open {
         if self.sound.written() > 0 {
             self.gaps.holes += 1;
             self.gaps.hole_ms += ms;
-            self.note(&ReviewLine {
-                t: self.sound.written() * FRAME_MS,
-                hole_ms: Some(ms),
-                ..ReviewLine::default()
-            })?;
+            let mut line = ReviewLine::at(self.sound.written() * FRAME_MS);
+            line.hole_ms = Some(ms);
+            self.note(&line)?;
         } else {
             self.gaps.lead_ms += ms;
         }
@@ -558,11 +566,9 @@ impl Open {
         if rms.is_none() {
             return Ok(());
         }
-        self.note(&ReviewLine {
-            t: self.sound.written() * FRAME_MS,
-            rms,
-            ..ReviewLine::default()
-        })
+        let mut line = ReviewLine::at(self.sound.written() * FRAME_MS);
+        line.rms = rms;
+        self.note(&line)
     }
 
     /// The thread's own line in the history.

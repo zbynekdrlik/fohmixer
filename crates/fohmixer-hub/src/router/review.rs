@@ -475,6 +475,24 @@ impl Router {
         review.held(&self.subs);
     }
 
+    /// An instance's Live went away: what it had is not known until it
+    /// comes again.
+    pub(super) fn review_offline(&mut self, instance: &str) {
+        let Some(review) = &mut self.review else {
+            return;
+        };
+        let its = format!("{instance}|");
+        let keys: Vec<String> = review
+            .watched
+            .keys()
+            .filter(|key| key.starts_with(&its))
+            .cloned()
+            .collect();
+        for key in &keys {
+            review.value(key, None, BY_LIVE);
+        }
+    }
+
     /// The followed keys' values, heard now.
     pub(super) fn review_values(&mut self, items: Vec<ValueItem>) {
         let Some(review) = self.review.as_mut().filter(|_| !items.is_empty()) else {

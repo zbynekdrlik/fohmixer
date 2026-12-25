@@ -1,5 +1,5 @@
 use super::*;
-use fohmixer_proto::review::{ReviewMark, ReviewSong};
+use fohmixer_proto::review::{REVIEW_INDEX, ReviewMark, ReviewSong};
 use serde_json::Value;
 
 use crate::review::keep::index;
@@ -251,9 +251,15 @@ fn packets_ahead_of_the_clock_are_left_out_and_counted() {
 fn a_discarded_file_leaves_nothing() {
     let mut desk = desk(365, 0);
     desk.open();
+    desk.steps();
     desk.writer.take(Order::Discard);
     assert_eq!(std::fs::read_dir(desk.folder()).unwrap().count(), 0);
     assert_eq!(desk.shared.get().writing, None);
+    let step = desk.steps().remove(0);
+    assert_eq!(
+        (&step["step"], &step["file"]),
+        (&json!("discard"), &json!(NAME))
+    );
     // What still comes for it goes nowhere.
     desk.sound(20, 1, 0);
     desk.writer.take(Order::Line("x".into()));
@@ -338,6 +344,41 @@ fn a_disk_is_too_full_under_its_limit_only() {
         Some("less than 20 GB free on the recordings' disk")
     );
     assert_eq!(GB, 1_000_000_000);
+}
+
+#[test]
+fn a_close_that_fails_opens_no_next_file_until_the_disk_works() {
+    let mut desk = desk(365, 0);
+    desk.open();
+    desk.sound(1_100, 55, 0);
+    desk.sound(2_100, 50, 0);
+    // The index cannot be written.
+    let index_file = desk.folder().join(REVIEW_INDEX);
+    std::fs::create_dir(&index_file).unwrap();
+    desk.close(2_100, ReviewEnd::NextSong);
+    let next = "song-2026-12-27-101502223";
+    let open = |desk: &mut Desk| {
+        desk.writer.take(Order::Open {
+            name: next.into(),
+            started: desk.t0,
+            head: head(),
+        });
+    };
+    open(&mut desk);
+    assert!(desk.writer.open.is_none());
+    assert!(!path_of(&desk.folder(), next, SOUND).exists());
+    assert_eq!(desk.shared.get().failures, 1, "the close's only");
+    assert!(desk.shared.get().shut().is_some());
+    // Repaired: the file that was closed is in the index, the next opens.
+    std::fs::remove_dir(&index_file).unwrap();
+    desk.writer.looked = Some(desk.t0);
+    let failed = desk.writer.failed.unwrap();
+    desk.writer.look_if_due(failed + AGAIN);
+    let one = &index(&desk.folder()).unwrap()[0];
+    assert_eq!((one.file.as_str(), one.ended), (NAME, ReviewEnd::CutOff));
+    assert_eq!(desk.shared.get().shut(), None);
+    open(&mut desk);
+    assert!(desk.writer.open.is_some());
 }
 
 #[test]

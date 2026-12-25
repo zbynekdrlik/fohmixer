@@ -22,16 +22,16 @@ What is recorded and when is in the ticket's ROZHODNUTÉ comments of 25.12.2026 
 - **Who moved a fader** is judged by the hub's own writes of the last 500 ms to that key. A raw command of a page (`cmd` with `set_prop`, no `set`) is not seen as the hub's and reads `live`; the app's faders and mutes all go by `set`. A move of Live's automation within that half second reads as the page's.
 - **The strips are the served layout's** (`Layout::review_strips`). A track only a button or a linked fader controls, with no strip of its own, is not in the history.
 - **Listening costs Live only while a file is written** (the rack is on then); the values are followed all the time the hub runs, one listener a fader and mute, shared with the pages.
-- **A mute on the way when a song starts is no recording of it until it opens**: the file then starts where the song is, not at its beginning.
+- **A mute on the way when a song starts is no recording of it until it opens**, the next song's too: the file then starts where the song is, not at its beginning.
 - **A hub stopped while it writes a file leaves the Listen rack on** (its LOM queue ends with it, as for a page that listens); the end of the next recording switches it off.
 
 ## The files
 
-The types are `fohmixer_proto::review`; read and write them through serde, never by hand. Every time is ms since the file's start unless it says UTC, every place is beats of the songs' set's arrangement, a volume is Live's own 0 to 1 (`fohmixer_proto` has the dB curve), a mute a bool; `null` is "not known".
+The types are `fohmixer_proto::review`; read and write them through serde, never by hand. Every time is ms since the file's start unless it says UTC, every place is beats of the songs' set's arrangement, a volume is Live's own 0 to 1 (`fohmixer_proto` has the dB curve), a mute a bool; `null` is "not known" (its Live went away: all of that set's values are `null` until it is back).
 
 - `<name>.opus`: Ogg Opus, 48 kHz stereo, 20 ms packets, a page a second. The sound of the tapped track **before its own fader and mute**.
 - `<name>.jsonl`: the history. `<name>` is `song-YYYY-MM-DD-HHMMSSmmm`, the start in UTC.
-- `recordings.jsonl`: the index, a line a finished file. The file being written is not in it; it is in `/api/status` `review`.
+- `recordings.jsonl`: the index, a line a finished file. The file being written is not in it; it is in `/api/status` `review`. A file no sound ever came for is deleted, it is in no index.
 
 **An index line** (`Recording`): `{"day":"2026-12-27","file":"song-2026-12-27-091500123","song":{"number":12,"name":"First Song","start":64.0},"started_ms":1798362900123,"len_ms":241020,"bytes":4100000,"lead_ms":320,"holes":1,"hole_ms":1000,"dropped":0,"ended":"next_song"}`
 

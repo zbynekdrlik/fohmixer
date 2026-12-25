@@ -3,9 +3,10 @@
 //!
 //! It starts while the transport plays inside a song and the mix reaches
 //! the hall (every mute on its way known and off). Once it runs a mute there
-//! is only a value of its history. The file goes on after its song, over the word between two
-//! songs, until the next one starts or for [`GAP_MS`]; after [`FULL_MS`] it
-//! ends in any case and a song that plays goes on in the next file.
+//! is only a value of its history. The file goes on after its song, over the
+//! word between two songs, until the next one starts or for [`GAP_MS`]; after
+//! [`FULL_MS`] it ends in any case. The song that plays then gets the next
+//! file when one may start, or once it may.
 
 use fohmixer_proto::review::{ReviewEnd, ReviewSong};
 
@@ -47,9 +48,10 @@ pub fn step(run: Option<&Run>, song: Option<&ReviewSong>, open: bool, now_ms: u6
         };
     };
     let full = now_ms.saturating_sub(run.started_ms) >= FULL_MS;
+    let next = if open { Step::Next } else { Step::End };
     match song {
-        Some(song) if !song.same(&run.song) => Step::Next(ReviewEnd::NextSong),
-        Some(_) if full => Step::Next(ReviewEnd::Full),
+        Some(song) if !song.same(&run.song) => next(ReviewEnd::NextSong),
+        Some(_) if full => next(ReviewEnd::Full),
         None if full => Step::End(ReviewEnd::Full),
         None if now_ms.saturating_sub(run.played_ms) >= GAP_MS => Step::End(ReviewEnd::NoSong),
         _ => Step::Stay,
@@ -106,8 +108,17 @@ mod tests {
         let run = run(0, 1_000);
         assert_eq!(step(Some(&run), Some(&song(1)), false, 1_000), Step::Stay);
         assert_eq!(
-            step(Some(&run), Some(&song(2)), false, 1_000),
+            step(Some(&run), Some(&song(2)), true, 1_000),
             Step::Next(ReviewEnd::NextSong)
+        );
+        // The next song's file is a new start: it minds the gate.
+        assert_eq!(
+            step(Some(&run), Some(&song(2)), false, 1_000),
+            Step::End(ReviewEnd::NextSong)
+        );
+        assert_eq!(
+            step(Some(&run), Some(&song(1)), false, FULL_MS),
+            Step::End(ReviewEnd::Full)
         );
     }
 

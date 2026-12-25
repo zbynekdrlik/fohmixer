@@ -7,6 +7,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use super::super::tests::offline_router;
 use super::super::writes::SetMsg;
 use crate::live::LiveValue;
+use crate::live::client::LiveEvent;
 use ReviewPlace::{Path, Strip};
 
 const VOX_VOLUME: &str = "band|live_set tracks 1 mixer_device volume|value";
@@ -488,6 +489,27 @@ async fn a_way_follows_its_track_and_one_that_is_gone_is_not_known() {
     router.review_lists();
     let changes = tick(&mut router, &mut heard).changes;
     assert!(changes.iter().all(|c| c.at != Path(1)), "{changes:?}");
+}
+
+#[tokio::test]
+async fn a_live_that_went_away_leaves_nothing_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut router, mut heard) = ready(dir.path()).await;
+    router.review_offline("master");
+    assert_eq!(tick(&mut router, &mut heard).changes, []);
+    router.handle(RouterMsg::Live {
+        instance: "band".into(),
+        event: LiveEvent::Disconnected,
+    });
+    let gone = tick(&mut router, &mut heard).changes;
+    assert_eq!(gone.len(), 8, "{gone:?}");
+    assert!(gone.iter().all(|c| c.v == Value::Null && c.by == "live"));
+    // It comes again, with all its values.
+    router.subs.connected("band");
+    settle(&mut router, set);
+    let back = tick(&mut router, &mut heard).changes;
+    assert_eq!(back.len(), 8);
+    assert!(back.iter().all(|c| c.v != Value::Null), "{back:?}");
 }
 
 #[tokio::test]

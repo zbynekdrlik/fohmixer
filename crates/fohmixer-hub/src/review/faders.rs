@@ -156,7 +156,8 @@ impl Faders {
             marks,
             c,
             strips: self.renewed.then(|| self.strips.clone()),
-            ..ReviewLine::default()
+            rms: None,
+            hole_ms: None,
         })
     }
 
@@ -255,7 +256,7 @@ mod tests {
                     change(Path(1), ReviewPart::Mute, json!(true), "live"),
                     change(Strip(1), ReviewPart::Volume, json!(0.6), "page 3"),
                 ],
-                ..ReviewLine::default()
+                ..ReviewLine::at(0)
             }),
             "a strip that is not there says nothing"
         );

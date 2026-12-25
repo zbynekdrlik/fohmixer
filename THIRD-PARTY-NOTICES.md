@@ -59,7 +59,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 ## ogg (in `fohmixer-hub.exe`)
 
 - Crate: [ogg](https://crates.io/crates/ogg) 0.9; the files of the recording
-  of the PA (#320).
+  of the band's mix (#320).
 - Licence: BSD-3-Clause, whose second clause asks a binary to reproduce its
   notice. The crate's `LICENSE`:
 

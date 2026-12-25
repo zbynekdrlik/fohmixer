@@ -128,7 +128,9 @@ impl Marks {
         };
         self.here = Some(here);
         if let Some(jump) = due(self.last.as_ref(), &here, fresh) {
-            self.make(Mark { jump, ..here });
+            let mut mark = here;
+            mark.jump = jump;
+            self.make(mark);
         }
     }
 
@@ -144,18 +146,12 @@ impl Marks {
 
     /// The set at `now`, as it was heard last.
     pub fn now(&self, now: Instant) -> Mark {
-        let Some(here) = self.here else {
-            return Mark {
-                jump: false,
-                ..Mark::unknown(now)
-            };
-        };
-        let tempo = here.place.map(|(_, tempo)| tempo);
-        Mark {
-            at: now,
-            place: here.at(now).zip(tempo),
-            ..here
-        }
+        let mut mark = self.here.unwrap_or(Mark::unknown(now));
+        let tempo = mark.place.map(|(_, tempo)| tempo);
+        mark.place = mark.at(now).zip(tempo);
+        mark.at = now;
+        mark.jump = false;
+        mark
     }
 }
 

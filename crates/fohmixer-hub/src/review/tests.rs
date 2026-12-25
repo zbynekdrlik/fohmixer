@@ -213,8 +213,8 @@ fn a_song_with_the_way_open_is_one_file_that_the_next_song_ends() {
     assert_eq!((lines.len(), lines[0].t), (1, 200));
     assert_eq!(lines[0].c, [pa_mute(true)]);
     // The word after the song, then the next one: with the listen kept.
-    rig.tick(800, None, vec![]);
-    assert_eq!(rig.orders(), Vec::<String>::new());
+    rig.tick(800, None, vec![pa_mute(false)]);
+    assert_eq!(rig.lines()[0].c, [pa_mute(false)]);
     rig.tick(1_000, Some(2), vec![]);
     assert_eq!(
         rig.orders(),
@@ -259,6 +259,50 @@ fn a_mute_on_the_way_starts_nothing_and_is_told_once_a_song() {
     rig.tick(1_000, Some(2), vec![pa_mute(false)]);
     assert_eq!(rig.orders().len(), 1);
     assert_eq!(rig.steps(), []);
+}
+
+#[test]
+fn the_next_songs_file_waits_until_the_way_is_open() {
+    let mut rig = rig();
+    rig.tick(0, Some(1), vec![pa_mute(false)]);
+    rig.sound();
+    rig.tick(200, Some(1), vec![pa_mute(true)]);
+    rig.orders();
+    rig.tick(400, Some(2), vec![]);
+    assert_eq!(rig.orders(), ["close NextSong"]);
+    assert_eq!(
+        (rig.why().as_deref(), rig.listens()),
+        (Some("PA is muted"), false)
+    );
+    assert_eq!(rig.steps(), [(json!("refused"), json!("PA is muted"))]);
+    rig.tick(600, Some(2), vec![pa_mute(false)]);
+    assert_eq!(rig.orders(), ["open song-2026-12-27-101500723 002 Song 2"]);
+    assert!(rig.listens());
+}
+
+#[test]
+fn a_file_no_sound_came_for_is_none_when_it_ends_too() {
+    let mut rig = rig();
+    rig.tick(0, Some(1), vec![pa_mute(false)]);
+    rig.orders();
+    // The next song goes on waiting for the first sound.
+    rig.tick(1_000, Some(2), vec![]);
+    let orders = rig.orders();
+    assert_eq!((orders.len(), orders[0].as_str()), (2, "discard"));
+    rig.tick(1_000 + TRIAL_MS, Some(2), vec![]);
+    assert_eq!(
+        (rig.orders(), rig.listens()),
+        (vec!["discard".into()], false)
+    );
+    // The hub stops: the same, but not once sound came.
+    let last = 1_000 + TRIAL_MS + AGAIN_MS;
+    rig.tick(last, Some(2), vec![]);
+    rig.recorder.stop();
+    assert_eq!(rig.orders()[1..], ["discard", "stop"]);
+    rig.tick(last + 200, Some(2), vec![]);
+    rig.sound();
+    rig.recorder.stop();
+    assert_eq!(rig.orders()[1..], ["close HubStopped", "stop"]);
 }
 
 #[test]
@@ -398,6 +442,7 @@ fn a_file_begins_with_the_way_and_the_place_and_ends_with_what_came_before_it() 
 fn the_hubs_stop_closes_the_file() {
     let mut rig = rig();
     rig.tick(0, Some(1), vec![pa_mute(false)]);
+    rig.sound();
     rig.orders();
     rig.recorder.stop();
     assert_eq!(rig.orders(), ["close HubStopped", "stop"]);

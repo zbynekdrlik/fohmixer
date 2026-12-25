@@ -1671,6 +1671,7 @@ impl Router {
                 self.claps_offline(instance);
                 self.takes_offline(instance);
                 self.trim_offline(instance);
+                self.review_offline(instance);
                 // The recording watch reads the takes: after them.
                 self.rec_offline(instance);
                 self.broadcast_instance(instance);
