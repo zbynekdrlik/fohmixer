@@ -675,6 +675,7 @@ impl LiveStore {
                 set_name,
                 linked,
                 script_missing,
+                smixer,
             } => self.on_instance(
                 name,
                 InstanceView {
@@ -683,6 +684,7 @@ impl LiveStore {
                     set_name,
                     linked,
                     script_missing,
+                    smixer,
                 },
             ),
             ServerMsg::Hub { key, value } => {

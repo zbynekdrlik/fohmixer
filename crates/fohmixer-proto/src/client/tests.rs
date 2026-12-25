@@ -229,6 +229,7 @@ fn server_messages_round_trip() {
             set_name: "Test Site".into(),
             linked: false,
             script_missing: false,
+            smixer: false,
         },
         json!({"type": "instance", "name": "band", "online": true, "busy": false, "set_name": "Test Site"}),
     );
@@ -240,6 +241,7 @@ fn server_messages_round_trip() {
             set_name: "MBC".into(),
             linked: true,
             script_missing: false,
+            smixer: false,
         },
         json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
                "linked": true}),
@@ -253,9 +255,24 @@ fn server_messages_round_trip() {
             set_name: String::new(),
             linked: false,
             script_missing: true,
+            smixer: false,
         },
         json!({"type": "instance", "name": "mbc", "online": false, "busy": false, "set_name": "",
                "script_missing": true}),
+    );
+    // #314: smixer in the MBC Live's place.
+    round_trip_server(
+        ServerMsg::Instance {
+            name: "mbc".into(),
+            online: true,
+            busy: false,
+            set_name: "MBC".into(),
+            linked: false,
+            script_missing: false,
+            smixer: true,
+        },
+        json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
+               "smixer": true}),
     );
     round_trip_server(
         ServerMsg::Hub {
@@ -673,6 +690,7 @@ fn api_bodies_round_trip() {
             unfolded: vec!["Stems grp#".into()],
             playing: Some(true),
             script_missing: true,
+            smixer: false,
         }],
         layout: LayoutStatus {
             rev: 1,

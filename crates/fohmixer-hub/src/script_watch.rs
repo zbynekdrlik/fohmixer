@@ -8,6 +8,8 @@
 //! script is missing. A hub with two local Lives (the FOH PC's band and
 //! master, two users) is not watched: one process probe cannot tell whose
 //! Live runs, and a closed master Live would read `no script`.
+//! Nor is an instance that is smixer (#314): it has no script to miss,
+//! whether Live runs beside it or not.
 //! The hub says it so: the router tells the pages
 //! (`ServerMsg::Instance.script_missing`), `/api/status` shows it and the
 //! event log gets one `script` record per change. The install copies the
@@ -134,7 +136,8 @@ pub async fn watch<P>(
         let running = probe();
         for handle in &local {
             let online = handle.snapshot().online;
-            if let Some(missing) = state.look(handle.name(), online, running, now)
+            if let Some(missing) =
+                state.look(handle.name(), online, running && !handle.smixer(), now)
                 && router.send(change_msg(handle.name(), missing)).is_err()
             {
                 return;

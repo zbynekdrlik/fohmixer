@@ -15,6 +15,9 @@
 //!   on either hub reaches both through Live's listeners. A script that
 //!   does not answer closes the link with 1011 `script unreachable`; the
 //!   dialling hub reads the instance offline.
+//! - The link hears first which mixer it leads to ([`smixer_frame`],
+//!   #314); when that changes, the link is closed (1012
+//!   [`MIXER_SWITCHED`]) and the dialling hub's next one gets the other.
 //! - Then one loop relays: the script's text frames to the link verbatim,
 //!   the link's text frames to the script verbatim, the link's pings to the
 //!   script (the script counts a client silent for 1.5 s as gone: it hears
@@ -35,7 +38,7 @@ use fohmixer_proto::client::LinkStatus;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
@@ -48,6 +51,7 @@ use crate::config::LinkCfg;
 use crate::events::EventLog;
 use crate::live::client::CONNECT_TIMEOUT;
 use crate::ration::Ration;
+use crate::smixer::{Target, moved};
 
 /// A write to either side that makes no progress for this long ends the
 /// link (the script's own `SEND_STALL_S`).
@@ -59,6 +63,9 @@ pub const LUFS_TAP: usize = 256;
 pub const REFUSED_LINES: u32 = 8;
 /// The close code of a link whose script does not answer.
 pub const SCRIPT_UNREACHABLE: &str = "script unreachable";
+/// The close reason of a link whose instance is another mixer now (#314):
+/// the dialling hub dials again and gets that one.
+pub const MIXER_SWITCHED: &str = "the mixer switched";
 /// The longest an upgrade may take, from the TCP accept to the answer: a
 /// peer that opens TCP and sends no request holds no task past it.
 pub const HANDSHAKE: Duration = Duration::from_secs(3);
@@ -99,6 +106,12 @@ pub fn admit(open: bool, check: Result<(), LinkRefusal>) -> Admission {
 /// A LUFS datagram as a link frame: `{"event":"lufs","osc":"<base64>"}`.
 pub fn lufs_frame(datagram: &[u8]) -> String {
     json!({"event": "lufs", "osc": STANDARD.encode(datagram)}).to_string()
+}
+
+/// Which mixer the link leads to (#314), before anything else on it:
+/// `{"event":"smixer","on":<bool>}`.
+pub fn smixer_frame(on: bool) -> String {
+    json!({"event": "smixer", "on": on}).to_string()
 }
 
 /// Whether a failed bind is the first of a run of failures (a warn line;
@@ -178,7 +191,7 @@ impl LinkState {
 /// holds every link's task: aborting it ends them all.
 pub fn spawn(
     cfg: &LinkCfg,
-    script_port: u16,
+    target: watch::Receiver<Target>,
     secret: Option<LinkSecret>,
     tap: &Tap,
     events: EventLog,
@@ -188,7 +201,7 @@ pub fn spawn(
         tracing::warn!(addr = %cfg.listen, "instance link: no link secret: every link is refused (`fohmixer-hub link set-secret`)");
     }
     let server = Server {
-        script_port,
+        target,
         secret,
         tap: tap.clone(),
         events,
@@ -198,7 +211,7 @@ pub fn spawn(
     let instance = cfg.instance.clone();
     let task = tokio::spawn(async move {
         let listener = server.bind(listen).await;
-        tracing::info!(addr = %server.state.status().listen, instance = %instance, script_port, "instance link: listening");
+        tracing::info!(addr = %server.state.status().listen, instance = %instance, script_port = server.target.borrow().port, "instance link: listening");
         server.accept(listener).await;
     });
     (state, task)
@@ -206,7 +219,8 @@ pub fn spawn(
 
 #[derive(Clone)]
 struct Server {
-    script_port: u16,
+    /// Where the instance's mixer is now (#314).
+    target: watch::Receiver<Target>,
     secret: Option<LinkSecret>,
     tap: Tap,
     events: EventLog,
@@ -382,8 +396,19 @@ impl Server {
 
     /// Relays one link until either side ends it; why it ended.
     async fn relay(&self, link: tokio_tungstenite::WebSocketStream<TcpStream>) -> &'static str {
-        let url = format!("ws://127.0.0.1:{}", self.script_port);
+        let mut target = self.target.clone();
+        let mixer = *target.borrow_and_update();
+        let url = format!("ws://127.0.0.1:{}", mixer.port);
         let (mut to_link, mut from_link) = link.split();
+        // First, so the dialling hub knows it also when nothing answers.
+        if !send(
+            &mut to_link,
+            Message::Text(smixer_frame(mixer.smixer).into()),
+        )
+        .await
+        {
+            return "the link stalled";
+        }
         let script = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url))
             .await
             .ok()
@@ -430,6 +455,14 @@ impl Server {
                     }
                     Some(Ok(_)) => {}
                 },
+                () = moved(&mut target) => {
+                    let close = CloseFrame {
+                        code: CloseCode::Restart,
+                        reason: MIXER_SWITCHED.into(),
+                    };
+                    let _ = send(&mut to_link, Message::Close(Some(close))).await;
+                    return MIXER_SWITCHED;
+                }
                 datagram = lufs.recv() => match datagram {
                     Ok(datagram) => {
                         if !send(&mut to_link, Message::Text(lufs_frame(&datagram).into())).await {

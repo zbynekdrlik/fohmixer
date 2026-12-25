@@ -178,6 +178,9 @@ and one generated link secret goes to both with ``link set-secret``.
     POST /mbc-hub/stop                   the MBC hub stopped, left stopped
     POST /mbc-hub/start                  the MBC hub started again (a running
                                          one is left alone)
+    POST /mbc-hub/smixer {"on": bool}    smixer in the MBC Live's place (#314),
+                                         by the hub's own command, on a port
+                                         where nothing answers; and Live again
     POST /mbc-hub/sectors {"doc": {...}} the MBC hub's sectors.json replaced (its
                                          page without sectors); the document it
                                          seeded is kept the first time
@@ -1148,6 +1151,19 @@ class Harness:
             if self.mbc_hub.proc.poll() is not None:
                 self.mbc_hub.start()
             return 200, {"ok": True}
+        if parts == ["mbc-hub", "smixer"] and self.mbc_data is not None:
+            # Port 1: no smixer answers.
+            words = ["on", "1"] if on_of(body, "/mbc-hub/smixer") else ["off"]
+            env = dict(os.environ, FOHMIXER_DATA=self.mbc_data)
+            done = subprocess.run(
+                [self.mbc_hub.binary, "smixer", *words],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=ANSWER_S,
+                check=True,
+            )
+            return 200, {"answer": done.stdout.strip()}
         if parts == ["mbc-hub", "sectors"] and self.mbc_data is not None:
             path = os.path.join(self.mbc_data, "sectors.json")
             self.mbc_sectors_kept = replace_doc(path, body["doc"], self.mbc_sectors_kept)

@@ -24,6 +24,7 @@ fn view(online: bool, set_name: &str) -> InstanceView {
         set_name: set_name.to_string(),
         linked: false,
         script_missing: false,
+        smixer: false,
     }
 }
 

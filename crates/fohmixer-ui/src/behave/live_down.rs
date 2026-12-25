@@ -55,9 +55,12 @@ impl LiveWord {
     /// hint lives on the strips; none while on). A Live that is not
     /// running is started on the PC it runs on: the MBC Live (instance
     /// `mbc`, the name its installer gives it) on the MBC PC, every other
-    /// Live on the FOH PC (#184).
-    pub fn hint(self, instance: &str) -> Option<&'static str> {
+    /// Live on the FOH PC (#184). With smixer in the Live's place
+    /// (`smixer`, #314) nothing says to start Live.
+    pub fn hint(self, instance: &str, smixer: bool) -> Option<&'static str> {
         match self {
+            Self::NotRunning if smixer => Some(SMIXER_NOT_RUNNING_HINT),
+            Self::NoSet if smixer => Some(SMIXER_NO_TRACKS_HINT),
             Self::NotRunning if instance == MBC_INSTANCE => Some(MBC_NOT_RUNNING_HINT),
             Self::NotRunning => Some(NOT_RUNNING_HINT),
             Self::ScriptMissing => Some(SCRIPT_MISSING_HINT),
@@ -167,6 +170,13 @@ pub const MBC_INSTANCE: &str = "mbc";
 pub const MBC_NOT_RUNNING_HINT: &str =
     "Start Live on the MBC PC. The faders come back by themselves.";
 
+/// The hint while smixer, in the MBC Live's place, does not answer (#314).
+pub const SMIXER_NOT_RUNNING_HINT: &str =
+    "Start smixer on the MBC PC. The faders come back by themselves.";
+
+/// The hint while smixer answers without the page's tracks (#314).
+pub const SMIXER_NO_TRACKS_HINT: &str = "smixer has none of these tracks.";
+
 /// The hint while Live runs without its FohMixer script (#184 PR D).
 pub const SCRIPT_MISSING_HINT: &str =
     "Live runs without the FohMixer script. Run the install again.";
@@ -202,6 +212,7 @@ mod tests {
             set_name: String::new(),
             linked,
             script_missing: false,
+            smixer: false,
         }
     }
 
@@ -374,17 +385,20 @@ mod tests {
 
     #[test]
     fn a_down_strip_says_what_to_do() {
-        assert_eq!(LiveWord::NotRunning.hint("band"), Some(NOT_RUNNING_HINT));
         assert_eq!(
-            LiveWord::ScriptMissing.hint("band"),
+            LiveWord::NotRunning.hint("band", false),
+            Some(NOT_RUNNING_HINT)
+        );
+        assert_eq!(
+            LiveWord::ScriptMissing.hint("band", false),
             Some(SCRIPT_MISSING_HINT)
         );
         assert_eq!(
             SCRIPT_MISSING_HINT,
             "Live runs without the FohMixer script. Run the install again."
         );
-        assert_eq!(LiveWord::NoSet.hint("band"), Some(NO_SET_HINT));
-        assert_eq!(LiveWord::On.hint("band"), None);
+        assert_eq!(LiveWord::NoSet.hint("band", false), Some(NO_SET_HINT));
+        assert_eq!(LiveWord::On.hint("band", false), None);
         assert_eq!(
             NOT_RUNNING_HINT,
             "Start Live on the FOH PC. The faders come back by themselves."
@@ -400,17 +414,40 @@ mod tests {
             MBC_NOT_RUNNING_HINT,
             "Start Live on the MBC PC. The faders come back by themselves."
         );
-        assert_eq!(LiveWord::NotRunning.hint("mbc"), Some(MBC_NOT_RUNNING_HINT));
-        assert_eq!(LiveWord::NotRunning.hint("band"), Some(NOT_RUNNING_HINT));
-        assert_eq!(LiveWord::NotRunning.hint("master"), Some(NOT_RUNNING_HINT));
+        assert_eq!(
+            LiveWord::NotRunning.hint("mbc", false),
+            Some(MBC_NOT_RUNNING_HINT)
+        );
+        assert_eq!(
+            LiveWord::NotRunning.hint("band", false),
+            Some(NOT_RUNNING_HINT)
+        );
+        assert_eq!(
+            LiveWord::NotRunning.hint("master", false),
+            Some(NOT_RUNNING_HINT)
+        );
         // Only the not-running hint names a PC: the others are the same
         // for the MBC Live.
         assert_eq!(
-            LiveWord::ScriptMissing.hint("mbc"),
+            LiveWord::ScriptMissing.hint("mbc", false),
             Some(SCRIPT_MISSING_HINT)
         );
-        assert_eq!(LiveWord::NoSet.hint("mbc"), Some(NO_SET_HINT));
-        assert_eq!(LiveWord::On.hint("mbc"), None);
+        assert_eq!(LiveWord::NoSet.hint("mbc", false), Some(NO_SET_HINT));
+        assert_eq!(LiveWord::On.hint("mbc", false), None);
+    }
+
+    #[test]
+    fn with_smixer_in_its_place_nothing_says_to_start_live() {
+        // #314.
+        assert_eq!(
+            LiveWord::NotRunning.hint("mbc", true),
+            Some("Start smixer on the MBC PC. The faders come back by themselves.")
+        );
+        assert_eq!(
+            LiveWord::NoSet.hint("mbc", true),
+            Some("smixer has none of these tracks.")
+        );
+        assert_eq!(LiveWord::On.hint("mbc", true), None);
     }
 
     #[test]

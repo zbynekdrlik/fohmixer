@@ -402,3 +402,37 @@ fn stream_proof_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_ap
         fohmixer_hub::automation::load(fohmixer_hub::automation::AUTOMATION, &secrets).unwrap();
     assert_eq!(automation, None);
 }
+
+fn smixer(dir: &std::path::Path, args: &[&str]) -> (Option<i32>, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fohmixer-hub"))
+        .env("FOHMIXER_DATA", dir)
+        .arg("smixer")
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).trim().to_string(),
+    )
+}
+
+#[test]
+fn smixer_on_and_off_say_which_mixer_holds() {
+    // #314.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("fohmixer-hub.toml"),
+        "[[instances]]\nname = \"mbc\"\nport = 39103\n",
+    )
+    .unwrap();
+    let live = (Some(0), "mbc is Live, port 39103".to_string());
+    let on = (Some(0), "mbc is smixer, port 39121".to_string());
+    assert_eq!(smixer(dir.path(), &[]), live);
+    assert_eq!(smixer(dir.path(), &["on"]), on);
+    assert_eq!(smixer(dir.path(), &[]), on);
+    assert_eq!(smixer(dir.path(), &["off"]), live);
+    assert_eq!(smixer(dir.path(), &["maybe"]), (Some(2), String::new()));
+    // A hub without an MBC mixer of its own.
+    std::fs::remove_file(dir.path().join("fohmixer-hub.toml")).unwrap();
+    assert_eq!(smixer(dir.path(), &["on"]), (Some(1), String::new()));
+}

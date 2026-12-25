@@ -82,15 +82,31 @@ struct Served {
     records: std::sync::mpsc::Receiver<Value>,
 }
 
+fn live_on(port: u16) -> watch::Receiver<Target> {
+    watch::channel(Target {
+        port,
+        smixer: false,
+    })
+    .1
+}
+
 /// The server on `listen` once it is bound.
 async fn serve_on(listen: &str, script_port: u16, secret: Option<LinkSecret>) -> Served {
+    serve_target(listen, live_on(script_port), secret).await
+}
+
+async fn serve_target(
+    listen: &str,
+    target: watch::Receiver<Target>,
+    secret: Option<LinkSecret>,
+) -> Served {
     let cfg = LinkCfg {
         listen: listen.parse().unwrap(),
         instance: "mbc".into(),
     };
     let (events, records) = EventLog::channel(64);
     let tap = tap();
-    let (state, task) = spawn(&cfg, script_port, secret, &tap, events);
+    let (state, task) = spawn(&cfg, target, secret, &tap, events);
     let addr = bound(&state, WAIT).await;
     Served {
         addr,
@@ -143,7 +159,17 @@ fn bearer(secret: &LinkSecret) -> Option<String> {
     ))
 }
 
+/// An open link past its first frame, which says it leads to Live (#314).
 async fn open(addr: SocketAddr, header: Option<String>) -> Result<Link, u16> {
+    let mut link = open_raw(addr, header).await?;
+    assert_eq!(
+        next_text(&mut link).await,
+        r#"{"event":"smixer","on":false}"#
+    );
+    Ok(link)
+}
+
+async fn open_raw(addr: SocketAddr, header: Option<String>) -> Result<Link, u16> {
     match tokio_tungstenite::connect_async(request(addr, header)).await {
         Ok((link, _)) => Ok(link),
         Err(WsError::Http(response)) => Err(response.status().as_u16()),
@@ -417,6 +443,51 @@ async fn the_scripts_close_reaches_the_link_whole() {
 }
 
 #[tokio::test]
+async fn a_switched_mixer_ends_the_link_and_the_next_one_gets_the_other() {
+    // #314.
+    let live = fake_script().await;
+    let mut smixer = fake_script().await;
+    let (switch, target) = watch::channel(Target {
+        port: live.port,
+        smixer: false,
+    });
+    let served = serve_target("127.0.0.1:0", target, Some(secret(1))).await;
+    let mut link = open(served.addr, bearer(&secret(1))).await.unwrap();
+    next_text(&mut link).await;
+    switch
+        .send(Target {
+            port: smixer.port,
+            smixer: true,
+        })
+        .unwrap();
+    let close = loop {
+        match tokio::time::timeout(WAIT, link.next()).await.unwrap() {
+            Some(Ok(Message::Close(frame))) => break frame.expect("a close frame"),
+            Some(Ok(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(u16::from(close.code), 1012);
+    assert_eq!(close.reason.as_str(), "the mixer switched");
+    assert_eq!(
+        record_of(&served.records, "dropped").await["why"],
+        "the mixer switched"
+    );
+    let mut link = open_raw(served.addr, bearer(&secret(1))).await.unwrap();
+    assert_eq!(
+        next_text(&mut link).await,
+        r#"{"event":"smixer","on":true}"#
+    );
+    assert!(next_text(&mut link).await.contains("connect"));
+    link.send(Message::Text("to smixer".into())).await.unwrap();
+    let heard = tokio::time::timeout(WAIT, smixer.heard.recv())
+        .await
+        .unwrap();
+    assert_eq!(heard.as_deref(), Some("to smixer"));
+    served.task.abort();
+}
+
+#[tokio::test]
 async fn a_link_that_lags_the_lufs_tap_counts_what_it_dropped() {
     let script = fake_script().await;
     let served = serve(script.port, Some(secret(1))).await;
@@ -490,7 +561,7 @@ async fn a_listen_address_taken_is_tried_again_until_it_is_free() {
         instance: "mbc".into(),
     };
     let (events, records) = EventLog::channel(64);
-    let (state, task) = spawn(&cfg, script.port, Some(secret(1)), &tap(), events);
+    let (state, task) = spawn(&cfg, live_on(script.port), Some(secret(1)), &tap(), events);
     let deadline = std::time::Instant::now() + WAIT;
     while state.status().error.is_none() {
         assert!(std::time::Instant::now() < deadline, "no bind error");

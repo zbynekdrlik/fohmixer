@@ -166,15 +166,18 @@ Assert ($cfgM.Contains("INSTANCE = `"mbc`"") -and $cfgM.Contains('PORT = 39183')
 Assert ((Get-FohSha256 (Join-Path $copyM 'version.py')) -ceq (Get-FohSha256 (Join-Path $b1.stage 'FohMixer\version.py'))) 'mbc-install-1-copies-fohmixer-into-lives-folder'
 Assert (-not (Test-Path -LiteralPath (Join-Path $dataM 'script-backups'))) 'mbc-install-1-keeps-no-copy-of-nothing'
 Assert (-not $m1.out.Contains('mbc-user')) 'mbc-install-1-never-prints-the-user-name'
-# Again: nothing written.
+# Again: nothing written; smixer in Live's place stays (#314).
+$smixerM = Join-Path $dataM 'smixer.json'
+[IO.File]::WriteAllText($smixerM, '{"on": true, "port": 39121}')
 $watchM = @{}
-foreach ($p in @((Join-Path $dataM 'fohmixer-hub.toml'), (Join-Path $dataM 'layout.json'), $copyM, $lnkM)) { $watchM[$p] = $old }
+foreach ($p in @((Join-Path $dataM 'fohmixer-hub.toml'), (Join-Path $dataM 'layout.json'), $smixerM, $copyM, $lnkM)) { $watchM[$p] = $old }
 Set-Stamps $watchM
 $m2 = Invoke-Ps $install (Get-MbcArgs)
 Assert ($m2.code -eq 0) 'mbc-install-2-again-exits-0'
 $newer = @(Get-ChangedFiles $watchM)
 Assert ($newer.Count -eq 0) "mbc-install-2-again-writes-nothing ($($newer -join ', '))"
 Assert ($m2.out.Contains('Startup shortcut MBC mixer.lnk (changed: False)')) 'mbc-install-2-keeps-the-startup-shortcut'
+Remove-Item -LiteralPath $smixerM
 # A layout in place is kept (the frame is the default only for a first install).
 $ownLayout = ([IO.File]::ReadAllText((Join-Path $dataM 'layout.json'))).Replace('"title": "MBC"', '"title": "MBC 2"')
 [IO.File]::WriteAllText((Join-Path $dataM 'layout.json'), $ownLayout)

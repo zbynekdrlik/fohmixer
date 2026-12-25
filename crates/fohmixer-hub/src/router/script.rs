@@ -14,6 +14,12 @@ pub(super) fn script_fields(instance: &str, missing: bool) -> Value {
     json!({"instance": instance, "missing": missing})
 }
 
+/// The `smixer` record's fields (#314): the instance is smixer from now on
+/// (`on`) or Live, on `port` (0: through a link).
+pub(super) fn smixer_fields(instance: &str, on: bool, port: u16) -> Value {
+    json!({"instance": instance, "on": on, "port": port})
+}
+
 /// Whether an instance is told and shown `script_missing`: only while it
 /// is offline (the watch's verdict trails a connect by up to one look).
 pub fn shown(online: bool, missing: bool) -> bool {
@@ -59,6 +65,7 @@ mod tests {
             set_name: String::new(),
             linked: false,
             script_missing,
+            smixer: false,
         }
     }
 
@@ -102,6 +109,43 @@ mod tests {
         assert!(router.handle(verdict("band", false)));
         assert_eq!(page.take().unwrap_or_default(), Vec::<ServerMsg>::new());
         assert!(records(&events).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_switch_to_smixer_is_recorded_and_told() {
+        // #314.
+        let dir = tempfile::tempdir().unwrap();
+        let (mut router, _rx, events) = offline_router(dir.path());
+        let page = attach(&mut router, 1);
+        let _ = page.take();
+        let _ = records(&events);
+        router.live["band"].set_smixer(true);
+        assert!(router.handle(RouterMsg::Live {
+            instance: "band".into(),
+            event: crate::live::client::LiveEvent::Smixer {
+                on: true,
+                port: 39121,
+            },
+        }));
+        assert_eq!(
+            page.take().unwrap(),
+            vec![ServerMsg::Instance {
+                name: "band".into(),
+                online: false,
+                busy: false,
+                set_name: String::new(),
+                linked: false,
+                script_missing: false,
+                smixer: true,
+            }]
+        );
+        let written = records(&events);
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["ev"], "smixer");
+        assert_eq!(written[0]["instance"], "band");
+        assert_eq!(written[0]["on"], true);
+        assert_eq!(written[0]["port"], 39121);
+        assert!(crate::events::is_warn(&written[0]));
     }
 
     #[test]
