@@ -6,16 +6,21 @@
 //! page listens to; a port of its own per device, since one UDP select
 //! port reached only one device on the PC, #210), each answers with its
 //! announce (`listen/udp.rs`), and the hub's frame polls
-//! ([`Listen::frame_port`], every 20 ms) have that device stream its
+//! ([`Listen::frame_ports`], every 20 ms) have that device stream its
 //! samples over TCP (`listen/stream.rs`: Jitter chunks, 20 ms frames, Opus)
 //! and every listening socket (`listen/session.rs`, `/ws/audio`) gets the
-//! packets from one `broadcast` channel. One track at a time on a hub, the
-//! newest start wins (the main session's ruling on #210's review: a page
+//! packets from one `broadcast` channel. One track at a time for the pages,
+//! the newest start wins (the main session's ruling on #210's review: a page
 //! left open must never hold it): a start of another track takes it, a
 //! `taken` record, and the pages listening to the old one are told `taken`
 //! through the turn ([`Listen::turns`]) and stop; every packet carries the
 //! turn it was sent in, so a page never hears another track's. Listeners
 //! of the same track share it, and the last one leaving ends the stream.
+//!
+//! The recording of the band's mix (#320, `review.rs`) holds a slot of its
+//! own beside the pages' (`listen/slots.rs`): its track, its turn, its packets
+//! ([`Listen::start_review`]). A page's start, take or stop never touches it,
+//! and it never takes the pages' track.
 //!
 //! A device is picked by its track's and Live set's NAMES (its announce's
 //! parents), never by the instance: the set's name is read again at every
@@ -24,8 +29,9 @@
 //!
 //! The lease also switches the track's `Listen` rack (#238, `listen/rack.rs`):
 //! on at a new target (a take's new rack first), off when the last page of
-//! the track leaves or a take moves the hub's one track away, so an idle
-//! device costs Live's audio thread nothing.
+//! the track leaves or a take moves the pages' track away, unless the other
+//! slot holds the same rack ([`rack::kept_on`]), so an idle device costs
+//! Live's audio thread nothing.
 //!
 //! A port two devices drew (#264, the design comment 7228766032: on the
 //! FOH PC only the first binder hears it) is found in the hub's one
@@ -39,28 +45,32 @@
 //!
 //! This file is the shared state; its decisions are small pure functions
 //! ([`choose`], [`start_of`], [`rack::start_switches`],
-//! [`rack::leave_switch`]) with their own tests.
+//! [`rack::leave_switch`], [`rack::kept_on`]) with their own tests.
 
 pub mod encoder;
 pub mod poll;
 pub mod rack;
 pub mod session;
+pub mod slots;
 pub mod stream;
 pub mod udp;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use fohmixer_proto::listen::wire::{Announce, FORGET_MS};
-use fohmixer_proto::listen::{ListenDeviceStatus, ListenStatus, ListenTargetStatus};
+use fohmixer_proto::listen::{ListenDeviceStatus, ListenStatus};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot, watch};
 
+pub use slots::{Packet, Packets, Slot, Start, Target, start_of};
+
 use crate::events::EventLog;
 use crate::poll_ports::{PortKey, PortTable};
+use slots::State;
 
 /// The packets the channel keeps for a slow socket (1.28 s).
 pub const PACKETS: usize = 64;
@@ -141,35 +151,6 @@ pub fn shared_ports(ports: impl IntoIterator<Item = u16>) -> u64 {
     u64::try_from(shared).unwrap_or(u64::MAX)
 }
 
-/// The track listened to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Target {
-    pub instance: String,
-    pub set: String,
-    pub track: String,
-    pub listeners: usize,
-}
-
-/// What a page's start does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Start {
-    /// Nothing heard: the track becomes the target.
-    New,
-    /// The same track is heard: one more listener.
-    Join,
-    /// Another track is heard: the start takes the hub's one track from it.
-    Take,
-}
-
-/// A start of `instance`'s `set`'s `track` against the target now.
-pub fn start_of(target: Option<&Target>, instance: &str, set: &str, track: &str) -> Start {
-    match target {
-        None => Start::New,
-        Some(t) if t.instance == instance && t.set == set && t.track == track => Start::Join,
-        Some(_) => Start::Take,
-    }
-}
-
 /// The Live set's name of an instance as its script told it now; none while
 /// it is unknown (the hub's `HubInner::set_name`).
 pub type SetNames = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -178,13 +159,6 @@ pub type SetNames = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// with (the tests' and a hub without Live instances).
 pub fn no_sets() -> SetNames {
     Arc::new(|_| None)
-}
-
-#[derive(Debug, Default)]
-struct State {
-    devices: BTreeMap<i32, Heard>,
-    target: Option<Target>,
-    turn: i32,
 }
 
 /// A device's fields in a record: its id, track and set (empty when it is
@@ -310,25 +284,30 @@ pub fn taken_fields(from: &Target, to: &Target, client: u64, peer: &str) -> Valu
     json!({"what": "taken", "from": side(from), "to": side(to), "client": client, "peer": peer})
 }
 
-/// The `listen` record of a target's start or end.
-pub fn target_fields(what: &str, target: &Target, turn: i32) -> Value {
-    json!({
+/// The `listen` record of a target's start or end; the recording's says so
+/// (`slot`, #320).
+pub fn target_fields(what: &str, slot: Slot, target: &Target, turn: i32) -> Value {
+    let mut fields = json!({
         "what": what,
         "instance": target.instance,
         "set": target.set,
         "track": target.track,
         "turn": turn,
-    })
+    });
+    if slot == Slot::Review {
+        fields["slot"] = json!("review");
+    }
+    fields
 }
 
-/// Listen's shared state: the devices heard, the target, the packets'
-/// channel and the counts.
+/// Listen's shared state: the devices heard, each slot's target, the pages'
+/// packets' channel and the counts.
 pub struct Listen {
     state: Mutex<State>,
     pub counters: Counters,
-    /// The packets, each with the turn it was sent in.
+    /// The pages' packets, each with the turn it was sent in.
     packets: broadcast::Sender<(i32, Bytes)>,
-    /// The turn now: a page whose turn is no longer it was taken.
+    /// The pages' turn now: a page whose turn is no longer it was taken.
     turns: watch::Sender<i32>,
     pub events: EventLog,
     sets: SetNames,
@@ -339,10 +318,12 @@ pub struct Listen {
     ports: Arc<PortTable>,
 }
 
-/// One socket's hold on the target of its turn: dropped, it leaves (a
-/// lease of an older turn, its track taken, leaves nothing).
+/// One socket's (or the recording's) hold on its slot's target of its turn:
+/// dropped, it leaves (a lease of an older turn, its track taken, leaves
+/// nothing).
 pub struct Lease {
     listen: Arc<Listen>,
+    slot: Slot,
     turn: i32,
     /// The outcome of the rack's switch-on this start made, while unread.
     rack: Option<oneshot::Receiver<rack::Outcome>>,
@@ -364,7 +345,7 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        self.listen.leave(self.turn);
+        self.listen.leave(self.slot, self.turn);
     }
 }
 
@@ -421,14 +402,14 @@ impl Listen {
         first
     }
 
-    /// The state, the target's set name read again ([`SetNames`]; kept
+    /// The state, each target's set name read again ([`SetNames`]; kept
     /// while the instance's set is unknown).
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(t) = state.target.as_mut()
-            && let Some(set) = (self.sets)(&t.instance)
-        {
-            t.set = set;
+        for t in state.targets_mut() {
+            if let Some(set) = (self.sets)(&t.instance) {
+                t.set = set;
+            }
         }
         state
     }
@@ -445,65 +426,103 @@ impl Listen {
         peer: &str,
     ) -> Lease {
         let mut state = self.state();
+        self.start_in(&mut state, Slot::Pages, (instance, set, track), |from, to| {
+            tracing::info!(from = ?from.track, to = ?to.track, listeners = from.listeners, client, peer = ?peer, "listen: a start took the track");
+            self.events
+                .record("listen", taken_fields(from, to, client, peer));
+        })
+    }
+
+    /// The recording starts listening to `track` of `instance` (#320): its
+    /// packets go to `to`, whatever the pages listen to.
+    pub fn start_review(
+        self: &Arc<Self>,
+        instance: &str,
+        set: &str,
+        track: &str,
+        to: Packets,
+    ) -> Lease {
+        let mut state = self.state();
+        state.review_to = Some(to);
+        self.start_in(&mut state, Slot::Review, (instance, set, track), |_, _| {})
+    }
+
+    /// A start in `slot`; `taken` hears the target it took the slot from.
+    fn start_in(
+        self: &Arc<Self>,
+        state: &mut State,
+        slot: Slot,
+        (instance, set, track): (&str, &str, &str),
+        taken: impl FnOnce(&Target, &Target),
+    ) -> Lease {
         let to = Target {
             instance: instance.to_string(),
             set: set.to_string(),
             track: track.to_string(),
             listeners: 1,
         };
-        let start = start_of(state.target.as_ref(), instance, set, track);
-        let switches = rack::start_switches(start, state.target.as_ref(), &to);
-        let rack = self.switch(switches, true);
+        let from = state.held(slot).target.as_ref();
+        let start = start_of(from, instance, set, track);
+        let switches = rack::start_switches(start, from, &to);
+        let other = state.held(slot.other()).target.as_ref();
+        let rack = self.switch(rack::kept_on(switches, other), true);
+        let held = state.held_mut(slot);
         match start {
             Start::Join => {
-                if let Some(t) = state.target.as_mut() {
+                if let Some(t) = held.target.as_mut() {
                     t.listeners += 1;
                 }
             }
             start => {
-                state.turn = state.turn.wrapping_add(1);
-                if let (Start::Take, Some(from)) = (start, state.target.take()) {
-                    tracing::info!(from = ?from.track, to = ?track, listeners = from.listeners, client, peer = ?peer, "listen: a start took the track");
-                    self.events
-                        .record("listen", taken_fields(&from, &to, client, peer));
+                held.turn = held.turn.wrapping_add(1);
+                if let (Start::Take, Some(from)) = (start, held.target.take()) {
+                    taken(&from, &to);
                 }
-                tracing::info!(instance = ?instance, set = ?set, track = ?track, turn = state.turn, "listen: started");
+                tracing::info!(slot = ?slot, instance = ?instance, set = ?set, track = ?track, turn = held.turn, "listen: started");
                 self.events
-                    .record("listen", target_fields("start", &to, state.turn));
-                state.target = Some(to);
-                self.turns.send_replace(state.turn);
+                    .record("listen", target_fields("start", slot, &to, held.turn));
+                held.target = Some(to);
+                if slot == Slot::Pages {
+                    self.turns.send_replace(held.turn);
+                }
             }
         }
         Lease {
             listen: Arc::clone(self),
-            turn: state.turn,
+            slot,
+            turn: held.turn,
             rack,
         }
     }
 
-    /// The turn now, to watch: a page holding an older one was taken.
+    /// The pages' turn now, to watch: a page holding an older one was taken.
     pub fn turns(&self) -> watch::Receiver<i32> {
         self.turns.subscribe()
     }
 
-    fn leave(&self, turn: i32) {
+    fn leave(&self, slot: Slot, turn: i32) {
         let mut state = self.state();
-        if state.turn != turn {
+        let held = state.held_mut(slot);
+        if held.turn != turn {
             return;
         }
-        let Some(target) = state.target.as_mut() else {
+        let Some(target) = held.target.as_mut() else {
             return;
         };
         target.listeners = target.listeners.saturating_sub(1);
-        if let Some(off) = rack::leave_switch(target) {
-            self.switch(vec![off], false);
+        if target.listeners > 0 {
+            return;
         }
-        if target.listeners == 0
-            && let Some(target) = state.target.take()
-        {
-            tracing::info!(instance = ?target.instance, track = ?target.track, turn, "listen: stopped");
+        if let Some(target) = held.target.take() {
+            let off = rack::leave_switch(&target).into_iter().collect();
+            let other = state.held(slot.other()).target.as_ref();
+            self.switch(rack::kept_on(off, other), false);
+            tracing::info!(slot = ?slot, instance = ?target.instance, track = ?target.track, turn, "listen: stopped");
             self.events
-                .record("listen", target_fields("stop", &target, turn));
+                .record("listen", target_fields("stop", slot, &target, turn));
+        }
+        if slot == Slot::Review {
+            state.review_to = None;
         }
     }
 
@@ -542,25 +561,20 @@ impl Listen {
             .collect()
     }
 
-    /// Whether `device`'s stream is the one listened to at `now`.
+    /// Whether `device`'s stream is one listened to at `now`, by the pages
+    /// or by the recording.
     pub fn accepts(&self, device: i32, now: Instant) -> bool {
-        let state = self.state();
-        state.target.as_ref().is_some_and(|t| {
-            choose(&state.devices, &t.set, &t.track, now) == Choice::Device(device)
-        })
+        self.state().chosen(now).contains(&device)
     }
 
     /// The polls due at `now` (#264): each fresh device's port once, in
-    /// port order, with its select ([`Listen::accepts`]: on for the
-    /// target's one device only). A port two devices name (they drew one,
+    /// port order, with its select ([`Listen::accepts`]: on for each
+    /// slot's one device only). A port two devices name (they drew one,
     /// and Max cannot report a failed bind) gets one poll, on when either
-    /// is the target's ([`one_poll_a_port`]).
+    /// is chosen ([`one_poll_a_port`]).
     pub fn polls(&self, now: Instant) -> Vec<(u16, bool)> {
         let state = self.state();
-        let chosen = state
-            .target
-            .as_ref()
-            .map(|t| choose(&state.devices, &t.set, &t.track, now));
+        let chosen = state.chosen(now);
         // A port moved within its window is polled on, off (#264): the
         // device that stays there hears once the other left.
         let moved = self.ports.due(now, |key| !key.is_lufs());
@@ -569,37 +583,47 @@ impl Listen {
                 .devices
                 .values()
                 .filter(|h| fresh(h.at, now))
-                .map(|h| {
-                    (
-                        h.announce.port,
-                        chosen == Some(Choice::Device(h.announce.device)),
-                    )
-                })
+                .map(|h| (h.announce.port, chosen.contains(&h.announce.device)))
                 .chain(moved.into_iter().map(|port| (port, false))),
         )
     }
 
-    /// The port of the device selected at `now`, which the frame polls
-    /// drive (#264); none while nobody listens or no one device is found.
-    pub fn frame_port(&self, now: Instant) -> Option<u16> {
+    /// The ports of the devices selected at `now`, which the frame polls
+    /// drive (#264; the pages' and the recording's, #320), each once; none
+    /// while nobody listens or no one device is found.
+    pub fn frame_ports(&self, now: Instant) -> BTreeSet<u16> {
         let state = self.state();
-        let target = state.target.as_ref()?;
-        match choose(&state.devices, &target.set, &target.track, now) {
-            Choice::Device(id) => state.devices.get(&id).map(|h| h.announce.port),
-            Choice::NoDevice | Choice::TwoDevices => None,
-        }
+        state
+            .chosen(now)
+            .iter()
+            .filter_map(|id| state.devices.get(id))
+            .map(|h| h.announce.port)
+            .collect()
     }
 
-    /// A packet to every listening socket, with the turn it is sent in.
-    pub fn send_packet(&self, packet: Bytes) {
-        let turn = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .turn;
-        self.counters.packets.fetch_add(1, Ordering::Relaxed);
-        // No socket listening: nobody keeps it.
-        let _ = self.packets.send((turn, packet));
+    /// The packets of a matrix of `device` that came at `now`, to each slot that
+    /// chose it: to every listening socket with the turn they are sent in,
+    /// and to the recording together.
+    pub fn send_packets(&self, device: i32, packets: Vec<Packet>, now: Instant) {
+        let count = u64::try_from(packets.len()).unwrap_or(u64::MAX);
+        self.counters.packets.fetch_add(count, Ordering::Relaxed);
+        let (turn, review) = {
+            let state = self.state();
+            let chose = |slot| state.device_of(slot, now) == Some(device);
+            (
+                chose(Slot::Pages).then_some(state.pages.turn),
+                state.review_to.clone().filter(|_| chose(Slot::Review)),
+            )
+        };
+        if let Some(turn) = turn {
+            for packet in &packets {
+                // No socket listening: nobody keeps it.
+                let _ = self.packets.send((turn, packet.bytes.clone()));
+            }
+        }
+        if let Some(to) = review {
+            to(now, packets);
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<(i32, Bytes)> {
@@ -628,26 +652,13 @@ impl Listen {
                 }
             })
             .collect();
-        let target = state.target.as_ref().map(|t| {
-            let choice = choose(&state.devices, &t.set, &t.track, now);
-            ListenTargetStatus {
-                instance: t.instance.clone(),
-                set: t.set.clone(),
-                track: t.track.clone(),
-                listeners: t.listeners,
-                device: match choice {
-                    Choice::Device(id) => Some(id),
-                    _ => None,
-                },
-                problem: choice.problem().map(str::to_string),
-            }
-        });
         let (addr, error) = self.counters.bound();
         ListenStatus {
             addr,
             error,
             devices,
-            target,
+            target: state.target_status(Slot::Pages, now),
+            review: state.target_status(Slot::Review, now),
             connections: self.counters.connections.load(Ordering::Relaxed),
             frames: self.counters.frames.load(Ordering::Relaxed),
             packets: self.counters.packets.load(Ordering::Relaxed),
