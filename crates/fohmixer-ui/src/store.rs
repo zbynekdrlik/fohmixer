@@ -35,6 +35,7 @@ use std::collections::BTreeMap;
 
 use fohmixer_proto::client::{AutotuneState, LufsItem, RecState, ReverbState};
 use fohmixer_proto::lufs::LufsProblem;
+use fohmixer_proto::trim::TrimItem;
 use fohmixer_proto::sectors::SectorsDoc;
 use serde_json::{Value, json};
 
@@ -509,6 +510,38 @@ impl HubLufs {
             .get(&(instance.to_string(), target.to_string()))
             .copied()
             .unwrap_or_default()
+    }
+}
+
+/// The mics' trims and running verdicts (#319, `ServerMsg::Trims`): the
+/// whole list at a page's attach and at each change. A closed socket
+/// forgets it, as the readings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HubTrims {
+    items: Vec<TrimItem>,
+}
+
+impl HubTrims {
+    /// The hub's `trims` message replaces the list.
+    pub fn put(&mut self, items: Vec<TrimItem>) {
+        self.items = items;
+    }
+
+    /// The socket closed: nothing is known until the next attach.
+    pub fn closed(&mut self) {
+        self.items.clear();
+    }
+
+    /// Every mic, as the hub orders them.
+    pub fn items(&self) -> &[TrimItem] {
+        &self.items
+    }
+
+    /// The mic of a point.
+    pub fn mic(&self, instance: &str, target: &str) -> Option<&TrimItem> {
+        self.items
+            .iter()
+            .find(|i| i.instance == instance && i.target == target)
     }
 }
 

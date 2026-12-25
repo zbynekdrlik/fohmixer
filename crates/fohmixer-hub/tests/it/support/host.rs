@@ -42,10 +42,16 @@ impl Host {
     /// A host of `site` whose Max devices send to the hub's LUFS port
     /// `lufs_port` on 127.0.0.1 (#151, `--lufs-port`).
     pub fn start_lufs(instance: &str, site: &Path, lufs_port: u16) -> Self {
+        Self::start_lufs_at(instance, site, lufs_port, 0)
+    }
+
+    /// [`Host::start_lufs`] on `port`: a set opened again where the hub
+    /// looks for it (#319).
+    pub fn start_lufs_at(instance: &str, site: &Path, lufs_port: u16, port: u16) -> Self {
         Self::start_args(
             instance,
             site,
-            0,
+            port,
             0.0,
             &["--lufs-port".to_string(), lufs_port.to_string()],
         )

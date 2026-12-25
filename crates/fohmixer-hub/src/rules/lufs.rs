@@ -62,8 +62,12 @@ pub mod bound;
 pub mod confirm;
 #[path = "lufs/history.rs"]
 pub mod history;
+#[path = "lufs/known.rs"]
+pub mod known;
 #[path = "lufs/peaks.rs"]
 pub mod peaks;
+#[path = "lufs/verdict.rs"]
+pub mod verdict;
 
 pub use bound::Key;
 pub use confirm::Answer;

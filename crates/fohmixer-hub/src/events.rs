@@ -213,6 +213,7 @@ pub fn is_warn(record: &Value) -> bool {
                 | "scene_glide"
                 | "script"
                 | "smixer"
+                | "trim"
                 | "listen"
                 | "lufs_history"
                 | "claps"

@@ -19,6 +19,7 @@ use fohmixer_proto::client::{
 };
 use fohmixer_proto::eq::EqLock;
 use fohmixer_proto::layout::Layout;
+use fohmixer_proto::trim::TrimDays;
 use leptos::prelude::*;
 use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
@@ -31,7 +32,7 @@ use super::eq::{EqListView, EqView};
 use super::intent::Intents;
 use super::{
     HubAutotune, HubColors, HubLufs, HubMuteAlarms, HubMuteGuards, HubRec, HubReverb, HubScenes,
-    HubSectors, HubValues, InstanceView, ResultFn, SceneNews, Slot, TOKEN_KEY, next_range,
+    HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot, TOKEN_KEY, next_range,
 };
 use crate::behave::ableset::AbleSetInfo;
 use crate::behave::idle::IdleWatch;
@@ -224,6 +225,12 @@ pub struct LiveStore {
     /// The loudness points' readings (#151): forgotten at a close, every
     /// point sent again at the next attach.
     pub lufs: RwSignal<HubLufs>,
+    /// The mics' trims and running verdicts (#319): forgotten at a close,
+    /// the whole list sent again at the next attach.
+    pub trims: RwSignal<HubTrims>,
+    /// The kept services and trim changes (#319) as last read: the next
+    /// card shows them at once.
+    pub trim_days: RwSignal<TrimDays>,
     /// The hub socket is up and said hello.
     pub connected: RwSignal<bool>,
     /// How many subscriptions the pages on screen hold.
@@ -282,6 +289,8 @@ impl LiveStore {
             scene: RwSignal::new(None),
             scene_flashes: RwSignal::new(0),
             lufs: RwSignal::new(HubLufs::default()),
+            trims: RwSignal::new(HubTrims::default()),
+            trim_days: RwSignal::new(TrimDays::default()),
             connected: RwSignal::new(false),
             subscribed: RwSignal::new(0),
             dropouts: RwSignal::new(Counter::default()),
@@ -579,6 +588,7 @@ impl LiveStore {
         let _ = self.mute_guards.try_update(HubMuteGuards::closed);
         let _ = self.scenes.try_update(HubScenes::closed);
         let _ = self.lufs.try_update(HubLufs::closed);
+        let _ = self.trims.try_update(HubTrims::closed);
         let _ = self.instances.try_update(|all| {
             for view in all.values_mut() {
                 view.online = false;
@@ -775,6 +785,10 @@ impl LiveStore {
             // The loudness points' readings (#151): each strip reads its own.
             ServerMsg::Lufs { items } => {
                 let _ = self.lufs.try_update(|lufs| lufs.put(items));
+            }
+            // The mics' trims and running verdicts (#319).
+            ServerMsg::Trims { items } => {
+                let _ = self.trims.try_update(|trims| trims.put(items));
             }
             // Pro-Q 4's own undo (#71 PR P2a): the answer to the bar's
             // ↶ UNDO (PR P2b).

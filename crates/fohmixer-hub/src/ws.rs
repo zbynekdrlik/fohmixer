@@ -65,7 +65,7 @@ use crate::client_report;
 use crate::clock::ClockSync;
 use crate::live::subs::ClientId;
 use crate::outbox::Outbox;
-use crate::router::RouterMsg;
+use crate::router::{RouterMsg, TrimMsg};
 
 /// How long one message may take to reach a client.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -605,6 +605,22 @@ fn handle_text(hub: &Hub, conn: &mut Conn, text: &str) {
             scene,
             rule,
         }),
+        // A mic's input trim through its warning (#319): answered once Live
+        // reads it back.
+        Ok(ClientMsg::SetTrim {
+            id,
+            instance,
+            target,
+            device,
+            tenths,
+        }) => hub.route(RouterMsg::Trim(TrimMsg::Set {
+            client,
+            id,
+            instance,
+            target,
+            device,
+            tenths,
+        })),
         // Claps from the surface (#220): a tap carries its page time, which
         // the router maps to the hub's clock by the socket's offset.
         Ok(ClientMsg::ClapTap { t }) => hub.route(RouterMsg::ClapTap {

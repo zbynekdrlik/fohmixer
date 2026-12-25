@@ -37,6 +37,7 @@ pub mod lufs;
 pub mod role;
 pub mod scene;
 pub mod stream_proof;
+pub mod trim;
 pub mod usage;
 
 pub use role::{API_PATHS, RouteAccess, route_role};
@@ -389,6 +390,7 @@ pub fn api_routes(hub: Hub) -> Router<Hub> {
         .route("/api/songmap", get(get_songmap))
         .route("/api/lufs/history", get(lufs::get_history))
         .route("/api/lufs/days", get(lufs::get_days))
+        .route("/api/trim/days", get(trim::get_days))
         .route(
             "/api/scene",
             // 1 KiB, a literal for cargo-mutants (a name is 64 characters).

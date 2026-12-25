@@ -455,6 +455,8 @@ impl Router {
             let sets = sets_of(instances, |instance| this.history_set(instance));
             (points, sets)
         });
+        // The mics' verdicts over the same second (#319).
+        self.trim_tick(crate::events::now_ms());
     }
 
     /// A Live set's second for the history (#255): its transport as last
@@ -467,7 +469,7 @@ impl Router {
     /// playhead of the set on the map read since its connect (PR 2a review
     /// M1: one from before may be another set's); none without either, or
     /// out of every song.
-    fn history_song(&self, instance: &str) -> Option<(u16, &str)> {
+    pub(super) fn history_song(&self, instance: &str) -> Option<(u16, &str)> {
         if !self.autotune.current_maps.contains(instance) {
             return None;
         }
@@ -600,6 +602,7 @@ impl Router {
             devices: self.lufs.rule.device_status(self.lufs_now()),
             strips: self.lufs.rule.strip_status(),
             history: self.lufs.history.status(),
+            trims: self.trim_status(),
         }
     }
 

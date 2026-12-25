@@ -50,7 +50,7 @@ fn reach(hub: &Hub, headers: &HeaderMap, instance: &str) -> Result<Role, Rejecti
 }
 
 /// The 500 of a read whose task died.
-fn read_failed() -> Rejection {
+pub(super) fn read_failed() -> Rejection {
     Rejection::from(error_response(
         StatusCode::INTERNAL_SERVER_ERROR,
         "READ_FAILED",

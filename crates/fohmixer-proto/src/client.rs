@@ -32,6 +32,7 @@ use crate::scenes::{SceneRule, ScenesDoc};
 use crate::sectors::{Sectors, SectorsDoc, StripRef};
 use crate::songmap::{Counts, Key, ProblemKind, SectionsState, Span};
 use crate::takes::TakesWatch;
+use crate::trim::TrimItem;
 
 /// The client protocol this build speaks.
 pub const UI_PROTO: u32 = 2;
@@ -326,6 +327,16 @@ pub enum ClientMsg {
     ClapBeat { beat: u8, on: bool },
     /// TAP held 1 s (#220): nothing claps, the pattern clears.
     ClapStop,
+    /// A mic's trim changed through the warning (#319): the point's
+    /// `device` (its name) to `tenths` of a dB. Answered with `result` once
+    /// Live reads it back, else `error` with why.
+    SetTrim {
+        id: String,
+        instance: String,
+        target: String,
+        device: String,
+        tenths: i16,
+    },
 }
 
 /// One write's outcome (#43, an `ack` item): Live ran it (`value`: what
@@ -649,6 +660,9 @@ pub enum ServerMsg {
     /// The loudness points' readings (#151, spec §5.3): each changed
     /// strip's latest, paced with the meters (#51).
     Lufs { items: Vec<LufsItem> },
+    /// The mics' input trims and the day's verdicts (#319), all of them; at
+    /// attach and on every change.
+    Trims { items: Vec<TrimItem> },
     /// The fader sectors' document (#148), at attach and after every
     /// change. (An older hub also sent `undo`, which a page ignores.)
     Sectors { doc: SectorsDoc },
@@ -1939,6 +1953,9 @@ pub struct LufsStatus {
     /// The LUFS history (#219).
     #[serde(default)]
     pub history: LufsHistoryStatus,
+    /// The mics' input trims as the pages are told (#319).
+    #[serde(default)]
+    pub trims: Vec<TrimItem>,
 }
 
 /// `/api/status` `lufs.history` (#219): the points the last hour holds in

@@ -161,6 +161,24 @@ pub fn gated(sounding: &[i16]) -> Option<i16> {
     energy_mean(&kept).map(|m| m.round() as i16)
 }
 
+/// [`gated`] of readings counted by their value (#319: a mic's whole day,
+/// kept as counts): the same rule, each value weighed by its count.
+pub fn gated_counts(counts: &BTreeMap<i16, u32>) -> Option<i16> {
+    let floor = counts_mean(counts, i32::MIN)?.round() as i32 - GATE_TENTHS;
+    counts_mean(counts, floor).map(|m| m.round() as i16)
+}
+
+/// The energy mean of the counted values from `floor` up; none of nothing.
+fn counts_mean(counts: &BTreeMap<i16, u32>, floor: i32) -> Option<f64> {
+    let mut energy = 0.0;
+    let mut heard = 0.0;
+    for (value, n) in counts.iter().filter(|(v, _)| i32::from(**v) >= floor) {
+        energy += 10f64.powf(f64::from(*value) / 100.0) * f64::from(*n);
+        heard += f64::from(*n);
+    }
+    (heard > 0.0).then(|| 100.0 * (energy / heard).log10())
+}
+
 /// One bucket's value from its readings (no holes among them; #219, the
 /// hub's history buckets and the page's graph columns, one rule): none
 /// without a reading, silence when half or more are silence

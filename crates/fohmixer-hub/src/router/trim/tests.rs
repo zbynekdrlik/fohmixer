@@ -1,0 +1,700 @@
+use std::collections::BTreeMap as Map;
+use std::sync::mpsc::Receiver;
+
+use fohmixer_proto::layout::{Anchor, LufsSpec};
+
+use fohmixer_proto::trim::{MicLine, Unsaved, value_of};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use super::super::RouterIo;
+use super::super::tests::{attach, records};
+use super::*;
+use crate::live::client::{Asked, Script, scripted};
+use crate::rules::HubState;
+use crate::trims::Job;
+
+const TRACK: &str = "live_set tracks 3";
+const OUTPUT: &str = "live_set tracks 3 devices 1 parameters 5";
+/// 2026-12-20, 10:00 UTC.
+const SUNDAY: i64 = 1_797_760_800_000;
+
+fn ok(data: Value) -> Value {
+    json!({"ok": true, "data": data})
+}
+
+fn mic(target: &str, label: &str) -> LufsPoint {
+    LufsPoint {
+        instance: "band".into(),
+        anchor: Anchor::TrackAt { index: 3 },
+        target: target.into(),
+        spec: LufsSpec { target: Some(-25) },
+        label: label.into(),
+        mic: true,
+    }
+}
+
+/// A track's devices: a Pro-Q first, then one of each name.
+fn devices(names: &[&str]) -> Value {
+    let list: Vec<Value> = std::iter::once(&"Pro-Q 4")
+        .chain(names)
+        .enumerate()
+        .map(|(i, name)| {
+            json!({"$ref": format!("d{i}"), "path": format!("{TRACK} devices {i}"),
+                "class": "Device", "name": name})
+        })
+        .collect();
+    Value::from(list)
+}
+
+/// The answers of a Utility at `path`.
+fn utility(path: &str) -> [Value; 2] {
+    let parameter =
+        |i: u32, name: &str| json!({"path": format!("{path} parameters {i}"), "name": name});
+    [
+        ok(json!("StereoGain")),
+        ok(json!([parameter(0, "Device On"), parameter(5, "Output")])),
+    ]
+}
+
+struct Rig {
+    router: Router,
+    own: UnboundedReceiver<RouterMsg>,
+    records: Receiver<Value>,
+    jobs: Receiver<Job>,
+    script: Script,
+    _dir: tempfile::TempDir,
+}
+
+/// A router whose layout has the mic `Vox 1`, its Live online and answered
+/// by the test, its store's writes going to the test.
+fn rig() -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, script) = scripted("band");
+    let (tx, own) = tokio::sync::mpsc::unbounded_channel();
+    let (events, records) = crate::events::EventLog::channel(1024);
+    let (store, jobs) = TrimStore::channel(dir.path());
+    let mut router = Router::new(
+        Map::from([("band".to_string(), live)]),
+        HubState::default(),
+        dir.path().to_path_buf(),
+        RouterIo { tx, events },
+    )
+    .with_trims(store);
+    router.states.get_mut("band").expect("band").online = true;
+    router.lufs.points = vec![mic(TRACK, "Vox 1")];
+    router.trim_layout();
+    Rig {
+        router,
+        own,
+        records,
+        jobs,
+        script,
+        _dir: dir,
+    }
+}
+
+impl Rig {
+    /// The next message of the trims' own, handed to the router.
+    async fn turn(&mut self) {
+        loop {
+            if let RouterMsg::Trim(msg) = self.own.recv().await.expect("a message") {
+                return self.router.trim_msg(msg);
+            }
+        }
+    }
+
+    async fn asked(&mut self) -> Asked {
+        for _ in 0..1000 {
+            if let Some(asked) = self.script.try_call() {
+                return asked;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("no call came");
+    }
+
+    fn heard(&mut self, target: &str, prop: &str, value: Value) {
+        self.router.trim_delivery(vec![ValueItem {
+            sub: hub_key("band", target, prop, false),
+            value: Some(value),
+            display: None,
+            error: None,
+        }]);
+    }
+
+    fn failed(&mut self, target: &str, prop: &str, error: &str) {
+        self.router.trim_delivery(vec![ValueItem {
+            sub: hub_key("band", target, prop, false),
+            value: None,
+            display: None,
+            error: Some(error.to_string()),
+        }]);
+    }
+
+    fn gain(&mut self, tenths: i16) {
+        self.heard(OUTPUT, "value", json!(value_of(tenths)));
+    }
+
+    /// The mic's one trim found, at `tenths`.
+    async fn found(&mut self, tenths: i16) {
+        self.heard(TRACK, "devices", devices(&["Trim IN 1"]));
+        let asked = self.asked().await;
+        asked.answer(utility(&format!("{TRACK} devices 1")).to_vec());
+        self.turn().await;
+        self.gain(tenths);
+    }
+
+    fn keys(&self) -> Vec<String> {
+        self.router.trim.subs.keys().cloned().collect()
+    }
+
+    fn item(&self) -> &TrimItem {
+        &self.router.trim.told[0]
+    }
+
+    fn device(&self) -> &TrimDevice {
+        &self.item().trims[0]
+    }
+
+    /// `n` seconds sung at `reading` from second `from`, the set playing,
+    /// the mic monitored In.
+    fn sing(&mut self, from: i64, n: i64, reading: i16) {
+        self.heard(TRACK, MONITORING, json!({"$enum": "IN", "value": 0}));
+        self.router.transport.get_mut("band").unwrap().playing = Some(true);
+        let readings = [LufsItem {
+            instance: "band".into(),
+            target: TRACK.into(),
+            tenths: Some(reading),
+            voice: None,
+            problem: None,
+        }];
+        for s in from..from + n {
+            let ms = SUNDAY + s * 1000;
+            self.router.trim_judge(ms, "2026-12-20", &readings);
+        }
+        self.router.trim_tell();
+    }
+
+    fn changes(&self) -> Vec<(i16, i16, ChangeBy)> {
+        self.jobs
+            .try_iter()
+            .filter_map(|job| match job {
+                Job::Change(c) => Some((c.old, c.new, c.by)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// The last `Trims`, and the answers to `set_trim`, a page got.
+fn page_told(outbox: &Outbox) -> (Option<Vec<TrimItem>>, Vec<ServerMsg>) {
+    let mut trims = None;
+    let mut answers = Vec::new();
+    for msg in outbox.take().unwrap_or_default() {
+        match msg {
+            ServerMsg::Trims { items } => trims = Some(items),
+            ServerMsg::Result { .. } | ServerMsg::Error { .. } => answers.push(msg),
+            _ => {}
+        }
+    }
+    (trims, answers)
+}
+
+#[tokio::test]
+async fn a_mics_trim_is_found_by_its_name_and_class_and_followed() {
+    let mut rig = rig();
+    assert_eq!(TRIM_CLIENT, ClientId::MAX - 10);
+    assert_eq!(
+        rig.keys(),
+        [
+            hub_key("band", TRACK, MONITORING, false),
+            hub_key("band", TRACK, "devices", false),
+        ]
+    );
+    rig.heard(
+        TRACK,
+        "devices",
+        devices(&["Trim IN 1", "Trim", "Trim IN old"]),
+    );
+    let asked = rig.asked().await;
+    let (first, third) = (format!("{TRACK} devices 1"), format!("{TRACK} devices 3"));
+    let reads =
+        |path: &str| ["class_name", "parameters"].map(|prop| crate::eq::walk::get(path, prop));
+    assert_eq!(asked.commands, [reads(&first), reads(&third)].concat());
+    // The other is a plug-in with the name of a trim.
+    let other = [ok(json!("PluginDevice")), utility(&third)[1].clone()];
+    asked.answer([utility(&first), other].concat());
+    rig.turn().await;
+    assert!(
+        rig.keys()
+            .contains(&hub_key("band", OUTPUT, "value", false))
+    );
+    assert_eq!(rig.keys().len(), 3);
+    assert_eq!(rig.device().tenths, None, "not said yet");
+    rig.gain(-40);
+    assert_eq!(
+        rig.item().trims,
+        [TrimDevice {
+            name: "Trim IN 1".into(),
+            tenths: Some(-40),
+            was: None,
+            unsaved: None,
+        }]
+    );
+    assert_eq!(rig.changes(), [], "a first value is no change");
+    // The same list again asks nothing.
+    rig.heard(
+        TRACK,
+        "devices",
+        devices(&["Trim IN 1", "Trim", "Trim IN old"]),
+    );
+    assert!(rig.script.try_call().is_none());
+}
+
+#[tokio::test]
+async fn two_trims_of_a_track_are_both_shown_in_their_order() {
+    let mut rig = rig();
+    rig.heard(TRACK, "devices", devices(&["Trim IN 1", "Trim IN 1"]));
+    let paths = [1, 2].map(|i| format!("{TRACK} devices {i}"));
+    let answers = paths.iter().flat_map(|p| utility(p)).collect();
+    rig.asked().await.answer(answers);
+    rig.turn().await;
+    rig.gain(-40);
+    let second = format!("{} parameters 5", paths[1]);
+    rig.heard(&second, "value", json!(value_of(15)));
+    let trims: Vec<_> = rig
+        .item()
+        .trims
+        .iter()
+        .map(|t| (t.name.as_str(), t.tenths))
+        .collect();
+    assert_eq!(
+        trims,
+        [("Trim IN 1", Some(-40)), ("Trim IN 1 (2)", Some(15))]
+    );
+    assert_eq!(rig.item().sum(), Some(-25));
+}
+
+#[tokio::test]
+async fn a_moved_device_is_followed_anew() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    rig.heard(TRACK, "devices", devices(&["Gate", "Trim IN 1"]));
+    let path = format!("{TRACK} devices 2");
+    rig.asked().await.answer(utility(&path).to_vec());
+    rig.turn().await;
+    let moved = format!("{path} parameters 5");
+    assert!(
+        rig.keys()
+            .contains(&hub_key("band", &moved, "value", false))
+    );
+    assert!(
+        !rig.keys()
+            .contains(&hub_key("band", OUTPUT, "value", false))
+    );
+    rig.heard(&moved, "value", json!(value_of(-40)));
+    assert_eq!(rig.device().tenths, Some(-40));
+    assert_eq!(rig.changes(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_that_failed_is_tried_again_and_a_refused_one_too_seldom_to_hurt() {
+    let mut rig = rig();
+    rig.heard(TRACK, "devices", devices(&["Trim IN 1"]));
+    // Nobody answers: the call times out.
+    let _held = rig.asked().await;
+    rig.turn().await;
+    let list = hub_key("band", TRACK, "devices", false);
+    assert!(!rig.keys().contains(&list), "asked for again");
+    rig.turn().await;
+    assert!(rig.keys().contains(&list));
+    rig.found(-40).await;
+    assert_eq!(rig.device().tenths, Some(-40));
+    // A followed value that fails is followed again.
+    rig.failed(OUTPUT, "value", "gone");
+    assert_eq!(rig.keys().len(), 2);
+    rig.turn().await;
+    assert_eq!(rig.keys().len(), 3);
+}
+
+#[tokio::test]
+async fn a_page_writes_the_trim_and_hears_when_live_has_it() {
+    let mut rig = rig();
+    let page = attach(&mut rig.router, 1);
+    rig.found(-40).await;
+    rig.sing(0, 130, -293);
+    assert_eq!((rig.item().off, rig.item().hint), (Some(4), Some(4)));
+    let _ = (page_told(&page), rig.changes());
+    let set = |id: &str, tenths| TrimMsg::Set {
+        client: 1,
+        id: id.into(),
+        instance: "band".into(),
+        target: TRACK.into(),
+        device: "Trim IN 1".into(),
+        tenths,
+    };
+    rig.router.trim_msg(set("a", 0));
+    // A second one while the first is on its way is refused.
+    rig.router.trim_msg(set("b", 10));
+    let asked = rig.asked().await;
+    assert_eq!(
+        asked.commands,
+        [
+            json!({"target": OUTPUT, "name": "set_prop",
+                "args": {"prop": "value", "value": 0.0}}),
+            crate::eq::walk::get(OUTPUT, "value"),
+        ]
+    );
+    assert!(rig.script.try_call().is_none());
+    // Live tells the new value before it answers the call: no hand did it.
+    rig.gain(0);
+    rig.router.trim_rested(crate::events::now_ms() + REST_MS);
+    assert_eq!(rig.changes(), []);
+    asked.answer(vec![ok(Value::Null), ok(json!(0.0))]);
+    rig.turn().await;
+    assert_eq!(rig.device().tenths, Some(0));
+    assert_eq!(rig.device().unsaved.map(|u: Unsaved| u.old), Some(-40));
+    assert_eq!(
+        (rig.item().off, rig.item().hint, rig.item().minutes),
+        (None, None, 0)
+    );
+    let (trims, answers) = page_told(&page);
+    assert_eq!(trims.as_deref(), Some(rig.router.trim.told.as_slice()));
+    assert_eq!(
+        answers,
+        [
+            ServerMsg::Error {
+                id: Some("b".into()),
+                message: "another change is on its way".into(),
+            },
+            ServerMsg::Result {
+                id: "a".into(),
+                data: vec![json!(0)],
+            },
+        ]
+    );
+    let mut kept: Vec<MicLine> = Vec::new();
+    let mut changes = Vec::new();
+    for job in rig.jobs.try_iter() {
+        match job {
+            Job::Lines { lines, .. } => kept = lines,
+            Job::Change(c) => changes.push((c.old, c.new, c.by)),
+            Job::File { .. } => {}
+        }
+    }
+    assert_eq!(changes, [(-40, 0, ChangeBy::Page)]);
+    assert_eq!((kept[0].off, kept[0].trim), (Some(4), Some(-40)));
+    let said: Vec<Value> = records(&rig.records)
+        .into_iter()
+        .filter(|r| r["ev"] == "trim" && r["what"] == "changed")
+        .collect();
+    assert_eq!(said.len(), 1);
+    assert_eq!(
+        (&said[0]["old_db"], &said[0]["new_db"], &said[0]["by"]),
+        (&json!(-4.0), &json!(0.0), &json!("page"))
+    );
+    // The next one may come.
+    rig.router.trim_msg(set("c", 10));
+    assert!(rig.script.try_call().is_some());
+}
+
+#[tokio::test]
+async fn a_change_that_cannot_be_is_refused_before_anything_reaches_live() {
+    let mut rig = rig();
+    let page = attach(&mut rig.router, 1);
+    let set = |target: &str, device: &str, tenths| TrimMsg::Set {
+        client: 1,
+        id: "a".into(),
+        instance: "band".into(),
+        target: target.into(),
+        device: device.into(),
+        tenths,
+    };
+    let refused = |rig: &mut Rig, msg| {
+        rig.router.trim_msg(msg);
+        match page_told(&page).1.as_slice() {
+            [ServerMsg::Error { message, .. }] => message.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        refused(&mut rig, set(TRACK, "Trim IN 1", 0)),
+        "unknown trim"
+    );
+    rig.heard(TRACK, "devices", devices(&["Trim IN 1"]));
+    let answer = utility(&format!("{TRACK} devices 1")).to_vec();
+    rig.asked().await.answer(answer);
+    rig.turn().await;
+    assert_eq!(
+        refused(&mut rig, set(TRACK, "Trim IN 1", 0)),
+        "the trim is not known yet"
+    );
+    rig.gain(-40);
+    for (msg, why) in [
+        (set(TRACK, "Trim IN 1", 5), "no trim to offer: 0.5 dB"),
+        (set(TRACK, "Trim IN 1", 250), "no trim to offer: 25 dB"),
+        (set(TRACK, "Trim IN 2", 0), "unknown trim"),
+        (set("live_set tracks 4", "Trim IN 1", 0), "unknown mic"),
+    ] {
+        assert_eq!(refused(&mut rig, msg), why);
+    }
+    assert!(rig.script.try_call().is_none());
+}
+
+#[tokio::test]
+async fn a_write_live_does_not_take_is_an_error_and_no_change() {
+    let mut rig = rig();
+    let page = attach(&mut rig.router, 1);
+    rig.found(-40).await;
+    for (slots, why) in [
+        (
+            vec![
+                json!({"ok": false, "error": "no such path"}),
+                ok(json!(0.0)),
+            ],
+            "no such path",
+        ),
+        (vec![ok(Value::Null)], "the trim did not read back"),
+        (
+            vec![ok(Value::Null), ok(json!(value_of(-40)))],
+            "Live reads -4 dB",
+        ),
+    ] {
+        rig.router.trim_msg(TrimMsg::Set {
+            client: 1,
+            id: "a".into(),
+            instance: "band".into(),
+            target: TRACK.into(),
+            device: "Trim IN 1".into(),
+            tenths: 0,
+        });
+        rig.asked().await.answer(slots);
+        rig.turn().await;
+        let [ServerMsg::Error { message, .. }] = &page_told(&page).1[..] else {
+            panic!("no error");
+        };
+        assert_eq!(message, why);
+        assert_eq!(
+            (rig.device().tenths, rig.device().unsaved),
+            (Some(-40), None)
+        );
+    }
+    assert_eq!(rig.changes(), []);
+}
+
+#[tokio::test]
+async fn a_trim_turned_in_live_counts_once_it_rests() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    let from = crate::events::now_ms();
+    rig.gain(-30);
+    rig.gain(-15);
+    rig.router.trim_rested(from + REST_MS - 1);
+    assert_eq!(rig.changes(), []);
+    let rests = crate::events::now_ms() + REST_MS;
+    rig.router.trim_rested(rests);
+    rig.router.trim_rested(rests + 1000);
+    assert_eq!(rig.changes(), [(-40, -15, ChangeBy::Live)]);
+    rig.router.trim_tell();
+    assert_eq!((rig.device().tenths, rig.device().was), (Some(-15), None));
+}
+
+#[tokio::test]
+async fn a_set_opened_again_with_the_old_trim_says_so() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    let id = TrimId {
+        instance: "band",
+        label: "Vox 1",
+        device: "Trim IN 1",
+    };
+    rig.router.trim.known.written(&id, 0, 5);
+    rig.router.states.get_mut("band").unwrap().online = false;
+    rig.router.trim_offline("band");
+    assert_eq!(rig.item().trims, [], "nothing is known of a set that went");
+    assert!(rig.keys().is_empty());
+    rig.router.trim_connected();
+    assert!(rig.keys().is_empty(), "not online yet");
+    rig.router.states.get_mut("band").unwrap().online = true;
+    rig.router.trim_connected();
+    assert_eq!(rig.keys().len(), 2);
+    let _ = rig.changes();
+    rig.found(-40).await;
+    assert_eq!(
+        (rig.device().tenths, rig.device().was),
+        (Some(-40), Some(0))
+    );
+    assert_eq!(rig.changes(), [(0, -40, ChangeBy::Set)]);
+}
+
+#[tokio::test]
+async fn only_a_mic_with_a_target_is_judged_and_a_name_only_once() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    let mut readout = mic("live_set tracks 9", "STREAM LUFS");
+    readout.mic = false;
+    let mut output = mic("live_set tracks 8", "Vocals");
+    output.spec = LufsSpec { target: None };
+    let mut quieter = mic(TRACK, "Vox 1");
+    quieter.spec = LufsSpec { target: Some(-28) };
+    rig.router.lufs.points = vec![
+        readout,
+        quieter,
+        output,
+        mic("live_set tracks 5", "Vox 1"),
+        mic("live_set tracks 6", "Vox 2"),
+    ];
+    rig.router.trim_layout();
+    let told: Vec<_> = rig
+        .router
+        .trim
+        .told
+        .iter()
+        .map(|i| (i.target.as_str(), i.label.as_str(), i.goal, i.trims.len()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (TRACK, "Vox 1", -28, 1),
+            ("live_set tracks 6", "Vox 2", -25, 0)
+        ],
+        "a mic that stays keeps its trims"
+    );
+    // A page is told at its attach; with no mic there is nothing to say.
+    let page = attach(&mut rig.router, 1);
+    assert_eq!(page_told(&page).0.map(|t| t.len()), Some(2));
+    rig.router.lufs.points = Vec::new();
+    rig.router.trim_layout();
+    assert_eq!(page_told(&page).0, Some(Vec::new()));
+    assert!(rig.keys().is_empty());
+    let late = attach(&mut rig.router, 2);
+    assert_eq!(page_told(&late).0, None);
+}
+
+#[tokio::test]
+async fn a_second_counts_only_while_the_track_passes_its_input() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    rig.sing(0, 60, -293);
+    let first = rig.item().first;
+    assert_eq!((rig.item().minutes, first), (1, Some(SUNDAY)));
+    let reading = [LufsItem {
+        instance: "band".into(),
+        target: TRACK.into(),
+        tenths: Some(-293),
+        voice: None,
+        problem: None,
+    }];
+    let mut secs = 60;
+    let mut minute = |rig: &mut Rig| {
+        for s in secs..secs + 60 {
+            let ms = SUNDAY + s * 1000;
+            rig.router.trim_judge(ms, "2026-12-20", &reading);
+        }
+        secs += 60;
+        rig.router.trim_tell();
+        rig.item().minutes
+    };
+    // Auto and not armed: the old takes play.
+    rig.heard(TRACK, MONITORING, json!(1));
+    assert_eq!(minute(&mut rig), 1);
+    let point = ("band".to_string(), TRACK.to_string());
+    rig.router.lufs.faders.entry(point).or_default().arm = Some(true);
+    assert_eq!(minute(&mut rig), 2);
+    rig.heard(TRACK, MONITORING, json!({"$enum": "OFF", "value": 2}));
+    assert_eq!(minute(&mut rig), 2);
+    rig.heard(TRACK, MONITORING, json!(0));
+    rig.router.transport.get_mut("band").unwrap().playing = Some(false);
+    assert_eq!(minute(&mut rig), 2);
+}
+
+#[tokio::test]
+async fn the_tick_judges_each_second_once_and_keeps_the_day_now_and_then() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    let _ = rig.jobs.try_iter().count();
+    rig.sing(0, 130, -293);
+    assert_eq!(rig.jobs.try_iter().count(), 0, "nothing kept by itself");
+    let kept = |rig: &mut Rig, ms: i64| {
+        rig.router.trim_tick(SUNDAY + ms);
+        let mut names = Vec::new();
+        for job in rig.jobs.try_iter() {
+            names.push(match job {
+                Job::Lines { day, lines } => format!("{day} {}", lines.len()),
+                Job::File { name, .. } => name.to_string(),
+                Job::Change(_) => "change".to_string(),
+            });
+        }
+        names
+    };
+    let day = ["2026-12-20 1".to_string(), TODAY.to_string()];
+    assert_eq!(kept(&mut rig, 200_000), day);
+    // Nothing was sung since.
+    assert!(kept(&mut rig, 300_000).is_empty());
+    rig.sing(301, 1, -293);
+    assert!(kept(&mut rig, 200_000 + KEEP_MS - 1).is_empty());
+    assert_eq!(kept(&mut rig, 200_000 + KEEP_MS), day);
+    // A new day: what is left of the old one is kept first, then it is new.
+    rig.sing(302, 1, -293);
+    assert_eq!(kept(&mut rig, 86_400_000), day);
+    assert_eq!((rig.item().off, rig.item().first), (None, None));
+}
+
+#[tokio::test]
+async fn a_moved_verdict_is_a_record_and_the_status_has_the_mics() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    let _ = records(&rig.records);
+    rig.sing(0, 119, -293);
+    assert!(records(&rig.records).is_empty());
+    rig.sing(119, 200, -293);
+    let said = records(&rig.records);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(
+        (
+            &said[0]["what"],
+            &said[0]["label"],
+            &said[0]["off_db"],
+            &said[0]["hint"]
+        ),
+        (&json!("verdict"), &json!("Vox 1"), &json!(4), &json!(true))
+    );
+    assert_eq!(said[0]["level_lufs"], json!(-29.3));
+    assert_eq!(rig.router.lufs_status().trims, rig.router.trim.told);
+}
+
+#[tokio::test]
+async fn a_restarted_hub_goes_on_with_the_day_and_its_trims() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(crate::trims::FOLDER);
+    std::fs::create_dir(&folder).unwrap();
+    let mut judge = Judge::default();
+    judge.begin("2026-12-20");
+    let vox = mic(TRACK, "Vox 1");
+    let io = MicIo::of(vox.clone()).unwrap();
+    for s in 0..130 {
+        judge.second(&io.mic(), SUNDAY + s * 1000, -293, None);
+    }
+    let mut known = KnownTrims::default();
+    known.opened(&io.id("Trim IN 1"), 0, false, 1);
+    std::fs::write(folder.join(TODAY), serde_json::to_string(&judge).unwrap()).unwrap();
+    std::fs::write(folder.join(KNOWN), serde_json::to_string(&known).unwrap()).unwrap();
+    let (store, _jobs) = TrimStore::channel(dir.path());
+    let mut rig = rig();
+    rig.router = rig.router.with_trims(store);
+    rig.router.trim_tell();
+    assert_eq!(rig.item().off, Some(4));
+    rig.found(-40).await;
+    assert_eq!(rig.device().was, Some(0), "changed while the hub was away");
+}
+
+#[test]
+fn live_says_the_monitoring_as_an_enum_or_a_number() {
+    assert_eq!(
+        monitoring_of(&json!({"$enum": "AUTO", "value": 1})),
+        Some(Monitoring::Auto)
+    );
+    assert_eq!(monitoring_of(&json!(0)), Some(Monitoring::In));
+    assert_eq!(monitoring_of(&json!(null)), None);
+    assert_eq!(monitoring_of(&json!(7)), None);
+}

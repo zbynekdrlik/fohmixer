@@ -1362,6 +1362,7 @@ fn the_lufs_points_are_the_strips_with_lufs_each_track_once() {
                 target: "live_set tracks 3".into(),
                 spec: LufsSpec { target: Some(-25) },
                 label: "Vox 1".into(),
+                mic: true,
             },
             LufsPoint {
                 instance: "band".into(),
@@ -1371,6 +1372,7 @@ fn the_lufs_points_are_the_strips_with_lufs_each_track_once() {
                 target: "live_set tracks[name=Vocals bus]".into(),
                 spec: LufsSpec { target: None },
                 label: "Vocals".into(),
+                mic: false,
             },
         ]
     );
@@ -1486,6 +1488,7 @@ fn a_readout_in_global_is_a_lufs_point() {
             target: "live_set tracks 11".into(),
             spec: LufsSpec { target: Some(-14) },
             label: "STREAM LUFS".into(),
+            mic: false,
         }]
     );
     assert_eq!(readouts(&layout), vec![&layout.global[0]]);
@@ -1570,6 +1573,7 @@ fn a_readout_and_a_strip_on_one_track_share_one_point() {
         target: "live_set tracks 11".into(),
         spec: LufsSpec { target: None },
         label: "Stream".into(),
+        mic: false,
     }];
     assert_eq!(layout.lufs_points(), one);
     // The same track by name: one canonical target, one point.
@@ -1583,6 +1587,7 @@ fn a_readout_and_a_strip_on_one_track_share_one_point() {
     assert_eq!(points.len(), 1);
     assert_eq!(points[0].spec, LufsSpec { target: Some(-20) });
     assert_eq!(points[0].label, "Stream");
+    assert!(points[0].mic, "a strip's input point is a mic's (#319)");
     // Another track, or another Live set: a point of its own.
     let strip = json!({"kind": "strip", "strip_kind": "standard", "label": "Hand 1",
         "binding": {"instance": "band", "anchor": {"kind": "track_at", "index": 11}}, "lufs": {}});
