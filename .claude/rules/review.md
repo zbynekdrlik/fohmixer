@@ -1,0 +1,59 @@
+---
+paths:
+  - "crates/fohmixer-hub/src/review.rs"
+  - "crates/fohmixer-hub/src/review/**"
+  - "crates/fohmixer-hub/src/router/review.rs"
+  - "crates/fohmixer-hub/src/router/review/**"
+  - "crates/fohmixer-hub/src/listen/slots.rs"
+  - "crates/fohmixer-hub/src/listen/slots/**"
+  - "crates/fohmixer-hub/tests/it/review.rs"
+  - "crates/fohmixer-proto/src/review.rs"
+  - "crates/fohmixer-proto/src/layout/review.rs"
+---
+
+# The recording of the band's mix with its faders (#320)
+
+What is recorded and when is in the ticket's ROZHODNUTÉ comments of 25.12.2026 (the band's mix, not the whole PA mix: hand mics and CG are not in it); the module docs (`review.rs`, `review/*.rs`, `router/review.rs`) say how. Here is what the code cannot show, and the files' format for whoever reads them.
+
+- **`[review]` is written by hand on the PC** (it holds real track names and the site's folder, so never a copy here) and the installer keeps it (`Resolve-FohReview`). `path` must stay an inline array: the installer takes a `[[review.path]]` for the next table and would drop it. Without `[review]` the hub follows no fader for this and opens no file.
+- **The tap and the way are names.** `track` (with its Listen device) and every entry of `path` may be a track, a return track or the main track; the hub finds which one in the set's own lists. A name that is there twice, or not at all, reads as "the mute of … is not known" in `/api/status` `review` `why`, and nothing is recorded. The lists carry a track's name as of their last change: after a rename in Live the hub knows the new name once a track is added, moved or deleted, or the script reconnects.
+- **The folder is the recordings' alone.** Files of any other name there are never touched. The oldest DAY goes first, today's never.
+- **A file's time is wall time.** Sound that only comes late is no hole: a late matrix waits up to a second for the ones behind it, and at a file's end only a second late is a hole (`place.rs`; on a loaded box both had made false holes of 100 to 240 ms, with no sound lost). To check a real file: its length against the next file's `started_ms`.
+- **Who moved a fader** is judged by the hub's own writes of the last 500 ms to that key. A raw command of a page (`cmd` with `set_prop`, no `set`) is not seen as the hub's and reads `live`; the app's faders and mutes all go by `set`. A move of Live's automation within that half second reads as the page's.
+- **The strips are the served layout's** (`Layout::review_strips`). A track only a button or a linked fader controls, with no strip of its own, is not in the history.
+- **Listening costs Live only while a file is written** (the rack is on then); the values are followed all the time the hub runs, one listener a fader and mute, shared with the pages.
+- **A mute on the way when a song starts is no recording of it until it opens**: the file then starts where the song is, not at its beginning.
+- **A hub stopped while it writes a file leaves the Listen rack on** (its LOM queue ends with it, as for a page that listens); the end of the next recording switches it off.
+
+## The files
+
+The types are `fohmixer_proto::review`; read and write them through serde, never by hand. Every time is ms since the file's start unless it says UTC, every place is beats of the songs' set's arrangement, a volume is Live's own 0 to 1 (`fohmixer_proto` has the dB curve), a mute a bool; `null` is "not known".
+
+- `<name>.opus`: Ogg Opus, 48 kHz stereo, 20 ms packets, a page a second. The sound of the tapped track **before its own fader and mute**.
+- `<name>.jsonl`: the history. `<name>` is `song-YYYY-MM-DD-HHMMSSmmm`, the start in UTC.
+- `recordings.jsonl`: the index, a line a finished file. The file being written is not in it; it is in `/api/status` `review`.
+
+**An index line** (`Recording`): `{"day":"2026-12-27","file":"song-2026-12-27-091500123","song":{"number":12,"name":"First Song","start":64.0},"started_ms":1798362900123,"len_ms":241020,"bytes":4100000,"lead_ms":320,"holes":1,"hole_ms":1000,"dropped":0,"ended":"next_song"}`
+
+- `day` and `file` are UTC, `started_ms` is UTC ms: turn them into local time for people.
+- `ended`: `next_song`, `no_song` (5 minutes without one), `full` (3 hours; the song goes on in the next file), `hub_stopped`, `cut_off` (the hub went down or the disk refused the rest; the line comes at the hub's next start, or once the disk works, and has no `lead_ms`, `holes`, `hole_ms`, `dropped`: nobody counted them).
+- `lead_ms`: silence before the first sound (the rack is switched on first), no hole. `holes`/`hole_ms`: 100 ms or more lost, silence stands there; the file's last second counts only a stream that stopped a second or more before the end (less is silence too, but no hole: that sound may only be late and is in the next file). `dropped`: packets a full queue lost or that were too many for the clock.
+
+**The history's first line** (`ReviewHead`): `{"v":1,"hub":"2.2.0","started_ms":…,"song":{…},"mark":{…},"path":[{"instance":"band","track":"To Hall","volume":0.85,"mute":false},…],"tap":1,"strips":[{"instance":"band","track":"Vox 1","label":"VOX","kind":"standard","volume":0.7,"mute":false},…]}`
+
+- `path` is the mix's way to the hall in its order, `tap` the place in it of the track recorded. What came to the hall is the sound with the fader and the mute of `path[tap]` **and of every one behind it** applied; those before it are in the sound already.
+- `song.start` is the song's first beat; `mark` is the place at 0 ms.
+
+**Every other line** (`ReviewLine`) has `t` and any of these. A last line may be cut off (the hub went down): drop a line that does not parse.
+
+- `c`, the changes since the line before, at most one line a 200 ms, each key's last value: `{"t":4200,"c":[{"strip":0,"p":"volume","v":0.72,"by":"page 3"},{"path":2,"p":"mute","v":true,"by":"live"}]}`. `strip` counts in the last list of strips, `path` in the head's.
+- `by`: `page <client>` (a tablet; the number changes with every reload), `rule:reverb`, `rule:scenes`, `rule:stage_aut`, or `live` (its automation, the mouse). So a gesture is a run of one key's lines with the same `page`/`rule`, and `live` is never a gesture.
+- `strips`: the layout or the tracks' names changed: the whole list again, with its whole state; later `strip` numbers count in this one.
+- `marks`, the places since the line before (`ReviewMark`): `{"t":980,"beat":67.46,"tempo":120.0,"playing":true}`, with `"jump":true` where the set did not play on from the mark before (a jump, a loop), `"beat":null` from where it is not known. `fohmixer_proto::review::position(marks, t)` gives the place at any `t` from the head's `mark` and all of these in their order; never interpolate by hand.
+- `rms`, a line of its own: how loud the second that ends at `t` is, dBFS over both channels, before the encoder; `-100.0` is silence; the file's last one may be shorter. For the wave: no decoding.
+- `hole_ms`, a line of its own: from `t` on the sound was lost for this long. The lead is no such line.
+- `rms` and `hole_ms` are written by the disk's thread, up to about a second behind the others: sort by `t` if the order matters.
+
+## On the PC (the main session's)
+
+The proof of the design: dasio's missed and late blocks with the recording off and on over both Lives, a file of 30 minutes within 0.1 s of the clock, a fader moved and heard at the same moment, the place of a known bar against the band's Live, 🎧 on and off without a hole, `/api/status` `review` after it.
