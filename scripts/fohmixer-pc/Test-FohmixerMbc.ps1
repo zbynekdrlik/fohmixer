@@ -61,6 +61,10 @@ Assert ((Test-FohHubToml -Exe $HubExe -Text $gotMbc -Dir $checkDir) -like '*: OK
 $everyAddress = ErrorOf { Test-FohHubToml -Exe $HubExe -Text (New-FohMbcHubToml -HttpPort 18491 -MbcPort 39183 -LinkListen '0.0.0.0:39201') -Dir $checkDir }
 Assert ($everyAddress -like '*refused by the hub*' -and $everyAddress.Contains('[link] listen')) 'mbc-hub-toml-check-refuses-every-address'
 Assert ((New-FohMbcHubToml -HttpPort 18491 -MbcPort 39183 -LinkListen '10.0.0.5:39201' -Remote "`r`n[tls]`r`nname = `"x`"`r`n").EndsWith("instance = `"mbc`"`r`n`r`n[tls]`r`nname = `"x`"`r`n")) 'mbc-hub-toml-keeps-the-tables-from-tls-on-last'
+# The [sites] table (#317), written by hand after [tls], comes through an update.
+$wantSites = "`r`n[tls]`r`nname = `"x`"`r`n`r`n[sites]`r`n`"mixer.example.org`" = `"http://127.0.0.1:8490`"`r`n"
+$withSites = New-FohMbcHubToml -HttpPort 18491 -MbcPort 39183 -LinkListen '10.0.0.5:39201' -Remote $wantSites
+Assert ((Get-FohInstalledRemoteToml -Text $withSites) -ceq $wantSites) 'mbc-hub-toml-keeps-the-sites-table-after-tls'
 foreach ($bad in @('10.0.0.5', '10.0.0.5 :39201', '"x":1', '10.0.0.5:port')) {
     Assert ((ErrorOf { New-FohMbcHubToml -HttpPort 1 -MbcPort 2 -LinkListen $bad }) -like '*link address refused*') "mbc-hub-toml-refuses-a-link-address-[$bad]"
 }

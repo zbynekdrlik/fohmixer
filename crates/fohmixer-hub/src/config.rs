@@ -93,6 +93,7 @@
 //! layout, its backups and `hub-state.json`. A file that does not parse or
 //! does not validate stops the start, naming the file.
 
+use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -753,6 +754,12 @@ pub fn is_upstream(url: &str) -> bool {
     port_ok(&authority) && url_allowed(url)
 }
 
+/// The port of an address [`is_upstream`] accepts: 80 without one.
+fn upstream_port(url: &str) -> u16 {
+    let uri = url.parse::<axum::http::Uri>().ok();
+    uri.and_then(|uri| uri.port_u16()).unwrap_or(80)
+}
+
 /// Whether only `:<port>`, a port in 1..=65535, or nothing follows
 /// `authority`'s host (an authority without credentials).
 fn port_ok(authority: &axum::http::uri::Authority) -> bool {
@@ -826,6 +833,11 @@ pub struct Config {
     /// AbleSet's page (#90); none: the hub knows of no AbleSet.
     #[serde(default)]
     pub ableset: Option<AbleSetCfg>,
+    /// Further names on the HTTPS listener, each with the web app on this PC
+    /// it goes to (#317, `sites.rs`): `"mixer.example.org" =
+    /// "http://127.0.0.1:8490"`. Empty: none.
+    #[serde(default)]
+    pub sites: BTreeMap<String, String>,
     /// iemmixer's page (#166); none: no IEM tab.
     #[serde(default)]
     pub iem: Option<IemCfg>,
@@ -880,6 +892,7 @@ impl Config {
             access: None,
             tunnel: None,
             ableset: None,
+            sites: BTreeMap::new(),
             iem: None,
             presenter: None,
             companion: None,
@@ -1124,6 +1137,7 @@ impl Config {
                 bail!("[ableset] title {:?}: 1..=24 characters", ableset.title);
             }
         }
+        self.validate_sites()?;
         if let Some(iem) = &self.iem {
             if !is_iem_url(&iem.url) {
                 bail!(
@@ -1142,6 +1156,44 @@ impl Config {
                 "[presenter] url {:?}: http://, a LAN address with an optional port and nothing after it, like http://10.0.0.9:8080",
                 presenter.url
             );
+        }
+        Ok(())
+    }
+
+    /// `[sites]` (#317): each name one of its own beside or under the `[tls]`
+    /// name, each address a web app on this PC and never the hub itself (a
+    /// request would go round for good).
+    fn validate_sites(&self) -> anyhow::Result<()> {
+        let mut seen = Vec::new();
+        for (name, upstream) in &self.sites {
+            let Some(tls) = &self.tls else {
+                bail!("[sites] needs [tls]: its names are served on that listener");
+            };
+            if !is_dns_name(name) {
+                bail!("[sites] {name:?}: a DNS name like mixer.example.org");
+            }
+            let lower = name.to_ascii_lowercase();
+            let ableset = self.ableset.iter().map(|a| &a.name);
+            let mut taken = self.trusted_hosts();
+            taken.extend(ableset.cloned());
+            if seen.contains(&lower) || taken.iter().any(|t| t.eq_ignore_ascii_case(name)) {
+                bail!("[sites] {name:?} is already a name of this hub");
+            }
+            if !same_site_name(&tls.name, name) {
+                bail!(
+                    "[sites] {name:?}: one label beside or under the [tls] name {:?} (the same site)",
+                    tls.name
+                );
+            }
+            if !is_upstream(upstream) {
+                bail!(
+                    "[sites] {name:?} = {upstream:?}: http:// and a loopback address with an optional port, like http://127.0.0.1:8490"
+                );
+            }
+            if [self.http_port, tls.port].contains(&upstream_port(upstream)) {
+                bail!("[sites] {name:?} = {upstream:?} is this hub itself");
+            }
+            seen.push(lower);
         }
         Ok(())
     }
@@ -1413,6 +1465,57 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn a_sites_name_goes_to_an_app_on_this_pc_and_is_one_of_its_own() {
+        let tls = "http_port = 8480\n[tls]\nname = \"foh.example.org\"\nport = 8443\n";
+        let ableset = "[ableset]\nname = \"ableset.example.org\"\n";
+        let table = |rows: &str| format!("{tls}{ableset}[sites]\n{rows}\n");
+        let row = "\"mixer.example.org\" = \"http://127.0.0.1:8490\"";
+        let config = Config::parse(&table(row), &data()).unwrap();
+        let sites: Vec<_> = config.sites.iter().collect();
+        let (name, upstream) = ("mixer.example.org", "http://127.0.0.1:8490");
+        assert_eq!(sites, [(&name.to_string(), &upstream.to_string())]);
+        assert_eq!(config.trusted_hosts(), ["foh.example.org"]);
+        assert!(Config::parse(tls, &data()).unwrap().sites.is_empty());
+        let to = |name: &str, upstream: &str| format!("\"{name}\" = \"{upstream}\"");
+        assert!(Config::parse(&table(&to(name, "http://127.0.0.1")), &data()).is_ok());
+        let taken = "is already a name of this hub";
+        for (text, message) in [
+            (format!("[sites]\n{row}\n"), "[sites] needs [tls]"),
+            (table(&to("mixer", upstream)), "a DNS name like"),
+            (table(&to("FOH.example.org", upstream)), taken),
+            (table(&to("AbleSet.example.org", upstream)), taken),
+            (
+                table(&format!("{row}\n{}", to("Mixer.example.org", upstream))),
+                taken,
+            ),
+            (
+                format!("allowed_hosts = [\"mixer.example.org\"]\n{}", table(row)),
+                taken,
+            ),
+            (table(&to("mixer.example.net", upstream)), "(the same site)"),
+            (
+                table(&to(name, "http://10.0.0.7:8490")),
+                "a loopback address",
+            ),
+            (
+                table(&to(name, "http://127.0.0.1:8480")),
+                "is this hub itself",
+            ),
+            (
+                table(&to(name, "http://127.0.0.1:8443")),
+                "is this hub itself",
+            ),
+            (
+                table(&to(name, "http://127.0.0.1")).replace("8480", "80"),
+                "is this hub itself",
+            ),
+        ] {
+            let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());
+            assert!(error.contains(message), "{text}: {error}");
+        }
     }
 
     #[test]

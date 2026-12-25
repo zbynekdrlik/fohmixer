@@ -41,7 +41,7 @@ fn tls() -> TlsCfg {
     }
 }
 
-fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+pub(crate) fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
     let mut map = HeaderMap::new();
     for (name, value) in pairs {
         map.append(
@@ -60,7 +60,7 @@ fn policies(headers: &HeaderMap) -> Vec<String> {
         .collect()
 }
 
-async fn text_of(response: Response) -> String {
+pub(crate) async fn text_of(response: Response) -> String {
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
@@ -372,7 +372,7 @@ async fn a_navigation_gets_a_page_that_tries_again_anything_else_json() {
 /// AbleSet behind a proxy with these bounds, no gate, its records.
 fn site_with(upstream: &str, head: Duration, cap: u64) -> (Arc<AbleSet>, Receiver<Value>) {
     let (events, records) = EventLog::channel(64);
-    let proxy = Proxy::new(upstream, head, cap);
+    let proxy = Proxy::new(APP, upstream, head, cap);
     let site = AbleSet::with_proxy(NAME, &tls(), None, events, proxy);
     (Arc::new(site), records)
 }
@@ -700,7 +700,7 @@ fn endless() -> Body {
 async fn a_request_over_the_limit_is_503_at_once_its_slot_held_while_an_answer_streams() {
     let upstream = fake().await;
     let (events, records) = EventLog::channel(64);
-    let proxy = Proxy::new(&upstream, Duration::from_secs(5), 16);
+    let proxy = Proxy::new(APP, &upstream, Duration::from_secs(5), 16);
     let site = Arc::new(AbleSet::limited(
         NAME,
         &tls(),
@@ -751,7 +751,7 @@ fn hub_with(dir: &std::path::Path, upstream: &str, keys: Option<&KeyServer>, aud
 }
 
 /// A request for `host` from the peer `from` (the listener's `ConnectInfo`).
-fn request(
+pub(crate) fn request(
     method: Method,
     host: &str,
     path: &str,
@@ -772,7 +772,7 @@ fn request(
     request
 }
 
-fn get_from(
+pub(crate) fn get_from(
     host: &str,
     path: &str,
     from: &str,
@@ -782,7 +782,7 @@ fn get_from(
 }
 
 /// Through the plain-HTTP listener's application.
-async fn plain(hub: &Hub, request: axum::http::Request<Body>) -> Response {
+pub(crate) async fn plain(hub: &Hub, request: axum::http::Request<Body>) -> Response {
     crate::app_router(hub.clone())
         .oneshot(request)
         .await
@@ -1429,7 +1429,7 @@ async fn an_upgrade_ableset_does_not_switch_is_answered_as_it_came_its_handshake
 
 /// Serves `app` on 127.0.0.1 as the plain listener does (axum-server, the
 /// peer's address, its HTTP/1 settings): its address.
-async fn listen(app: Router) -> SocketAddr {
+pub(crate) async fn listen(app: Router) -> SocketAddr {
     listen_with(app, crate::HEADER_READ).await
 }
 
@@ -1445,7 +1445,7 @@ async fn listen_with(app: Router, header_read: Duration) -> SocketAddr {
 /// A WebSocket for `url` over `stream`, asking for the subprotocol
 /// `x-test`, with `pairs` added: the socket and its 101's headers, or the
 /// refusal.
-async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
+pub(crate) async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     url: &str,
     pairs: &[(&str, &str)],
@@ -1461,7 +1461,9 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 /// The status of an upgrade that was refused.
-fn refused<S>(opened: Result<(WebSocketStream<S>, HeaderMap), tungstenite::Error>) -> u16 {
+pub(crate) fn refused<S>(
+    opened: Result<(WebSocketStream<S>, HeaderMap), tungstenite::Error>,
+) -> u16 {
     match opened {
         Err(tungstenite::Error::Http(answer)) => answer.status().as_u16(),
         Err(other) => panic!("the upgrade failed otherwise: {other}"),
@@ -1470,7 +1472,7 @@ fn refused<S>(opened: Result<(WebSocketStream<S>, HeaderMap), tungstenite::Error
 }
 
 /// `message` sent, and the next message read, within 5 s.
-async fn round_trip<S: AsyncRead + AsyncWrite + Unpin>(
+pub(crate) async fn round_trip<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     message: Message,
 ) -> Message {
@@ -1484,7 +1486,9 @@ async fn round_trip<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 /// Whether the socket ends (a close, or its connection's end) within 5 s.
-async fn ends<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>) -> bool {
+pub(crate) async fn ends<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: &mut WebSocketStream<S>,
+) -> bool {
     let end = async {
         while let Some(Ok(message)) = socket.next().await {
             if message.is_close() {
@@ -1575,7 +1579,7 @@ async fn a_websocket_of_ablesets_name_is_a_byte_tunnel_on_both_listeners_until_a
 async fn a_tunnel_past_the_limit_is_503_at_once_and_its_slot_comes_back_when_it_ends() {
     let upstream = fake().await;
     let (events, records) = EventLog::channel(64);
-    let proxy = Proxy::new(&upstream, Duration::from_secs(5), 16);
+    let proxy = Proxy::new(APP, &upstream, Duration::from_secs(5), 16);
     let site = Arc::new(AbleSet::limited(NAME, &tls(), None, events, proxy, 4, 1));
     let at = listen(router(Arc::clone(&site), None)).await;
     let url = format!("ws://{NAME}/socket.io/");
@@ -1749,11 +1753,14 @@ async fn a_close_or_a_reset_after_the_connect_is_closed_and_a_failed_connect_is_
     assert!(!proxy::connect_failed(&incomplete));
     assert!(proxy::closed_unanswered(&incomplete), "{incomplete:?}");
     assert!(matches!(
-        proxy::failure(&incomplete, true, 16),
+        proxy::failure(APP, &incomplete, true, 16),
         Failure::Closed(_)
     ));
     assert!(
-        matches!(proxy::failure(&incomplete, false, 16), Failure::Down(_)),
+        matches!(
+            proxy::failure(APP, &incomplete, false, 16),
+            Failure::Down(_)
+        ),
         "not an upgrade"
     );
     // It read the request and reset the connection.
@@ -1761,7 +1768,7 @@ async fn a_close_or_a_reset_after_the_connect_is_closed_and_a_failed_connect_is_
     assert!(!proxy::connect_failed(&reset));
     assert!(proxy::closed_unanswered(&reset), "{reset:?}");
     assert!(matches!(
-        proxy::failure(&reset, true, 16),
+        proxy::failure(APP, &reset, true, 16),
         Failure::Closed(_)
     ));
     // A refused connect: AbleSet down.
@@ -1769,7 +1776,7 @@ async fn a_close_or_a_reset_after_the_connect_is_closed_and_a_failed_connect_is_
     assert!(proxy::connect_failed(&refused), "{refused:?}");
     assert!(!proxy::closed_unanswered(&refused));
     assert!(matches!(
-        proxy::failure(&refused, true, 16),
+        proxy::failure(APP, &refused, true, 16),
         Failure::Down(_)
     ));
     // A reset at the connect (a connect error under a reset): still down.
@@ -1777,7 +1784,7 @@ async fn a_close_or_a_reset_after_the_connect_is_closed_and_a_failed_connect_is_
     assert!(proxy::connect_failed(&at_connect));
     assert!(!proxy::closed_unanswered(&at_connect));
     assert!(matches!(
-        proxy::failure(&at_connect, true, 16),
+        proxy::failure(APP, &at_connect, true, 16),
         Failure::Down(_)
     ));
     // A reset with no client error at all ends unanswered.
@@ -1828,7 +1835,7 @@ async fn an_upgrade_that_announces_a_body_is_400_before_it_takes_a_slot_and_no_o
     // is asked, as the client's fault.
     let (upstream, contacted) = closer().await;
     let (events, records) = EventLog::channel(64);
-    let proxy = Proxy::new(&upstream, Duration::from_secs(5), 16);
+    let proxy = Proxy::new(APP, &upstream, Duration::from_secs(5), 16);
     let site = Arc::new(AbleSet::limited(NAME, &tls(), None, events, proxy, 4, 0));
     let at = listen(router(Arc::clone(&site), None)).await;
     for body in ["Content-Length: 1", "Transfer-Encoding: chunked"] {
@@ -1893,7 +1900,7 @@ fn a_page_body_error_is_marked_as_the_pages_and_never_ablesets() {
     assert_eq!(marked.to_string(), "the page's request body: cut");
     assert!(std::error::Error::source(&marked).is_some());
     assert!(proxy::broke_off(&marked));
-    let failure = proxy::failure(&marked, false, 16);
+    let failure = proxy::failure(APP, &marked, false, 16);
     let text = "the page's request body broke off: the page's request body: cut";
     let Failure::BrokenBody(why) = &failure else {
         panic!("{failure:?}");
@@ -1949,7 +1956,7 @@ async fn an_upgrade_that_announces_an_empty_body_opens_its_tunnel() {
 async fn an_upgrade_answered_without_a_switch_holds_its_socket_slot_while_its_body_streams() {
     let upstream = fake().await;
     let (events, records) = EventLog::channel(64);
-    let proxy = Proxy::new(&upstream, Duration::from_secs(5), 16);
+    let proxy = Proxy::new(APP, &upstream, Duration::from_secs(5), 16);
     let site = Arc::new(AbleSet::limited(NAME, &tls(), None, events, proxy, 4, 1));
     let upgrade = |path: &str| {
         let pair = [("connection", "upgrade"), ("upgrade", "websocket")];
@@ -2206,29 +2213,29 @@ fn why_a_tunnel_ended_names_the_way_and_the_end_that_did_not_close() {
     let ok = || Ok(());
     let reset = || Err(io::Error::from(io::ErrorKind::ConnectionReset));
     for first in [Way::Up, Way::Down] {
-        assert_eq!(why_ended(first, &ok(), Some(&ok()), grace), "closed");
+        assert_eq!(why_ended(APP, first, &ok(), Some(&ok()), grace), "closed");
         assert_eq!(first.other().other(), first);
     }
     assert_eq!(Way::Up.other(), Way::Down);
     assert_eq!(
-        why_ended(Way::Down, &ok(), None, grace),
+        why_ended(APP, Way::Down, &ok(), None, grace),
         "the page did not close within 5000 ms of AbleSet's close"
     );
     assert_eq!(
-        why_ended(Way::Up, &ok(), None, grace),
+        why_ended(APP, Way::Up, &ok(), None, grace),
         "AbleSet did not close within 5000 ms of the page's close"
     );
     // An error is named by its way: the first one's, else the other's.
     assert_eq!(
-        why_ended(Way::Up, &reset(), Some(&ok()), grace),
+        why_ended(APP, Way::Up, &reset(), Some(&ok()), grace),
         "the page to AbleSet: connection reset"
     );
     assert_eq!(
-        why_ended(Way::Down, &reset(), None, grace),
+        why_ended(APP, Way::Down, &reset(), None, grace),
         "AbleSet to the page: connection reset"
     );
     assert_eq!(
-        why_ended(Way::Up, &ok(), Some(&reset()), grace),
+        why_ended(APP, Way::Up, &ok(), Some(&reset()), grace),
         "AbleSet to the page: connection reset"
     );
     // A source's close, a TLS page's without close_notify too (#90 review
@@ -2247,7 +2254,7 @@ async fn a_tunnels_ways_pass_their_bytes_and_their_closes_and_count_them() {
     let ((page, mut page_far), (ableset, mut ableset_far), (_sender, mut stop)) = ends_and_stop();
     send_and_close(&mut page_far, b"abc").await;
     send_and_close(&mut ableset_far, b"hello").await;
-    let ended = pipe(page, ableset, &mut stop, Duration::from_secs(5)).await;
+    let ended = pipe(APP, page, ableset, &mut stop, Duration::from_secs(5)).await;
     let closed = Ended {
         up: 3,
         down: 5,
@@ -2266,7 +2273,7 @@ async fn an_ends_close_reaches_the_other_at_once_and_its_answer_ends_the_tunnel(
     let ((page, mut page_far), (ableset, mut ableset_far), (_sender, mut stop)) = ends_and_stop();
     send_and_close(&mut ableset_far, b"bye").await;
     let started = Instant::now();
-    let piped = pipe(page, ableset, &mut stop, Duration::from_secs(5));
+    let piped = pipe(APP, page, ableset, &mut stop, Duration::from_secs(5));
     let the_page = async {
         let got = read_all(&mut page_far).await;
         tokio::io::AsyncWriteExt::shutdown(&mut page_far)
@@ -2296,7 +2303,7 @@ async fn a_ways_bytes_go_out_when_its_source_pauses() {
     // more for now.
     let ((page, mut page_far), (ableset, mut ableset_far), (_sender, mut stop)) = ends_and_stop();
     let buffering = tokio::io::BufWriter::new(page);
-    let piped = pipe(buffering, ableset, &mut stop, Duration::from_secs(5));
+    let piped = pipe(APP, buffering, ableset, &mut stop, Duration::from_secs(5));
     let the_ends = async {
         tokio::io::AsyncWriteExt::write_all(&mut ableset_far, b"hello")
             .await
@@ -2321,7 +2328,7 @@ async fn a_tunnel_ends_after_the_grace_when_one_end_closed_and_the_other_stays_s
     let ((page, mut page_far), (ableset, mut ableset_far), (_sender, mut stop)) = ends_and_stop();
     send_and_close(&mut ableset_far, b"").await;
     let started = Instant::now();
-    let ended = pipe(page, ableset, &mut stop, grace).await;
+    let ended = pipe(APP, page, ableset, &mut stop, grace).await;
     assert!(started.elapsed() >= grace, "{:?}", started.elapsed());
     let why = "the page did not close within 100 ms of AbleSet's close";
     assert_eq!((ended.up, ended.down, ended.why.as_str()), (0, 0, why));
@@ -2333,7 +2340,7 @@ async fn a_tunnel_ends_after_the_grace_when_one_end_closed_and_the_other_stays_s
     // The page closed; AbleSet stays silent.
     let ((page, mut page_far), (ableset, mut ableset_far), (_sender, mut stop)) = ends_and_stop();
     send_and_close(&mut page_far, b"ab").await;
-    let ended = pipe(page, ableset, &mut stop, grace).await;
+    let ended = pipe(APP, page, ableset, &mut stop, grace).await;
     let why = "AbleSet did not close within 100 ms of the page's close";
     assert_eq!((ended.up, ended.down, ended.why.as_str()), (2, 0, why));
     assert_eq!(read_all(&mut ableset_far).await, b"ab");
@@ -2348,7 +2355,7 @@ async fn a_tunnels_error_is_named_by_its_way_with_the_bytes_so_far() {
     tokio::io::AsyncWriteExt::write_all(&mut page_far, b"abc")
         .await
         .unwrap();
-    let ended = pipe(page, ableset, &mut stop, grace).await;
+    let ended = pipe(APP, page, ableset, &mut stop, grace).await;
     let why = "the page to AbleSet: broken pipe";
     assert_eq!((ended.up, ended.down, ended.why.as_str()), (0, 0, why));
     // The page is gone while AbleSet sends: its close passed on, then
@@ -2358,7 +2365,7 @@ async fn a_tunnels_error_is_named_by_its_way_with_the_bytes_so_far() {
     tokio::io::AsyncWriteExt::write_all(&mut ableset_far, b"hello")
         .await
         .unwrap();
-    let ended = pipe(page, ableset, &mut stop, grace).await;
+    let ended = pipe(APP, page, ableset, &mut stop, grace).await;
     let why = "AbleSet to the page: broken pipe";
     assert_eq!((ended.up, ended.down, ended.why.as_str()), (0, 0, why));
     assert_eq!(read_all(&mut ableset_far).await, b"", "the page's close");
@@ -2373,7 +2380,7 @@ async fn the_stop_shuts_both_ends_together_and_keeps_the_bytes() {
     tokio::io::AsyncWriteExt::write_all(&mut ableset_far, b"hello")
         .await
         .unwrap();
-    let piped = pipe(page, ableset, &mut stop, Duration::from_secs(5));
+    let piped = pipe(APP, page, ableset, &mut stop, Duration::from_secs(5));
     let far = async {
         let mut up = [0_u8; 3];
         ableset_far.read_exact(&mut up).await.unwrap();
@@ -2398,7 +2405,7 @@ async fn the_stop_shuts_both_ends_together_and_keeps_the_bytes() {
     let ((page, _page_far), (ableset, mut ableset_far), (sender, mut stop)) = ends_and_stop();
     sender.send_replace(true);
     let started = Instant::now();
-    let piped = pipe(Stuck(page), ableset, &mut stop, Duration::from_secs(5));
+    let piped = pipe(APP, Stuck(page), ableset, &mut stop, Duration::from_secs(5));
     let far = async {
         read_all(&mut ableset_far).await;
         started.elapsed()
@@ -2452,7 +2459,7 @@ async fn a_write_that_makes_no_progress_for_the_bound_ends_the_tunnel() {
     // The page takes 64 bytes and never reads again.
     let ((page, _page_far), (ableset, mut ableset_far), (_sender, mut stop)) = ends_and_stop();
     let started = tokio::time::Instant::now();
-    let piped = tokio::time::timeout(held, pipe(page, ableset, &mut stop, HALF_CLOSE_GRACE));
+    let piped = tokio::time::timeout(held, pipe(APP, page, ableset, &mut stop, HALF_CLOSE_GRACE));
     let pushed = tokio::io::AsyncWriteExt::write_all(&mut ableset_far, &[7; 1024]);
     let (ended, pushed) = tokio::join!(piped, pushed);
     pushed.unwrap();
@@ -2469,7 +2476,7 @@ async fn a_write_that_makes_no_progress_for_the_bound_ends_the_tunnel() {
     // on to it: that write is bounded too.
     let ((page, mut page_far), (ableset, _ableset_far), (_sender, mut stop)) = ends_and_stop();
     send_and_close(&mut page_far, b"ab").await;
-    let piped = pipe(page, Stuck(ableset), &mut stop, HALF_CLOSE_GRACE);
+    let piped = pipe(APP, page, Stuck(ableset), &mut stop, HALF_CLOSE_GRACE);
     let ended = tokio::time::timeout(held, piped)
         .await
         .expect("the tunnel was still held after 600 s");
@@ -2485,7 +2492,10 @@ async fn a_flush_that_makes_no_progress_ends_the_tunnel_too() {
     let ((page, _page_far), (ableset, mut ableset_far), (_sender, mut stop)) = ends_and_stop();
     let buffering = tokio::io::BufWriter::new(page);
     let held = Duration::from_secs(600);
-    let piped = tokio::time::timeout(held, pipe(buffering, ableset, &mut stop, HALF_CLOSE_GRACE));
+    let piped = tokio::time::timeout(
+        held,
+        pipe(APP, buffering, ableset, &mut stop, HALF_CLOSE_GRACE),
+    );
     let pushed = tokio::io::AsyncWriteExt::write_all(&mut ableset_far, &[7; 100]);
     let (ended, pushed) = tokio::join!(piped, pushed);
     pushed.unwrap();
@@ -2498,7 +2508,7 @@ async fn a_flush_that_makes_no_progress_ends_the_tunnel_too() {
 async fn a_slow_or_idle_tunnel_is_never_cut_by_the_stalled_write_bound() {
     assert_eq!(STALLED_WRITE, Duration::from_secs(90));
     let ((page, mut page_far), (ableset, mut ableset_far), (_sender, mut stop)) = ends_and_stop();
-    let piped = pipe(page, ableset, &mut stop, HALF_CLOSE_GRACE);
+    let piped = pipe(APP, page, ableset, &mut stop, HALF_CLOSE_GRACE);
     let the_ends = async {
         // Idle for twice the bound: no write waits, nothing is bounded.
         tokio::time::sleep(STALLED_WRITE * 2).await;
@@ -2552,7 +2562,7 @@ async fn a_tunnels_upgrades_are_bounded_and_end_at_the_stop() {
 #[tokio::test]
 async fn the_stop_waits_for_every_socket_slot_to_come_back() {
     let (events, _records) = EventLog::channel(4);
-    let proxy = Proxy::new(CLOSED, Duration::from_secs(1), 16);
+    let proxy = Proxy::new(APP, CLOSED, Duration::from_secs(1), 16);
     let site = AbleSet::limited(NAME, &tls(), None, events, proxy, 1, 2);
     let short = Duration::from_millis(50);
     assert!(site.closed(short).await, "nothing open");
@@ -2937,7 +2947,7 @@ async fn the_proxy_takes_a_fresh_connection_for_every_request() {
     // closing just then fails and reads as AbleSet down. No connection is
     // kept idle, so none is used again, as the link's reads.
     let (upstream, accepted, _) = counting().await;
-    let proxy = Proxy::new(&upstream, proxy::HEAD_TIMEOUT, proxy::MAX_BODY);
+    let proxy = Proxy::new(APP, &upstream, proxy::HEAD_TIMEOUT, proxy::MAX_BODY);
     for _ in 0..3 {
         let request = axum::http::Request::builder()
             .uri("/")

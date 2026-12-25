@@ -111,6 +111,7 @@ pub mod sealed;
 pub mod secrets;
 pub mod sectors;
 pub mod setter;
+pub mod sites;
 pub mod smixer;
 pub mod stream_proof;
 #[cfg(test)]
@@ -204,6 +205,8 @@ pub struct HubInner {
     pub deny_lines: access::DenyLines,
     /// AbleSet's name behind the hub (#90, `[ableset]`).
     pub ableset: Option<Arc<ableset::AbleSet>>,
+    /// The further names' web apps (#317, `[sites]`).
+    pub sites: sites::Sites,
     /// Presenter's stage page behind the hub (#90, `[presenter]`).
     pub presenter: Option<Arc<presenter::Presenter>>,
     /// Where the router hands a page's stage switch (#90): taken by the
@@ -298,6 +301,7 @@ impl HubInner {
         if let Some(site) = &self.ableset {
             site.stop();
         }
+        self.sites.stop();
         // Presenter's stage sockets (#90) likewise.
         if let Some(site) = &self.presenter {
             site.stop();
@@ -386,6 +390,14 @@ impl HubInner {
         }
     }
 
+    /// Waits up to [`ableset::CLOSED_WAIT`] for the `[sites]` names'
+    /// WebSocket tunnels to end after a stop (#317), as AbleSet's.
+    pub async fn sites_closed(&self) {
+        if !self.sites.closed(ableset::CLOSED_WAIT).await {
+            tracing::warn!("a site's WebSocket did not end within the stop's wait");
+        }
+    }
+
     /// Waits up to [`presenter::CLOSED_WAIT`] for Presenter's stage sockets
     /// to end after a stop (#90), as AbleSet's tunnels.
     pub async fn presenter_closed(&self) {
@@ -447,6 +459,8 @@ impl HubInner {
         if let (Some(status), Some(site)) = (ableset.as_mut(), self.ableset.as_ref()) {
             site.fill(status);
         }
+        let mut sites = self.remote.sites(&self.config, https, now);
+        self.sites.fill(&mut sites);
         let instances = self
             .config
             .instances
@@ -506,6 +520,7 @@ impl HubInner {
             remote: self.remote.snapshot(&self.config, https, now),
             companion: self.companion.as_ref().map(CompanionHandle::status),
             ableset,
+            sites,
             presenter: self.presenter.as_ref().map(|site| site.status()),
             sectors: router.sectors,
             colors: router.colors,
@@ -562,6 +577,7 @@ impl Hub {
                     events.clone(),
                 ))
             });
+        let sites = sites::Sites::new(&config, &events);
         // Presenter's stage page (#90): its proxy and the link's state.
         let presenter = config
             .presenter
@@ -662,6 +678,7 @@ impl Hub {
             stage_aut = hub_state.stage_aut,
             public_name = config.tls.as_ref().map(|t| t.name.as_str()).unwrap_or("-"),
             ableset = config.ableset.as_ref().map(|a| a.name.as_str()).unwrap_or("-"),
+            sites = config.sites.len(),
             iem = config.iem.as_ref().map(|i| i.url.as_str()).unwrap_or("-"),
             presenter = config.presenter.as_ref().map(|p| p.base()).unwrap_or("-"),
             access = config.access.is_some(),
@@ -845,6 +862,7 @@ impl Hub {
             policy_rev: revision,
             deny_lines: access::DenyLines::default(),
             ableset,
+            sites,
             presenter,
             presenter_switches: Mutex::new(presenter_switches),
             remote,
@@ -1116,7 +1134,8 @@ pub fn page_csp(framed: Option<(&str, u16)>, iem: Option<&str>, presenter: bool)
 /// from this server, so its requests are same-origin; a foreign page gets
 /// no `Access-Control-Allow-Origin` and cannot read API responses. With
 /// `[ableset]` (#90) a request for AbleSet's name goes to its own router
-/// before any of that (`ableset::dispatch`).
+/// before any of that (`ableset::dispatch`), and one for a `[sites]` name
+/// (#317) to its app before that (`sites::dispatch`).
 fn router(hub: Hub, redirect: bool) -> Router {
     let x_frame_options = SetResponseHeaderLayer::overriding(
         HeaderName::from_static("x-frame-options"),
@@ -1173,7 +1192,7 @@ fn router(hub: Hub, redirect: bool) -> Router {
         }
         None => app,
     };
-    match hub.ableset.clone() {
+    let app = match hub.ableset.clone() {
         Some(site) => {
             let redirect = if redirect { Some(hub.clone()) } else { None };
             let to = ableset::Dispatch {
@@ -1183,7 +1202,12 @@ fn router(hub: Hub, redirect: bool) -> Router {
             app.layer(axum::middleware::from_fn_with_state(to, ableset::dispatch))
         }
         None => app,
+    };
+    if hub.sites.is_empty() {
+        return app;
     }
+    let to = hub.sites.routers(redirect.then_some(&hub));
+    app.layer(axum::middleware::from_fn_with_state(to, sites::dispatch))
 }
 
 /// The plain-HTTP listener's application: [`router`] with the redirect of
@@ -1325,6 +1349,7 @@ where
     hub.companion_stopped().await;
     hub.plugwin_stopped().await;
     hub.ableset_closed().await;
+    hub.sites_closed().await;
     hub.presenter_closed().await;
     if let Some(https) = hub.https.get() {
         // It took the stop with the HTTP server and ends its connections
@@ -1447,7 +1472,8 @@ fn start_https(hub: &Hub, at: SocketAddr, name: &str, retry: Duration) {
 }
 
 /// Binds the HTTPS listener on `at` and starts it: the stored certificates
-/// served when there are (the `[tls]` name's first, then AbleSet's, #90),
+/// served when there are (the `[tls]` name's first, then AbleSet's, #90, and
+/// the `[sites]` names', #317),
 /// an ACME keeper per name started with `[acme]`, one turn between them.
 fn bind_https(hub: &Hub, at: SocketAddr, name: &str) -> Result<(), String> {
     // The ACME client's HTTP client first: its failure leaves nothing bound.
@@ -1471,8 +1497,11 @@ fn bind_https(hub: &Hub, at: SocketAddr, name: &str) -> Result<(), String> {
         .ableset
         .iter()
         .map(|a| (Slot::AbleSet, a.name.as_str()));
+    let sites = hub.config.sites.keys().enumerate();
+    let sites = sites.map(|(n, name)| (Slot::Site(n), name.as_str()));
     let names: Vec<(Slot, &str)> = std::iter::once((Slot::Primary, name))
         .chain(ableset)
+        .chain(sites)
         .collect();
     let data_dir = &hub.config.data_dir;
     for &(slot, name) in &names {
@@ -1714,6 +1743,36 @@ mod tests {
             assert_eq!(attempts(), expected, "[ableset]: {ableset}");
             hub.stop();
         }
+    }
+
+    #[tokio::test]
+    async fn each_sites_name_has_an_acme_keeper_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        // No Cloudflare token: each keeper's attempt fails at once.
+        let text = "http_port = 1\n[tls]\nname = \"foh.example.org\"\nport = 2\n[acme]\n[sites]\n\
+                    \"mixer.example.org\" = \"http://127.0.0.1:8490\"\n\
+                    \"notes.example.org\" = \"http://127.0.0.1:8491\"\n";
+        let mut config = Config::parse(text, dir.path()).unwrap();
+        config.instances.clear();
+        let hub = Hub::start(config).unwrap();
+        let at = "127.0.0.1:0".parse().unwrap();
+        start_https(&hub, at, "foh.example.org", Duration::from_millis(50));
+        let failed = || async {
+            let sites = hub.status().await.sites;
+            sites
+                .into_iter()
+                .filter(|site| site.cert.acme_error.as_deref() == Some(acme::NO_TOKEN))
+                .map(|site| site.name)
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..200 {
+            if failed().await.len() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(failed().await, ["mixer.example.org", "notes.example.org"]);
+        hub.stop();
     }
 
     #[test]

@@ -1585,6 +1585,17 @@ pub struct AbleSetStatus {
     pub sockets: usize,
 }
 
+/// A `[sites]` name (#317) in `GET /api/status`: a web app on the hub's PC
+/// served under a name of its own, its certificate and its open WebSockets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteStatus {
+    pub name: String,
+    /// The app's address on this PC.
+    pub upstream: String,
+    pub cert: CertStatus,
+    pub sockets: usize,
+}
+
 /// cloudflared's readiness in `GET /api/status` (#17).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TunnelStatus {
@@ -1717,6 +1728,9 @@ pub struct HubStatus {
     /// hub's answer).
     #[serde(default)]
     pub ableset: Option<AbleSetStatus>,
+    /// The `[sites]` names (#317); empty in an older hub's answer.
+    #[serde(default)]
+    pub sites: Vec<SiteStatus>,
     /// Presenter's stage display (#90); none without `[presenter]` (and in
     /// an older hub's answer).
     #[serde(default)]

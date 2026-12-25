@@ -542,7 +542,7 @@ impl Presenter {
         let ended = match ableset::upgraded(page, presenter, HEAD_TIMEOUT, &mut stop).await {
             Ok((page, presenter)) => {
                 let (page, presenter) = (TokioIo::new(page), TokioIo::new(presenter));
-                ableset::pipe(page, presenter, &mut stop, HALF_CLOSE_GRACE).await
+                ableset::pipe("Presenter", page, presenter, &mut stop, HALF_CLOSE_GRACE).await
             }
             Err(why) => Ended {
                 up: 0,
