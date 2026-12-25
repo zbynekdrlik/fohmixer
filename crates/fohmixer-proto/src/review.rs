@@ -214,7 +214,8 @@ pub enum ReviewEnd {
 pub struct ReviewGaps {
     /// Before the first sound came, ms.
     pub lead_ms: u64,
-    /// The holes of 100 ms or more filled with silence, and their length.
+    /// The holes of 100 ms or more filled with silence, and their length; at
+    /// the file's end only one of a second or more, less may only be late.
     pub holes: u64,
     pub hole_ms: u64,
     /// The packets a full queue lost (a hole each time), or left out since
