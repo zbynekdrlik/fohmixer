@@ -447,6 +447,43 @@ fn autotunes_state_stays_through_an_outage_stale_until_the_hub_tells_it_again() 
 }
 
 #[test]
+fn the_trims_are_the_hubs_last_list_and_a_close_forgets_them() {
+    use super::HubTrims;
+    use fohmixer_proto::trim::TrimItem;
+    let item = |instance: &str, target: &str, hint: Option<i8>| TrimItem {
+        instance: instance.into(),
+        target: target.into(),
+        label: "Vox 1".into(),
+        goal: -25,
+        level: None,
+        off: None,
+        hint,
+        minutes: 0,
+        first: None,
+        trims: Vec::new(),
+        changed: None,
+    };
+    let mut trims = HubTrims::default();
+    assert_eq!(trims.mic("band", "a"), None);
+    let all = vec![
+        item("band", "a", Some(4)),
+        item("mbc", "a", None),
+        item("band", "b", Some(-3)),
+    ];
+    trims.put(all.clone());
+    assert_eq!(trims.items(), all);
+    let hint = |i: &str, t: &str| trims.mic(i, t).map(|m| m.hint);
+    assert_eq!(hint("band", "a"), Some(Some(4)));
+    assert_eq!(hint("mbc", "a"), Some(None));
+    assert_eq!(hint("band", "b"), Some(Some(-3)));
+    assert_eq!(hint("mbc", "b"), None);
+    trims.put(all[2..].to_vec());
+    assert_eq!(trims.items().len(), 1, "the list, not a change");
+    trims.closed();
+    assert_eq!(trims, HubTrims::default());
+}
+
+#[test]
 fn lufs_points_take_each_item_and_a_close_forgets_them() {
     use fohmixer_proto::client::LufsItem;
     use fohmixer_proto::lufs::LufsProblem;

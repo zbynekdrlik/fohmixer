@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
-import { LiveClient, dispatchPointer, harness, hostLine, hubStatus, openDetail, openSurface, MBC_MARKERS, until } from "./support/live";
+import { LiveClient, crowded, dispatchPointer, harness, hostLine, hubStatus, openDetail, openSurface, MBC_MARKERS, until } from "./support/live";
 
 // A fader's LUFS history in its channel detail (#219, the design on the
 // ticket; the owner's approved mockup docs/mockups/lufs-history-v2.html):
@@ -22,6 +22,11 @@ import { LiveClient, dispatchPointer, harness, hostLine, hubStatus, openDetail, 
 // fader as a 2 px blue line on its own dB scale at the right (0 dB on the
 // target), its value in the head (`FADER −10.0 dB`) and on the cursor; the
 // hub keeps the fader beside the reading.
+//
+// #319 (docs/mockups/trim-v1.html): an input point's tab is INPUT beside ALL
+// MICS, its target in the verdict box over the graph, its third window
+// SERVICE (shown once something was sung with the band), and its fader's 0 dB
+// 9 LU over the target. The trims themselves: trim.spec.ts.
 
 const LAYOUT = join(__dirname, "..", "..", "tools", "import-tosc", "fixtures", "expected-layout.json");
 
@@ -112,7 +117,7 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     const detail = await openVox(page);
     const middle = detail.getByTestId("detail-middle");
     const tabs = middle.getByTestId("detail-tab");
-    await expect(tabs).toHaveText(["EQ", "LUFS"]);
+    await expect(tabs).toHaveText(["EQ", "INPUT", "ALL MICS"]);
     // A page starts on EQ, its cards as before.
     await expect(middle).toHaveAttribute("data-tab", "eq");
     await expect(tabs.nth(0)).toHaveAttribute("aria-pressed", "true");
@@ -131,14 +136,15 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     expect(pane.y + pane.height).toBeCloseTo(box.y + box.height - 10, 0);
     expect(await middle.evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true);
 
-    // The head: the caption, the reading as the strip shows it, the target.
+    // The head: the caption and the reading as the strip shows it; the target
+    // stands in the verdict box over it.
     await expect(history.getByTestId("lufs-history-cap").locator("span")).toHaveText(["LUFS", "IN"]);
     const now = history.getByTestId("lufs-history-now");
     await expect(now).toHaveText("−25.0");
     await expect(now).toHaveAttribute("data-l", "in");
     await expect(now).toHaveCSS("color", "rgb(47, 199, 154)");
-    await expect(history.getByTestId("lufs-history-target")).toHaveText("TARGET −25");
-    // The strip's fader beside the target, in its blue.
+    await expect(middle.getByTestId("trim-goal")).toHaveText("−25");
+    // The strip's fader beside it, in its blue.
     const faderNow = history.getByTestId("lufs-history-fader");
     await expect(faderNow).toHaveText("FADER −10.0 dB");
     await expect(faderNow).toHaveCSS("color", "rgb(111, 184, 216)");
@@ -146,7 +152,9 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     // Live, 10 MIN: no NOW ›, the line drawn green within a few seconds.
     await expect(history).toHaveAttribute("data-state", "live");
     const windows = history.getByTestId("lufs-window");
-    await expect(windows).toHaveText(["10 MIN", "1 H", "3 H"]);
+    await expect(windows).toHaveText(["10 MIN", "1 H", "SERVICE"]);
+    // An earlier spec may have left a running service: the card opens on it.
+    await tap(windows.nth(0));
     await expect(windows.nth(0)).toHaveAttribute("aria-pressed", "true");
     await expect(history.getByTestId("lufs-now-chip")).toBeHidden();
     const graph = history.getByTestId("lufs-graph");
@@ -174,26 +182,25 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await expect(history.getByTestId("lufs-history-empty")).toBeHidden();
 
     // A label and a faint line every 3 LU at 13 px, the target's brighter;
-    // the fader's dB at the same ticks on the right, 0 dB on the target.
+    // the fader's dB at the same ticks on the right, 0 dB 9 LU over it.
     const yLabels = graph.getByTestId("lufs-y");
     await expect(yLabels).toHaveText(["−37", "−34", "−31", "−28", "−25", "−22", "−19", "−16", "−13"]);
     await expect(yLabels.first()).toHaveCSS("font-size", "13px");
     await expect(yLabels.nth(4)).toHaveAttribute("data-main", "true");
     await expect(yLabels.nth(4)).toHaveCSS("color", "rgb(196, 196, 214)");
-    await expect(graph.getByTestId("lufs-fader-y")).toHaveText(["−12", "−9", "−6", "−3", "0", "+3", "+6", "+9", "+12"]);
+    await expect(graph.getByTestId("lufs-fader-y")).toHaveText(["−21", "−18", "−15", "−12", "−9", "−6", "−3", "0", "+3"]);
     await expect(graph.getByTestId("lufs-axis")).toHaveText("LUFS");
     await expect(graph.getByTestId("lufs-fader-axis")).toHaveText("FADER dB");
     // Each label sits on its own line: the target's label and the fader's
-    // 0 dB at the same height.
+    // −9 dB at the same height.
     const mid = async (l: Locator) => {
       const b = (await l.boundingBox())!;
       return b.y + b.height / 2;
     };
     expect(Math.abs((await mid(yLabels.nth(4))) - (await mid(graph.getByTestId("lufs-fader-y").nth(4))))).toBeLessThan(1);
 
-    // The fader's line: 2 px of blue, its live end at −10 dB, 10 LU under
-    // the target line (on the −35 LU height: 10/24 of the plot under its
-    // middle). An earlier spec's minutes of this point may hold another
+    // The fader's line: 2 px of blue, its live end at −10 dB, 1 LU under
+    // the target line (on the −26 LU height: 13/24 of the plot down). An earlier spec's minutes of this point may hold another
     // fader: only the live end is this test's.
     const faderLine = graph.getByTestId("lufs-fader-line").last();
     await expect(faderLine).toBeAttached({ timeout: 15_000 });
@@ -203,7 +210,7 @@ test.describe("A fader's LUFS history in its channel detail", () => {
       const points = (await faderLine.getAttribute("points")) ?? "";
       return Number(points.split(" ").at(-1)?.split(",")[1]);
     };
-    await expect.poll(faderEnd, { timeout: 15_000 }).toBeCloseTo(916.7, 1);
+    await expect.poll(faderEnd, { timeout: 15_000 }).toBeCloseTo(541.7, 1);
 
     // Out of the band: the dot goes grey and, once the columns hold −30.0
     // (5 s each in 10 MIN, glided over their neighbours), sits on −30.
@@ -223,11 +230,10 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await expect(graph.getByTestId("lufs-cursor")).toBeAttached();
     // Its first line (#255: the set's transport is the second line's).
     await expect(cursor.getByTestId("lufs-cursor-text")).toHaveText(/^\d\d:\d\d:\d\d · −30\.0 · FADER −10\.0 dB$/);
-    // TARGET and FADER step aside while it is held (#255).
-    await expect(history.getByTestId("lufs-history-target")).toBeHidden();
+    // FADER steps aside while it is held (#255).
     await expect(faderNow).toBeHidden();
     await dispatchPointer(graph, [{ type: "pointerup", dx: edge }], 22);
-    await expect(history.getByTestId("lufs-history-target")).toBeVisible();
+    await expect(faderNow).toBeVisible();
     await expect(graph.getByTestId("lufs-cursor")).toHaveCount(0);
     await expect(cursor).toHaveText("");
 
@@ -326,6 +332,51 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await expect(third.getByTestId("lufs-history")).toHaveCount(0);
   });
 
+  // The fader's 0 dB lay exactly on an input point's target line (#319), so a
+  // mic 5 LU under its target looked as if it met it.
+  test("a fader at 0 dB draws its line clear of the target's", async ({ page }) => {
+    volume = await live.get("band", IN_VOLUME, "value");
+    await live.set("band", IN_VOLUME, "value", 0.85);
+    await openSurface(page);
+    await harness("/hub/layout", { layout: withLufs() });
+    expect(await hostLine("band", "maxdev lufs track 1 add rack")).toBe("MAXDEV 1");
+    expect(await hostLine("band", `tuner track 1 set '"Vox 1" +G:LUFS +LUFS:-25 +PIN'`)).toBe("TUNER 1");
+    expect(await hostLine("band", "lufs track 1 -300 -100")).toBe("LUFS 1");
+    await expect(lufsStrip(page, "Vox 1").getByTestId("lufs")).toHaveText("−30.0", { timeout: 10_000 });
+    const detail = await openVox(page);
+    await tap(detail.getByTestId("detail-tab").nth(1));
+    const graph = detail.getByTestId("lufs-graph");
+    // The target's line and the fader's 0 dB: 9 of the scale's 24 LU apart.
+    const place = (of: Locator) => of.evaluate((e) => Number.parseFloat((e as HTMLElement).style.top));
+    const target = await place(graph.locator('[data-testid="lufs-y"][data-main="true"]'));
+    expect(target - (await place(graph.getByTestId("lufs-fader-y").getByText("0", { exact: true })))).toBeCloseTo(37.5, 1);
+    const line = graph.getByTestId("lufs-fader-line").last();
+    await expect(line).toBeAttached({ timeout: 15_000 });
+    const end = async () => Number(((await line.getAttribute("points")) ?? "").split(" ").at(-1)?.split(",")[1]);
+    await expect.poll(end, { timeout: 15_000 }).toBeCloseTo(125, 1);
+  });
+
+  // The tablet upright (#319): the head's texts and keys were cut or lay over
+  // each other (the FADER readout under the chips), the time labels too.
+  test("on an upright tablet (820 x 1180) the head's texts and keys and the time labels are whole and apart", async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await openSurface(page);
+    await harness("/hub/layout", { layout: withLufs() });
+    expect(await hostLine("band", "maxdev lufs track 1 add rack")).toBe("MAXDEV 1");
+    expect(await hostLine("band", `tuner track 1 set '"Vox 1" +G:LUFS +LUFS:-25 +PIN'`)).toBe("TUNER 1");
+    expect(await hostLine("band", "lufs track 1 -250 -100")).toBe("LUFS 1");
+    await expect(lufsStrip(page, "Vox 1").getByTestId("lufs")).toHaveText("−25.0", { timeout: 10_000 });
+    const detail = await openVox(page);
+    await tap(detail.getByTestId("detail-tab").nth(1));
+    const history = detail.getByTestId("lufs-history");
+    await expect(history.getByTestId("lufs-history-now")).toHaveText("−25.0");
+    await expect(history.getByTestId("lufs-history-fader")).toHaveText(/^FADER /);
+    await expect(history.getByTestId("lufs-x").first()).toBeAttached();
+    expect(await crowded(history, ".lh-head > :not(.lh-chips), .lh-head .lh-chip")).toEqual([]);
+    expect(await crowded(history, ".lh-x span, .lh-axis")).toEqual([]);
+    expect(await crowded(detail.getByTestId("detail-middle"), ".mtab")).toEqual([]);
+  });
+
   test("a strip without +LUFS keeps its middle box as before: no tabs, the EQ cards", async ({ page }) => {
     await openSurface(page);
     const detail = await openDetail(page, "Hand2 #");
@@ -335,6 +386,14 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await expect(middle.getByTestId("detail-pane-eq")).toBeVisible();
     await expect(middle.getByTestId("eq-cards")).toBeAttached();
     await expect(middle.getByTestId("lufs-history")).toHaveCount(0);
+    // An upright tablet moves the right box over the graph (#319): there is
+    // none here, so its three columns stay.
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.clientWidth)).toBe(820);
+    const box = async (of: Locator) => (await of.boundingBox())!;
+    const [one, two] = [await box(middle), await box(detail.locator(".detail-right"))];
+    expect(two.x).toBeGreaterThanOrEqual(one.x + one.width);
+    expect(Math.abs(two.y - one.y)).toBeLessThan(2);
   });
 });
 
@@ -528,7 +587,7 @@ test.describe("The LUFS history's transport and songs (#255)", () => {
     await dispatchPointer(graph, [{ type: "pointerdown", dx: edge }, { wait: 600 }], 22);
     await expect(cursor.getByTestId("lufs-cursor-set")).toHaveText("· PLAY 031 Morning Light");
     await expect(cursor.getByTestId("lufs-cursor-text")).toHaveText(/^\d\d:\d\d:\d\d · −25\.0/);
-    await expect(history.getByTestId("lufs-history-target")).toBeHidden();
+    await expect(history.getByTestId("lufs-history-fader")).toBeHidden();
     await dispatchPointer(graph, [{ type: "pointerup", dx: edge }], 22);
     await expect(cursor).toHaveText("");
 

@@ -310,6 +310,7 @@ fn point(target: &str, anchor: Anchor, input: bool) -> LufsPoint {
             target: input.then_some(-25),
         },
         label: "Vox 1".into(),
+        mic: input,
     }
 }
 

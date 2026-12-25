@@ -271,6 +271,35 @@ class IntegrationTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "".join(host.stderr))
             time.sleep(0.02)
 
+    def test_a_utility_is_added_and_removed_as_in_live(self):
+        # #319: the hub finds a mic's trim by its name and class.
+        host = self.host()
+        a = self.client(host)
+        devices = a.call("live_set tracks 0", "add_listener", {"prop": "devices"})
+        before = len(a.call("live_set tracks 0", "get_prop", {"prop": "devices"}))
+        self.assertEqual(self.answer(host, "trimdev 0 add -40 Trim IN 1"), "TRIMDEV 1")
+        listed = a.wait_value(devices["key"])["value"]
+        self.assertEqual(listed[-1]["name"], "Trim IN 1")
+        utility = f"live_set tracks 0 devices {before}"
+        self.assertEqual(a.call(utility, "get_prop", {"prop": "class_name"}), "StereoGain")
+        output = f"{utility} parameters 1"
+        self.assertEqual(a.call(output, "get_prop", {"prop": "name"}), "Output")
+        value = a.call(output, "get_prop", {"prop": "value"})
+        self.assertAlmostEqual(value * 35, -4.0)
+        self.assertEqual(self.answer(host, "trimdev 0 add 0 Trim IN 2"), "TRIMDEV 2")
+        self.assertEqual(self.answer(host, "trimdev 0 remove"), "TRIMDEV 0")
+        self.assertEqual(len(a.call("live_set tracks 0", "get_prop", {"prop": "devices"})), before)
+        for line in (
+            "trimdev 999 remove",
+            "trimdev x remove",
+            "trimdev 0 remove now",
+            "trimdev 0 add",
+            "trimdev 0 add loud Trim IN",
+            "trimdev 0 add 351 Trim IN",
+            "trimdev 0 add 0",
+        ):
+            self.assertEqual(self.answer(host, line), "TRIMDEV -1", line)
+
     def test_a_tuner_marker_is_added_renamed_and_removed_as_in_live(self):
         # #68: the hub follows a track's devices and its Tuner's name.
         host = self.host()

@@ -10,6 +10,7 @@ use fohmixer_proto::sectors::{SectorId, SectorsDoc, StripRef, pool};
 
 use super::sectors::{detail_ref, sectors_live};
 use crate::behave::label::shown_label;
+use crate::behave::lufs::point_key;
 
 /// One fader of the selector.
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +138,15 @@ pub fn picked(strip: &Strip) -> Picked {
     }
 }
 
+/// The fader of the pool whose `+LUFS` point is `target` of `instance`: what
+/// a tap on a mic of `ALL MICS` opens (#319).
+pub fn strip_of_point(layout: &Layout, instance: &str, target: &str) -> Option<Strip> {
+    let ours = |strip: &&Strip| point_key(strip).is_some_and(|(i, t)| i == instance && t == target);
+    pool(layout)
+        .iter()
+        .find_map(|pooled| pooled.strip().filter(ours).cloned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,15 +177,24 @@ mod tests {
         marker["label"] = json!("Rev ST");
         let pod = json!({"kind": "param_fader", "label": "Podklady",
                          "link": {"instance": "band", "id": "POD"}});
+        layout_of(json!([
+            strip("band", "Vox 1 #"),
+            strip("master", "Hand1 #"),
+            strip("band", "Keys 1"),
+            pod,
+            marker,
+            strip("mbc", "CG")
+        ]))
+    }
+
+    /// One group of `controls`.
+    fn layout_of(controls: Value) -> Layout {
         serde_json::from_value(json!({
             "schema": 2,
             "default_page": "foh",
             "pages": [
                 {"id": "foh", "title": "FOH",
-                 "rows": [{"sections": [{"kind": "group", "id": "g", "controls": [
-                     strip("band", "Vox 1 #"), strip("master", "Hand1 #"), strip("band", "Keys 1"),
-                     pod, marker, strip("mbc", "CG")
-                 ]}]}]}
+                 "rows": [{"sections": [{"kind": "group", "id": "g", "controls": controls}]}]}
             ]
         }))
         .expect("the layout parses")
@@ -302,6 +321,31 @@ mod tests {
         let groups = channel_groups(Some(&doc()), &layout, &strip_of(marker));
         assert!(groups.iter().flat_map(|g| &g.channels).all(|c| !c.current));
         assert_eq!(groups.iter().map(|g| g.channels.len()).sum::<usize>(), 5);
+    }
+
+    #[test]
+    fn a_mics_point_finds_its_own_strip() {
+        let mic = |instance: &str, name: &str| {
+            let mut strip = strip(instance, name);
+            strip["lufs"] = json!({"target": -25});
+            strip
+        };
+        let layout = layout_of(json!([
+            strip("band", "Vox 3 #"),
+            mic("band", "Vox 1 #"),
+            mic("band", "Vox 2 #"),
+            mic("mbc", "Vox 2 #")
+        ]));
+        let point = |control: Value| point_key(&strip_of(control)).expect("a point");
+        for (instance, name) in [("band", "Vox 1 #"), ("band", "Vox 2 #"), ("mbc", "Vox 2 #")] {
+            let (_, target) = point(mic(instance, name));
+            let found = strip_of_point(&layout, instance, &target);
+            assert_eq!(found, Some(strip_of(mic(instance, name))));
+        }
+        let (_, vox1) = point(mic("band", "Vox 1 #"));
+        assert_eq!(strip_of_point(&layout, "mbc", &vox1), None);
+        let (_, vox3) = point(mic("band", "Vox 3 #"));
+        assert_eq!(strip_of_point(&layout, "band", &vox3), None, "no +LUFS");
     }
 
     #[test]

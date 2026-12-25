@@ -56,7 +56,7 @@ use fohmixer_hub::provision::{self, ProvisionError};
 use fohmixer_proto::roles::Role;
 use tokio::sync::oneshot;
 
-const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | smixer [on [port] | off] | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
+const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | smixer [on [port] | off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("FOHMIXER_DATA").unwrap_or_else(|_| ".".to_string()))
@@ -81,6 +81,7 @@ fn main() -> ExitCode {
         ["automation", "set-token"] => automation_command(fohmixer_hub::automation::AUTOMATION),
         ["stream-proof", "set-token"] => automation_command(fohmixer_hub::automation::STREAM_PROOF),
         ["smixer", rest @ ..] => smixer_command(rest),
+        ["trim-day", rest @ ..] => trim_day_command(rest),
         ["config", "check", file] => config_command(file),
         ["layout", "check", layout, config] => layout_command(layout, config),
         ["markers", "plan", layout] => plan_command(layout),
@@ -175,6 +176,29 @@ fn smixer_command(words: &[&str]) -> ExitCode {
     match fohmixer_hub::smixer::run(&data_dir(), ask) {
         Ok(line) => {
             println!("{line}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("fohmixer-hub: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `trim-day <day> <from> <to>` (#319): a past day's kept input levels
+/// built from its second-by-second readings. Exit 0 with a line per mic on
+/// stdout, 2 for bad words, 1 when nothing was written.
+fn trim_day_command(words: &[&str]) -> ExitCode {
+    let ask = match fohmixer_hub::trims::day::ask(words) {
+        Ok(ask) => ask,
+        Err(why) => {
+            eprintln!("fohmixer-hub: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    match fohmixer_hub::trims::day::run(&data_dir(), &ask) {
+        Ok(lines) => {
+            println!("{lines}");
             ExitCode::SUCCESS
         }
         Err(e) => {

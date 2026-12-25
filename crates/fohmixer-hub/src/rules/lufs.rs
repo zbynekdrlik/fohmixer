@@ -62,8 +62,12 @@ pub mod bound;
 pub mod confirm;
 #[path = "lufs/history.rs"]
 pub mod history;
+#[path = "lufs/known.rs"]
+pub mod known;
 #[path = "lufs/peaks.rs"]
 pub mod peaks;
+#[path = "lufs/verdict.rs"]
+pub mod verdict;
 
 pub use bound::Key;
 pub use confirm::Answer;
@@ -121,6 +125,8 @@ pub struct LufsStrip {
     pub track: Option<String>,
     pub spec: LufsSpec,
     pub label: String,
+    /// `LufsPoint::mic`.
+    pub mic: bool,
 }
 
 /// A point's track as the hub follows it: Live's volume value (0..1), its
@@ -361,6 +367,7 @@ pub fn state_line(strip: &LufsStrip, state: LufsState, tenths: Option<i16>) -> L
             "instance": strip.instance,
             "target": strip.target,
             "label": strip.label,
+            "mic": strip.mic,
             "state": state.as_str(),
             "tenths": tenths,
             "text": tenths.map(text),

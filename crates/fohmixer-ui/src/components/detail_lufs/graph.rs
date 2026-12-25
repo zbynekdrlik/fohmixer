@@ -26,6 +26,7 @@ use crate::behave::lufs_history::{
     lines, live_end, on_down, pct, play_runs, run_style, scale, song_marks, tick_label, tick_marks,
     time_label_shows, x_frac, x_of, y_of,
 };
+use crate::behave::trim::average_text;
 use crate::dom;
 
 /// The plot's width watcher: a `ResizeObserver` and its callback, kept
@@ -243,6 +244,7 @@ pub(super) fn LufsGraph(lh: Lh) -> impl IntoView {
             <div class="lh-plot" node_ref=plot>
                 <GraphGrid graph_scale=graph_scale x_parts=x_parts />
                 <GraphSongs lh=lh plot_px=plot_px />
+                <GraphAverage lh=lh graph_scale=graph_scale />
                 <GraphLines lh=lh values=values graph_scale=graph_scale line=line />
                 {cursor_mark}
                 <div class="lh-empty" data-testid="lufs-history-empty" hidden=drawn_any>
@@ -263,6 +265,23 @@ pub(super) fn LufsGraph(lh: Lh) -> impl IntoView {
                 "FADER dB"
             </div>
         </div>
+    }
+}
+
+/// The shown service's average as a dashed line with its number (#319): an
+/// input point's verdict, on the graph's own scale.
+#[component]
+fn GraphAverage(lh: Lh, graph_scale: Memo<Scale>) -> impl IntoView {
+    let level = Memo::new(move |_| lh.average());
+    move || {
+        let level = level.try_get().flatten()?;
+        let scale = graph_scale.try_get()?;
+        let top = format!("top:{}", pct(y_of(i32::from(level), &scale)));
+        Some(view! {
+            <div class="lh-avg" data-testid="lufs-average" style=top>
+                <span>{average_text(level)}</span>
+            </div>
+        })
     }
 }
 

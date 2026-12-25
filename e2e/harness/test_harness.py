@@ -160,6 +160,38 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(self.post("/hub/restart")[0], 404, "no hub in this test")
         self.assertEqual(self.post("/nothing")[0], 404)
 
+    def test_the_kept_trims_are_replaced_while_the_hub_is_stopped(self):
+        # #319: the hub reads the folder at its start and writes it at its stop.
+        folder = os.path.join(self.data, "trim")
+        os.makedirs(folder)
+        test, wrote = self, []
+
+        class StoppedHub:
+            def restart(self, rotate_secret, between=None):
+                test.assertFalse(rotate_secret)
+                with open(os.path.join(folder, "today.json"), "w", encoding="utf-8") as f:
+                    f.write("the stopping hub's")
+                between()
+                wrote.append(sorted(os.listdir(folder)))
+
+        self.harness.hub = StoppedHub()
+        try:
+            self.assertEqual(
+                self.post("/hub/trim", {"files": {"trim-2026-12-20.jsonl": "a\n"}}),
+                (200, {"ok": True}),
+            )
+            with open(os.path.join(folder, "trim-2026-12-20.jsonl"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "a\n")
+            self.assertEqual(self.post("/hub/trim", {"files": {}})[0], 200)
+            self.assertEqual(wrote, [["trim-2026-12-20.jsonl"], []])
+            with self.assertRaises(harness.BadRequest):
+                self.post("/hub/trim", {"files": {"../x": ""}})
+            self.assertEqual(len(wrote), 2, "nothing stopped for a refused one")
+        finally:
+            self.harness.hub = None
+            shutil.rmtree(folder)
+        self.assertEqual(self.post("/hub/trim", {"files": {}})[0], 404, "no hub in this test")
+
     def test_the_event_log_is_read_day_by_day(self):
         logs = os.path.join(self.data, "logs")
         os.makedirs(logs, exist_ok=True)

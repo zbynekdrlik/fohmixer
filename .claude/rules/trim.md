@@ -1,0 +1,30 @@
+---
+paths:
+  - "crates/fohmixer-proto/src/trim.rs"
+  - "crates/fohmixer-proto/src/trim/**"
+  - "crates/fohmixer-hub/src/rules/lufs/verdict*.rs"
+  - "crates/fohmixer-hub/src/rules/lufs/known*.rs"
+  - "crates/fohmixer-hub/src/router/trim.rs"
+  - "crates/fohmixer-hub/src/router/trim/**"
+  - "crates/fohmixer-hub/src/trims.rs"
+  - "crates/fohmixer-hub/src/trims/**"
+  - "crates/fohmixer-hub/src/routes/trim.rs"
+  - "crates/fohmixer-hub/tests/it/trim.rs"
+  - "crates/fohmixer-ui/src/behave/trim.rs"
+  - "crates/fohmixer-ui/src/behave/trim/**"
+  - "crates/fohmixer-ui/src/components/detail_trim.rs"
+  - "crates/fohmixer-ui/src/components/trim_change.rs"
+  - "crates/fohmixer-ui/src/store/live/trims.rs"
+  - "crates/fohmixer-ui/trim.css"
+  - "e2e/tests/trim.spec.ts"
+---
+
+# The mics' input trims (#319, the owner's approved `docs/mockups/trim-v1.html`)
+
+The module headers say how the verdict, the write and the kept lines work. What the code cannot show:
+
+- **A value written through the LOM does not mark Live's set as changed:** Live closes without asking and the old trim comes back. So the hub remembers what a page wrote (`known.json`), and the set has to be saved in Live after a change.
+- **`trim-day` once per past day** (as any user that may write the data folder; the hub runs on): `FOHMIXER_DATA=<data folder>`, then `fohmixer-hub.exe trim-day 2026-12-20 08:00 11:30`, the service's window in **UTC**. It reads `lufs-<day>.jsonl` (gone after 14 days; `--readings <folder>` for a copy) and the labels from the same day's event log. A day that has lines is refused; to build it again with another window, move its `trim/trim-<day>.jsonl` away first.
+- **The day is the UTC day**, as the hub's other day files: a rehearsal and a service of one evening are one line.
+- **A gate no mic passes** (`THIS SERVICE` stays a dash): the band's transport must play, the track must pass its input (In, or Auto and armed) and the reading lie over −40 LUFS. `/api/trim/days` and the `trim` records of the event log say what was counted.
+- **In the tests** nothing has to be sung: SimLive's `trimdev <track> add <tenths> <name>` puts a Utility on a track, the harness's `POST /hub/trim` starts the hub with a running day and kept services (`e2e/tests/trim.spec.ts` `kept`).

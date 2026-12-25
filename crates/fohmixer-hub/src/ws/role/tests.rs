@@ -44,6 +44,13 @@ fn mbc_writes_and_reads_only_its_instance() {
     assert_eq!(inbound(Role::Mbc, &cmd("band")), Err(REFUSED));
     assert_eq!(inbound(Role::Mbc, &cmd("mbc")), Ok(()));
     assert_eq!(refused_id(&cmd("band")), Some("c1".to_string()));
+    let trim = |instance: &str| {
+        client(json!({"type": "set_trim", "id": "t1", "instance": instance,
+            "target": "live_set tracks 1", "device": "Trim IN 1", "tenths": 0}))
+    };
+    assert_eq!(inbound(Role::Mbc, &trim("band")), Err(REFUSED));
+    assert_eq!(inbound(Role::Mbc, &trim("mbc")), Ok(()));
+    assert_eq!(refused_id(&trim("band")), Some("t1".to_string()));
     let sets = |items: Vec<Value>| client(json!({"type": "sets", "sets": items}));
     assert_eq!(
         inbound(Role::Mbc, &sets(vec![item("mbc", 1), item("band", 2)])),
@@ -111,6 +118,12 @@ fn mbc_keeps_its_own_socket_messages() {
     assert_eq!(refused_id(&guard), Some("g1".to_string()));
 }
 
+/// A mic of the Live set `instance` as the pages are told of it.
+fn trim_item(instance: &str) -> Value {
+    json!({"instance": instance, "target": "live_set tracks 1", "label": "Vox 1", "goal": -25,
+        "minutes": 0, "trims": [{"name": "Trim IN 1", "tenths": -40}]})
+}
+
 /// One sample of every server message type.
 fn samples() -> Vec<ServerMsg> {
     [
@@ -140,6 +153,7 @@ fn samples() -> Vec<ServerMsg> {
         json!({"type": "claps", "state": "on", "pattern": [false, true, false, true]}),
         json!({"type": "lufs", "items": [{"instance": "band", "target": "live_set tracks 1",
             "tenths": -253}]}),
+        json!({"type": "trims", "items": [trim_item("band")]}),
         json!({"type": "sectors", "doc": {"rev": 2, "sectors": {"lu": [
             {"id": "lu-1", "title": "VOX", "strips": [{"instance": "band", "label": "Vox 1"}]}]}}}),
         json!({"type": "colors", "doc": {"colors": {"band": {"Vox 1": "teal"}}}}),
@@ -174,6 +188,7 @@ fn mbc_gets_no_foh_message() {
                 | ServerMsg::Pong { .. }
                 | ServerMsg::Error { .. }
                 | ServerMsg::Unknown
+                | ServerMsg::Trims { .. }
                 | ServerMsg::Sectors { .. }
                 | ServerMsg::Colors { .. }
                 | ServerMsg::MuteAlarms { .. }
@@ -240,6 +255,15 @@ fn mbc_gets_only_its_items_of_a_mixed_message() {
         Some(server(json!({"type": "lufs", "items": [
             {"instance": "mbc", "target": "live_set tracks 2", "tenths": -140}]})))
     );
+    // The mics whole as the hub's own: a list left empty says none is left.
+    let trims = |items: Vec<Value>| server(json!({"type": "trims", "items": items}));
+    let both = trims(vec![trim_item("band"), trim_item("mbc")]);
+    assert_eq!(
+        outbound(Role::Mbc, both),
+        Some(trims(vec![trim_item("mbc")]))
+    );
+    let band_trims = trims(vec![trim_item("band")]);
+    assert_eq!(outbound(Role::Mbc, band_trims), Some(trims(Vec::new())));
     for wire in [
         json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "S"}),
         json!({"type": "link", "instance": "mbc", "tick_age_ms": 4.5, "busy": false}),

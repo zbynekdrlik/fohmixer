@@ -59,6 +59,9 @@ pub struct LufsPoint {
     pub target: String,
     pub spec: LufsSpec,
     pub label: String,
+    /// A microphone's input point (#319): a strip with a target. A
+    /// `lufs_readout` has a target too, but no input to trim.
+    pub mic: bool,
 }
 
 impl Layout {
@@ -84,32 +87,34 @@ impl Layout {
             }),
             _ => None,
         });
-        let mut add = |binding: &Binding, spec: LufsSpec, label: &dyn Fn(&str) -> String| {
-            let track = Binding {
-                instance: binding.instance.clone(),
-                anchor: binding.anchor.clone(),
-                path: None,
+        let mut add =
+            |binding: &Binding, spec: LufsSpec, mic: bool, label: &dyn Fn(&str) -> String| {
+                let track = Binding {
+                    instance: binding.instance.clone(),
+                    anchor: binding.anchor.clone(),
+                    path: None,
+                };
+                let Ok(target) = track.target() else {
+                    return;
+                };
+                let target = crate::path::canonical_target(&target);
+                if points
+                    .iter()
+                    .any(|p| p.instance == binding.instance && p.target == target)
+                {
+                    return;
+                }
+                points.push(LufsPoint {
+                    instance: binding.instance.clone(),
+                    anchor: binding.anchor.clone(),
+                    label: label(&target),
+                    target,
+                    spec,
+                    mic,
+                });
             };
-            let Ok(target) = track.target() else {
-                return;
-            };
-            let target = crate::path::canonical_target(&target);
-            if points
-                .iter()
-                .any(|p| p.instance == binding.instance && p.target == target)
-            {
-                return;
-            }
-            points.push(LufsPoint {
-                instance: binding.instance.clone(),
-                anchor: binding.anchor.clone(),
-                label: label(&target),
-                target,
-                spec,
-            });
-        };
         for (binding, spec, label) in strips {
-            add(binding, spec, &label);
+            add(binding, spec, spec.target.is_some(), &label);
         }
         for control in readouts(self) {
             if let Control::LufsReadout {
@@ -121,7 +126,7 @@ impl Layout {
                 let spec = LufsSpec {
                     target: Some(*target),
                 };
-                add(binding, spec, &|_: &str| label.clone());
+                add(binding, spec, false, &|_: &str| label.clone());
             }
         }
         points

@@ -127,6 +127,10 @@ what only the harness can do:
                                          ``[takes]`` (#299: the tracks of the site
                                          ``takes``, ``/host/band/start``), and the
                                          hub restarted; {"takes": what it now holds}
+    POST /hub/trim {"files": {NAME: T}}  the hub's kept input trims (#319, its
+                                         ``trim`` folder) replaced whole by these
+                                         files while the hub is stopped, then the
+                                         hub started ({} forgets them all)
     POST /hub/ableset {"on": <bool>}     the hub's config with or without
                                          ``[ableset]``, and the hub restarted
                                          (also when it already was so: a
@@ -267,6 +271,7 @@ ANSWERS = {
     "listeners": "LISTENERS",
     "meter": "METER",
     "tuner": "TUNER",
+    "trimdev": "TRIMDEV",
     "delete-track": "DELETED",
     # #140 PR 3c (autotune.spec.ts): a locator, the playhead, another
     # writer's parameter (or a Max map's hold), Live's setter count.
@@ -822,8 +827,11 @@ class Hub:
                 time.sleep(0.1)
         raise RuntimeError("the hub did not answer")
 
-    def restart(self, rotate_secret):
+    def restart(self, rotate_secret, between=None):
+        """Stops and starts the hub; ``between`` runs while it is stopped."""
         stop_process(self.proc, "the hub")
+        if between is not None:
+            between()
         if rotate_secret:
             secret = os.path.join(self.data, "secrets", "jwt_secret")
             if os.path.exists(secret):
@@ -1033,6 +1041,23 @@ class Harness:
             self.hub.restart(False)
         return self.takes_on
 
+    def write_trims(self, files):
+        """The hub's kept input trims (#319, its ``trim`` folder) replaced by
+        ``files`` (a name's text) while it is stopped, then the hub started: it
+        reads them at its start and only then writes its own."""
+        if any(os.path.basename(name) != name for name in files):
+            raise BadRequest("/hub/trim wants plain file names")
+
+        def replace():
+            folder = os.path.join(self.data, "trim")
+            shutil.rmtree(folder, ignore_errors=True)
+            os.makedirs(folder)
+            for name, text in files.items():
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+
+        self.hub.restart(False, replace)
+
     def write_layout(self, layout):
         """Replaces the layout file whole (the hub never reads half a file)."""
         path = os.path.join(self.data, "layout.json")
@@ -1221,6 +1246,9 @@ class Harness:
             return 200, {"iem": self.set_iem(on_of(body, "/hub/iem"))}
         if parts == ["hub", "takes"] and self.hub is not None:
             return 200, {"takes": self.set_takes(on_of(body, "/hub/takes"))}
+        if parts == ["hub", "trim"] and self.hub is not None:
+            self.write_trims(body["files"])
+            return 200, {"ok": True}
         if parts and parts[0] == "companion":
             if self.fake is None:
                 return 404, {"error": "no fake Companion"}
