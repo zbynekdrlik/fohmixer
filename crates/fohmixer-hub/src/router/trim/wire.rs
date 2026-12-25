@@ -7,21 +7,24 @@ use std::collections::BTreeMap;
 use fohmixer_proto::trim::{TRIM_CLASS, TRIM_NAME, TRIM_PARAM, tenths_of, value_of};
 use serde_json::{Value, json};
 
-use crate::eq::walk::{answered, get, items, refused};
+use super::super::autotune::PARAMETER_CLASS;
+use crate::eq::walk::{answered, items, refused};
 use crate::live::client::LiveHandle;
 use crate::rules::lufs::verdict::Monitoring;
 
-/// A trim found: its device's name and its parameter's path.
+/// A trim found: its device's name, and its gain parameter's reference
+/// (what is written) and path (what is followed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub name: String,
+    pub id: String,
     pub path: String,
 }
 
-/// The devices of a list named as trims: name and path, in their order; a
-/// name there again gets its number.
-pub(super) fn named(list: &Value) -> Vec<Found> {
-    let mut named: Vec<Found> = Vec::new();
+/// The devices of a list named as trims: name and reference, in their
+/// order; a name there again gets its number.
+pub(super) fn named(list: &Value) -> Vec<(String, String)> {
+    let mut named = Vec::new();
     let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
     for item in items(list) {
         if !item.name.starts_with(TRIM_NAME) {
@@ -33,58 +36,71 @@ pub(super) fn named(list: &Value) -> Vec<Found> {
             1 => item.name.to_string(),
             n => format!("{} ({n})", item.name),
         };
-        named.push(Found {
-            name,
-            path: item.path.to_string(),
-        });
+        named.push((name, item.id.to_string()));
     }
     named
 }
 
-/// The reads of the devices named as trims.
-pub(super) fn trim_reads(named: &[Found]) -> Vec<Value> {
+/// The reads of the devices named as trims, by their references: a path
+/// could name another device by now.
+pub(super) fn trim_reads(named: &[(String, String)]) -> Vec<Value> {
+    let read = |id: &str, prop: &str| json!({"target": {"$ref": id}, "name": "get_prop", "args": {"prop": prop}});
     named
         .iter()
-        .flat_map(|d| [get(&d.path, "class_name"), get(&d.path, "parameters")])
+        .flat_map(|(_, id)| [read(id, "class_name"), read(id, "parameters")])
         .collect()
 }
 
-/// The trims among `named` from their reads' answers: Live's Utilities,
-/// each with its gain's path.
-pub(super) fn trims_in(named: Vec<Found>, slots: &[Value]) -> Vec<Found> {
-    named
-        .into_iter()
-        .zip(slots.chunks(2))
-        .filter_map(|(device, slots)| {
-            let class = slots.first().and_then(answered).and_then(Value::as_str);
-            let parameters = items(slots.get(1).and_then(answered)?);
-            let gain = parameters.iter().find(|p| p.name == TRIM_PARAM)?;
-            (class == Some(TRIM_CLASS)).then(|| Found {
-                name: device.name,
+/// The trims among `named` from their reads' answers: Live's Utilities with
+/// a gain. A refused answer fails them all: a mic whose trim cannot be read
+/// is no mic without one.
+pub(super) fn trims_in(
+    named: Vec<(String, String)>,
+    slots: &[Value],
+) -> Result<Vec<Found>, String> {
+    let mut trims = Vec::new();
+    let mut slots = slots.iter();
+    let mut said = || {
+        let slot = slots.next();
+        let why = || refused(slot).unwrap_or_default();
+        slot.and_then(answered).ok_or_else(why)
+    };
+    for (name, _) in named {
+        let (class, parameters) = (said()?, items(said()?));
+        let gain = parameters.iter().find(|p| p.name == TRIM_PARAM);
+        if let Some(gain) = gain.filter(|_| class.as_str() == Some(TRIM_CLASS)) {
+            trims.push(Found {
+                name,
+                id: gain.id.to_string(),
                 path: gain.path.to_string(),
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    Ok(trims)
 }
 
 /// Reads which of the devices named as trims are some.
-pub(super) async fn trim_walk(live: LiveHandle, named: Vec<Found>) -> Result<Vec<Found>, String> {
+pub(super) async fn trim_walk(
+    live: LiveHandle,
+    named: Vec<(String, String)>,
+) -> Result<Vec<Found>, String> {
     if named.is_empty() {
-        return Ok(named);
+        return Ok(Vec::new());
     }
     let slots = live
         .call(trim_reads(&named))
         .await
         .map_err(|e| e.to_string())?;
-    Ok(trims_in(named, &slots))
+    trims_in(named, &slots)
 }
 
-/// A write's commands: the value set, then read.
-pub(super) fn write_commands(path: &str, tenths: i16) -> Vec<Value> {
+/// A write's commands: the value of the parameter `id` set, then read.
+pub(super) fn write_commands(id: &str, tenths: i16) -> Vec<Value> {
+    let target = json!({"$ref": id, "class": PARAMETER_CLASS});
     vec![
-        json!({"target": path, "name": "set_prop",
+        json!({"target": target, "name": "set_prop",
             "args": {"prop": "value", "value": value_of(tenths)}}),
-        get(path, "value"),
+        json!({"target": target, "name": "get_prop", "args": {"prop": "value"}}),
     ]
 }
 

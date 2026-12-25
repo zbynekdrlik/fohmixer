@@ -286,13 +286,25 @@ fn row_text(fits: impl Iterator<Item = Fit>) -> Option<String> {
 }
 
 /// The gain a service was sung with: the kept one, else today's `now` with
-/// every change after the service taken back.
-pub fn trim_then(line: &MicLine, item: &TrimItem, changes: &[TrimChange], now: i16) -> i16 {
-    line.trim.unwrap_or_else(|| {
-        changes_of(changes, item)
-            .filter(|c| c.ms > line.last)
-            .fold(now, |sum, c| sum - (c.new - c.old))
-    })
+/// every change after the service taken back; none while the hub told of a
+/// change that `changes`, read before it, do not know: `now` has it already.
+pub fn trim_then(line: &MicLine, item: &TrimItem, changes: &[TrimChange], now: i16) -> Option<i16> {
+    if line.trim.is_some() {
+        return line.trim;
+    }
+    let mut known = item.changed.is_none_or(|ms| ms <= line.last);
+    let mut then = now;
+    for change in changes_of(changes, item).filter(|c| c.ms > line.last) {
+        known |= Some(change.ms) == item.changed;
+        then -= change.new - change.old;
+    }
+    known.then_some(then)
+}
+
+/// When a mic's trim changed last: another one than before, and the kept
+/// days are read again.
+pub fn last_change(items: &[TrimItem]) -> Option<i64> {
+    items.iter().filter_map(|i| i.changed).max()
 }
 
 /// What the last services say about a mic's trim.
@@ -307,7 +319,8 @@ pub struct Suggested {
 }
 
 /// The trim the last [`LAST`] services ask for, set at the mic's last trim
-/// device; none without a service or while a trim is unknown.
+/// device; none without a service or while a trim, now's or a service's, is
+/// unknown.
 pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
     let now = item.sum()?;
     let last = item.trims.last()?.tenths?;
@@ -315,11 +328,11 @@ pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
     let wanted: Vec<i32> = services(&days.lines, item)
         .into_iter()
         .take(LAST)
-        .filter_map(|l| {
-            let then = trim_then(l, item, &days.changes, now);
+        .map(|l| {
+            let then = trim_then(l, item, &days.changes, now)?;
             Some(i32::from(then) + goal - i32::from(l.level?))
         })
-        .collect();
+        .collect::<Option<_>>()?;
     let count = i32::try_from(wanted.len()).ok().filter(|n| *n > 0)?;
     let missing = f64::from(wanted.iter().sum::<i32>()) / f64::from(count) - f64::from(now);
     let tenths = whole(f64::from(last) + missing);
@@ -371,14 +384,15 @@ pub fn reopened(trims: &[TrimDevice]) -> Option<String> {
     })
 }
 
-/// After a page's change of today: the set is not saved by it.
+/// After a page's change of today: the set is not saved by it. After a
+/// second one nobody knows which trim the set holds.
 pub fn save_note(trims: &[TrimDevice], today: i64) -> Option<String> {
     trims.iter().find_map(|t| {
         let unsaved = t.unsaved.filter(|u| utc_day(u.ms) == today)?;
-        Some(format!(
-            "SAVE THE SET IN LIVE, ELSE {} COMES BACK",
-            text(unsaved.old)
-        ))
+        Some(match unsaved.old {
+            Some(old) => format!("SAVE THE SET IN LIVE, ELSE {} COMES BACK", text(old)),
+            None => "SAVE THE SET IN LIVE, ELSE AN OLDER TRIM CAN COME BACK".to_string(),
+        })
     })
 }
 

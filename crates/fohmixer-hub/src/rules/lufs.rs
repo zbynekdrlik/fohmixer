@@ -125,6 +125,8 @@ pub struct LufsStrip {
     pub track: Option<String>,
     pub spec: LufsSpec,
     pub label: String,
+    /// `LufsPoint::mic`.
+    pub mic: bool,
 }
 
 /// A point's track as the hub follows it: Live's volume value (0..1), its
@@ -365,6 +367,7 @@ pub fn state_line(strip: &LufsStrip, state: LufsState, tenths: Option<i16>) -> L
             "instance": strip.instance,
             "target": strip.target,
             "label": strip.label,
+            "mic": strip.mic,
             "state": state.as_str(),
             "tenths": tenths,
             "text": tenths.map(text),

@@ -15,6 +15,8 @@ use crate::trims::Job;
 
 const TRACK: &str = "live_set tracks 3";
 const OUTPUT: &str = "live_set tracks 3 devices 1 parameters 5";
+/// Its reference.
+const GAIN: &str = "live_set tracks 3 devices 1 #5";
 /// 2026-12-20, 10:00 UTC.
 const SUNDAY: i64 = 1_797_760_800_000;
 
@@ -48,8 +50,10 @@ fn devices(names: &[&str]) -> Value {
 
 /// The answers of a Utility at `path`.
 fn utility(path: &str) -> [Value; 2] {
-    let parameter =
-        |i: u32, name: &str| json!({"path": format!("{path} parameters {i}"), "name": name});
+    let parameter = |i: u32, name: &str| {
+        json!({"$ref": format!("{path} #{i}"), "path": format!("{path} parameters {i}"),
+            "name": name})
+    };
     [
         ok(json!("StereoGain")),
         ok(json!([parameter(0, "Device On"), parameter(5, "Output")])),
@@ -138,10 +142,38 @@ impl Rig {
     /// The mic's one trim found, at `tenths`.
     async fn found(&mut self, tenths: i16) {
         self.heard(TRACK, "devices", devices(&["Trim IN 1"]));
+        self.walked().await;
+        self.gain(tenths);
+    }
+
+    /// The walk on its way finds the one trim.
+    async fn walked(&mut self) {
         let asked = self.asked().await;
         asked.answer(utility(&format!("{TRACK} devices 1")).to_vec());
         self.turn().await;
-        self.gain(tenths);
+    }
+
+    /// The set connects (again).
+    fn connect(&mut self) {
+        self.router.states.get_mut("band").unwrap().online = true;
+        self.router.trim_connected("band");
+    }
+
+    fn disconnect(&mut self) {
+        self.router.states.get_mut("band").unwrap().online = false;
+        self.router.trim_offline("band");
+    }
+
+    /// The trims as they rest, a while later.
+    fn rest(&mut self) {
+        let later = crate::events::now_ms() + REST_MS;
+        self.router.trim_rested(later);
+        self.router.trim_tell();
+    }
+
+    /// A page's hold: `tenths` for the mic's trim.
+    fn set(&mut self, tenths: i16) {
+        self.router.trim_msg(set("a", tenths));
     }
 
     fn keys(&self) -> Vec<String> {
@@ -186,6 +218,17 @@ impl Rig {
     }
 }
 
+fn set(id: &str, tenths: i16) -> TrimMsg {
+    TrimMsg::Set {
+        client: 1,
+        id: id.into(),
+        instance: "band".into(),
+        target: TRACK.into(),
+        device: "Trim IN 1".into(),
+        tenths,
+    }
+}
+
 /// The last `Trims`, and the answers to `set_trim`, a page got.
 fn page_told(outbox: &Outbox) -> (Option<Vec<TrimItem>>, Vec<ServerMsg>) {
     let mut trims = None;
@@ -217,10 +260,13 @@ async fn a_mics_trim_is_found_by_its_name_and_class_and_followed() {
         devices(&["Trim IN 1", "Trim", "Trim IN old"]),
     );
     let asked = rig.asked().await;
+    // By their references: a path could name another device by now.
+    let reads = |id: &str| {
+        ["class_name", "parameters"]
+            .map(|prop| json!({"target": {"$ref": id}, "name": "get_prop", "args": {"prop": prop}}))
+    };
+    assert_eq!(asked.commands, [reads("d1"), reads("d3")].concat());
     let (first, third) = (format!("{TRACK} devices 1"), format!("{TRACK} devices 3"));
-    let reads =
-        |path: &str| ["class_name", "parameters"].map(|prop| crate::eq::walk::get(path, prop));
-    assert_eq!(asked.commands, [reads(&first), reads(&third)].concat());
     // The other is a plug-in with the name of a trim.
     let other = [ok(json!("PluginDevice")), utility(&third)[1].clone()];
     asked.answer([utility(&first), other].concat());
@@ -298,16 +344,29 @@ async fn a_moved_device_is_followed_anew() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_read_that_failed_is_tried_again_and_a_refused_one_too_seldom_to_hurt() {
+async fn a_read_that_failed_or_was_refused_is_tried_again() {
     let mut rig = rig();
-    rig.heard(TRACK, "devices", devices(&["Trim IN 1"]));
-    // Nobody answers: the call times out.
-    let _held = rig.asked().await;
-    rig.turn().await;
     let list = hub_key("band", TRACK, "devices", false);
-    assert!(!rig.keys().contains(&list), "asked for again");
-    rig.turn().await;
-    assert!(rig.keys().contains(&list));
+    for refused in [false, true] {
+        rig.heard(TRACK, "devices", devices(&["Trim IN 1"]));
+        let asked = rig.asked().await;
+        let mut held = None;
+        if refused {
+            // A trim whose class cannot be read is no mic without one.
+            let no = json!({"ok": false, "error": "Live is busy"});
+            asked.answer(vec![no, ok(json!([]))]);
+        } else {
+            // Nobody answers: the call times out.
+            held = Some(asked);
+        }
+        rig.turn().await;
+        assert!(!rig.keys().contains(&list), "to be asked for again");
+        let from = tokio::time::Instant::now();
+        rig.turn().await;
+        assert_eq!(from.elapsed(), Duration::from_millis(RETRY_MS));
+        assert!(rig.keys().contains(&list));
+        drop(held);
+    }
     rig.found(-40).await;
     assert_eq!(rig.device().tenths, Some(-40));
     // A followed value that fails is followed again.
@@ -315,6 +374,196 @@ async fn a_read_that_failed_is_tried_again_and_a_refused_one_too_seldom_to_hurt(
     assert_eq!(rig.keys().len(), 2);
     rig.turn().await;
     assert_eq!(rig.keys().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_value_that_always_fails_is_given_up_and_takes_no_try_from_another() {
+    let mut rig = rig();
+    let key = hub_key("band", TRACK, MONITORING, false);
+    for _ in 0..24 {
+        rig.failed(TRACK, MONITORING, "no such property");
+        assert!(!rig.keys().contains(&key), "it waits");
+        // Another one's try leaves it waiting.
+        rig.router.trim_follow();
+        assert!(!rig.keys().contains(&key), "it still waits");
+        rig.turn().await;
+        assert!(rig.keys().contains(&key), "followed again");
+    }
+    rig.failed(TRACK, MONITORING, "no such property");
+    let later = tokio::time::timeout(Duration::from_secs(60), rig.turn()).await;
+    assert!(later.is_err(), "the 25th failure in a row");
+    assert!(!rig.keys().contains(&key));
+    // The others are followed; a new connection begins anew.
+    rig.found(-40).await;
+    assert_eq!(rig.device().tenths, Some(-40));
+    rig.disconnect();
+    rig.connect();
+    assert!(rig.keys().contains(&key));
+    rig.failed(TRACK, MONITORING, "no such property");
+    rig.turn().await;
+    assert!(rig.keys().contains(&key));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_try_due_while_live_is_busy_waits_on() {
+    let mut rig = rig();
+    let key = hub_key("band", TRACK, MONITORING, false);
+    rig.failed(TRACK, MONITORING, "timeout");
+    rig.router.states.get_mut("band").unwrap().busy = true;
+    rig.turn().await;
+    assert!(!rig.keys().contains(&key));
+    rig.router.states.get_mut("band").unwrap().busy = false;
+    rig.turn().await;
+    assert!(rig.keys().contains(&key));
+}
+
+#[tokio::test(start_paused = true)]
+async fn while_a_tracks_devices_are_read_nothing_is_written_and_nothing_heard_counts() {
+    let mut rig = rig();
+    let page = attach(&mut rig.router, 1);
+    rig.found(-40).await;
+    rig.router.trim.known.written(
+        &TrimId {
+            instance: "band",
+            label: "Vox 1",
+            device: "Trim IN 1",
+        },
+        -40,
+        5,
+    );
+    let busy = "the track's devices changed and are being read";
+    let refused = |rig: &mut Rig| {
+        rig.set(0);
+        match &page_told(&page).1[..] {
+            [ServerMsg::Error { message, .. }] => message.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    // A device put in before it: until its walk ends the old place names a
+    // device that is no trim.
+    rig.heard(TRACK, "devices", devices(&["Gate", "Trim IN 1"]));
+    let walk = rig.asked().await;
+    rig.gain(77);
+    rig.rest();
+    assert_eq!(refused(&mut rig), busy);
+    walk.answer(vec![json!({"ok": false, "error": "no"}), ok(Value::Null)]);
+    rig.turn().await;
+    // The walk failed: the same until a later one ends.
+    rig.rest();
+    assert_eq!(refused(&mut rig), busy);
+    assert_eq!(rig.changes(), []);
+    assert_eq!(rig.device().tenths, Some(-40));
+    rig.turn().await;
+    rig.heard(TRACK, "devices", devices(&["Gate", "Trim IN 1"]));
+    let path = format!("{TRACK} devices 2");
+    rig.asked().await.answer(utility(&path).to_vec());
+    rig.turn().await;
+    let moved = format!("{path} parameters 5");
+    rig.heard(&moved, "value", json!(value_of(-40)));
+    rig.set(0);
+    let asked = rig.asked().await;
+    assert_eq!(
+        asked.commands[0]["target"],
+        json!({"$ref": format!("{path} #5"), "class": "DeviceParameter"})
+    );
+}
+
+#[tokio::test]
+async fn a_new_device_on_the_track_is_no_opened_set() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    let _ = attach(&mut rig.router, 1);
+    rig.set(0);
+    rig.asked()
+        .await
+        .answer(vec![ok(Value::Null), ok(json!(0.0))]);
+    rig.turn().await;
+    let unsaved = rig.device().unsaved;
+    assert_eq!(unsaved.map(|u| u.old), Some(Some(-40)));
+    assert_eq!(rig.item().changed, unsaved.map(|u| u.ms));
+    assert_eq!(rig.changes(), [(-40, 0, ChangeBy::Page)]);
+    // Another device behind it, the trim as it was: still not saved.
+    rig.heard(TRACK, "devices", devices(&["Trim IN 1", "Echo"]));
+    rig.walked().await;
+    rig.gain(0);
+    rig.rest();
+    assert_eq!(
+        (rig.device().tenths, rig.device().unsaved),
+        (Some(0), unsaved)
+    );
+    // Turned by hand just before the next one: a hand did it, not the set.
+    rig.heard(TRACK, "devices", devices(&["Trim IN 1"]));
+    rig.walked().await;
+    rig.gain(-15);
+    assert_eq!(rig.changes(), [], "it does not rest yet");
+    assert_eq!(rig.device().tenths, Some(0));
+    rig.rest();
+    assert_eq!(rig.changes(), [(0, -15, ChangeBy::Live)]);
+    assert_eq!(rig.device().was, None);
+}
+
+#[tokio::test]
+async fn only_a_set_that_closed_was_saved_or_left() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    let _ = attach(&mut rig.router, 1);
+    rig.set(0);
+    rig.asked()
+        .await
+        .answer(vec![ok(Value::Null), ok(json!(0.0))]);
+    rig.turn().await;
+    let unsaved = rig.device().unsaved;
+    // The connection dropped: the same set is open.
+    rig.disconnect();
+    rig.connect();
+    rig.found(0).await;
+    assert_eq!(
+        (rig.device().tenths, rig.device().unsaved),
+        (Some(0), unsaved)
+    );
+    assert!(unsaved.is_some());
+    // The script said the set goes: opened again with the trim it has now,
+    // it was saved. The word is kept at once, the hub can stop meanwhile.
+    let _ = rig.jobs.try_iter().count();
+    rig.router.trim_set_closed("band");
+    let kept: Vec<String> = rig
+        .jobs
+        .try_iter()
+        .filter_map(|job| match job {
+            Job::File { name: KNOWN, text } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].contains(r#""closed":true"#), "{}", kept[0]);
+    rig.disconnect();
+    rig.connect();
+    rig.found(0).await;
+    assert_eq!((rig.device().tenths, rig.device().unsaved), (Some(0), None));
+}
+
+#[tokio::test]
+async fn another_mic_on_the_track_begins_anew() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    rig.sing(0, 1, -293);
+    // A track put in before it: its place has the neighbour now.
+    rig.router.lufs.points = vec![mic(TRACK, "Vox 0"), mic("live_set tracks 4", "Vox 1")];
+    rig.router.trim_layout();
+    let told: Vec<_> = rig
+        .router
+        .trim
+        .told
+        .iter()
+        .map(|i| (i.label.as_str(), i.trims.len()))
+        .collect();
+    assert_eq!(told, [("Vox 0", 0), ("Vox 1", 0)]);
+    assert_eq!(rig.router.trim.mics[0].monitoring, None);
+    assert_eq!(rig.keys().len(), 4, "devices and monitoring of both");
+    // It is walked although its list was heard for the other one.
+    rig.found(20).await;
+    assert_eq!(rig.device().tenths, Some(20));
+    assert_eq!(rig.changes(), []);
 }
 
 #[tokio::test]
@@ -325,14 +574,6 @@ async fn a_page_writes_the_trim_and_hears_when_live_has_it() {
     rig.sing(0, 130, -293);
     assert_eq!((rig.item().off, rig.item().hint), (Some(4), Some(4)));
     let _ = (page_told(&page), rig.changes());
-    let set = |id: &str, tenths| TrimMsg::Set {
-        client: 1,
-        id: id.into(),
-        instance: "band".into(),
-        target: TRACK.into(),
-        device: "Trim IN 1".into(),
-        tenths,
-    };
     rig.router.trim_msg(set("a", 0));
     // A second one while the first is on its way is refused.
     rig.router.trim_msg(set("b", 10));
@@ -340,9 +581,10 @@ async fn a_page_writes_the_trim_and_hears_when_live_has_it() {
     assert_eq!(
         asked.commands,
         [
-            json!({"target": OUTPUT, "name": "set_prop",
+            json!({"target": {"$ref": GAIN, "class": "DeviceParameter"}, "name": "set_prop",
                 "args": {"prop": "value", "value": 0.0}}),
-            crate::eq::walk::get(OUTPUT, "value"),
+            json!({"target": {"$ref": GAIN, "class": "DeviceParameter"}, "name": "get_prop",
+                "args": {"prop": "value"}}),
         ]
     );
     assert!(rig.script.try_call().is_none());
@@ -353,7 +595,7 @@ async fn a_page_writes_the_trim_and_hears_when_live_has_it() {
     asked.answer(vec![ok(Value::Null), ok(json!(0.0))]);
     rig.turn().await;
     assert_eq!(rig.device().tenths, Some(0));
-    assert_eq!(rig.device().unsaved.map(|u: Unsaved| u.old), Some(-40));
+    assert_eq!(rig.device().unsaved.and_then(|u: Unsaved| u.old), Some(-40));
     assert_eq!(
         (rig.item().off, rig.item().hint, rig.item().minutes),
         (None, None, 0)
@@ -379,7 +621,7 @@ async fn a_page_writes_the_trim_and_hears_when_live_has_it() {
         match job {
             Job::Lines { lines, .. } => kept = lines,
             Job::Change(c) => changes.push((c.old, c.new, c.by)),
-            Job::File { .. } => {}
+            Job::File { .. } | Job::Done(_) => {}
         }
     }
     assert_eq!(changes, [(-40, 0, ChangeBy::Page)]);
@@ -460,14 +702,7 @@ async fn a_write_live_does_not_take_is_an_error_and_no_change() {
             "Live reads -4 dB",
         ),
     ] {
-        rig.router.trim_msg(TrimMsg::Set {
-            client: 1,
-            id: "a".into(),
-            instance: "band".into(),
-            target: TRACK.into(),
-            device: "Trim IN 1".into(),
-            tenths: 0,
-        });
+        rig.set(0);
         rig.asked().await.answer(slots);
         rig.turn().await;
         let [ServerMsg::Error { message, .. }] = &page_told(&page).1[..] else {
@@ -509,14 +744,13 @@ async fn a_set_opened_again_with_the_old_trim_says_so() {
         device: "Trim IN 1",
     };
     rig.router.trim.known.written(&id, 0, 5);
-    rig.router.states.get_mut("band").unwrap().online = false;
-    rig.router.trim_offline("band");
+    rig.router.trim_set_closed("band");
+    rig.disconnect();
     assert_eq!(rig.item().trims, [], "nothing is known of a set that went");
     assert!(rig.keys().is_empty());
-    rig.router.trim_connected();
+    rig.router.trim_connected("band");
     assert!(rig.keys().is_empty(), "not online yet");
-    rig.router.states.get_mut("band").unwrap().online = true;
-    rig.router.trim_connected();
+    rig.connect();
     assert_eq!(rig.keys().len(), 2);
     let _ = rig.changes();
     rig.found(-40).await;
@@ -623,6 +857,7 @@ async fn the_tick_judges_each_second_once_and_keeps_the_day_now_and_then() {
                 Job::Lines { day, lines } => format!("{day} {}", lines.len()),
                 Job::File { name, .. } => name.to_string(),
                 Job::Change(_) => "change".to_string(),
+                Job::Done(_) => "done".to_string(),
             });
         }
         names
@@ -676,7 +911,7 @@ async fn a_restarted_hub_goes_on_with_the_day_and_its_trims() {
         judge.second(&io.mic(), SUNDAY + s * 1000, -293, None);
     }
     let mut known = KnownTrims::default();
-    known.opened(&io.id("Trim IN 1"), 0, false, 1);
+    known.opened(&io.id("Trim IN 1"), 0, 1);
     std::fs::write(folder.join(TODAY), serde_json::to_string(&judge).unwrap()).unwrap();
     std::fs::write(folder.join(KNOWN), serde_json::to_string(&known).unwrap()).unwrap();
     let (store, _jobs) = TrimStore::channel(dir.path());

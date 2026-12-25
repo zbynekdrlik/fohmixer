@@ -386,6 +386,13 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await expect(middle.getByTestId("detail-pane-eq")).toBeVisible();
     await expect(middle.getByTestId("eq-cards")).toBeAttached();
     await expect(middle.getByTestId("lufs-history")).toHaveCount(0);
+    // An upright tablet moves the right box over the graph (#319): there is
+    // none here, so its three columns stay.
+    await page.setViewportSize({ width: 820, height: 1180 });
+    const left = async (of: Locator) => (await of.boundingBox())!;
+    const [one, two] = [await left(middle), await left(detail.locator(".detail-right"))];
+    expect(two.x).toBeGreaterThanOrEqual(one.x + one.width);
+    expect(Math.abs(two.y - one.y)).toBeLessThan(2);
   });
 });
 

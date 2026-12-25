@@ -1044,7 +1044,7 @@ class Harness:
     def write_trims(self, files):
         """The hub's kept input trims (#319, its ``trim`` folder) replaced by
         ``files`` (a name's text) while it is stopped, then the hub started: it
-        reads them at its start and writes its own at its stop."""
+        reads them at its start and only then writes its own."""
         if any(os.path.basename(name) != name for name in files):
             raise BadRequest("/hub/trim wants plain file names")
 

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
-import { LiveClient, MBC_MARKERS, crowded, dispatchPointer, harness, hostLine, hubStatus, openSurface, until } from "./support/live";
+import { LiveClient, MBC_MARKERS, crowded, dispatchPointer, harness, holdCheck, hostLine, hubStatus, openSurface, runCheck, until } from "./support/live";
 
 // The mics' input trims (#319, the design on the ticket; the owner's approved
 // mockup docs/mockups/trim-v1.html): a strip says by how much its mic misses
@@ -35,10 +35,13 @@ const chipOf = (ago: number) => {
   return `${name} ${d.getUTCDate()}.${d.getUTCMonth() + 1}`;
 };
 
+/** Half an hour ago, but today: the hub's day begins at midnight UTC. */
+const lately = () => Math.max(Date.now() - 1_800_000, Date.parse(`${dayOf(0)}T00:00:00Z`));
+
 /** A mic's kept service (today's: the last half an hour), 23 minutes sung. */
 function service(ago: number, n: number, label: string, level: number, trim: number) {
   const day = dayOf(ago);
-  const first = ago ? Date.parse(`${day}T09:00:00Z`) : Date.now() - 1_800_000;
+  const first = ago ? Date.parse(`${day}T09:00:00Z`) : lately();
   const off = Math.round((-250 - level) / 10);
   const sung = { first, last: first + 1_740_000, secs: 1380, level, off, trim };
   return { kind: "mic", day, instance: "band", target: track(n), label, goal: -25, ...sung, parts: [{ ...sung, songs: [] }] };
@@ -46,9 +49,9 @@ function service(ago: number, n: number, label: string, level: number, trim: num
 
 /** A mic's running day: 23 minutes sung at `level` under `trim`. */
 function running(n: number, label: string, level: number, trim: number) {
-  const now = Date.now();
+  const first = lately();
   const off = Math.round((-250 - level) / 10);
-  const part = { trim, first: now - 1_800_000, last: now - 60_000, tally: { [level]: 1380 }, off, hint: Math.abs(off) >= 3, songs: [] };
+  const part = { trim, first, last: Math.max(first, Date.now() - 60_000), tally: { [level]: 1380 }, off, hint: Math.abs(off) >= 3, songs: [] };
   return { instance: "band", target: track(n), label, goal: -25, trim, parts: [part] };
 }
 
@@ -114,12 +117,15 @@ async function holdUntilGone(page: Page, key: Locator, sheet: Locator) {
   await page.mouse.up();
 }
 
+/** The texts are whole and apart once the page has laid itself out (a new size reaches it a few frames later). */
+const fits = (within: Locator, texts: string, why?: string) => expect.poll(() => crowded(within, texts), why).toEqual([]);
+
 /** The value Live holds for a track's trim, dB. */
-const trimOf = async (live: LiveClient, path: string) => Math.round((await live.get("band", path, "value")) * 350) / 10;
+const trimOf = async (live: LiveClient | undefined, path: string) => Math.round((await live!.get("band", path, "value")) * 350) / 10;
 
 test.describe("The mics' input trims", () => {
   test.use({ viewport: { width: 1180, height: 820 } });
-  let live: LiveClient;
+  let live: LiveClient | undefined;
   /** Vox 1's trim: its Utility's `Output`, the track's last device. */
   let output: string;
 
@@ -135,7 +141,9 @@ test.describe("The mics' input trims", () => {
   test.afterEach(async ({ page }) => {
     // The hub stops below: no page on it.
     await page.goto("about:blank");
-    live.close();
+    // None when the setup above did not get that far.
+    live?.close();
+    live = undefined;
     for (const n of [1, 2]) {
       await hostLine("band", `trimdev ${n} remove`);
       await hostLine("band", `tuner track ${n} remove`);
@@ -162,10 +170,12 @@ test.describe("The mics' input trims", () => {
       await page.setViewportSize({ width, height });
       await expect(hint).toBeVisible();
       const why = `${width} x ${height}`;
-      expect(await crowded(off.locator(".strip-zone"), ".trim-hint, .lufs, .group-side, .strip-set, .scale span, .strip-sel-word"), why).toEqual([]);
-      const [one, two] = await Promise.all(["Vox 1", "Vox 2"].map((l) => strip(page, l).getByTestId("fader").boundingBox()));
-      expect(one!.height, `${why}: the fader keeps its height`).toBe(two!.height);
-      expect(one!.y, why).toBe(two!.y);
+      await fits(off.locator(".strip-zone"), ".trim-hint, .lufs, .group-side, .strip-set, .scale span, .strip-sel-word", why);
+      const place = async (label: string) => {
+        const box = (await strip(page, label).getByTestId("fader").boundingBox())!;
+        return [box.y, box.height];
+      };
+      expect(await place("Vox 1"), `${why}: the fader keeps its place and height`).toEqual(await place("Vox 2"));
     }
   });
 
@@ -249,6 +259,18 @@ test.describe("The mics' input trims", () => {
     await expect(sheet).toBeVisible();
     expect(await hostLine("band", `sets value ${output}`)).toBe("SETS 0");
     expect(await trimOf(live, output)).toBe(-4);
+    // A second finger turns the value during the hold: what shows now is not
+    // what was held for, so nothing is written.
+    await holdCheck(page, HOLD_MS + 20);
+    await dispatchPointer(hold, [{ type: "pointerdown" }]);
+    await dispatchPointer(sheet.getByTestId("tw-plus"), [{ type: "pointerdown" }, { type: "pointerup" }], 22, false);
+    await expect(sheet.getByTestId("tw-new")).toHaveText("+1.0 dB");
+    await runCheck(page);
+    await expect(sheet.getByTestId("tw-failed")).toHaveText("NOT CHANGED: it was turned during the hold");
+    await dispatchPointer(hold, [{ type: "pointerup" }]);
+    expect(await hostLine("band", `sets value ${output}`)).toBe("SETS 0");
+    await tap(sheet.getByTestId("tw-minus"));
+    await expect(sheet.getByTestId("tw-new")).toHaveText("0.0 dB");
     // Held: written with the pointer still down, and the warning goes.
     await holdUntilGone(page, hold, sheet);
     expect(await trimOf(live, output)).toBe(0);
@@ -300,8 +322,13 @@ test.describe("The mics' input trims", () => {
     await expect(devices).toHaveText(["Trim IN 1", "Trim IN 1b"]);
     await expect(devices.last()).toHaveAttribute("aria-pressed", "true");
     await expect(sheet.getByTestId("tw-now")).toHaveText("0.0 dB");
+    await expect(sheet.getByTestId("tw-source")).toHaveText("from the last 3 services");
+    // The suggestion is made for the last one: beside the other it is not
+    // to be read as its value.
     await tap(devices.first());
     await expect(sheet.getByTestId("tw-now")).toHaveText("−4.0 dB");
+    await expect(sheet.getByTestId("tw-suggested")).toHaveText("—");
+    await expect(sheet.getByTestId("tw-source")).toHaveText("made for Trim IN 1b");
     await expect(devices.first()).toHaveAttribute("aria-pressed", "true");
     await tap(sheet.getByTestId("tw-leave"));
   });
@@ -368,11 +395,11 @@ test.describe("The mics' input trims", () => {
       await expect(detail.getByTestId("lufs-average")).toBeVisible();
       const middle = detail.getByTestId("detail-middle");
       const texts = ".mtab, .v-num, .v-say b, .v-say small, .v-btn, .lh-now, .lh-fader, .lh-chip";
-      expect(await crowded(middle, texts)).toEqual([]);
+      await fits(middle, texts);
       expect((await detail.getByTestId("lufs-graph").boundingBox())!.height).toBeGreaterThan(80);
       await tap(detail.getByTestId("trim-change"));
       const sheet = detail.getByTestId("trim-sheet");
-      expect(await crowded(sheet, "h2, .tw-num, .tw-steps button, h3, li, .tw-when, .tw-key")).toEqual([]);
+      await fits(sheet, "h2, .tw-num, .tw-steps button, h3, li, .tw-when, .tw-key");
       for (const key of ["tw-leave", "tw-hold", "tw-plus", "tw-minus"]) {
         await expect(sheet.getByTestId(key)).toBeInViewport({ ratio: 1 });
       }
@@ -380,7 +407,7 @@ test.describe("The mics' input trims", () => {
       await tap(detail.locator('[data-testid="detail-tab"][data-tab="mics"]'));
       const table = detail.getByTestId("all-mics");
       await expect(table.getByTestId("am-row")).toHaveCount(2);
-      expect(await crowded(table, "th, td, .am-head b, .am-head span, .am-foot b, .am-foot span")).toEqual([]);
+      await fits(table, "th, td, .am-head b, .am-head span, .am-foot b, .am-foot span");
       await expect(table.getByTestId("am-need")).toBeInViewport({ ratio: 1 });
     });
   }

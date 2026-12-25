@@ -564,24 +564,25 @@
 
 /* --- upright tablets: the middle between two side columns is 250 px wide
    there, so the right box goes over it, as on an upright phone; the fader
-   keeps its height --- */
+   keeps its height. Only a strip with a loudness tab has that graph: every
+   other channel's detail stays as it is --- */
 
 @media (min-width: 521px) and (max-width: 900px) and (min-height: 521px) and (orientation: portrait) {
-    .detail-body {
+    .detail-body:has(.detail-middle[data-tabs="true"]) {
         grid-template-columns: var(--chl) minmax(0, 1fr);
         grid-template-rows: fit-content(36%) minmax(0, 1fr);
     }
 
-    .detail-left {
+    .detail-body:has(.detail-middle[data-tabs="true"]) > .detail-left {
         grid-row: 1 / span 2;
     }
 
-    .detail-right {
+    .detail-body:has(.detail-middle[data-tabs="true"]) > .detail-right {
         grid-column: 2;
         grid-row: 1;
     }
 
-    .detail-middle {
+    .detail-body > .detail-middle[data-tabs="true"] {
         grid-column: 2;
         grid-row: 2;
     }

@@ -953,6 +953,7 @@ fn api_bodies_round_trip() {
                     was: Some(0),
                     unsaved: None,
                 }],
+                changed: Some(1_790_000_100_000),
             }],
         },
         sectors: SectorsStatus {

@@ -331,6 +331,7 @@ impl Router {
                 ),
                 spec: p.spec,
                 label: p.label.clone(),
+                mic: p.mic,
             })
             .collect()
     }

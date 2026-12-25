@@ -161,7 +161,7 @@ fn a_mic_is_judged_its_trim_is_written_and_a_reopened_set_says_what_it_was() {
             .await;
         let written = mic(&mut client, |i| trim_of(i) == Some((0, None))).await;
         assert_eq!((written.off, written.hint), (None, None), "judged anew");
-        assert_eq!(written.trims[0].unsaved.map(|u| u.old), Some(-40));
+        assert_eq!(written.trims[0].unsaved.and_then(|u| u.old), Some(-40));
         client
             .wait(SECS_5, |m| match m {
                 ServerMsg::Result { id, data } if id == "t1" => Some(data.clone()),

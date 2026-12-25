@@ -15,8 +15,8 @@ use super::owns_touches;
 use super::sheet::close_later;
 use crate::behave::trim::when::{Moment, wrong_time};
 use crate::behave::trim::{
-    CHANGE_HOLD_MS, Suggested, db_text, effects, key_text, opens_on, source_text, stepped,
-    suggested, suggestion_text, way_back, words, writes,
+    CHANGE_HOLD_MS, Suggested, db_text, effects, key_text, opens_on, stepped, suggested,
+    suggestion_for, way_back, words, writes,
 };
 
 /// A line of the warning, its strong words drawn so.
@@ -144,6 +144,12 @@ pub fn TrimChangeSheet(mic: Mic, open: RwSignal<bool>) -> impl IntoView {
             </button>
         })
     };
+    let suggestion = Memo::new(move |_| {
+        let (at, hint) = (at.try_get()?, hint.try_get().flatten());
+        trims.try_with(|t| suggestion_for(t, at, hint))
+    });
+    let suggested_value = move || suggestion.try_get().flatten().map(|(value, _)| value);
+    let suggested_from = move || suggestion.try_get().flatten().map(|(_, from)| from);
     let changes = move || {
         let delta = now.try_get().flatten().zip(new.try_get().flatten());
         effects(delta.map_or(0, |(now, new)| new - now))
@@ -212,12 +218,8 @@ pub fn TrimChangeSheet(mic: Mic, open: RwSignal<bool>) -> impl IntoView {
                     </div>
                     <div class="tw-num tw-hint">
                         <small>"SUGGESTED"</small>
-                        <b data-testid="tw-suggested">
-                            {move || suggestion_text(hint.try_get().flatten())}
-                        </b>
-                        <small data-testid="tw-source">
-                            {move || source_text(hint.try_get().flatten())}
-                        </small>
+                        <b data-testid="tw-suggested">{suggested_value}</b>
+                        <small data-testid="tw-source">{suggested_from}</small>
                     </div>
                 </div>
                 <div class="tw-warn">
@@ -243,7 +245,9 @@ pub fn TrimChangeSheet(mic: Mic, open: RwSignal<bool>) -> impl IntoView {
 
 /// The warning's foot: `LEAVE` (its child) and the hold that writes. One
 /// write at a time; the hub's yes closes the warning (a task later, the
-/// finger may still be down), its refusal stays to be read.
+/// finger may still be down), its refusal stays to be read. It writes only
+/// the value that still shows: another finger can have turned it, or picked
+/// another trim, during the hold.
 #[component]
 fn TrimWrite(
     mic: Mic,
@@ -264,15 +268,18 @@ fn TrimWrite(
         let Some(key) = mic.key.try_get_value() else {
             return;
         };
+        if wanted().as_ref() != Some(&(device.clone(), tenths)) {
+            let why = "it was turned during the hold".to_string();
+            let _ = failed.try_set(Some(why.clone()));
+            flash(why);
+            return;
+        }
         let _ = sent.try_set(true);
         let _ = failed.try_set(None);
         let done = move |got: Result<_, String>| {
             let _ = sent.try_set(false);
             match got {
-                Ok(_) => {
-                    mic.store.read_trim_days();
-                    close_later(open);
-                }
+                Ok(_) => close_later(open),
                 Err(why) => {
                     let _ = failed.try_set(Some(why.clone()));
                     flash(why);

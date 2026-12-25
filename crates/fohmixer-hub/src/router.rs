@@ -1606,7 +1606,7 @@ impl Router {
                 // The vocal takes follow their set (#299).
                 self.takes_connected(instance);
                 // The mics' input trims are found in the set (#319).
-                self.trim_connected();
+                self.trim_connected(instance);
                 self.broadcast_instance(instance);
             }
             // The hub's event sink takes a link's LUFS datagrams
@@ -1623,6 +1623,8 @@ impl Router {
                 // disconnect: a silent hub's close tells from a crash.
                 self.io.events.record("link", closed_fields(instance, &why));
             }
+            // A set opened after this one was opened anew (#319).
+            LiveEvent::SetClosed => self.trim_set_closed(instance),
             LiveEvent::Disconnected => {
                 if let Some(state) = self.states.get_mut(instance) {
                     *state = InstanceState::default();

@@ -9,6 +9,7 @@ fn strip(instance: &str, index: u32, track: &str, target: Option<i8>) -> LufsStr
         track: Some(track.to_string()),
         spec: LufsSpec { target },
         label: track.to_string(),
+        mic: target.is_some(),
     }
 }
 
@@ -645,6 +646,7 @@ fn candidates_match_track_and_set() {
             track: None,
             spec: LufsSpec { target: None },
             label: "#3".to_string(),
+            mic: false,
         },
     ];
     let sets = BTreeMap::from([
@@ -683,6 +685,7 @@ fn the_records_are_warn_only_for_problems() {
         "\u{2212}10.0"
     );
     assert!(state_line(&s, LufsState::None, None).fields["text"].is_null());
+    assert_eq!(state_line(&s, LufsState::In, None).fields["mic"], true);
     assert_eq!(found_line(&key, "v1").fields["parents"][0], "Vox 1");
 }
 

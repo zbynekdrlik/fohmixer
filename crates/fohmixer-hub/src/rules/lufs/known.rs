@@ -3,14 +3,17 @@
 //! the set as changed, so a set opened again can bring an older trim back;
 //! the last value known tells.
 //!
-//! - [`KnownTrims::opened`]: the first value after a set was opened (or the
-//!   hub started). Another one than known is the set's change, and the
-//!   value it had stands as `was` until somebody sets the trim.
+//! - [`KnownTrims::closed`]: the script said the set goes (another one is
+//!   loaded, or Live closes); a connection that only dropped says nothing.
+//! - [`KnownTrims::opened`]: the first value of a connection. Another one
+//!   than known is the set's change, and the value it had stands as `was`
+//!   until somebody sets the trim.
 //! - [`KnownTrims::turned`]: turned in Live by hand; Live itself knows that
 //!   the set has to be saved.
 //! - [`KnownTrims::written`]: written by a page; the set has to be saved
 //!   (`unsaved`) until it was opened again. Writing the value it has takes
-//!   it as it is: `was` goes.
+//!   it as it is: `was` goes. Which value the set holds is known after the
+//!   first write only: nothing tells the hub of a save between two.
 
 use fohmixer_proto::trim::{ChangeBy, TrimChange, Unsaved};
 use serde::{Deserialize, Serialize};
@@ -34,6 +37,12 @@ pub struct Known {
     pub was: Option<i16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsaved: Option<Unsaved>,
+    /// The last change (UTC ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<i64>,
+    /// Its set was closed since the last value heard.
+    #[serde(default)]
+    pub closed: bool,
 }
 
 impl Known {
@@ -45,7 +54,11 @@ impl Known {
     /// is taken.
     fn change(&mut self, now: i16, ms: i64, by: ChangeBy) -> Option<TrimChange> {
         let old = std::mem::replace(&mut self.tenths, now);
-        (old != now).then(|| TrimChange {
+        if old == now {
+            return None;
+        }
+        self.changed = Some(ms);
+        Some(TrimChange {
             ms,
             instance: self.instance.clone(),
             label: self.label.clone(),
@@ -77,22 +90,28 @@ impl KnownTrims {
                 tenths: now,
                 was: None,
                 unsaved: None,
+                changed: None,
+                closed: false,
             });
             self.0.len() - 1
         });
         &mut self.0[at]
     }
 
-    /// The first value of a set that connected; `again`: this hub saw it go
-    /// before, so it was opened again.
-    pub fn opened(
-        &mut self,
-        id: &TrimId<'_>,
-        now: i16,
-        again: bool,
-        ms: i64,
-    ) -> Option<TrimChange> {
+    /// The Live set of `instance` goes. Whether a trim of it is known.
+    pub fn closed(&mut self, instance: &str) -> bool {
+        let mut any = false;
+        for known in self.0.iter_mut().filter(|k| k.instance == instance) {
+            known.closed = true;
+            any = true;
+        }
+        any
+    }
+
+    /// The first value of a connection.
+    pub fn opened(&mut self, id: &TrimId<'_>, now: i16, ms: i64) -> Option<TrimChange> {
         let known = self.entry(id, now);
+        let again = std::mem::take(&mut known.closed);
         let change = known.change(now, ms, ChangeBy::Set);
         if again || change.is_some() {
             known.unsaved = None;
@@ -117,10 +136,8 @@ impl KnownTrims {
         let known = self.entry(id, now);
         known.was = None;
         let change = known.change(now, ms, ChangeBy::Page)?;
-        known.unsaved = Some(Unsaved {
-            ms,
-            old: change.old,
-        });
+        let old = known.unsaved.is_none().then_some(change.old);
+        known.unsaved = Some(Unsaved { ms, old });
         Some(change)
     }
 }

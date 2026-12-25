@@ -65,12 +65,15 @@ fn state(target: &str, label: &str, state: &str) -> String {
 fn a_mic_is_named_by_the_last_input_state_of_its_place() {
     let events = [
         state("live_set tracks 3", "Old name", "off"),
-        state("live_set tracks 3", "Vox 1", "in"),
+        state("live_set tracks 3", "Vox 1", "in")
+            .replace(r#""ev""#, r#""mic":true,"ev""#),
         state("live_set tracks 5", "Vocals", "plain"),
         state("live_set tracks 6", "Vox 2", "none"),
         r#"{"ev":"other","what":"state","instance":"band","target":"t","label":"x","state":"in"}"#
             .to_string(),
         r#"{"ev":"lufs","what":"problem","instance":"band","target":"t","label":"x","state":"in"}"#
+            .to_string(),
+        r#"{"ev":"lufs","what":"state","instance":"mbc","target":"t","label":"STREAM LUFS","mic":false,"state":"in"}"#
             .to_string(),
         r#"{"what":"state", torn"#.to_string(),
     ]

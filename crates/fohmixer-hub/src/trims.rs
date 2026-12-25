@@ -12,10 +12,13 @@
 //!   (`rules/lufs/known.rs`), so a set opened again with an older one shows.
 //!
 //! One thread writes, in the order asked; the router never waits. A full
-//! queue or a failed write is a warn line.
+//! queue or a failed write is a warn line. A read of the days waits for the
+//! writes asked before it, so a page that was just told of a change finds
+//! it there.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::time::Duration;
 
 use fohmixer_proto::trim::{KeptLine, MicLine, TrimChange, TrimDays};
 use serde::de::DeserializeOwned;
@@ -33,6 +36,9 @@ pub const TODAY: &str = "today.json";
 pub const KNOWN: &str = "known.json";
 /// Writes waiting for the thread.
 const QUEUE: usize = 256;
+/// How long a read waits for the writes before it: a few small files take
+/// milliseconds; past this it reads what is there.
+const WRITTEN_WAIT: Duration = Duration::from_secs(5);
 
 /// One write.
 #[derive(Debug)]
@@ -43,6 +49,8 @@ pub enum Job {
     Change(TrimChange),
     /// A file of the folder, whole.
     File { name: &'static str, text: String },
+    /// No write: says when every one before it is done.
+    Done(SyncSender<()>),
 }
 
 /// The store's handle: cheap to clone; the thread ends with the last one.
@@ -112,9 +120,22 @@ impl TrimStore {
         })
     }
 
+    /// Waits until every write handed over before is done.
+    fn written(&self) {
+        let (done, wait) = sync_channel(1);
+        if let Some(tx) = &self.tx
+            && tx.send(Job::Done(done)).is_ok()
+            && wait.recv_timeout(WRITTEN_WAIT).is_err()
+        {
+            tracing::warn!("input trims: read before the last writes");
+        }
+    }
+
     /// `GET /api/trim/days`: the newest `days` days with a mic's line, and
-    /// the changes since. Reads files: call it off the async runtime.
+    /// the changes since. Waits and reads files: call it off the async
+    /// runtime.
     pub fn days(&self, days: usize) -> TrimDays {
+        self.written();
         self.dir
             .as_deref()
             .map_or_else(TrimDays::default, |dir| read_days(dir, days))
@@ -183,6 +204,10 @@ fn carry_out(dir: &Path, job: Job) -> std::io::Result<()> {
         Job::File { name, text } => {
             std::fs::create_dir_all(dir)?;
             crate::atomic_write(&dir.join(name), &text)
+        }
+        Job::Done(done) => {
+            let _ = done.send(());
+            Ok(())
         }
     }
 }

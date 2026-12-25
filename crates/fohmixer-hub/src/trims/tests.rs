@@ -121,7 +121,7 @@ fn the_thread_writes_in_order_and_the_files_read_back() {
         label: "Vox 1",
         device: "Trim IN 1",
     };
-    known.opened(&id, -40, false, 1);
+    known.opened(&id, -40, 1);
     store.write(Job::Lines {
         day: date("2026-12-20"),
         lines: vec![mic_line("2026-12-20", "Vox 1", -290)],
@@ -135,16 +135,15 @@ fn the_thread_writes_in_order_and_the_files_read_back() {
         name: KNOWN,
         text: serde_json::to_string(&known).unwrap(),
     });
-    let mut tries = 0;
-    while store.known() != known {
-        tries += 1;
-        assert!(tries < 500, "the thread wrote nothing");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert_eq!(store.today(), judge);
+    // Everything asked before a read of the days is in them.
     let days = store.days(3);
     assert_eq!(days.lines, [mic_line("2026-12-20", "Vox 1", -290)]);
     assert_eq!(days.changes, [change(SUNDAY, 0)]);
+    assert_eq!((store.today(), store.known()), (judge, known));
+    for n in 1..50 {
+        store.write(Job::Change(change(SUNDAY + n, 0)));
+        assert_eq!(store.days(3).changes.len() as i64, n + 1);
+    }
 }
 
 #[test]

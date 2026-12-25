@@ -93,7 +93,9 @@ pub fn ask(words: &[&str]) -> Result<Ask, String> {
 }
 
 /// The day's mics by instance and track place, from the text of its event
-/// log: each input point's label, the last one said.
+/// log: each input point's label, the last one said. A readout has a target
+/// too but is no mic; a record from before 2.2.0 does not tell them apart
+/// (the set of the one readout there is never played then).
 pub fn labels(events: &str) -> BTreeMap<(String, String), String> {
     let mut labels = BTreeMap::new();
     for line in events.lines().filter(|l| l.contains(r#""state""#)) {
@@ -104,7 +106,8 @@ pub fn labels(events: &str) -> BTreeMap<(String, String), String> {
         if word("ev") != Some("lufs") || word("what") != Some("state") {
             continue;
         }
-        if !matches!(word("state"), Some("in" | "off")) {
+        let readout = record.get("mic") == Some(&Value::Bool(false));
+        if readout || !matches!(word("state"), Some("in" | "off")) {
             continue;
         }
         if let (Some(instance), Some(target), Some(label)) =

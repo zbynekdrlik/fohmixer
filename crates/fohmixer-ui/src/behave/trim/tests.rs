@@ -35,6 +35,7 @@ fn mic(tenths: i16) -> TrimItem {
         minutes: 0,
         first: None,
         trims: vec![device("Trim IN 1", Some(tenths))],
+        changed: None,
     }
 }
 
@@ -283,14 +284,76 @@ fn a_day_that_did_not_know_its_trim_takes_the_changes_since_back() {
         change(line.last + 2, -20, 0),
     ];
     let changes = [vec![before], after.to_vec()].concat();
-    assert_eq!(trim_then(&line, &item, &changes, 0), -40);
+    assert_eq!(trim_then(&line, &item, &changes, 0), Some(-40));
     let mut other = changes.clone();
     for c in &mut other {
         c.label = "Vox 2".into();
     }
-    assert_eq!(trim_then(&line, &item, &other, 0), 0);
+    assert_eq!(trim_then(&line, &item, &other, 0), Some(0));
     let known = sung(TODAY - 5, -293, Some(-70));
-    assert_eq!(trim_then(&known, &item, &changes, 0), -70);
+    assert_eq!(trim_then(&known, &item, &changes, 0), Some(-70));
+}
+
+#[test]
+fn a_change_the_days_do_not_know_yet_makes_no_suggestion() {
+    // Built afterwards, so without their trim: 4.2 dB missing under −4 dB.
+    let mut days = three();
+    for line in &mut days.lines {
+        line.trim = None;
+    }
+    let last = days.lines[0].last;
+    assert_eq!(suggested(&mic(-40), &days).unwrap().tenths, 0);
+    // Turned to 0 dB; the list of changes was read before that.
+    let mut item = mic(0);
+    item.changed = Some(last + 1);
+    assert_eq!(suggested(&item, &days), None);
+    days.changes = vec![change(last + 1, -40, 0)];
+    let s = suggested(&item, &days).unwrap();
+    assert_eq!((s.tenths, s.turn), (0, false), "asked for no second time");
+    // A second turn, read again only for the first.
+    item.changed = Some(last + 2);
+    assert_eq!(suggested(&item, &days), None);
+    // A change before the service, too old for the list, is none it lacks.
+    item.changed = Some(days.lines[2].last);
+    assert!(trim_then(&days.lines[2], &item, &[], 0).is_some());
+    item.changed = Some(days.lines[2].last + 1);
+    assert_eq!(trim_then(&days.lines[2], &item, &[], 0), None);
+    // A service that knows its trim needs no change.
+    days.lines[2].trim = Some(-40);
+    assert_eq!(trim_then(&days.lines[2], &item, &[], 0), Some(-40));
+}
+
+#[test]
+fn beside_another_trim_the_suggestion_only_names_its_own() {
+    let trims = vec![
+        device("Trim IN a", Some(-40)),
+        device("Trim IN b", Some(0)),
+        device("Trim IN c", Some(0)),
+    ];
+    let hint = Some(Suggested {
+        tenths: 40,
+        turn: true,
+        services: 3,
+    });
+    let said = |at| suggestion_for(&trims, at, hint);
+    let other = ("\u{2014}".to_string(), "made for Trim IN c".to_string());
+    assert_eq!((said(0), said(1)), (other.clone(), other));
+    let own = (
+        "+4.0 dB".to_string(),
+        "from the last 3 services".to_string(),
+    );
+    assert_eq!(said(2), own);
+}
+
+#[test]
+fn the_last_change_is_the_newest_of_all_mics() {
+    let at = |ms| {
+        let mut item = mic(0);
+        item.changed = ms;
+        item
+    };
+    assert_eq!(last_change(&[at(None)]), None);
+    assert_eq!(last_change(&[at(Some(5)), at(None), at(Some(3))]), Some(5));
 }
 
 #[test]
@@ -320,7 +383,7 @@ fn the_notes_say_a_reopened_set_and_an_unsaved_change() {
         reopened(&trims).unwrap(),
         "SET REOPENED: TRIM IS \u{2212}4.0, WAS 0.0"
     );
-    let at = |ms| Some(Unsaved { ms, old: -40 });
+    let at = |ms| Some(Unsaved { ms, old: Some(-40) });
     trims[1].unsaved = at(TODAY * DAY);
     let note = "SAVE THE SET IN LIVE, ELSE \u{2212}4.0 COMES BACK";
     assert_eq!(save_note(&trims, TODAY).unwrap(), note);
@@ -330,6 +393,11 @@ fn the_notes_say_a_reopened_set_and_an_unsaved_change() {
     assert_eq!(told_lines(&trims, TODAY), [note]);
     trims[1].unsaved = at(TODAY * DAY - 1);
     assert_eq!(save_note(&trims, TODAY), None, "yesterday's change");
+    trims[1].unsaved = Some(Unsaved { ms: NOW, old: None });
+    assert_eq!(
+        save_note(&trims, TODAY).unwrap(),
+        "SAVE THE SET IN LIVE, ELSE AN OLDER TRIM CAN COME BACK"
+    );
 }
 
 #[test]

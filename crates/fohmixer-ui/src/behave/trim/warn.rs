@@ -7,7 +7,7 @@ use fohmixer_proto::trim::{
     MAX_TENTHS, MIN_TENTHS, STEP_TENTHS, TrimChange, TrimDevice, TrimItem, text,
 };
 
-use super::{Suggested, changes_of, whole};
+use super::{NONE, Suggested, changes_of, suggestion_text, whole};
 
 /// How long its key is held before it writes.
 pub const CHANGE_HOLD_MS: f64 = 2000.0;
@@ -21,6 +21,20 @@ pub fn opens_on(trims: &[TrimDevice], at: usize, suggested: Option<Suggested>) -
     let last = at + 1 == trims.len();
     let turn = suggested.filter(|s| s.turn && last).map(|s| s.tenths);
     Some(whole(f64::from(trim.was.or(turn).unwrap_or(now))))
+}
+
+/// What the warning says as the suggestion while the mic's trim `at` is
+/// picked, and where it comes from: it is made for the last trim, beside
+/// another one it only names that one.
+pub fn suggestion_for(
+    trims: &[TrimDevice],
+    at: usize,
+    suggested: Option<Suggested>,
+) -> (String, String) {
+    match trims.get(at + 1..).and_then(<[TrimDevice]>::last) {
+        Some(last) => (NONE.to_string(), format!("made for {}", last.name)),
+        None => (suggestion_text(suggested), source_text(suggested)),
+    }
 }
 
 /// `new` a step up or down, inside the offered range.

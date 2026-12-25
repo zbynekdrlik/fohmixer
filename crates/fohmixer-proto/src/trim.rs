@@ -67,9 +67,12 @@ pub fn text(tenths: i16) -> String {
 /// to be saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unsaved {
-    /// When (UTC ms), and the value before.
+    /// The last write (UTC ms).
     pub ms: i64,
-    pub old: i16,
+    /// The value the set still has; none after a second write: the set may
+    /// have been saved between them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<i16>,
 }
 
 /// One trim of a mic (a track with two of them has both, in their order).
@@ -112,6 +115,10 @@ pub struct TrimItem {
     pub first: Option<i64>,
     #[serde(default)]
     pub trims: Vec<TrimDevice>,
+    /// Its trims' last change (UTC ms): kept days read before it do not
+    /// know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<i64>,
 }
 
 impl TrimItem {

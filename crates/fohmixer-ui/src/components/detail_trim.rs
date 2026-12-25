@@ -23,17 +23,24 @@ use crate::behave::lufs::point_key;
 use crate::behave::lufs_history::{Tab, utc_day};
 use crate::behave::trim::when::{Moment, next_chance};
 use crate::behave::trim::{
-    AllMics, DAYS_EVERY_MS, Fit, MicRow, all_mics, db_text, goal_number, goal_text, need_text,
-    told_lines, verdict, writable,
+    AllMics, DAYS_EVERY_MS, Fit, MicRow, all_mics, db_text, goal_number, goal_text, last_change,
+    need_text, told_lines, verdict, writable,
 };
 use crate::binding::channels::{picked, strip_of_point};
 use crate::store::LiveStore;
 
-/// Reads the kept days now and once a minute while the caller shows them;
-/// what it gives is its clock.
+/// Reads the kept days now, at each change of a trim and once a minute while
+/// the caller shows them; what it gives is its clock.
 pub fn watch_days(store: LiveStore) -> RwSignal<i64> {
     let now = RwSignal::new(wall_ms());
-    store.read_trim_days();
+    let changed = Memo::new(move |_| store.trims.try_with(|t| last_change(t.items())).flatten());
+    // An outage forgets the trims (`None`): nobody is there to read from.
+    Effect::new(move |before: Option<()>| {
+        let turned = changed.try_get().flatten().is_some();
+        if turned || before.is_none() {
+            store.read_trim_days();
+        }
+    });
     let ticker = StoredValue::new(None::<IntervalHandle>);
     let tick = move || {
         let _ = now.try_set(wall_ms());
