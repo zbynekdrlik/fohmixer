@@ -118,13 +118,7 @@
     color: var(--faint);
 }
 
-.lh-target {
-    color: var(--faint);
-    font: 500 11px/1 var(--mono);
-    white-space: nowrap;
-}
-
-/* the strip's fader now, beside the target (#253) */
+/* the strip's fader now, beside the reading (#253) */
 .lh-fader {
     color: #6fb8d8;
     font: 500 11px/1 var(--mono);
@@ -151,8 +145,7 @@
     color: #7a7a92;
 }
 
-/* TARGET and FADER step aside while a finger holds the cursor */
-.lh-target[hidden],
+/* FADER steps aside while a finger holds the cursor */
 .lh-fader[hidden] {
     display: none;
 }
@@ -257,8 +250,8 @@
     color: #c4c4d6;
 }
 
-/* the fader's dB at the same ticks: 1 dB as tall as 1 LU, 0 dB on the
-   target (#253) */
+/* the fader's dB at the same ticks: 1 dB as tall as 1 LU, 0 dB clear of
+   an input point's target (#253, #319) */
 .lh-yr span {
     left: 0;
     color: rgba(111, 184, 216, 0.85);

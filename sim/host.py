@@ -34,6 +34,13 @@ WebSocket server is bound. Control lines on stdin (never over the WebSocket):
                                 ``add`` adds another, ``remove`` deletes the first;
                                 prints ``TUNER <tuners on the track>``, or
                                 ``TUNER -1`` when there is no such track
+    trimdev <index> add <tenths> <name...>
+    trimdev <index> remove      a Utility (#319, class ``StereoGain``) named
+                                <name> with its ``Output`` at <tenths> of a dB
+                                at the end of the track's devices, or every
+                                Utility of the track gone; prints ``TRIMDEV
+                                <Utilities on the track>``, or ``TRIMDEV -1``
+                                for a bad line or no such track
     delete-track <index>        delete the track at <index> as a user in Live
                                 would (its group's children too; the lists'
                                 listeners fire); prints ``DELETED <tracks
@@ -316,6 +323,41 @@ def tuner(song, kind, index, action, name):
         track._devices.append(Live.Device.Device(name, "Tuner", display_name="Tuner"))
         track._fire("devices")
     return sum(1 for d in track._devices if d.class_name == "Tuner")
+
+
+def trimdev_line(line):
+    """A ``trimdev`` line's ``(index, tenths, name)`` (``remove``: both none),
+    or None."""
+    words = line.rstrip("\r\n").split(None, 4)
+    if len(words) < 3 or not words[1].isdigit():
+        return None
+    index = int(words[1])
+    if words[2] == "remove":
+        return (index, None, None) if len(words) == 3 else None
+    if words[2] != "add" or len(words) != 5:
+        return None
+    try:
+        tenths = int(words[3])
+    except ValueError:
+        return None
+    return (index, tenths, words[4]) if abs(tenths) <= 350 else None
+
+
+def trimdev(song, index, tenths, name):
+    """Add a Utility named ``name``, or (no name) remove every one, on the
+    track at ``index`` (main thread); the Utilities it then holds, -1 when
+    there is no such track. Its ``Output`` is linear, 35 dB per unit."""
+    if not 0 <= index < len(song.tracks):
+        return -1
+    track = song.tracks[index]
+    if name is None:
+        for device in [d for d in track._devices if d.class_name == "StereoGain"]:
+            track.delete_device(track._devices.index(device))
+    else:
+        output = Live.DeviceParameter.DeviceParameter("Output", tenths / 350.0, -1.0, 1.0)
+        track._devices.append(Live.Device.Device(name, "StereoGain", [output], "Utility"))
+        track._fire("devices")
+    return sum(1 for d in track._devices if d.class_name == "StereoGain")
 
 
 def delete_track(song, index):
@@ -658,6 +700,11 @@ def control(main_thread, song, line, held, maxdevs=None, listens=None, gate=None
         parsed = tuner_line(line)
         if parsed is not None:
             return f"TUNER {main_thread.call(lambda: tuner(song, *parsed))}"
+    if words and words[0] == "trimdev":
+        parsed = trimdev_line(line)
+        if parsed is None:
+            return "TRIMDEV -1"
+        return f"TRIMDEV {main_thread.call(lambda: trimdev(song, *parsed))}"
     if words and words[0] == "cue":
         parsed = cue_line(line)
         if parsed is None:

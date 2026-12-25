@@ -47,7 +47,7 @@ use crate::review::{Heard, Tick};
 use crate::rules::takes::songs_of;
 
 /// The recording's own subscriber.
-pub const REVIEW_CLIENT: ClientId = ClientId::MAX - 10;
+pub const REVIEW_CLIENT: ClientId = ClientId::MAX - 11;
 /// STAGE AUT as the author of a change.
 pub(super) const STAGE_PEER: &str = "rule:stage_aut";
 /// How often the keys Live could not give are asked for again.

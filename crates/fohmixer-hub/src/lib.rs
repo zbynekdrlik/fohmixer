@@ -120,6 +120,7 @@ pub(crate) mod test_keys;
 #[cfg(test)]
 pub(crate) mod test_ports;
 pub mod tls;
+pub mod trims;
 pub mod tunnel;
 pub mod udp_table;
 pub mod usage;
@@ -241,6 +242,8 @@ pub struct HubInner {
     /// The LUFS history (#219, `<data>/lufs/`): the API reads it, the
     /// router samples it.
     pub lufs_history: lufs_history::LufsHistory,
+    /// What is kept of the mics' input trims (#319).
+    pub trims: trims::TrimStore,
     /// The per-control UI usage log (#291, `<data>/usage/`): the pages'
     /// uses, `POST /api/ui-usage`, and their summary.
     pub usage: usage::UsageLog,
@@ -538,6 +541,7 @@ impl HubInner {
                 devices: router.lufs.devices,
                 strips: router.lufs.strips,
                 history: router.lufs.history,
+                trims: router.lufs.trims,
             },
             clients: router.clients,
             client_reports: self.reports.list(),
@@ -581,6 +585,8 @@ impl Hub {
             EventLog::start(config.data_dir.join("logs")).context("starting the event log")?;
         let lufs_history = lufs_history::LufsHistory::start(&config.data_dir, events.clone())
             .context("starting the LUFS history")?;
+        let trims =
+            trims::TrimStore::start(&config.data_dir).context("starting the trims' store")?;
         let usage =
             usage::UsageLog::start(&config.data_dir).context("starting the UI usage log")?;
         let (router_tx, router_rx) = mpsc::unbounded_channel();
@@ -751,6 +757,7 @@ impl Hub {
         router = router
             .with_layout(Arc::clone(&layout))
             .with_lufs_history(lufs_history.clone())
+            .with_trims(trims.clone())
             .with_beat(beat)
             .with_engage_delay(config.autotune.engage_delay_ms)
             .with_scenes(automation.is_some())
@@ -919,6 +926,7 @@ impl Hub {
             reports: client_report::Reports::default(),
             events,
             lufs_history,
+            trims,
             usage,
             companion,
             companion_task: Mutex::new(companion_task),

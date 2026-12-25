@@ -356,11 +356,19 @@ pub fn live_end(live: bool, values: &[Option<i16>]) -> Option<(usize, i16)> {
         .filter(|_| live)
 }
 
+/// How far over an input point's target the fader's 0 dB sits (#319): at
+/// the target itself, a fader at 0 dB hid the target's line and read as a
+/// mic that meets it.
+pub const IN_FADER_ZERO: i32 = 90;
+
 /// Where the fader's 0 dB sits on the scale (#253, 1 dB as tall as 1 LU):
-/// an input point's target, an output point's scale's middle (whole LU:
-/// the scale's ends are whole 6 LU steps).
+/// 9 LU over an input point's target (+3 dB at the top), an output point's
+/// scale's middle (whole LU: the scale's ends are whole 6 LU steps).
 pub fn fader_zero(scale: &Scale) -> i32 {
-    scale.target.unwrap_or((scale.lo + scale.hi) / 20 * 10)
+    match scale.target {
+        Some(target) => target + IN_FADER_ZERO,
+        None => (scale.lo + scale.hi) / 20 * 10,
+    }
 }
 
 /// A fader's y in the box: its dB on the LUFS scale from [`fader_zero`]

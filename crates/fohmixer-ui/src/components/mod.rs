@@ -16,6 +16,7 @@ mod detail_guard;
 mod detail_layouts;
 pub mod detail_lufs;
 mod detail_scenes;
+mod detail_trim;
 pub mod eq;
 pub mod fader;
 mod fader_link;
@@ -33,6 +34,7 @@ pub mod scene_news;
 mod sheet;
 pub mod stream_lufs;
 pub mod strip;
+mod trim_change;
 
 use fohmixer_proto::client::set_key;
 use fohmixer_proto::layout::{Control, MeterSource};

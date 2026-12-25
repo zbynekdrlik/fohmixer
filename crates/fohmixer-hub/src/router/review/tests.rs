@@ -180,7 +180,7 @@ async fn ready(dir: &std::path::Path) -> (Router, UnboundedReceiver<Heard>) {
 
 #[test]
 fn the_hubs_own_writers_have_names() {
-    assert_eq!(REVIEW_CLIENT, ClientId::MAX - 10);
+    assert_eq!(REVIEW_CLIENT, ClientId::MAX - 11);
     assert_eq!(author(REVERB_CLIENT), "rule:reverb");
     assert_eq!(author(SCENES_CLIENT), "rule:scenes");
     assert_eq!(author(7), "page 7");

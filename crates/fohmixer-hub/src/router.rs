@@ -98,6 +98,8 @@ mod review;
 mod script;
 #[path = "router/takes.rs"]
 mod takes;
+#[path = "router/trim.rs"]
+mod trim;
 pub use script::shown as script_shown;
 #[path = "router/sectors.rs"]
 mod sectors;
@@ -129,6 +131,7 @@ pub(crate) use review::review_ticks;
 pub use scenes::SCENES_CLIENT;
 pub use songmap::Missing as SongMapMissing;
 pub use takes::{TAKES_CLIENT, TakesMsg};
+pub use trim::{TRIM_CLIENT, TrimMsg};
 
 /// The router's own subscriber for the rules (#130, D18): every instance's
 /// transport, which STAGE AUT and REVERB AUT follow and the event log
@@ -676,6 +679,8 @@ pub enum RouterMsg {
     Takes(takes::TakesMsg),
     /// The recording of the band's mix is told what is new (#320).
     ReviewTick,
+    /// The input trims' own messages (#319), a page's `set_trim` too.
+    Trim(trim::TrimMsg),
     /// The claps' tick (#220): the device's words again.
     ClapsTick,
     /// The hello listener bound (its address) or not (why) (#220).
@@ -824,6 +829,8 @@ pub struct Router {
     takes: Option<takes::TakesIo>,
     /// The recording of the band's mix (#320); none without `[review]`.
     review: Option<review::ReviewIo>,
+    /// The mics' input trims and their verdicts (#319).
+    trim: trim::TrimIo,
     /// Every instance's transport (#104, D18), by instance.
     transport: BTreeMap<String, TransportWatch>,
     layout_rev: u64,
@@ -957,6 +964,7 @@ impl Router {
             claps: claps::ClapsIo::default(),
             takes: None,
             review: None,
+            trim: trim::TrimIo::default(),
             state,
             transport,
             layout_rev: 0,
@@ -1044,6 +1052,7 @@ impl Router {
                 self.reverb_attach(&outbox);
                 self.autotune_attach(&outbox);
                 self.lufs_attach(&outbox);
+                self.trim_attach(&outbox);
                 self.rec_attach(&outbox);
                 self.links_attach(&outbox);
                 self.sectors_attach(&outbox);
@@ -1230,6 +1239,7 @@ impl Router {
                 self.reverb_layout(reverb);
                 self.autotune_layout(autotune);
                 self.lufs_layout(lufs);
+                self.trim_layout();
                 self.links_layout(fader_leaders);
                 self.scenes_watch();
                 self.claps_layout(claps);
@@ -1277,6 +1287,7 @@ impl Router {
                                 claps::CLAPS_CLIENT,
                                 takes::TAKES_CLIENT,
                                 review::REVIEW_CLIENT,
+                                trim::TRIM_CLIENT,
                             ];
                             (n.clone(), self.subs.subscriptions_besides(n, &own))
                         })
@@ -1298,6 +1309,7 @@ impl Router {
                                 claps::CLAPS_CLIENT,
                                 takes::TAKES_CLIENT,
                                 review::REVIEW_CLIENT,
+                                trim::TRIM_CLIENT,
                             ];
                             (n.clone(), self.subs.listeners_besides(n, &own))
                         })
@@ -1572,6 +1584,7 @@ impl Router {
             RouterMsg::ClapsHello { hello } => self.claps_hello(hello, std::time::Instant::now()),
             RouterMsg::Takes(msg) => self.takes_msg(msg),
             RouterMsg::ReviewTick => self.review_tick(),
+            RouterMsg::Trim(msg) => self.trim_msg(msg),
             RouterMsg::ClapsTick => self.claps_tick(std::time::Instant::now()),
             RouterMsg::ClapsListen { addr, error } => self.claps_listen(&addr, error),
             RouterMsg::ClapsClips { read, outcome, ms } => self.claps_clips(read, outcome, ms),
@@ -1608,6 +1621,8 @@ impl Router {
                 self.rec_connected(instance);
                 // The vocal takes follow their set (#299).
                 self.takes_connected(instance);
+                // The mics' input trims are found in the set (#319).
+                self.trim_connected(instance);
                 self.broadcast_instance(instance);
             }
             // The hub's event sink takes a link's LUFS datagrams
@@ -1624,6 +1639,8 @@ impl Router {
                 // disconnect: a silent hub's close tells from a crash.
                 self.io.events.record("link", closed_fields(instance, &why));
             }
+            // A set opened after this one was opened anew (#319).
+            LiveEvent::SetClosed => self.trim_set_closed(instance),
             LiveEvent::Disconnected => {
                 if let Some(state) = self.states.get_mut(instance) {
                     *state = InstanceState::default();
@@ -1653,6 +1670,7 @@ impl Router {
                 self.scenes_offline(instance);
                 self.claps_offline(instance);
                 self.takes_offline(instance);
+                self.trim_offline(instance);
                 // The recording watch reads the takes: after them.
                 self.rec_offline(instance);
                 self.broadcast_instance(instance);
@@ -2074,6 +2092,7 @@ impl Router {
         let mut claps_items: Vec<ValueItem> = Vec::new();
         let mut takes_items: Vec<ValueItem> = Vec::new();
         let mut review_items: Vec<ValueItem> = Vec::new();
+        let mut trim_items: Vec<ValueItem> = Vec::new();
         for (client, item) in self.subs.take_deliveries() {
             if client == RULES_CLIENT {
                 if let Some(heard) = transport_heard(item.value, item.error) {
@@ -2112,6 +2131,8 @@ impl Router {
                 takes_items.push(item);
             } else if client == review::REVIEW_CLIENT {
                 review_items.push(item);
+            } else if client == trim::TRIM_CLIENT {
+                trim_items.push(item);
             } else if let Some(outbox) = self.clients.get(&client) {
                 // A meter key that carries a point's levels (#151 §3.4)
                 // never gets Live's own value.
@@ -2146,6 +2167,7 @@ impl Router {
         self.songmap_delivery(songmap_items);
         self.claps_delivery(claps_items, crate::live::wall_ms().unwrap_or(0.0));
         self.takes_delivery(takes_items);
+        self.trim_delivery(trim_items);
         // The recording watch reads the takes: after them.
         self.rec_values(rec_items);
         // The keeper's values before the transport: a list change and a start
@@ -2281,6 +2303,29 @@ mod tests {
         assert!(!beat.fresh());
         ticks.await.unwrap();
         writer.abort();
+    }
+
+    #[test]
+    fn each_of_the_routers_own_subscribers_has_its_own_number() {
+        // Two that share one take each other's values: git merges two new
+        // ones without a conflict (#319 and #320 did).
+        let own = [
+            RULES_CLIENT,
+            UNFOLD_CLIENT,
+            MARKERS_CLIENT,
+            reverb::REVERB_CLIENT,
+            autotune::AUTOTUNE_CLIENT,
+            songmap::SONGMAP_CLIENT,
+            lufs::LEVELS_CLIENT,
+            rec::REC_CLIENT,
+            scenes::SCENES_CLIENT,
+            claps::CLAPS_CLIENT,
+            takes::TAKES_CLIENT,
+            trim::TRIM_CLIENT,
+            review::REVIEW_CLIENT,
+        ];
+        let apart: std::collections::BTreeSet<ClientId> = own.into_iter().collect();
+        assert_eq!(apart.len(), own.len(), "{own:?}");
     }
 
     #[tokio::test]

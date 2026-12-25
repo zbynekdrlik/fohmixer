@@ -55,5 +55,6 @@ mod stopping;
 mod stream_proof;
 mod takes;
 mod token_cli;
+mod trim;
 mod unfold;
 mod ws_log;

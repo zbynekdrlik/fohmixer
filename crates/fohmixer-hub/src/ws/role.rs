@@ -33,7 +33,8 @@ pub fn inbound(role: Role, msg: &ClientMsg) -> Result<(), &'static str> {
         Role::Mbc => match msg {
             ClientMsg::Cmd { instance, .. }
             | ClientMsg::Sub { instance, .. }
-            | ClientMsg::Set { instance, .. } => role.reaches(instance),
+            | ClientMsg::Set { instance, .. }
+            | ClientMsg::SetTrim { instance, .. } => role.reaches(instance),
             ClientMsg::Sets { sets } => sets.iter().all(|s| role.reaches(&s.instance)),
             ClientMsg::Unsub { .. }
             | ClientMsg::Ping { .. }
@@ -78,7 +79,8 @@ pub fn refused_id(msg: &ClientMsg) -> Option<String> {
         | ClientMsg::SetColor { id, .. }
         | ClientMsg::SetMuteAlarm { id, .. }
         | ClientMsg::SetMuteGuard { id, .. }
-        | ClientMsg::SetSceneRule { id, .. } => Some(id.clone()),
+        | ClientMsg::SetSceneRule { id, .. }
+        | ClientMsg::SetTrim { id, .. } => Some(id.clone()),
         _ => None,
     }
 }
@@ -163,6 +165,10 @@ pub fn outbound(role: Role, msg: ServerMsg) -> Option<ServerMsg> {
             let items: Vec<_> = items.into_iter().filter(|i| mbc(&i.instance)).collect();
             (!items.is_empty()).then_some(ServerMsg::Lufs { items })
         }
+        // Whole as the hub's own: an empty list says there is none left.
+        ServerMsg::Trims { items } => Some(ServerMsg::Trims {
+            items: items.into_iter().filter(|i| mbc(&i.instance)).collect(),
+        }),
         ServerMsg::Instance { ref name, .. } => mbc(name).then_some(msg),
         ServerMsg::Link { ref instance, .. } => mbc(instance).then_some(msg),
         ServerMsg::Sectors { doc } => Some(ServerMsg::Sectors {

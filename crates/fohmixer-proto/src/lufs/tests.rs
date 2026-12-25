@@ -332,3 +332,28 @@ fn a_buckets_song_is_the_one_most_of_its_playing_seconds_hold() {
     assert_eq!(song_of(&[31, 31, 57, 57]), Some(31));
     assert_eq!(song_of(&[57, 31]), Some(57));
 }
+
+/// The day's verdict (#319) reads as the graph's columns do: counted or one
+/// by one, the same readings give the same gated loudness.
+#[test]
+fn counted_readings_gate_as_the_same_readings_one_by_one() {
+    let cases: [&[i16]; 5] = [
+        &[-293],
+        &[-250, -250, -251, -390],
+        // The gate's own edge: -100 under the mean is kept, -101 is not.
+        &[-200, -200, -200, -200, -200, -200, -200, -200, -200, -300],
+        &[-200, -200, -200, -200, -200, -200, -200, -200, -200, -306],
+        &[-310, -305, -288, -271, -402, -399, -260, -260],
+    ];
+    for readings in cases {
+        let mut counts = BTreeMap::new();
+        for r in readings {
+            *counts.entry(*r).or_insert(0) += 1;
+        }
+        assert_eq!(gated_counts(&counts), gated(readings), "{readings:?}");
+    }
+    assert_eq!(gated_counts(&BTreeMap::new()), None);
+    // A breath leaves the value: ungated this reads -254.
+    let weighed = BTreeMap::from([(-250, 910), (-390, 90)]);
+    assert_eq!(gated_counts(&weighed), Some(-250));
+}

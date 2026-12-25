@@ -88,6 +88,15 @@ async fn the_history_of_earlier_runs_is_served_and_an_mbc_login_reaches_only_its
     assert_eq!(series.fader[60], None);
     assert_eq!(series.fader[120], None);
 
+    // The sweep runs on the writer's thread: wait for it before the days.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while lufs.join(&old).exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the old day file stays"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     let (code, body) = hub
         .get("/api/lufs/days?instance=band&target=live_set%20tracks%201")
         .await;
@@ -134,15 +143,6 @@ async fn the_history_of_earlier_runs_is_served_and_an_mbc_login_reaches_only_its
     // The status counts what a full queue dropped (none here).
     let status = hub.status().await;
     assert_eq!(status.lufs.history.dropped, 0);
-    // The sweep runs on the writer's thread: wait for it.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while lufs.join(&old).exists() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the old day file stays"
-        );
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
     assert!(lufs.join(&name).exists());
     hub.stop().await;
 }
