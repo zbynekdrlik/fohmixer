@@ -393,8 +393,8 @@ impl HubInner {
     /// Waits up to [`ableset::CLOSED_WAIT`] for the `[sites]` names'
     /// WebSocket tunnels to end after a stop (#317), as AbleSet's.
     pub async fn sites_closed(&self) {
-        if !self.sites.closed(ableset::CLOSED_WAIT).await {
-            tracing::warn!("a site's WebSocket did not end within the stop's wait");
+        if let Some(warning) = sites_warning(self.sites.closed(ableset::CLOSED_WAIT).await) {
+            tracing::warn!("{warning}");
         }
     }
 
@@ -1374,6 +1374,12 @@ fn tunnels_warning(ended: bool) -> Option<&'static str> {
     (!ended).then_some("AbleSet's WebSocket tunnels did not all end within the stop's wait")
 }
 
+/// The warning when the `[sites]` names' tunnels had not all ended within
+/// the stop's wait (`ended`: whether they had).
+fn sites_warning(ended: bool) -> Option<&'static str> {
+    (!ended).then_some("the sites' WebSocket tunnels did not all end within the stop's wait")
+}
+
 /// The warning when Presenter's stage sockets had not all ended within the
 /// stop's wait (`ended`: whether they had).
 fn presenter_warning(ended: bool) -> Option<&'static str> {
@@ -1889,6 +1895,8 @@ mod tests {
     fn only_ablesets_tunnels_still_open_are_warned_about() {
         assert_eq!(tunnels_warning(true), None);
         assert!(tunnels_warning(false).unwrap().contains("did not all end"));
+        assert_eq!(sites_warning(true), None);
+        assert!(sites_warning(false).unwrap().contains("did not all end"));
         assert_eq!(presenter_warning(true), None);
         assert!(
             presenter_warning(false)

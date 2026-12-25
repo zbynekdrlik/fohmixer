@@ -635,3 +635,81 @@ async fn the_stop_waits_for_an_ableset_tunnel_to_close_and_record_it() {
     assert!(close["up"].is_u64(), "{close}");
     drop(page);
 }
+
+#[tokio::test]
+async fn the_stop_waits_for_a_sites_tunnel_to_close_and_record_it() {
+    // #317: as AbleSet's above, with the name's own certificate from its
+    // own folder.
+    const SITE: &str = "mixer.example.org";
+    let dir = tempfile::tempdir().unwrap();
+    let (upstream, pushed) = pushing_ableset().await;
+    let (_, chain, key) = certificate();
+    let (site_ca, site_chain, site_key) = certificate_for(SITE);
+    let store = dir.path().join("tls");
+    let site_store = store.join("sites").join(format!("site-{SITE}"));
+    std::fs::create_dir_all(&site_store).unwrap();
+    for (folder, chain, key) in [
+        (&store, &chain, &key),
+        (&site_store, &site_chain, &site_key),
+    ] {
+        std::fs::write(folder.join("cert.pem"), chain).unwrap();
+        std::fs::write(folder.join("key.pem"), key).unwrap();
+    }
+    let mut config = Config::defaults(dir.path());
+    config.instances.clear();
+    config.tls = Some(TlsCfg {
+        name: NAME.into(),
+        port: 0,
+        redirect_http: true,
+    });
+    config.sites.insert(SITE.into(), upstream);
+    let hub = TestHub::start_config(config).await;
+    let port = hub.status().await.remote.https.unwrap().port;
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let tcp = socket
+        .connect(SocketAddr::from(([127, 0, 0, 1], port)))
+        .await
+        .unwrap();
+    let tls = tls_over(tcp, &site_ca, SITE).await;
+    let (page, _) = tokio_tungstenite::client_async(format!("wss://{SITE}:{port}/ws"), tls)
+        .await
+        .expect("a tunnel to the site's app");
+    // Until its pushes stall: the tunnel's close then takes its CLOSE_BOUND.
+    let (mut last, mut still) = (0, 0);
+    for _ in 0..400 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let now = pushed.load(Ordering::Relaxed);
+        if now > 0 && now == last {
+            still += 1;
+            if still == 12 {
+                break;
+            }
+        } else {
+            (last, still) = (now, 0);
+        }
+    }
+    assert_eq!(still, 12, "the app's pushes never stalled: {last} bytes");
+    let stopping = Instant::now();
+    hub.stop().await;
+    let waited = stopping.elapsed();
+    assert!(waited >= CLOSE_BOUND, "it returned too early: {waited:?}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let rows = loop {
+        let mut rows = crate::support::events_in(dir.path());
+        rows.retain(|r| r["ev"] == "site_ws");
+        if rows.len() == 2 {
+            break rows;
+        }
+        assert!(Instant::now() < deadline, "no close record: {rows:?}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    for (row, what) in rows.iter().zip(["open", "close"]) {
+        assert_eq!(row["what"], what);
+        assert_eq!(row["site"], SITE);
+        assert_eq!(row["client"], 1);
+    }
+    assert_eq!(rows[1]["why"], STOPPED);
+    assert!(rows[1]["down"].as_u64().is_some_and(|down| down > 0));
+    drop(page);
+}

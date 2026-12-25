@@ -375,7 +375,7 @@ mod tests {
         assert!(state.sites(&config(""), None, 0).is_empty());
         // The folder is the name's, whatever its place in the table.
         let store = CertStore::slot(std::path::Path::new("/d"), Slot::Site(7), "A.example.org");
-        let folder = std::path::Path::new("/d/tls/sites/a.example.org");
+        let folder = std::path::Path::new("/d/tls/sites/site-a.example.org");
         assert_eq!(store.cert_path().parent(), Some(folder));
     }
 

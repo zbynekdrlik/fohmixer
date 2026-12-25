@@ -180,7 +180,7 @@ pub fn checked(chain: String, key: String, name: &str) -> Result<Pem, String> {
 }
 
 /// The certificate store in `<data>/tls/` (AbleSet's: `<data>/tls/ableset/`, a
-/// `[sites]` name's: `<data>/tls/sites/<name>/`).
+/// `[sites]` name's: `<data>/tls/sites/site-<name>/`).
 #[derive(Debug, Clone)]
 pub struct CertStore {
     dir: PathBuf,
@@ -193,7 +193,8 @@ impl CertStore {
     }
 
     /// The store of `slot` in the data folder `data_dir`. A site's folder is
-    /// its `name` (a DNS name, `config.rs`), so a change of the table never
+    /// its `name` (a DNS name, `config.rs`; prefixed, as Windows reserves
+    /// folder names like `aux.example.org`), so a change of the table never
     /// gives one name another's files.
     pub fn slot(data_dir: &Path, slot: Slot, name: &str) -> Self {
         let tls = data_dir.join(TLS_DIR);
@@ -201,7 +202,9 @@ impl CertStore {
             dir: match slot {
                 Slot::Primary => tls,
                 Slot::AbleSet => tls.join(ABLESET_DIR),
-                Slot::Site(_) => tls.join(SITES_DIR).join(name.to_ascii_lowercase()),
+                Slot::Site(_) => tls
+                    .join(SITES_DIR)
+                    .join(format!("site-{}", name.to_ascii_lowercase())),
             },
         }
     }

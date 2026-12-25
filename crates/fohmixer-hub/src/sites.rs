@@ -39,7 +39,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tower::ServiceExt as _;
 
 use crate::ableset::proxy::{self, Failure, Proxy};
-use crate::ableset::{self, Ended, HALF_CLOSE_GRACE, MAX_REQUESTS, MAX_SOCKETS, Ws, clip};
+use crate::ableset::{
+    self, EDGE_RECORDS, Ended, HALF_CLOSE_GRACE, MAX_REQUESTS, MAX_SOCKETS, Ws, clip,
+};
 use crate::access::{DenyLines, Guard};
 use crate::config::Config;
 use crate::events::EventLog;
@@ -48,7 +50,7 @@ use crate::ws::Opener;
 use crate::{Hub, routes, tls::Slot};
 
 /// At most this many `site_proxy` records (and warn lines) of one kind per
-/// `ration::GAP`: an app that is down is asked again by every open page.
+/// `ration::GAP`, an outage's start and end aside (`ableset::EDGE_RECORDS`): an app that is down is asked again by every open page.
 pub const PROXY_RECORDS: u32 = 1;
 
 /// Every `[sites]` name.
@@ -174,7 +176,7 @@ impl Site {
     /// The app answered: an outage, if any, is over.
     fn reached(&self, status: StatusCode) {
         if self.failing.swap(false, Ordering::Relaxed)
-            && let Some(skipped) = self.due("up", PROXY_RECORDS)
+            && let Some(skipped) = self.due("up", EDGE_RECORDS)
         {
             tracing::info!(site = %self.name, skipped, "site: the app answers again");
             let fields = json!({
@@ -189,11 +191,13 @@ impl Site {
     /// record: under `error` (a warn-class record) at an outage's start, else
     /// under `why`.
     fn failed(&self, ask: &Ask, failure: &Failure) -> Response {
-        let down = failure.is_ableset();
+        // One late answer is no outage: the app may answer all else.
+        let down = matches!(failure, Failure::Down(_));
         let starts = down && !self.failing.swap(true, Ordering::Relaxed);
         let answer = self.refused(ask.dest.as_deref(), failure);
         let kind = if starts { "start" } else { failure.kind() };
-        let Some(skipped) = self.due(kind, PROXY_RECORDS) else {
+        let per_gap = if starts { EDGE_RECORDS } else { PROXY_RECORDS };
+        let Some(skipped) = self.due(kind, per_gap) else {
             return answer;
         };
         let (method, path) = (clip(ask.method.as_str()), clip(&ask.path));

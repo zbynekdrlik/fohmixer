@@ -59,6 +59,7 @@ async fn app() -> String {
         .route("/own", get(own))
         .route("/ws", get(ws))
         .route("/hold", get(hold))
+        .route("/no", get(|| async { (StatusCode::NOT_FOUND, "no such") }))
         .fallback(|uri: axum::http::Uri| async move { format!("app {uri}") });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -272,8 +273,36 @@ async fn a_late_app_is_504_and_a_page_is_told_so_too() {
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (site, _records) = site_at(&format!("http://{}", silent.local_addr().unwrap()));
     let late = ask(&site, "/", &[("sec-fetch-dest", "iframe")]).await;
+    assert!(!site.failing.load(Ordering::Relaxed), "no outage");
     assert_eq!(late.status(), StatusCode::GATEWAY_TIMEOUT);
     assert!(text_of(late).await.contains("is not answering"));
+}
+
+#[test]
+fn an_outage_right_after_another_is_a_warn_class_record_too() {
+    let (site, records) = site_at(CLOSED);
+    let one = Ask {
+        method: Method::GET,
+        path: "/".into(),
+        dest: None,
+    };
+    for _ in 0..2 {
+        site.failed(&one, &Failure::Down("refused".into()));
+        site.reached(StatusCode::OK);
+    }
+    let rows: Vec<Value> = records.try_iter().collect();
+    let warn: Vec<bool> = rows.iter().map(crate::events::is_warn).collect();
+    assert_eq!(warn, [true, false, true, false]);
+}
+
+#[tokio::test]
+async fn an_upgrade_the_app_does_not_switch_is_answered_as_it_came() {
+    let (site, _records) = site_at(&app().await);
+    let upgrade = [("connection", "upgrade"), ("upgrade", "websocket")];
+    let answer = ask(&site, "/no", &upgrade).await;
+    assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    assert!(answer.headers().get("upgrade").is_none());
+    assert_eq!(text_of(answer).await, "no such");
 }
 
 #[tokio::test]
