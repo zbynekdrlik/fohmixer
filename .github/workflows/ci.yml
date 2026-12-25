@@ -487,6 +487,10 @@ jobs:
           - project: ipad
             browser: webkit
     steps:
+      - name: Keep the harness's fixed ports (39100-39199) out of the ephemeral range, before any step connects
+        # First, or an earlier step's connection still holds one when the
+        # harness binds it (EADDRINUSE; the harness checks the reservation).
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=39100-39199
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -584,10 +588,6 @@ jobs:
           # 127.0.0.1:39195: the hub's [presenter]; the stage tab's preview
           # reaches it through the hub) and the harness's control API for the
           # tests (127.0.0.1:39190).
-          # The harness's fixed ports (39101-39195) sit in the runner's
-          # ephemeral range: reserve them, or an outbound connection can take
-          # one before the harness binds it (EADDRINUSE; the harness checks).
-          sudo sysctl -w net.ipv4.ip_local_reserved_ports=39100-39199
           mkdir -p "$RUNNER_TEMP/e2e-logs"
           nohup python3 e2e/harness/harness.py --hub ./target/release/fohmixer-hub \
             --data "$RUNNER_TEMP/hub-data" --link-port 8481 \
@@ -729,6 +729,10 @@ jobs:
           --health-retries 30
           --health-start-period 5s
     steps:
+      - name: Keep the harness's fixed ports (39100-39199) out of the ephemeral range, before any step connects
+        # First, or an earlier step's connection still holds one when the
+        # harness binds it (EADDRINUSE; the harness checks the reservation).
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=39100-39199
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -781,10 +785,6 @@ jobs:
           set -euo pipefail
           # The two SimLive hosts and the hub as in the e2e job, the hub's
           # [companion] on the service's Satellite port (no fake).
-          # The harness's fixed ports (39101-39193) sit in the runner's
-          # ephemeral range: reserve them, or an outbound connection can take
-          # one before the harness binds it (EADDRINUSE; the harness checks).
-          sudo sysctl -w net.ipv4.ip_local_reserved_ports=39100-39199
           mkdir -p "$RUNNER_TEMP/e2e-logs"
           nohup python3 e2e/harness/harness.py --hub ./target/release/fohmixer-hub \
             --data "$RUNNER_TEMP/hub-data" \
