@@ -440,13 +440,14 @@ fn the_dot_sits_at_the_last_column_that_sounds() {
 }
 
 #[test]
-fn the_fader_scale_puts_0_db_on_the_target_or_the_middle_1_db_as_1_lu() {
+fn the_fader_scale_keeps_0_db_off_the_target_or_on_the_middle_1_db_as_1_lu() {
     let input = scale(Some(-23), &[]);
-    assert_eq!(fader_zero(&input), -230);
-    assert_eq!(fader_y(0, &input), 500.0);
-    // −3 dB sits on the −26 LU line, +12 dB on the top.
-    assert_eq!(fader_y(-30, &input), y_of(-260, &input));
-    assert_eq!(fader_y(120, &input), 0.0);
+    // 9 LU over the target (#319): a fader at 0 dB never lies on its line.
+    assert_eq!(fader_zero(&input), -140);
+    assert_eq!(fader_y(0, &input), 125.0);
+    // −9 dB sits on the target, +3 dB on the top.
+    assert_eq!(fader_y(-90, &input), y_of(-230, &input));
+    assert_eq!(fader_y(30, &input), 0.0);
     // −∞ and anything past the scale at its edge.
     assert_eq!(fader_y(-700, &input), 1000.0);
     assert_eq!(fader_y(200, &input), 0.0);
@@ -458,15 +459,15 @@ fn the_fader_scale_puts_0_db_on_the_target_or_the_middle_1_db_as_1_lu() {
     assert_eq!(
         labels,
         [
+            "\u{2212}21",
+            "\u{2212}18",
+            "\u{2212}15",
             "\u{2212}12",
             "\u{2212}9",
             "\u{2212}6",
             "\u{2212}3",
             "0",
-            "+3",
-            "+6",
-            "+9",
-            "+12"
+            "+3"
         ]
         .map(String::from)
     );

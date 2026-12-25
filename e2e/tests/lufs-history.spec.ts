@@ -356,6 +356,30 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await expect(third.getByTestId("lufs-history")).toHaveCount(0);
   });
 
+  // The fader's 0 dB lay exactly on an input point's target line (#319), so a
+  // mic 5 LU under its target looked as if it met it.
+  test("a fader at 0 dB draws its line clear of the target's", async ({ page }) => {
+    volume = await live.get("band", IN_VOLUME, "value");
+    await live.set("band", IN_VOLUME, "value", 0.85);
+    await openSurface(page);
+    await harness("/hub/layout", { layout: withLufs() });
+    expect(await hostLine("band", "maxdev lufs track 1 add rack")).toBe("MAXDEV 1");
+    expect(await hostLine("band", `tuner track 1 set '"Vox 1" +G:LUFS +LUFS:-25 +PIN'`)).toBe("TUNER 1");
+    expect(await hostLine("band", "lufs track 1 -300 -100")).toBe("LUFS 1");
+    await expect(lufsStrip(page, "Vox 1").getByTestId("lufs")).toHaveText("−30.0", { timeout: 10_000 });
+    const detail = await openVox(page);
+    await tap(detail.getByTestId("detail-tab").nth(1));
+    const graph = detail.getByTestId("lufs-graph");
+    // The target's line and the fader's 0 dB: 9 of the scale's 24 LU apart.
+    const place = (of: Locator) => of.evaluate((e) => Number.parseFloat((e as HTMLElement).style.top));
+    const target = await place(graph.locator('[data-testid="lufs-y"][data-main="true"]'));
+    expect(target - (await place(graph.getByTestId("lufs-fader-y").getByText("0", { exact: true })))).toBeCloseTo(37.5, 1);
+    const line = graph.getByTestId("lufs-fader-line").last();
+    await expect(line).toBeAttached({ timeout: 15_000 });
+    const end = async () => Number(((await line.getAttribute("points")) ?? "").split(" ").at(-1)?.split(",")[1]);
+    await expect.poll(end, { timeout: 15_000 }).toBeCloseTo(125, 1);
+  });
+
   // The tablet upright (#319): the head's texts and keys were cut or lay over
   // each other (the FADER readout under the chips), the time labels too.
   test("on an upright tablet (820 x 1180) the head's texts and keys and the time labels are whole and apart", async ({ page }) => {
