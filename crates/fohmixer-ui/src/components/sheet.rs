@@ -85,6 +85,39 @@ pub fn after_lift(then: impl FnOnce() + 'static) {
     set_timeout(then, std::time::Duration::ZERO);
 }
 
+/// A list a dragged finger scrolls (`behave::sheet::DragScroll`: the
+/// detail takes no native touch scroll).
+#[component]
+pub fn DragList(class: &'static str, testid: &'static str, children: Children) -> impl IntoView {
+    let drag = StoredValue::new(DragScroll::default());
+    let on_move = move |ev: web_sys::PointerEvent| {
+        let pressed = ev.buttons() != 0;
+        let step = drag
+            .try_update_value(|d| d.moved(ev.pointer_id(), f64::from(ev.client_y()), pressed))
+            .unwrap_or(0.0);
+        if step != 0.0
+            && let Some(list) = dom::current_element(&ev)
+        {
+            list.set_scroll_top(list.scroll_top() + step.round() as i32);
+        }
+    };
+    let on_end = move |ev: web_sys::PointerEvent| {
+        let _ = drag.try_update_value(|d| d.end(ev.pointer_id()));
+    };
+    view! {
+        <div
+            class=class
+            data-testid=testid
+            on:pointermove=on_move
+            on:pointerup=on_end
+            on:pointercancel=on_end
+            on:lostpointercapture=on_end
+        >
+            {children()}
+        </div>
+    }
+}
+
 /// The sheet (`data-testid` `testid`) while `open`: the shade and ✕ close
 /// it (`sheet-shade`, `sheet-close`), `note` under the title, `children`
 /// the list, which a dragged finger scrolls.
@@ -100,21 +133,6 @@ pub fn Sheet(
     let close = move |ev: web_sys::PointerEvent| {
         ev.prevent_default();
         let _ = open.try_set(false);
-    };
-    let drag = StoredValue::new(DragScroll::default());
-    let on_move = move |ev: web_sys::PointerEvent| {
-        let pressed = ev.buttons() != 0;
-        let step = drag
-            .try_update_value(|d| d.moved(ev.pointer_id(), f64::from(ev.client_y()), pressed))
-            .unwrap_or(0.0);
-        if step != 0.0
-            && let Some(list) = dom::current_element(&ev)
-        {
-            list.set_scroll_top(list.scroll_top() + step.round() as i32);
-        }
-    };
-    let on_end = move |ev: web_sys::PointerEvent| {
-        let _ = drag.try_update_value(|d| d.end(ev.pointer_id()));
     };
     let note = note.map(|text| view! { <div class="lay-note sheet-note">{text}</div> });
     let shade_keys: Vec<String> = Vec::new();
@@ -142,16 +160,9 @@ pub fn Sheet(
                     </button>
                 </div>
                 {note}
-                <div
-                    class="sheet-body"
-                    data-testid="sheet-body"
-                    on:pointermove=on_move
-                    on:pointerup=on_end
-                    on:pointercancel=on_end
-                    on:lostpointercapture=on_end
-                >
+                <DragList class="sheet-body" testid="sheet-body">
                     {children()}
-                </div>
+                </DragList>
             </div>
         </div>
     }

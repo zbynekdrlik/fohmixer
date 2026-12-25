@@ -6,14 +6,15 @@
 //! the flight recorder as a `rail` step with the key's `button` and keys. A
 //! press that cannot act (`can` false: the fill shows only for a key that
 //! can act; `wanted` none at the down or at the hold) shows no fill and
-//! flashes refused at the hold.
+//! flashes refused at the hold. A key can ask for a longer hold (`hold_ms`,
+//! #319's trim: 2 s; its stylesheet's fill takes as long).
 
 use leptos::prelude::*;
 
 use super::press::HoldPress;
 use super::{fail_flash, owns_touches, trace_rail};
-use crate::behave::hold::{Held, held};
-use crate::behave::rail::rail_press;
+use crate::behave::hold::{Held, Hold, held};
+use crate::behave::rail::RAIL_HOLD_MS;
 
 /// The failure flash a key's action hands its write.
 pub type Flash = Box<dyn FnOnce(String)>;
@@ -41,6 +42,7 @@ pub fn HoldKey<V, W, R, A>(
     #[prop(into)] state: Signal<&'static str>,
     #[prop(optional)] name: Option<String>,
     #[prop(optional)] tap: Option<Tap>,
+    #[prop(default = RAIL_HOLD_MS)] hold_ms: f64,
     children: Children,
 ) -> impl IntoView
 where
@@ -75,7 +77,7 @@ where
             }
         });
     };
-    let press = HoldPress::new(rail_press(), step, wanted, acts, tapped);
+    let press = HoldPress::new(Hold::with(hold_ms), step, wanted, acts, tapped);
     let on_down = move |ev: web_sys::PointerEvent| {
         ev.prevent_default();
         press.down(&ev);

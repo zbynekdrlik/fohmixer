@@ -16,7 +16,8 @@
 //! its loudness reading (#151, `lufs`), the sectors page's reorder
 //! mode, ARRANGE (#148, `arrange_drag`), and the recording watch's looks
 //! (#172, `rec`), a fader's LUFS history in its detail (#219,
-//! `lufs_history`), and the Claps strip's column (#220, `claps`).
+//! `lufs_history`), the Claps strip's column (#220, `claps`), and the
+//! input trims' verdict, suggestion and warning (#319, `trim`).
 
 pub mod ableset;
 pub mod arrange_drag;
@@ -60,6 +61,7 @@ pub mod solo;
 pub mod status;
 pub mod timing;
 pub mod toggle;
+pub mod trim;
 pub mod vca;
 
 use crate::diag::perf::Pointer;

@@ -32,7 +32,8 @@ use super::eq::{EqListView, EqView};
 use super::intent::Intents;
 use super::{
     HubAutotune, HubColors, HubLufs, HubMuteAlarms, HubMuteGuards, HubRec, HubReverb, HubScenes,
-    HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot, TOKEN_KEY, next_range,
+    HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot, TOKEN_KEY,
+    next_range,
 };
 use crate::behave::ableset::AbleSetInfo;
 use crate::behave::idle::IdleWatch;
@@ -59,6 +60,7 @@ mod mute_guards;
 mod presenter;
 mod scenes;
 mod sectors;
+mod trims;
 mod writes;
 
 pub use eq::FrameSink;

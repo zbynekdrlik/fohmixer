@@ -1189,3 +1189,37 @@ export async function extraOnAPhone(page: Page, tab: Locator, pane: Locator, ite
   await expect(column).toBeHidden();
   await expect(tab).toHaveAttribute("data-selected", "false");
 }
+
+/**
+ * What is wrong with the visible texts `selector` names under `root`: each one
+ * cut off by its own box (along its line, a text on its side too) or outside `root`'s, and each two that lie over each
+ * other (over half a pixel).
+ */
+export function crowded(root: Locator, selector: string): Promise<string[]> {
+  return root.evaluate((el, selector) => {
+    const outer = el.getBoundingClientRect();
+    const all = [...el.querySelectorAll<HTMLElement>(selector)].filter((e) => e.offsetParent !== null && (e.textContent ?? "").trim() !== "");
+    const wrong = all.flatMap((e) => {
+      const upright = getComputedStyle(e).writingMode.startsWith("vertical");
+      const box = e.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(e);
+      // Across its line a text's rectangle is the face's, wider than its glyphs.
+      const ink = upright ? box : text.getBoundingClientRect();
+      const [whole, shown] = upright ? [e.scrollHeight, e.clientHeight] : [e.scrollWidth, e.clientWidth];
+      const cut = whole > shown + 1 && shown > 0;
+      const out = [box, ink].some((b) => b.left < outer.left - 0.5 || b.right > outer.right + 0.5);
+      const why = [cut ? `cut (${whole} px in ${shown}): ` : "", out ? "outside: " : ""].join("");
+      return why === "" ? [] : [`${why}${e.textContent}`];
+    });
+    all.forEach((a, i) => {
+      const x = a.getBoundingClientRect();
+      for (const b of all.slice(i + 1)) {
+        const y = b.getBoundingClientRect();
+        const over = Math.min(x.right, y.right) - Math.max(x.left, y.left) > 0.5 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 0.5;
+        if (over) wrong.push(`over each other: ${a.textContent} | ${b.textContent}`);
+      }
+    });
+    return wrong;
+  }, selector);
+}

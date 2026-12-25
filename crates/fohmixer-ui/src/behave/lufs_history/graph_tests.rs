@@ -504,8 +504,8 @@ fn the_fader_line_runs_where_the_fader_is_known() {
     assert_eq!(
         fader_lines(&cols, &s),
         vec![
-            "62.5,500.0 187.5,625.0".to_string(),
-            "437.5,375.0 562.5,375.0 687.5,1000.0".to_string(),
+            "62.5,125.0 187.5,250.0".to_string(),
+            "437.5,0.0 562.5,0.0 687.5,1000.0".to_string(),
         ]
     );
     assert!(fader_lines(&[col(None, Some(0))], &s).is_empty());

@@ -8,7 +8,10 @@
 //! from the hub's `/api/lufs/history` and `/api/lufs/days`, its live edge
 //! from the page's own reading and fader once a second. Every decision is
 //! `behave::lufs_history`; this is the glue: the card (`DetailLufs`) and
-//! its head, graph and days, sharing one `Lh`.
+//! its head, graph and days, sharing one `Lh`. An input point (#319) names
+//! the tab `INPUT`: the verdict on its trim over the graph
+//! (`detail_trim.rs`), `SERVICE` for `3 H`, the service's average as a
+//! line, each day's result on its chip; and `ALL MICS` beside it.
 
 use std::time::Duration;
 
@@ -16,14 +19,18 @@ use fohmixer_proto::layout::{LufsSpec, Strip};
 use fohmixer_proto::lufs::{HistoryDay, caption};
 use leptos::prelude::*;
 
+use super::buttons::anchor_name;
+use super::detail_trim::{AllMicsTable, Mic, VerdictBox};
 use super::owns_touches;
+use crate::behave::label::shown_label;
 use crate::behave::lufs::{look, point_key};
 use crate::behave::lufs_history::{
-    Answers, Column, DEFAULT_SPAN_MS, LiveSet, MINUTE_MS, SECOND_MS, Sample, Tab, View, WINDOWS,
-    column_at, cursor_text, day_chip_at, drawn_columns, edge_reading, edge_set, fader_text,
+    Answers, Column, DEFAULT_SPAN_MS, LiveSet, MINUTE_MS, Point, SECOND_MS, Sample, Service, Tab,
+    View, Window, column_at, cursor_text, drawn_columns, edge_reading, edge_set, fader_text,
     keep_tail, last_set, live_set, name_due, push_reading, refresh, retry_series, samples,
-    second_of, series_end, shown_tab, tab_row, tabs, target_text, transport_text,
+    second_of, series_end, shown_tab, tab_row, tabs, transport_text, utc_day, windows,
 };
+use crate::behave::trim::{Chip, average, service, service_chips, services};
 use crate::binding::strip_subs;
 use crate::dom;
 use crate::store::{LiveStore, Slot};
@@ -40,14 +47,18 @@ use graph::LufsGraph;
 pub struct DetailMiddle {
     pub tab: RwSignal<Tab>,
     pub span: RwSignal<i64>,
+    /// An input point opens on its running service (#319), until another
+    /// window is picked there.
+    pub service: RwSignal<bool>,
 }
 
 impl DetailMiddle {
-    /// `EQ` and `10 MIN`, as a page starts.
+    /// `EQ`, `10 MIN` and a mic's `SERVICE`, as a page starts.
     pub fn new() -> Self {
         DetailMiddle {
             tab: RwSignal::new(Tab::Eq),
             span: RwSignal::new(DEFAULT_SPAN_MS),
+            service: RwSignal::new(true),
         }
     }
 }
@@ -59,13 +70,13 @@ impl Default for DetailMiddle {
 }
 
 /// The local clock's offset from UTC at `t` (ms; local minus UTC).
-fn offset_at(t: i64) -> i64 {
+pub(super) fn offset_at(t: i64) -> i64 {
     let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(t as f64));
     -(date.get_timezone_offset() as i64) * MINUTE_MS
 }
 
 /// The wall clock, whole ms.
-fn wall_ms() -> i64 {
+pub(super) fn wall_ms() -> i64 {
     dom::wall_now() as i64
 }
 
@@ -75,11 +86,11 @@ fn wall_ms() -> i64 {
 #[component]
 pub fn DetailMiddleBox(strip: Strip, children: Children) -> impl IntoView {
     let middle = use_context::<DetailMiddle>().unwrap_or_default();
-    let has_lufs = point_key(&strip).is_some();
-    let shown = Memo::new(move |_| shown_tab(middle.tab.try_get().unwrap_or(Tab::Eq), has_lufs));
+    let point = Point::of(strip.lufs.filter(|_| point_key(&strip).is_some()));
+    let shown = Memo::new(move |_| shown_tab(middle.tab.try_get().unwrap_or(Tab::Eq), point));
     let tab_name = move || shown.try_get().unwrap_or(Tab::Eq).name();
     let eq_hidden = move || shown.try_get().unwrap_or(Tab::Eq) != Tab::Eq;
-    let row = tab_row(has_lufs).then(|| view! { <MiddleTabs shown=shown /> });
+    let row = tab_row(point).then(|| view! { <MiddleTabs shown=shown point=point /> });
     let lufs_strip = StoredValue::new(strip);
     let lufs_pane = move || {
         let strip = lufs_strip.try_get_value()?;
@@ -91,11 +102,20 @@ pub fn DetailMiddleBox(strip: Strip, children: Children) -> impl IntoView {
             }
         })
     };
+    let mics_pane = move || {
+        (shown.try_get() == Some(Tab::Mics)).then(|| {
+            view! {
+                <div class="detail-pane" data-pane="mics" data-testid="detail-pane-mics">
+                    <AllMicsTable />
+                </div>
+            }
+        })
+    };
     view! {
         <section
             class="detail-box detail-middle"
             data-testid="detail-middle"
-            data-tabs=has_lufs.to_string()
+            data-tabs=tab_row(point).to_string()
             data-tab=tab_name
         >
             {row}
@@ -108,15 +128,17 @@ pub fn DetailMiddleBox(strip: Strip, children: Children) -> impl IntoView {
                 {children()}
             </div>
             {lufs_pane}
+            {mics_pane}
         </section>
     }
 }
 
-/// `EQ | LUFS`: a tap shows its pane and keeps it for the page.
+/// `EQ | LUFS`, a mic's `EQ | INPUT | ALL MICS`: a tap shows its pane and
+/// keeps it for the page.
 #[component]
-fn MiddleTabs(shown: Memo<Tab>) -> impl IntoView {
+fn MiddleTabs(shown: Memo<Tab>, point: Point) -> impl IntoView {
     let middle = use_context::<DetailMiddle>().unwrap_or_default();
-    let keys = tabs(true).into_iter().map(|tab| {
+    let keys = tabs(point).iter().copied().map(|tab| {
         let keys: Vec<String> = Vec::new();
         let on = move || (shown.try_get() == Some(tab)).to_string();
         let down = move |ev: web_sys::PointerEvent| {
@@ -134,7 +156,7 @@ fn MiddleTabs(shown: Memo<Tab>) -> impl IntoView {
                 use:owns_touches=keys
                 on:pointerdown=down
             >
-                {tab.label()}
+                {tab.label(point)}
             </button>
         }
     });
@@ -152,7 +174,11 @@ struct Lh {
     /// and the live edge's).
     volume: Option<RwSignal<Slot>>,
     target: Option<i8>,
-    kept_span: RwSignal<i64>,
+    /// The windows it offers.
+    kind: Point,
+    /// An input point's trim, verdict and kept services (#319).
+    mic: Option<Mic>,
+    kept: DetailMiddle,
     shown: RwSignal<View>,
     now: RwSignal<i64>,
     answers: RwSignal<Answers>,
@@ -322,6 +348,47 @@ impl Lh {
         }
     }
 
+    /// The service `SERVICE` shows, as last told and read.
+    fn service(self) -> Option<Service> {
+        let item = self.mic?.item.try_get().flatten();
+        self.store
+            .trim_days
+            .try_with(|days| service(item.as_ref(), days))
+            .flatten()
+    }
+
+    /// The UTC day shown whole; none on a window.
+    fn day(self) -> Option<i64> {
+        let day = self.shown.try_with(|v| v.day).flatten()?;
+        Some(utc_day(day.first_ms))
+    }
+
+    /// The average the graph draws: the shown service's verdict.
+    fn average(self) -> Option<i16> {
+        let item = self.mic?.item.try_get().flatten()?;
+        let day = self.day();
+        self.store
+            .trim_days
+            .try_with(|days| average(&item, days, day))
+            .flatten()
+    }
+
+    /// The day chips: the days with readings, a mic's with their results.
+    fn chips(self, all: bool) -> (Vec<Chip>, bool) {
+        let history = self.days.try_get().unwrap_or_default();
+        // Today from the clock of the last days read: the chips are drawn
+        // again with each read (once a minute), not each second.
+        let now = self.now.try_get_untracked().unwrap_or_else(wall_ms);
+        let item = self.mic.and_then(|m| m.item.try_get().flatten());
+        self.store
+            .trim_days
+            .try_with(|days| {
+                let kept = item.as_ref().map(|i| services(&days.lines, i));
+                service_chips(&kept.unwrap_or_default(), &history, all, now)
+            })
+            .unwrap_or_default()
+    }
+
     /// A new view (a chip, a day, NOW, a drag's end): shown, then asked.
     fn show(self, view: View, why: &str) {
         dom::log(&format!("lufs history: {why} ({})", view.state()));
@@ -330,7 +397,8 @@ impl Lh {
     }
 }
 
-/// The LUFS history of a `+LUFS` strip's point (mockup v2's LUFS tab).
+/// The LUFS history of a `+LUFS` strip's point (mockup v2's LUFS tab); an
+/// input point's verdict over it (#319).
 #[component]
 pub fn DetailLufs(strip: Strip) -> impl IntoView {
     let store = expect_context::<LiveStore>();
@@ -340,8 +408,21 @@ pub fn DetailLufs(strip: Strip) -> impl IntoView {
         return ().into_any();
     };
     let target = spec.and_then(|s| s.target);
-    let shown = RwSignal::new(View::live(
+    let mic = target.map(|_| {
+        let name = shown_label(strip.label.as_deref(), &anchor_name(&strip.binding));
+        Mic::new(store, key.clone(), name)
+    });
+    let running = mic.and_then(|m| {
+        let item = m.item.try_get_untracked().flatten();
+        store
+            .trim_days
+            .try_with_untracked(|days| service(item.as_ref(), days))
+            .flatten()
+    });
+    let shown = RwSignal::new(View::opening(
         middle.span.try_get_untracked().unwrap_or(DEFAULT_SPAN_MS),
+        middle.service.try_get_untracked().unwrap_or(true),
+        running,
     ));
     let now = RwSignal::new(wall_ms());
     let answers = RwSignal::new(Answers::default());
@@ -370,7 +451,9 @@ pub fn DetailLufs(strip: Strip) -> impl IntoView {
         point: StoredValue::new(key),
         volume,
         target,
-        kept_span: middle.span,
+        kind: Point::of(spec),
+        mic,
+        kept: middle,
         shown,
         now,
         answers,
@@ -414,7 +497,12 @@ pub fn DetailLufs(strip: Strip) -> impl IntoView {
             .unwrap_or(false)
             .to_string()
     };
+    let day = Memo::new(move |_| lh.day());
+    let verdict = mic
+        .zip(target)
+        .map(|(mic, goal)| view! { <VerdictBox mic=mic day=day goal=goal /> });
     view! {
+        {verdict}
         <div class="lh" data-testid="lufs-history" data-state=state data-failed=failed>
             <LufsHead lh=lh spec=spec />
             <LufsGraph lh=lh />
@@ -424,7 +512,7 @@ pub fn DetailLufs(strip: Strip) -> impl IntoView {
     .into_any()
 }
 
-/// The head: the caption, the reading as the strip shows it, the target or
+/// The head: the caption, the reading as the strip shows it, the fader or
 /// the cursor's time and value, NOW › and the window chips.
 #[component]
 fn LufsHead(lh: Lh, spec: Option<LufsSpec>) -> impl IntoView {
@@ -444,7 +532,6 @@ fn LufsHead(lh: Lh, spec: Option<LufsSpec>) -> impl IntoView {
             .unwrap_or_default()
     };
     let now_state = move || reading.try_with(|l| l.state.as_str()).unwrap_or("none");
-    let target_line = target_text(lh.target).unwrap_or_default();
     let fader_line = move || fader_text(lh.fader_now()).unwrap_or_default();
     let cursor_line = move || {
         let t = lh.cursor.try_get().flatten()?;
@@ -463,24 +550,39 @@ fn LufsHead(lh: Lh, spec: Option<LufsSpec>) -> impl IntoView {
             <span data-testid="lufs-cursor-set">{set}</span>
         })
     };
-    // While a finger holds the cursor, TARGET and FADER step aside (the
-    // readout carries the fader), so nothing wraps.
+    // While a finger holds the cursor, FADER steps aside (the readout
+    // carries it), so nothing wraps.
     let held = move || lh.cursor.try_get().flatten().is_some();
-    let chips = WINDOWS.map(|(label, span)| {
+    let chips = windows(lh.kind).map(|(label, window)| {
         let keys: Vec<String> = Vec::new();
         let on = move || {
-            lh.shown
-                .try_with(|v| v.chip_on(span))
-                .unwrap_or(false)
-                .to_string()
+            let on = |v: &View| match window {
+                Window::Span(span) => v.chip_on(span),
+                Window::Service => v.service_on(lh.service()),
+            };
+            lh.shown.try_with(on).unwrap_or(false).to_string()
         };
+        let none = move || matches!(window, Window::Service) && lh.service().is_none();
         let down = move |ev: web_sys::PointerEvent| {
             ev.prevent_default();
             let Some(v) = lh.shown.try_get_untracked() else {
                 return;
             };
-            let _ = lh.kept_span.try_set(span);
-            lh.show(v.pick_span(span, wall_ms()), label);
+            let view = match window {
+                Window::Span(span) => {
+                    let _ = lh.kept.span.try_set(span);
+                    v.pick_span(span, wall_ms())
+                }
+                Window::Service => match untrack(move || lh.service()) {
+                    Some(service) => v.pick_service(service),
+                    None => return,
+                },
+            };
+            // What a mic's next card opens on (an output's has no service).
+            if lh.mic.is_some() {
+                let _ = lh.kept.service.try_set(matches!(window, Window::Service));
+            }
+            lh.show(view, label);
         };
         view! {
             <button
@@ -488,6 +590,7 @@ fn LufsHead(lh: Lh, spec: Option<LufsSpec>) -> impl IntoView {
                 class="lh-chip"
                 data-testid="lufs-window"
                 data-span=label
+                hidden=none
                 aria-pressed=on
                 use:owns_touches=keys
                 on:pointerdown=down
@@ -512,9 +615,6 @@ fn LufsHead(lh: Lh, spec: Option<LufsSpec>) -> impl IntoView {
             </div>
             <div class="lh-now" data-testid="lufs-history-now" data-l=now_state>
                 {now_text}
-            </div>
-            <div class="lh-target" data-testid="lufs-history-target" hidden=held>
-                {target_line}
             </div>
             <div class="lh-fader" data-testid="lufs-history-fader" hidden=held>
                 {fader_line}
@@ -541,19 +641,28 @@ fn LufsHead(lh: Lh, spec: Option<LufsSpec>) -> impl IntoView {
 
 /// The days that hold this point (newest first; only those, the
 /// show-only-used rule): a past day whole, today the live edge, each named
-/// by the UTC day its file holds (`day_chip_at`).
+/// by the UTC day its file holds (`day_chip_at`). A mic's are its services
+/// with their results (#319), `ALL ›` the other days too.
 #[component]
 fn LufsDays(lh: Lh) -> impl IntoView {
+    let all = RwSignal::new(false);
+    let shown = Memo::new(move |_| lh.chips(all.try_get().unwrap_or(false)));
+    let more = move || shown.try_with(|s| !s.1).unwrap_or(true);
+    let all_keys: Vec<String> = Vec::new();
+    let show_all = move |ev: web_sys::PointerEvent| {
+        ev.prevent_default();
+        let _ = all.try_set(true);
+    };
     let chips = move || {
-        // Today from the clock of the last days read: the chips are drawn
-        // again with each read (once a minute), not each second.
-        let t = lh.now.try_get_untracked().unwrap_or_else(wall_ms);
-        lh.days
-            .try_get()
+        shown
+            .try_with(|s| s.0.clone())
             .unwrap_or_default()
             .into_iter()
-            .map(|d| {
-                let (label, is_today) = day_chip_at(d, t);
+            .map(|chip| {
+                let (d, is_today) = (chip.day, chip.today);
+                let result = chip.result.map(|(text, fit)| {
+                    view! { <i data-testid="lufs-day-result" data-fit=fit.name()>{text}</i> }
+                });
                 let keys: Vec<String> = Vec::new();
                 let on = move || {
                     lh.shown
@@ -564,7 +673,8 @@ fn LufsDays(lh: Lh) -> impl IntoView {
                 let down = move |ev: web_sys::PointerEvent| {
                     ev.prevent_default();
                     if let Some(v) = lh.shown.try_get_untracked() {
-                        lh.show(v.pick_day(d, is_today), "day");
+                        let service = untrack(move || lh.service());
+                        lh.show(v.pick_chip(d, is_today, service), "day");
                     }
                 };
                 view! {
@@ -577,7 +687,8 @@ fn LufsDays(lh: Lh) -> impl IntoView {
                         use:owns_touches=keys
                         on:pointerdown=down
                     >
-                        {label}
+                        {chip.label}
+                        {result}
                     </button>
                 }
             })
@@ -586,6 +697,16 @@ fn LufsDays(lh: Lh) -> impl IntoView {
     view! {
         <div class="lh-days" data-testid="lufs-days">
             {chips}
+            <button
+                type="button"
+                class="lh-chip lh-all"
+                data-testid="lufs-days-all"
+                hidden=more
+                use:owns_touches=all_keys
+                on:pointerdown=show_all
+            >
+                "ALL ›"
+            </button>
         </div>
     }
 }

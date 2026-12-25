@@ -29,24 +29,33 @@ fn col(v: Option<i16>, f: Option<i16>) -> Column {
 }
 
 #[test]
-fn the_lufs_tab_is_only_for_a_lufs_strip_and_a_single_tab_shows_no_row() {
-    assert_eq!(tabs(false), vec![Tab::Eq]);
-    assert_eq!(tabs(true), vec![Tab::Eq, Tab::Lufs]);
-    assert!(!tab_row(false));
-    assert!(tab_row(true));
-    assert_eq!(shown_tab(Tab::Lufs, true), Tab::Lufs);
-    assert_eq!(shown_tab(Tab::Lufs, false), Tab::Eq);
-    assert_eq!(shown_tab(Tab::Eq, true), Tab::Eq);
-    assert_eq!(shown_tab(Tab::Eq, false), Tab::Eq);
-    assert_eq!((Tab::Eq.name(), Tab::Eq.label()), ("eq", "EQ"));
-    assert_eq!((Tab::Lufs.name(), Tab::Lufs.label()), ("lufs", "LUFS"));
+fn a_mic_has_input_and_all_mics_an_output_lufs_and_a_single_tab_shows_no_row() {
+    let of = |target| Point::of(Some(LufsSpec { target }));
+    assert_eq!(Point::of(None), Point::None);
+    assert_eq!((of(None), of(Some(-25))), (Point::Out, Point::In));
+    let labels = |p: Point| tabs(p).iter().map(|t| t.label(p)).collect::<Vec<_>>();
+    assert_eq!(labels(Point::None), ["EQ"]);
+    assert_eq!(labels(Point::Out), ["EQ", "LUFS"]);
+    assert_eq!(labels(Point::In), ["EQ", "INPUT", "ALL MICS"]);
+    let rows = [Point::None, Point::Out, Point::In].map(tab_row);
+    assert_eq!(rows, [false, true, true]);
+    let shown = |kept| [Point::None, Point::Out, Point::In].map(|p| shown_tab(kept, p));
+    assert_eq!(shown(Tab::Eq), [Tab::Eq, Tab::Eq, Tab::Eq]);
+    assert_eq!(shown(Tab::Lufs), [Tab::Eq, Tab::Lufs, Tab::Lufs]);
+    assert_eq!(shown(Tab::Mics), [Tab::Eq, Tab::Eq, Tab::Mics]);
+    let names = [Tab::Eq, Tab::Lufs, Tab::Mics].map(Tab::name);
+    assert_eq!(names, ["eq", "lufs", "mics"]);
 }
 
 #[test]
-fn the_windows_are_ten_minutes_one_hour_and_three_hours() {
+fn the_windows_are_ten_minutes_one_hour_and_three_or_the_service() {
+    let ten = ("10 MIN", Window::Span(600_000));
+    let hour = ("1 H", Window::Span(3_600_000));
+    let three = ("3 H", Window::Span(10_800_000));
+    assert_eq!(windows(Point::Out), [ten, hour, three]);
     assert_eq!(
-        WINDOWS,
-        [("10 MIN", 600_000), ("1 H", 3_600_000), ("3 H", 10_800_000)]
+        windows(Point::In),
+        [ten, hour, ("SERVICE", Window::Service)]
     );
     assert_eq!(DEFAULT_SPAN_MS, 600_000);
     assert_eq!(MAX_SPAN_MS, 10_800_000);
@@ -69,6 +78,7 @@ fn a_live_window_ends_now_and_shows_no_now_chip() {
         span: 600_000,
         end: Some(500_000),
         day: None,
+        since: None,
     };
     assert!(!back.is_live());
     assert_eq!(back.window(1_000_000), (-100_000, 500_000));
@@ -85,6 +95,7 @@ fn a_window_chip_keeps_the_end_and_from_a_day_starts_at_its_first_reading() {
         span: 600_000,
         end: Some(500_000),
         day: None,
+        since: None,
     }
     .pick_span(10_800_000, NOW);
     assert_eq!(back.end, Some(500_000));
@@ -96,7 +107,8 @@ fn a_window_chip_keeps_the_end_and_from_a_day_starts_at_its_first_reading() {
         View {
             span: 3_600_000,
             end: Some(3_700_000),
-            day: None
+            day: None,
+            since: None,
         }
     );
     // A day whose start plus the window reaches now is the live edge.
@@ -110,6 +122,7 @@ fn now_and_today_go_back_to_the_live_edge_keeping_the_window() {
         span: 3_600_000,
         end: Some(500_000),
         day: None,
+        since: None,
     };
     assert_eq!(back.to_now(), View::live(3_600_000));
     let d = day(100_000, 5_000_000);
@@ -120,7 +133,8 @@ fn now_and_today_go_back_to_the_live_edge_keeping_the_window() {
         View {
             span: 3_600_000,
             end: None,
-            day: Some(d)
+            day: Some(d),
+            since: None,
         }
     );
     assert!(past.day_on(d));
@@ -154,7 +168,8 @@ fn a_drag_right_goes_back_in_time_and_never_past_now() {
         View {
             span: 600_000,
             end: Some(980_000),
-            day: None
+            day: None,
+            since: None,
         }
     );
     assert_eq!(View::panned(live, -10.0, 300.0, 1_000_000), live);
@@ -185,12 +200,51 @@ fn a_dragged_day_becomes_a_window_of_its_span_at_most_three_hours() {
 }
 
 #[test]
+fn the_service_window_runs_from_its_start_to_now() {
+    let running = Some(Service::Since(NOW - 5_000_000));
+    let v = View::opening(3_600_000, true, running);
+    assert_eq!(v.window(NOW), (NOW - 5_000_000, NOW));
+    assert_eq!(v.window(NOW + 1000), (NOW - 5_000_000, NOW + 1000));
+    assert!(v.is_live() && v.service_on(running) && !v.chip_on(3_600_000));
+    assert_eq!(v.state(), "live");
+    // At least a minute, at most the day the hub answers.
+    let began = |ago: i64| View::live(600_000).pick_service(Service::Since(NOW - ago));
+    assert_eq!(began(1000).window(NOW), (NOW - 60_000, NOW));
+    assert_eq!(began(2 * DAY_MS).window(NOW), (NOW - DAY_MS, NOW));
+    // Another window, NOW › and a drag leave it, a drag with its span.
+    assert_eq!(v.pick_span(600_000, NOW), View::live(600_000));
+    assert_eq!(v.to_now(), View::live(3_600_000));
+    let dragged = View::panned(v, 30.0, 300.0, NOW);
+    assert_eq!((dragged.span, dragged.since), (5_000_000, None));
+    assert_eq!(dragged.end, Some(NOW - 500_000));
+    let long = View::panned(began(4 * HOUR_MS), 30.0, 300.0, NOW);
+    assert_eq!(long.span, MAX_SPAN_MS);
+}
+
+#[test]
+fn a_kept_service_shows_whole_and_a_card_never_opens_on_it() {
+    let d = day(100_000, 5_000_000);
+    let past = Some(Service::Past(d));
+    let v = View::live(600_000).pick_service(Service::Past(d));
+    assert_eq!(v, View::live(600_000).pick_day(d, false));
+    assert!(v.service_on(past));
+    assert!(!v.service_on(Some(Service::Past(day(1, 2)))));
+    assert!(!v.service_on(None) && !View::live(600_000).service_on(None));
+    assert!(!View::live(600_000).service_on(past));
+    assert_eq!(View::opening(600_000, true, past), View::live(600_000));
+    assert_eq!(View::opening(600_000, true, None), View::live(600_000));
+    let running = Some(Service::Since(NOW));
+    assert_eq!(View::opening(600_000, false, running), View::live(600_000));
+}
+
+#[test]
 fn a_view_names_its_state() {
     assert_eq!(View::live(600_000).state(), "live");
     let back = View {
         span: 600_000,
         end: Some(1),
         day: None,
+        since: None,
     };
     assert_eq!(back.state(), "back");
     assert_eq!(back.pick_day(day(1, 2), false).state(), "day");
@@ -487,19 +541,6 @@ fn the_cursor_text_is_its_time_value_and_fader() {
         cursor_text(0, col(Some(-700), None), 0),
         "00:00:00 \u{b7} \u{2212}\u{221e}"
     );
-}
-
-#[test]
-fn an_input_point_names_its_target() {
-    assert_eq!(target_text(Some(-23)).as_deref(), Some("TARGET \u{2212}23"));
-    assert_eq!(target_text(Some(-14)).as_deref(), Some("TARGET \u{2212}14"));
-    assert_eq!(target_text(Some(0)).as_deref(), Some("TARGET 0"));
-    assert_eq!(target_text(Some(5)).as_deref(), Some("TARGET 5"));
-    assert_eq!(
-        target_text(Some(-128)).as_deref(),
-        Some("TARGET \u{2212}128")
-    );
-    assert_eq!(target_text(None), None);
 }
 
 #[test]

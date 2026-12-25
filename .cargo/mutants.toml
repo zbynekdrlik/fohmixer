@@ -556,7 +556,22 @@ exclude_re = [
   # layout's first AUTOTUNE target's set into the tested
   # behave::lufs_history::live_set (lufs-history.spec.ts sees a start and
   # a stop in the lane within seconds).
-  "fohmixer-ui/src/components/detail_lufs\\.rs.*(replace|in) (offset_at|wall_ms|Lh::fetch|Lh::fetch_days|Lh::tick|Lh::show|Lh::fader_now|Lh::edge_fader|Lh::live_now)( |$)",
+  # Lh::service, Lh::day, Lh::average and Lh::chips (#319) hand the card's
+  # signals (its mic, its view, the kept days) to the tested behave::trim
+  # (service, average, service_chips) and View::service_on: trim.spec.ts
+  # reads the SERVICE window, a past service's verdict, the AVERAGE line and
+  # the chips' results.
+  "fohmixer-ui/src/components/detail_lufs\\.rs.*(replace|in) (offset_at|wall_ms|Lh::fetch|Lh::fetch_days|Lh::tick|Lh::show|Lh::fader_now|Lh::edge_fader|Lh::live_now|Lh::service|Lh::day|Lh::average|Lh::chips)( |$)",
+  # The mics' input trims (#319): store/live/trims.rs read_trim_days (the
+  # kept days' fetch into their signal) and set_trim (one request over the
+  # socket, its answer to the warning); components/detail_trim.rs watch_days
+  # (the interval that reads them again) and Mic::new (the hub's item and
+  # the strip's name into signals); components/trim_change.rs strong_words
+  # (the tested behave::trim::words drawn). trim.spec.ts reads the verdict,
+  # the table and the warning, holds its key and reads Live's value.
+  "fohmixer-ui/src/store/live/trims\\.rs.*(replace|in) LiveStore::(read_trim_days|set_trim)( |$)",
+  "fohmixer-ui/src/components/detail_trim\\.rs.*(replace|in) (watch_days|Mic::new)( |$)",
+  "fohmixer-ui/src/components/trim_change\\.rs.*(replace|in) strong_words( |$)",
   # pages/ableset.rs (#90): take_return (location.hash read through the
   # tested behave::ableset::returns_to_tab, then history.replaceState
   # without it); ableset.spec.ts's sign-in comes back to #ableset and finds

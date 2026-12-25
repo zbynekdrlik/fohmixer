@@ -35,8 +35,8 @@ use std::collections::BTreeMap;
 
 use fohmixer_proto::client::{AutotuneState, LufsItem, RecState, ReverbState};
 use fohmixer_proto::lufs::LufsProblem;
-use fohmixer_proto::trim::TrimItem;
 use fohmixer_proto::sectors::SectorsDoc;
+use fohmixer_proto::trim::TrimItem;
 use serde_json::{Value, json};
 
 use crate::binding::SubSpec;
