@@ -26,6 +26,7 @@ Two branches: `master` (production) and `dev`. Work on `dev`; open a PR `dev` �
 - Listen (#210: the silent `FohMixer Listen` device, `jit.catch~` → `jit.net.send` to the hub, the selects, Opus on `/ws/audio`, the page's 🎧 key and WebCodecs player, the PC checks) → `.claude/rules/listen.md` (auto-loads on its files)
 - Claps from the surface (#220: the `+CLAPS` track, the `FohMixer Claps` MIDI effect and its UDP words, the hub's rule, the strip's TAP column, `[claps]`) → `.claude/rules/claps.md` (auto-loads on its files)
 - Vocal takes in Session slots (#299: the hub's rule, `[takes]`, a take's name; `tools/place-takes` that puts them into the arrangement after an event) → `.claude/rules/takes.md` (auto-loads on its files)
+- smixer in the MBC Live's place (#314: the switch, its command, both hubs' versions) → `.claude/rules/smixer.md` (auto-loads on its files)
 - The per-control UI usage log (#291: the generic capture by `data-testid`, automation's uses marked, `/api/ui-usage` and its summary, the day files) → `.claude/rules/ui-usage.md` (auto-loads on its files)
 - A plug-in's editor on the surface (#71: Live's `is_editor_open`, the window, capture, injected touch, the isolated Carla host, never in a running Live first; PR E's Pro-Q 4 screen: the protocol and binary frames, the close guard and its inert spot, the window backends, `eq-probe`) → `.claude/rules/plugin-window.md` (auto-loads on the hub's, proto's and UI's eq and plug-in-window files)
 

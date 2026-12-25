@@ -47,6 +47,7 @@ mod scenes;
 mod sectors;
 mod serve_until;
 mod setter;
+mod smixer;
 mod songmap;
 mod stage_aut;
 mod stopping;

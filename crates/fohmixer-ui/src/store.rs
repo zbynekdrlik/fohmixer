@@ -330,6 +330,8 @@ pub struct InstanceView {
     /// Live runs on the hub's PC without its script (#184 PR D, the hub's
     /// `script_missing`).
     pub script_missing: bool,
+    /// smixer stands in this Live's place (#314, the hub's `smixer`).
+    pub smixer: bool,
 }
 
 /// The hub values (STAGE AUT, #104), as the hub last sent them (review

@@ -672,6 +672,7 @@ mod tests {
             set_name: String::new(),
             linked: false,
             script_missing: false,
+            smixer: false,
         }
     }
 

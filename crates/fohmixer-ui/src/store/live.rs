@@ -675,6 +675,7 @@ impl LiveStore {
                 set_name,
                 linked,
                 script_missing,
+                smixer,
             } => self.on_instance(
                 name,
                 InstanceView {
@@ -683,6 +684,7 @@ impl LiveStore {
                     set_name,
                     linked,
                     script_missing,
+                    smixer,
                 },
             ),
             ServerMsg::Hub { key, value } => {
@@ -920,6 +922,9 @@ impl LiveStore {
             .flatten();
         let change = conn::instance_change(old.as_ref(), &view);
         let back = conn::back_online(old.as_ref(), &view);
+        if conn::other_mixer(old.as_ref(), &view) {
+            self.keep_back(&name);
+        }
         if change.pending {
             self.mark_pending(Some(name.as_str()));
         }

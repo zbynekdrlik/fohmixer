@@ -170,6 +170,32 @@ async fn the_task_tells_the_router_of_a_local_instance_only_and_each_change() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn smixer_in_lives_place_misses_no_script() {
+    // #314: smixer off, Live runs beside it.
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let cfg = InstanceCfg {
+        name: "mbc".into(),
+        port: 1,
+        link: None,
+    };
+    let at = |smixer| crate::smixer::Target { port: 1, smixer };
+    let (switch, target) = tokio::sync::watch::channel(at(true));
+    let events: crate::live::client::Events = Arc::new(|_, _| {});
+    let beat = crate::live::client::Beat::steady();
+    let (mbc, _task) = LiveHandle::spawn_dialing(&cfg, target, None, events, beat);
+    let task = tokio::spawn(watch(vec![mbc], tx, || true, CHECK_EVERY));
+    tokio::time::sleep(SCRIPT_MISSING_AFTER * 3).await;
+    assert!(rx.try_recv().is_err());
+    // Back to Live: a minute from now, not from the start.
+    switch.send(at(false)).unwrap();
+    tokio::time::sleep(SCRIPT_MISSING_AFTER - CHECK_EVERY).await;
+    assert!(rx.try_recv().is_err());
+    tokio::time::sleep(CHECK_EVERY * 3).await;
+    assert!(rx.try_recv().is_ok());
+    task.abort();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_hub_with_two_local_lives_is_not_watched() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let live = vec![offline("band", None), offline("master", None)];

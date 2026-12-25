@@ -452,6 +452,31 @@ async fn an_answer_is_served_again_inside_the_window_and_walked_again_after_it()
 }
 
 #[tokio::test]
+async fn an_answer_about_the_other_mixer_is_never_served() {
+    // #314: camera-box's guard before a stream test.
+    let (handle, calls, _) = live(mbc());
+    let events = EventLog::off();
+    let proofs = StreamProofs::default();
+    assert!(proofs.answer(Some(&handle), &events).await.ok);
+    handle.set_smixer(true);
+    assert!(proofs.answer(Some(&handle), &events).await.ok);
+    assert_eq!(calls.load(Ordering::SeqCst), 6, "walked again at once");
+    proofs.answer(Some(&handle), &events).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 6);
+    // Switched while it reads: no proof of either, and not kept as one.
+    let proofs = StreamProofs::default();
+    let (answer, ()) = tokio::join!(proofs.answer(Some(&handle), &events), async {
+        while calls.load(Ordering::SeqCst) < 7 {
+            tokio::task::yield_now().await;
+        }
+        handle.set_smixer(false);
+    });
+    assert_eq!(answer.reason.as_deref(), Some(SWITCHED));
+    assert!(!answer.hand1_sync_only);
+    assert!(proofs.answer(Some(&handle), &events).await.ok);
+}
+
+#[tokio::test]
 async fn requests_together_make_one_walk() {
     let (handle, calls, _) = live(mbc());
     let events = EventLog::off();

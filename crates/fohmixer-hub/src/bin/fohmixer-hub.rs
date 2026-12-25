@@ -56,7 +56,7 @@ use fohmixer_hub::provision::{self, ProvisionError};
 use fohmixer_proto::roles::Role;
 use tokio::sync::oneshot;
 
-const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
+const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | smixer [on [port] | off] | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("FOHMIXER_DATA").unwrap_or_else(|_| ".".to_string()))
@@ -80,6 +80,7 @@ fn main() -> ExitCode {
         ["link", "set-secret"] => link_secret_command(),
         ["automation", "set-token"] => automation_command(fohmixer_hub::automation::AUTOMATION),
         ["stream-proof", "set-token"] => automation_command(fohmixer_hub::automation::STREAM_PROOF),
+        ["smixer", rest @ ..] => smixer_command(rest),
         ["config", "check", file] => config_command(file),
         ["layout", "check", layout, config] => layout_command(layout, config),
         ["markers", "plan", layout] => plan_command(layout),
@@ -155,6 +156,29 @@ fn link_secret_command() -> ExitCode {
         }
         Err(e) => {
             eprintln!("fohmixer-hub: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `smixer [on [port] | off]` (#314): which mixer the instance `mbc` is.
+/// Exit 0 with what holds on stdout, 2 for bad words, 1 on an error. The
+/// running hub takes it within `smixer::CHECK_EVERY`.
+fn smixer_command(words: &[&str]) -> ExitCode {
+    let ask = match fohmixer_hub::smixer::ask(words) {
+        Ok(ask) => ask,
+        Err(why) => {
+            eprintln!("fohmixer-hub: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    match fohmixer_hub::smixer::run(&data_dir(), ask) {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("fohmixer-hub: {e:#}");
             ExitCode::FAILURE
         }
     }

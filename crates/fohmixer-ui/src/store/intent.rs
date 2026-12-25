@@ -476,6 +476,16 @@ impl<F> Intents<F> {
         out
     }
 
+    /// `instance` is another mixer from page time `now` on (#314): a write
+    /// the old one did not confirm is `not_sent`, never the new one's.
+    pub fn other_mixer(&mut self, instance: &str, now: f64) {
+        for open in self.open.values_mut() {
+            if open.instance == instance {
+                open.not_sent.get_or_insert(now);
+            }
+        }
+    }
+
     /// An ack item from the hub.
     pub fn ack(&mut self, item: &AckItem) -> Acked<F> {
         let Some(open) = self.open.get(&item.key) else {

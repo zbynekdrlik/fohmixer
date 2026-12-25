@@ -10,11 +10,10 @@
 //! announces nor streams.
 #![cfg(unix)]
 
-use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::support::{Host, TestHub, repo, runtime, serial};
+use crate::support::{Host, TestHub, free_port, repo, runtime, serial};
 use fohmixer_hub::config::Config;
 use fohmixer_proto::listen::frames::FRAME_SAMPLES;
 use fohmixer_proto::listen::{FRAME, SAMPLE_RATE};
@@ -28,19 +27,6 @@ const OTHER: &str = "Hand3 #";
 
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-/// A port free now on 127.0.0.1 for both UDP and TCP (the hub binds it right
-/// after).
-fn free_port() -> u16 {
-    for _ in 0..64 {
-        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let port = udp.local_addr().unwrap().port();
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
-    panic!("no port free for both UDP and TCP");
-}
 
 fn site() -> PathBuf {
     repo().join("sim").join("fixtures").join("test-site.json")

@@ -555,7 +555,13 @@ pub fn StripView(
     let hint = move || {
         down.try_get()
             .flatten()
-            .and_then(|word| word.hint(&hint_of))
+            .and_then(|word| {
+                let smixer = store
+                    .instances
+                    .try_with(|all| all.get(&hint_of).is_some_and(|view| view.smixer))
+                    .unwrap_or(false);
+                word.hint(&hint_of, smixer)
+            })
             .map(|text| {
                 view! { <span class="strip-hint" data-testid="strip-hint">{text}</span> }
             })

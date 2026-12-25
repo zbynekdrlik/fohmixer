@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
 import {
+  HUB_SOCKET,
   LiveClient,
   MBC_BASE,
   frames,
@@ -27,12 +28,13 @@ import {
 const IPAD = { width: 1194, height: 834 };
 const UP = 15_000;
 const VOLUME = "live_set tracks 0 mixer_device volume";
+const SMIXER_HINT = "Start smixer on the MBC PC. The faders come back by themselves.";
 const MBC_HINT = "Start Live on the MBC PC. The faders come back by themselves.";
 
 /** Every MBC strip on the page is down and shows the MBC PC's hint, read in
  * one task inside the page (#192: the page re-creates a Live's strips when
  * it recomposes their lines). */
-async function mbcStripsSayStartOnTheMbcPc(page: Page) {
+async function mbcStripsSayStartOnTheMbcPc(page: Page, said = MBC_HINT) {
   const wrong = () =>
     page.evaluate((hint) => {
       const strips = [...document.querySelectorAll('[data-testid="strip"][data-instance="mbc"]')];
@@ -44,7 +46,7 @@ async function mbcStripsSayStartOnTheMbcPc(page: Page) {
             s.querySelector('[data-testid="strip-hint"]')?.textContent !== hint,
         )
         .map((s) => `${s.getAttribute("data-label")}: ${s.getAttribute("data-live")}`);
-    }, MBC_HINT);
+    }, said);
   await expect.poll(wrong, { timeout: UP, message: "every MBC strip down with the MBC PC's hint" }).toEqual([]);
 }
 
@@ -104,6 +106,7 @@ test.describe("The MBC hub and its instance link (#184)", () => {
         await harness("/host/mbc/restart");
       }
       await harness("/mbc-hub/start").catch(() => undefined);
+      await harness("/mbc-hub/smixer", { on: false });
       const bearer = await token();
       await until(() => mbcOnline(bearer), (on) => on, "mbc back online on the FOH hub", UP);
       live ??= await LiveClient.open();
@@ -257,6 +260,74 @@ test.describe("The MBC hub and its instance link (#184)", () => {
       });
     await expect.poll(stillDown, { timeout: UP, message: "every MBC strip back on, no hint" }).toEqual([]);
     await expect(sectorStrips(page, "lu")).toHaveCount(6);
+  });
+
+  test("with smixer in the MBC Live's place neither page says to start Live, and back it is Live again (#314)", async ({ page, context }) => {
+    await setSectors(FOH_DOC);
+    await page.setViewportSize(IPAD);
+    await openSurface(page);
+    await expect(sectorStrips(page, "rd")).toHaveCount(2, { timeout: UP });
+    const mbc = await context.newPage();
+    const errors: string[] = [];
+    mbc.on("console", (m) => {
+      if (m.type() === "error" || m.type() === "warning") errors.push(m.text());
+    });
+    mbc.on("pageerror", (e) => errors.push(String(e)));
+    await openMbc(mbc);
+    await expect(sectorStrips(mbc, "lu")).toHaveCount(6, { timeout: UP });
+    // smixer does not answer; the MBC Live runs all the time.
+    await harness("/mbc-hub/smixer", { on: true });
+    for (const p of [mbc, page]) await mbcStripsSayStartOnTheMbcPc(p, SMIXER_HINT);
+    await harness("/mbc-hub/smixer", { on: false });
+    for (const p of [mbc, page]) {
+      const strips = p.locator('[data-testid="strip"][data-instance="mbc"]');
+      await expect(strips.and(p.locator("[data-live]"))).toHaveCount(0, { timeout: UP });
+      await expect(p.getByTestId("strip-hint")).toHaveCount(0);
+    }
+    // The faders move Live again.
+    live = await LiveClient.open();
+    await live.cmd("mbc", [{ target: VOLUME, name: "set_prop", args: { prop: "value", value: 0.42 } }]);
+    const fader = mbcStrip(mbc, "Hand 1").getByTestId("fader");
+    await expect.poll(() => faderValue(fader), { timeout: UP }).toBeCloseTo(0.42, 3);
+    await mbc.close();
+    expect(errors).toEqual([]);
+  });
+
+  test("a write the old mixer never confirmed is not sent to the new one (#314)", async ({ page }) => {
+    // The page hears no ack, so its write stays open across the switch, and
+    // the finger stays on the fader, so its age keeps nothing back.
+    const writes: string[] = [];
+    await page.routeWebSocket(HUB_SOCKET, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        if (typeof message === "string" && /"type":"sets?"/.test(message)) writes.push(message);
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        if (typeof message === "string" && message.includes('"type":"ack"')) return;
+        ws.send(message);
+      });
+    });
+    await openMbc(page);
+    const fader = mbcStrip(page, "Hand 1").getByTestId("fader");
+    await expect.poll(() => faderValue(fader), { timeout: UP }).toBeCloseTo(0.85, 2);
+    const box = (await fader.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    try {
+      for (let i = 1; i <= 4; i++) await page.mouse.move(x, y + 8 * i);
+      await expect.poll(() => writes.length).toBeGreaterThan(0);
+      await harness("/mbc-hub/smixer", { on: true });
+      await mbcStripsSayStartOnTheMbcPc(page, SMIXER_HINT);
+      const before = writes.length;
+      await harness("/mbc-hub/smixer", { on: false });
+      await expect(page.getByTestId("strip-hint")).toHaveCount(0, { timeout: UP });
+      await frames(page);
+      expect(writes.slice(before), "nothing sent again to the other mixer").toEqual([]);
+    } finally {
+      await page.mouse.up();
+    }
   });
 
   for (const size of [IPAD, { width: 844, height: 390 }]) {

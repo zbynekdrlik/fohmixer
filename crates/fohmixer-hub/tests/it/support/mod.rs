@@ -7,8 +7,9 @@
 //! host-free tests (layout, auth) also run on Windows, the hub's platform.
 #![allow(dead_code)] // on Windows the Unix-only test modules are left out
 
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use fohmixer_hub::config::{Config, InstanceCfg};
@@ -56,6 +57,25 @@ pub fn ports() -> std::sync::MutexGuard<'static, ()> {
 /// The repository root.
 pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A port free now on 127.0.0.1 for both UDP and TCP, for a hub that binds it
+/// later. Never one the OS gives out itself (port 0, a client's own end):
+/// those start at 32768 on Linux and 49152 on Windows, and one of them is
+/// taken now and then between this look and the hub's bind; the hub then
+/// runs on without its listener.
+pub fn free_port() -> u16 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // Test processes that run side by side start far from each other.
+    let start = std::process::id().wrapping_mul(7919);
+    (0..20_000)
+        .map(|_| start.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed)) % 20_000)
+        .map(|n| 10_000 + u16::try_from(n).unwrap())
+        .find(|port| {
+            let at = ("127.0.0.1", *port);
+            UdpSocket::bind(at).is_ok() && TcpListener::bind(at).is_ok()
+        })
+        .expect("a port free for both UDP and TCP")
 }
 
 /// A hub running in this process on 127.0.0.1, port 0.

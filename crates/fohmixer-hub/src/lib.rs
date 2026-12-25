@@ -111,6 +111,7 @@ pub mod sealed;
 pub mod secrets;
 pub mod sectors;
 pub mod setter;
+pub mod smixer;
 pub mod stream_proof;
 #[cfg(test)]
 pub(crate) mod test_keys;
@@ -451,6 +452,7 @@ impl HubInner {
             .instances
             .iter()
             .map(|cfg| {
+                let smixer = self.live.get(&cfg.name).is_some_and(LiveHandle::smixer);
                 let snap = self
                     .live
                     .get(&cfg.name)
@@ -458,7 +460,7 @@ impl HubInner {
                     .unwrap_or_default();
                 InstanceStatus {
                     name: cfg.name.clone(),
-                    port: cfg.port,
+                    port: self.live.get(&cfg.name).map_or(cfg.port, LiveHandle::port),
                     online: snap.online,
                     busy: snap.busy,
                     set_name: snap.info.set_name,
@@ -474,7 +476,9 @@ impl HubInner {
                     script_missing: router::script_shown(
                         snap.online,
                         router.script_missing.contains(&cfg.name),
+                        smixer,
                     ),
+                    smixer,
                 }
             })
             .collect();
@@ -591,6 +595,14 @@ impl Hub {
             }
             secret
         };
+        // smixer in the MBC Live's place (#314): where `mbc` is, for its
+        // client and the instance link.
+        let switcher = smixer::switched(&config.instances)
+            .map(|cfg| smixer::Switcher::open(&config.data_dir, cfg));
+        let target_of = |cfg: &config::InstanceCfg| match &switcher {
+            Some(switcher) if smixer::switched(&config.instances) == Some(cfg) => switcher.target(),
+            _ => smixer::fixed(cfg),
+        };
         let mut live = BTreeMap::new();
         for instance in &config.instances {
             let linked_lufs = instance.link.is_some().then(|| {
@@ -601,8 +613,13 @@ impl Hub {
                 ))
             });
             let events = live_events(router_tx.clone(), linked_lufs);
-            let (handle, task) =
-                LiveHandle::spawn_dialing(instance, link_secret.clone(), events, beat.clone());
+            let (handle, task) = LiveHandle::spawn_dialing(
+                instance,
+                target_of(instance),
+                link_secret.clone(),
+                events,
+                beat.clone(),
+            );
             live.insert(instance.name.clone(), handle);
             tasks.push(task);
         }
@@ -727,13 +744,14 @@ impl Hub {
         let link_tap = config.link.as_ref().map(|_| link::server::tap());
         let link = match (&config.link, &link_tap) {
             (Some(cfg), Some(tap)) => {
-                let script_port = config
+                let target = config
                     .instances
                     .iter()
                     .find(|i| i.name == cfg.instance)
-                    .map_or(0, |i| i.port);
+                    .map(&target_of)
+                    .context("[link] instance is none of the hub's")?;
                 let (state, task) =
-                    link::server::spawn(cfg, script_port, link_secret.clone(), tap, events.clone());
+                    link::server::spawn(cfg, target, link_secret.clone(), tap, events.clone());
                 tasks.push(task);
                 Some(state)
             }
@@ -796,6 +814,9 @@ impl Hub {
                 router_tx.clone(),
                 router::LUFS_TICK,
             )));
+        }
+        if let Some(switcher) = switcher {
+            tasks.push(tokio::spawn(switcher.run(smixer::CHECK_EVERY)));
         }
         // `script missing` (#184 PR D): Live running without its script.
         tasks.push(tokio::spawn(script_watch::watch(

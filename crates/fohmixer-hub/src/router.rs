@@ -1597,6 +1597,12 @@ impl Router {
             // The hub's event sink takes a link's LUFS datagrams
             // (`live_events`): none reaches the router.
             LiveEvent::Lufs { .. } => {}
+            LiveEvent::Smixer { on, port } => {
+                self.io
+                    .events
+                    .record("smixer", script::smixer_fields(instance, on, port));
+                self.broadcast_instance(instance);
+            }
             LiveEvent::Closed { why } => {
                 // The script's reason (PR #146 review M5), before its
                 // disconnect: a silent hub's close tells from a crash.
@@ -1680,6 +1686,7 @@ impl Router {
     /// An instance's state for one client.
     fn send_instance(&self, outbox: &Outbox, name: &str) {
         let state = self.states.get(name).cloned().unwrap_or_default();
+        let smixer = self.live.get(name).is_some_and(LiveHandle::smixer);
         outbox.instance(
             name,
             state.online,
@@ -1689,7 +1696,12 @@ impl Router {
                 busy: state.busy,
                 set_name: state.set_name,
                 linked: self.live.get(name).is_some_and(LiveHandle::linked),
-                script_missing: script::shown(state.online, self.script_missing.contains(name)),
+                script_missing: script::shown(
+                    state.online,
+                    self.script_missing.contains(name),
+                    smixer,
+                ),
+                smixer,
             },
         );
     }
@@ -3170,6 +3182,7 @@ mod tests {
             set_name: String::new(),
             linked: false,
             script_missing: false,
+            smixer: false,
         };
         for outbox in [&a, &b] {
             assert_eq!(outbox.take().unwrap(), vec![state.clone(), link(301.0)]);

@@ -489,6 +489,10 @@ pub enum ServerMsg {
         /// from an older hub and while the instance is online.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         script_missing: bool,
+        /// The instance is smixer, not Live (#314): a page never says to
+        /// start Live for it; absent (false) from an older hub.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        smixer: bool,
     },
     /// A hub value (STAGE AUT).
     Hub { key: String, value: Value },
@@ -1450,6 +1454,10 @@ pub struct InstanceStatus {
     /// (#184, `script missing`); absent (false) in an older hub's answer.
     #[serde(default)]
     pub script_missing: bool,
+    /// The instance is smixer, not Live (#314); absent (false) in an older
+    /// hub's answer.
+    #[serde(default)]
+    pub smixer: bool,
 }
 
 /// How long a local instance stays offline while Live runs before the hub

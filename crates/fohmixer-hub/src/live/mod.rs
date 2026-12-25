@@ -166,6 +166,9 @@ pub enum Frame {
     },
     /// A LUFS datagram an instance link passed on (#184): its bytes.
     Lufs(Vec<u8>),
+    /// An instance link says which mixer it leads to (#314): smixer, or
+    /// Live.
+    Smixer(bool),
 }
 
 fn text_of(value: Option<&Value>) -> String {
@@ -257,6 +260,11 @@ pub fn parse_frame(text: &str) -> Result<Frame, String> {
                 .map(Frame::Lufs)
                 .map_err(|e| format!("lufs osc is no base64: {e}"))
         }
+        "smixer" => message
+            .get("on")
+            .and_then(Value::as_bool)
+            .map(Frame::Smixer)
+            .ok_or_else(|| "smixer without on".to_string()),
         other => Err(format!("unknown event {other:?}")),
     }
 }
@@ -271,6 +279,22 @@ mod tests {
         assert_eq!(
             parse_frame(r#"{"event":"lufs","osc":"AAEC/w=="}"#),
             Ok(Frame::Lufs(vec![0, 1, 2, 255]))
+        );
+    }
+
+    #[test]
+    fn a_smixer_frame_says_which_mixer() {
+        assert_eq!(
+            parse_frame(r#"{"event":"smixer","on":true}"#),
+            Ok(Frame::Smixer(true))
+        );
+        assert_eq!(
+            parse_frame(r#"{"event":"smixer","on":false}"#),
+            Ok(Frame::Smixer(false))
+        );
+        assert_eq!(
+            parse_frame(r#"{"event":"smixer"}"#),
+            Err("smixer without on".to_string())
         );
     }
 

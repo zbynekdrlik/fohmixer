@@ -199,7 +199,10 @@ exclude_re = [
   # trace::seq_of; set_together now hands it the same value for each);
   # fader-link.spec.ts drags a linked leader and Podklady All on tags and
   # reads every batch of the drag at the hub carrying all of their keys.
-  "fohmixer-ui/src/store/live/writes\\.rs.*(replace|in) LiveStore::(on_ack|resend|set|set_each|set_together|sent_set|release|touch|intent_state|intent_view|live_value|note_intents)( |$)",
+  # #314 added keep_back (the tested Intents::other_mixer with the page clock,
+  # on the tested conn::other_mixer); mbc-link.spec.ts holds an unconfirmed
+  # write across a switch of the MBC mixer and reads no write after it.
+  "fohmixer-ui/src/store/live/writes\\.rs.*(replace|in) LiveStore::(on_ack|resend|keep_back|set|set_each|set_together|sent_set|release|touch|intent_state|intent_view|live_value|note_intents)( |$)",
   # store/live/deck.rs (#52): the Stream Deck's glue, one function at a time:
   # on_deck, on_deck_keys and on_deck_ack (the hub's messages into the
   # signals and the tested DeckWaiting), deck_view and deck_hello (the tab's

@@ -7,7 +7,7 @@ use std::net::{SocketAddr, UdpSocket};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::support::{TestHub, runtime, serial};
+use crate::support::{TestHub, free_port, runtime, serial};
 use fohmixer_hub::config::Config;
 use fohmixer_proto::client::HubStatus;
 use fohmixer_proto::lufs::wire::{
@@ -15,12 +15,6 @@ use fohmixer_proto::lufs::wire::{
 };
 
 const SECS_5: Duration = Duration::from_secs(5);
-
-/// A UDP port free now on 127.0.0.1 (the hub binds it right after).
-fn free_port() -> u16 {
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    socket.local_addr().unwrap().port()
-}
 
 fn config(dir: &Path, port: u16) -> Config {
     let mut config = Config::defaults(dir);
