@@ -149,6 +149,10 @@ WebSocket server is bound. Control lines on stdin (never over the WebSocket):
                                 prints ``LISTENRACK <0|1>``, the Device On of
                                 the newest Listen device's rack there (#238),
                                 or ``LISTENRACK -1`` (no device, no rack)
+    listenpause <track|return|master> <index> <ms>
+                                the newest Listen device there streams nothing
+                                for that long, its sound lost (#320); prints
+                                ``LISTENPAUSE <ms>`` or ``LISTENPAUSE -1``
     drain hold|resume           stop the script's command drain between ticks
                                 (requests wait in its inbox) or let it run
                                 again (#243); prints ``DRAIN held`` /
@@ -567,10 +571,14 @@ def maxdev_answer(main_thread, song, line, maxdevs):
     return f"{word} {main_thread.call(lambda: maxdev.reading_control(maxdevs, song, parsed))}"
 
 
+# The Listen devices' lines (#210).
+LISTEN_WORDS = ("listendev", "tone", "streamed", "listenrack", "listenload", "listenpause")
+
+
 def listendev_answer(main_thread, song, line, listens):
     """A Listen device line's answer (#210), or None for another line."""
     words = line.split()
-    if not words or words[0] not in ("listendev", "tone", "streamed", "listenrack", "listenload"):
+    if not words or words[0] not in LISTEN_WORDS:
         return None
     word = words[0].upper()
     if words[0] == "listenload":

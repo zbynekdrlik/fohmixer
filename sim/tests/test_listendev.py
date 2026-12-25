@@ -210,6 +210,23 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(device.streamed, before)
         conn.close()
 
+    def test_a_pause_streams_nothing_and_loses_its_sound(self):
+        # #320: the recording's hole.
+        device = self.devs.add(self.song.tracks[1], rack=False)
+        self.announce()
+        self.poll(device, True)
+        self.until(lambda: device.conn is not None)
+        self.until(lambda: device.streamed > 0, lambda: self.frame(device))
+        self.devs.pause(device, 1.0)
+        before = device.streamed
+        self.clock.now += 0.99
+        self.frame(device)
+        self.tick()
+        self.assertEqual(device.streamed, before)
+        self.clock.now += 0.1
+        self.until(lambda: device.streamed > before, lambda: self.frame(device))
+        self.assertLess(device.streamed - before, 0.5 * listendev.RATE, "the second is lost")
+
     def test_the_hubs_move_takes_another_port_and_announces_it_off(self):
         # #264: the move is the Rust wire's bytes; the device leaves its
         # port, announces the new one, and is off (its load's bang).
@@ -354,6 +371,8 @@ class LineTest(unittest.TestCase):
         self.assertEqual(self.line("tone track 1 440"), "TONE 440")
         self.assertEqual(self.devs.on(self.song.tracks[1])[-1].tone, 440.0)
         self.assertEqual(self.line("streamed track 1"), "STREAMED 0")
+        self.assertEqual(self.line("listenpause track 1 1000"), "LISTENPAUSE 1000")
+        self.assertTrue(self.devs.on(self.song.tracks[1])[-1].paused(0.0))
         self.assertEqual(self.line("listendev track 1 remove"), "LISTENDEV 1")
         names = [d.name for d in self.song.tracks[1].devices]
         self.assertIn(listendev.RACK_NAME, names)
@@ -392,6 +411,9 @@ class LineTest(unittest.TestCase):
             ("listendev track 1 add rack 96000 off", "LISTENDEV"),
             ("listenrack track x", "LISTENRACK"),
             ("listenrack track 1 1", "LISTENRACK"),
+            ("listenpause track 1", "LISTENPAUSE"),
+            ("listenpause track 1 1s", "LISTENPAUSE"),
+            ("listenpause track 99 5", "LISTENPAUSE"),
             ("listendev track 99 add", "LISTENDEV"),
             ("listendev track 1 remove", "LISTENDEV"),
             ("listendev track 1 remove rack", "LISTENDEV"),
