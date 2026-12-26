@@ -219,13 +219,21 @@ pub fn version_line(state: &HubState) -> String {
     }
 }
 
-/// Whether `next` differs from `prev` enough for a log line: another kind of
-/// state or another hub build. A hub that does not answer for another reason
-/// is the same outage.
-pub fn changed(prev: &HubState, next: &HubState) -> bool {
-    match (prev, next) {
-        (HubState::Down(_), HubState::Down(_)) => false,
-        _ => prev != next,
+/// What the log has of the hub since it last went up or down, so that a state
+/// is told once and not at each look.
+#[derive(Debug, Default)]
+pub struct Told(Vec<HubState>);
+
+impl Told {
+    /// Whether the log has to say `state`, as told from now on: the hub went
+    /// up or down, or it is another build.
+    pub fn is_news(&mut self, state: &HubState) -> bool {
+        let is_same = match (self.0.last(), state) {
+            (Some(HubState::Down(_)), HubState::Down(_)) => true,
+            (last, state) => last == Some(state),
+        };
+        self.0 = vec![state.clone()];
+        !is_same
     }
 }
 
@@ -339,27 +347,43 @@ mod tests {
         assert_eq!(version_line(&down("x")), "Hub: not answering");
     }
 
-    #[test]
-    fn a_new_kind_of_state_is_a_change() {
-        assert!(changed(&HubState::Unknown, &up("1.0.0", "a")));
-        assert!(changed(&HubState::Unknown, &down("x")));
-        assert!(changed(&up("1.0.0", "a"), &down("x")));
-        assert!(changed(&down("x"), &up("1.0.0", "a")));
-        assert!(changed(&up("1.0.0", "a"), &HubState::Unknown));
+    /// What the log says of these states, one after the other.
+    fn log_of<const N: usize>(states: [HubState; N]) -> [bool; N] {
+        let mut told = Told::default();
+        states.map(|state| told.is_news(&state))
     }
 
     #[test]
-    fn the_same_state_is_no_change() {
-        assert!(!changed(&HubState::Unknown, &HubState::Unknown));
-        assert!(!changed(&up("1.0.0", "a"), &up("1.0.0", "a")));
-        // The same outage for another reason.
-        assert!(!changed(&down("x"), &down("http status: 503")));
+    fn the_log_says_when_the_hub_goes_up_or_down() {
+        let (hub, gone) = (up("1.0.0", "a"), down("refused"));
+        assert_eq!(log_of([gone.clone(), hub.clone()]), [true, true]);
+        // A second outage for the same reason too.
+        assert_eq!(log_of([gone.clone(), hub, gone]), [true, true, true]);
     }
 
     #[test]
-    fn another_build_is_a_change() {
-        assert!(changed(&up("1.0.0", "a"), &up("1.0.1", "a")));
-        assert!(changed(&up("1.0.0", "a"), &up("1.0.0", "b")));
+    fn a_state_that_stays_is_told_once() {
+        let (hub, gone) = (up("1.0.0", "a"), down("refused"));
+        assert_eq!(log_of([hub.clone(), hub]), [true, false]);
+        assert_eq!(log_of([gone.clone(), gone]), [true, false]);
+    }
+
+    #[test]
+    fn another_build_is_told() {
+        let builds = [up("1.0.0", "a"), up("1.0.1", "a"), up("1.0.1", "b")];
+        assert_eq!(log_of(builds), [true, true, true]);
+        // The one before again: a rollback.
+        let back = [up("1.0.0", "a"), up("1.0.1", "a"), up("1.0.0", "a")];
+        assert_eq!(log_of(back), [true, true, true]);
+    }
+
+    /// The text over the icon has no reason, so the log has each of them; a
+    /// closed port is refused at one look and out of time at the next.
+    #[test]
+    fn each_reason_of_an_outage_is_told_once() {
+        let (refused, late) = (down("refused"), down("timeout"));
+        let states = [refused.clone(), late.clone(), refused, late, down("503")];
+        assert_eq!(log_of(states), [true, true, false, false, true]);
     }
 
     #[test]

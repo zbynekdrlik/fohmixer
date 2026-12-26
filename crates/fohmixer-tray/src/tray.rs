@@ -25,7 +25,7 @@ use wstack_tray::{Ended, Line, Picture, Shown, Tray, ask, copy, open};
 use crate::args::{self, Command};
 use crate::front::{self, Step, Watch};
 use crate::links::{Follow, Links};
-use crate::view::{self, Do, HubState, Item, OpenStep};
+use crate::view::{self, Do, HubState, Item, OpenStep, Told};
 
 /// This tray's version (the workspace's).
 const TRAY_VERSION: &str = fohmixer_proto::VERSION;
@@ -146,6 +146,7 @@ struct Hub {
     /// Those of `follow`, for what a click opens.
     links: Arc<Mutex<Links>>,
     state: HubState,
+    told: Told,
     /// The icon is there, and so is the watch of the app window.
     is_shown: bool,
 }
@@ -158,6 +159,7 @@ impl Hub {
             follow: Follow::new(data_dir),
             links: Arc::new(Mutex::new(Links::defaults())),
             state: HubState::Unknown,
+            told: Told::default(),
             is_shown: false,
         };
         hub.read_links();
@@ -199,7 +201,7 @@ impl Hub {
             Ok(info) => HubState::Up(info),
             Err(e) => HubState::Down(e.to_string()),
         };
-        if view::changed(&self.state, &state) {
+        if self.told.is_news(&state) {
             log_state(&state);
         }
         self.state = state;
