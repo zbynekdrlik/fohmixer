@@ -23,7 +23,7 @@ script prints the build's errors and ends with 1.
 
 The options are the main run's without --in-diff, --shard and --output: the
 script selects the mutants by name (--re) and writes to <out>/recheck. Pass
---jobs 1 so no second mutant loads the runner. Exit status, as cargo-mutants:
+--in-place (or --jobs 1) so no second mutant loads the runner. Exit status, as cargo-mutants:
 0 every catch holds (caught again, also by a timeout at the generous bound: a
 hang), 2 a mutant survived its recheck (its first catch was false), 3 a
 recheck timed out; 1 the recheck did not run, did not test every selected
