@@ -1,7 +1,8 @@
 //! The API routes by role (#184, spec §6.4): one table decides every route
 //! ([`route_role`], [`API_PATHS`]), [`role_gate`] enforces it on every
 //! matched API route (a route with no decision is refused to everyone), and
-//! [`status_for`] is the status an MBC login is served.
+//! [`status_for`] is the status an MBC login is served. What a role opens is
+//! named role by role ([`opens`]): one that is added opens nothing.
 
 use std::net::SocketAddr;
 
@@ -12,20 +13,24 @@ use axum::{
     response::Response,
 };
 use fohmixer_proto::client::{HubStatus, LayoutStatus};
-use fohmixer_proto::roles::{MBC_INSTANCE, Role};
+use fohmixer_proto::roles::Role;
 
 use wstack_login::{LOGIN, LOGOUT, SESSION};
 
 use crate::Hub;
-use crate::routes::error_response;
+use crate::routes::{error_response, review};
 
 /// Who may call an API route (#184).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteAccess {
     /// No login: the version, the pages' reports, the login itself.
     Open,
-    /// Any login; the handler serves a role its own view.
-    AnyRole,
+    /// A login that mixes, the engineer's or the MBC operator's; the handler
+    /// serves a role its own view.
+    Mixer,
+    /// The recordings of the band's mix (#320): the engineer's and the
+    /// review's login, to read.
+    Review,
     /// The engineer's login only: an MBC login gets 403 `ROLE`.
     EngineerOnly,
     /// No login: the handler checks the automation token itself (#207,
@@ -55,6 +60,11 @@ pub const API_PATHS: &[&str] = &[
     "/api/mbc/stream-proof",
     "/api/ui-usage",
     "/api/ui-usage/summary",
+    review::DAYS,
+    review::SONGS,
+    review::HISTORY,
+    review::SOUND,
+    review::LOOKS,
     "/ws",
     "/ws/audio",
 ];
@@ -71,10 +81,13 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
         // handler serves a role its own Live set's. The pages' uses (#291): a
         // logged-in page's only.
         "/api/layout" | "/api/status" | "/api/lufs/history" | "/api/lufs/days"
-        | "/api/trim/days" | "/ws" | "/ws/audio" | "/api/ui-usage" => Some(RouteAccess::AnyRole),
+        | "/api/trim/days" | "/ws" | "/ws/audio" | "/api/ui-usage" => Some(RouteAccess::Mixer),
         // The UI usage's summary (#291): every page's uses.
         "/api/markers/migration" | "/api/eq/picture" | "/api/songmap" | "/api/ui-usage/summary" => {
             Some(RouteAccess::EngineerOnly)
+        }
+        review::DAYS | review::SONGS | review::HISTORY | review::SOUND | review::LOOKS => {
+            Some(RouteAccess::Review)
         }
         "/api/scene" | "/api/mbc/stream-proof" => Some(RouteAccess::Automation),
         _ => None,
@@ -84,10 +97,23 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
 /// Whether a request of `role` (none: no login, which the handler answers
 /// 401) is refused before its handler.
 pub fn refused(access: Option<RouteAccess>, role: Option<Role>) -> bool {
-    match access {
-        None => true,
-        Some(RouteAccess::Open | RouteAccess::AnyRole | RouteAccess::Automation) => false,
-        Some(RouteAccess::EngineerOnly) => role.is_some_and(|role| role != Role::Engineer),
+    match (access, role) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(access), Some(role)) => !opens(role, access),
+    }
+}
+
+/// Whether the login of `role` opens a route of `access`.
+fn opens(role: Role, access: RouteAccess) -> bool {
+    match role {
+        Role::Engineer => true,
+        Role::Mbc => matches!(
+            access,
+            RouteAccess::Open | RouteAccess::Mixer | RouteAccess::Automation
+        ),
+        // What needs no login, and the recordings.
+        Role::Review => matches!(access, RouteAccess::Open | RouteAccess::Review),
     }
 }
 
@@ -128,17 +154,19 @@ pub async fn role_gate(
     role_forbidden()
 }
 
-/// The status an MBC login is served: its Live set only, the layout's
-/// revision and that set's unresolved bindings, and nothing of the FOH
-/// side (every other field empty). The engineer's is the whole status.
+/// The status `role` is served: the engineer the whole one; another login
+/// the Live sets it reaches only (the MBC's its own, a review's none; the
+/// gate refuses that one before), the layout's revision and those sets'
+/// unresolved bindings, and nothing of the FOH side (every other field
+/// empty).
 pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
     match role {
         Role::Engineer => status,
-        Role::Mbc => HubStatus {
+        Role::Mbc | Role::Review => HubStatus {
             instances: status
                 .instances
                 .into_iter()
-                .filter(|i| i.name == MBC_INSTANCE)
+                .filter(|i| role.reaches(&i.name))
                 .collect(),
             layout: LayoutStatus {
                 rev: status.layout.rev,
@@ -147,7 +175,7 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
                     .layout
                     .unresolved
                     .into_iter()
-                    .filter(|u| u.instance == MBC_INSTANCE)
+                    .filter(|u| role.reaches(&u.instance))
                     .collect(),
                 markers: Default::default(),
             },

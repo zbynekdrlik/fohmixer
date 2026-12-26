@@ -1,7 +1,8 @@
 //! One socket's role (#184, spec §6.4): what an MBC login may send and what
 //! it is sent. Both decisions are pure and match every message type with
 //! no `_` arm, so a new message type is a compile error until it is
-//! decided here. The engineer is never refused or filtered.
+//! decided here. The engineer is never refused or filtered; a review login
+//! (#320) sends and is sent nothing.
 //!
 //! The hub calls [`inbound`] on every message a socket sends, before it
 //! acts on it, and its writer maps every message it is about to write
@@ -65,6 +66,8 @@ pub fn inbound(role: Role, msg: &ClientMsg) -> Result<(), &'static str> {
             | ClientMsg::ClapBeat { .. }
             | ClientMsg::ClapStop => false,
         },
+        // Its page has no socket (#320), and the gate gives it none.
+        Role::Review => false,
     };
     if ok { Ok(()) } else { Err(REFUSED) }
 }
@@ -142,10 +145,11 @@ fn mbc_values(items: Vec<ValueItem>) -> Vec<ValueItem> {
 /// what belongs to the Live set `mbc` and the socket's own answers (a
 /// `result`, `subbed`, `ack` or `error` answers what this socket sent, and
 /// its band or master requests were refused before they went anywhere), a
-/// message left with nothing dropped.
+/// message left with nothing dropped; a review login nothing at all.
 pub fn outbound(role: Role, msg: ServerMsg) -> Option<ServerMsg> {
     match role {
         Role::Engineer => return Some(msg),
+        Role::Review => return None,
         Role::Mbc => {}
     }
     let mbc = |instance: &str| instance == MBC_INSTANCE;

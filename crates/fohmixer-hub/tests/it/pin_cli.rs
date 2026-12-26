@@ -144,6 +144,26 @@ fn pin_set_mbc_stores_a_hash_and_exits_0() {
 }
 
 #[test]
+fn pin_set_review_stores_a_third_pin_and_refuses_a_mixers() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(run_pin(dir.path(), "2468\n").status.success());
+    assert!(run_pin_as(dir.path(), "set-mbc", "1357\n").status.success());
+    for (pin, whose) in [("2468\n", "engineer"), ("1357\n", "mbc")] {
+        let out = run_pin_as(dir.path(), "set-review", pin);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        let why = format!("the review and {whose} PINs must differ");
+        assert!(stderr.contains(&why), "{stderr}");
+        assert!(stored_as(dir.path(), "review").is_none());
+    }
+    let out = run_pin_as(dir.path(), "set-review", "9753\n");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("stored the review PIN hash"), "{stderr}");
+    assert!(stored_as(dir.path(), "review").is_some());
+}
+
+#[test]
 fn pin_set_mbc_with_the_engineer_pin_exits_2() {
     let dir = tempfile::tempdir().unwrap();
     assert!(run_pin(dir.path(), "2468\n").status.success());

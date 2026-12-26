@@ -12,8 +12,8 @@ fohmixer-proto = { path = "../fohmixer-proto" }
 
 # Web framework (ws: the client WebSocket)
 axum = { version = "0.8", features = ["macros", "json", "ws"] }
-# Security headers
-tower-http = { version = "0.6", features = ["set-header"] }
+# Security headers; a recording's file with byte ranges (#320)
+tower-http = { version = "0.6", features = ["fs", "set-header"] }
 # AbleSet's name goes to its own router (#90: `oneshot`)
 tower = { version = "0.5", features = ["util"] }
 # Async runtime (signal: the binary's graceful stop; io-util: Companion's line reads, #52)
@@ -31,6 +31,9 @@ serde_json = { version = "1.0", features = ["float_roundtrip"] }
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 # Layout backup names (UTC time, no clock feature: the time comes from std)
 time = { version = "0.3", default-features = false, features = ["std"] }
+# The local time of a service (#320): the machine's own zone with its summer
+# time, and any zone in a test (`time` finds neither in a threaded program)
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tz-fat", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 
 # The login (#321): the PINs, who is in, and the cookie, as in our other
 # programs with a page

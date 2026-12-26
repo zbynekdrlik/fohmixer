@@ -2,8 +2,9 @@
 //!
 //!   fohmixer-hub                        serve on 0.0.0.0:$PORT (default: the config's, 8480)
 //!   fohmixer-hub pin set-engineer       read a PIN from stdin, store its hash as the engineer PIN
-//!   fohmixer-hub pin set-mbc            the same for the MBC operator's PIN (#184); the two
-//!                                       PINs must differ (exit 2)
+//!   fohmixer-hub pin set-mbc            the same for the MBC operator's PIN (#184)
+//!   fohmixer-hub pin set-review         the same for the recordings' page alone (#320); no two
+//!                                       PINs may be equal (exit 2)
 //!   fohmixer-hub cloudflare set-token   read a Cloudflare API token from stdin, store it sealed
 //!                                       (its records at Cloudflare prove the names, #17)
 //!   fohmixer-hub link set-secret        read the instance link's secret (32 bytes in base64)
@@ -56,7 +57,7 @@ use fohmixer_hub::provision::{self, ProvisionError};
 use fohmixer_proto::roles::Role;
 use tokio::sync::oneshot;
 
-const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | smixer [on [port] | off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
+const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | pin set-review | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | smixer [on [port] | off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("FOHMIXER_DATA").unwrap_or_else(|_| ".".to_string()))

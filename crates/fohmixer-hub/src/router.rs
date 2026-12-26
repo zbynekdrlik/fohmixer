@@ -1030,9 +1030,9 @@ impl Router {
     }
 
     /// A client's role; a client the router does not know is given the
-    /// least (#184).
+    /// least (#184, #320).
     pub(super) fn role_of(&self, client: ClientId) -> Role {
-        self.roles.get(&client).copied().unwrap_or(Role::Mbc)
+        self.roles.get(&client).copied().unwrap_or(Role::Review)
     }
 
     fn handle(&mut self, msg: RouterMsg) -> bool {

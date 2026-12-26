@@ -108,6 +108,22 @@ fn the_newest_days_with_a_line_are_read_and_the_changes_since() {
 }
 
 #[test]
+fn a_days_mics_are_its_lines_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = TrimStore::start(dir.path()).unwrap();
+    let sunday = "2026-12-20";
+    let line = |label: &str| mic_line(sunday, label, -290);
+    store.write(Job::Change(change(SUNDAY, 0)));
+    store.write(Job::Lines {
+        day: date(sunday),
+        lines: vec![line("Vox 1"), line("Vox 2")],
+    });
+    // The writes asked before are in it.
+    assert_eq!(store.of_day(date(sunday)), [line("Vox 1"), line("Vox 2")]);
+    assert_eq!(store.of_day(date("2026-12-19")), []);
+}
+
+#[test]
 fn the_thread_writes_in_order_and_the_files_read_back() {
     let dir = tempfile::tempdir().unwrap();
     let store = TrimStore::start(dir.path()).unwrap();

@@ -208,6 +208,42 @@ impl LufsHistory {
         Ok(bucket_with(start, &slots, &faders, &set))
     }
 
+    /// The points' seconds from `from` to `to` (UTC ms), none of them
+    /// bucketed (#320, a song's loudness): the day files are read once for
+    /// all of them. Call it off the async runtime.
+    pub fn seconds(
+        &self,
+        points: &[Point],
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<Seconds>, WindowError> {
+        let (start, n) = window(from, to)?;
+        let end = start + n as i64 * 1000;
+        let mut all = vec![
+            Seconds {
+                readings: vec![HOLE; n],
+                faders: vec![HOLE; n],
+            };
+            points.len()
+        ];
+        let covers = self.recorder().covers_from();
+        if let Some(dir) = &self.dir {
+            let files = (start, files_until(covers, end));
+            each_minute(dir, files, |line| {
+                for (point, seconds) in points.iter().zip(&mut all) {
+                    seconds.take(&line, point, files);
+                }
+            });
+        }
+        if let Some(covers) = covers {
+            let recorder = self.recorder();
+            for (point, seconds) in points.iter().zip(&mut all) {
+                seconds.take_newest(&recorder, point, start, covers);
+            }
+        }
+        Ok(all)
+    }
+
     /// `GET /api/lufs/days`: the days that hold the point, newest first;
     /// the minute not written yet counts for its day.
     pub fn days(&self, instance: &str, target: &str) -> Vec<HistoryDay> {
@@ -228,6 +264,37 @@ impl LufsHistory {
         }
         days.sort_by_key(|(date, _)| std::cmp::Reverse(*date));
         days.into_iter().map(|(_, day)| day).collect()
+    }
+}
+
+/// A point's readings and faders, a slot a second (`HOLE`: not known).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seconds {
+    pub readings: Vec<i16>,
+    pub faders: Vec<i16>,
+}
+
+impl Seconds {
+    /// A minute of a day file, its seconds from `start` to `end`.
+    fn take(&mut self, line: &MinuteLine, point: &Point, (start, end): (i64, i64)) {
+        if let Some(values) = line.slots(&point.0, &point.1) {
+            place(line.m, &values, start, end, &mut self.readings);
+        }
+        if let Some(values) = line.fader_slots(&point.0, &point.1) {
+            place(line.m, &values, start, end, &mut self.faders);
+        }
+    }
+
+    /// The hour in RAM, which answers from `covers` on.
+    fn take_newest(&mut self, recorder: &Recorder, point: &Point, start: i64, covers: i64) {
+        let slots = self.readings.iter_mut().zip(&mut self.faders);
+        for (i, (reading, fader)) in slots.enumerate() {
+            let t = start + i as i64 * 1000;
+            if t >= covers {
+                *reading = recorder.at(point, t);
+                *fader = recorder.fader_at(point, t);
+            }
+        }
     }
 }
 
@@ -331,6 +398,25 @@ struct Window<'a> {
 /// song names win.
 fn read_window(dir: &Path, point: &Point, (start, end): (i64, i64), window: Window<'_>) {
     let Window { slots, faders, set } = window;
+    each_minute(dir, (start, end), |line| {
+        if let Some(values) = line.slots(&point.0, &point.1) {
+            place(line.m, &values, start, end, slots);
+        }
+        if let Some(values) = line.fader_slots(&point.0, &point.1) {
+            place(line.m, &values, start, end, faders);
+        }
+        if let Some((plays, songs, names)) = line.set_slots(&point.0) {
+            place(line.m, &plays, start, end, &mut set.plays);
+            place(line.m, &songs, start, end, &mut set.songs);
+            set.names
+                .extend(names.iter().map(|(n, name)| (*n, name.clone())));
+        }
+    });
+}
+
+/// Hands each minute of the day files of `dir` that has a second from
+/// `start` to `end` to `each`.
+fn each_minute(dir: &Path, (start, end): (i64, i64), mut each: impl FnMut(MinuteLine)) {
     if end <= start {
         return;
     }
@@ -343,20 +429,8 @@ fn read_window(dir: &Path, point: &Point, (start, end): (i64, i64), window: Wind
         };
         let path = dir.join(day_files::file_name(STEM, date));
         each_line(&path, |line| {
-            if line.m + MINUTE_MS <= start || line.m >= end {
-                return;
-            }
-            if let Some(values) = line.slots(&point.0, &point.1) {
-                place(line.m, &values, start, end, slots);
-            }
-            if let Some(values) = line.fader_slots(&point.0, &point.1) {
-                place(line.m, &values, start, end, faders);
-            }
-            if let Some((plays, songs, names)) = line.set_slots(&point.0) {
-                place(line.m, &plays, start, end, &mut set.plays);
-                place(line.m, &songs, start, end, &mut set.songs);
-                set.names
-                    .extend(names.iter().map(|(n, name)| (*n, name.clone())));
+            if line.m + MINUTE_MS > start && line.m < end {
+                each(line);
             }
         });
     }

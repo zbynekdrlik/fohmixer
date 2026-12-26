@@ -1,5 +1,5 @@
 use super::*;
-use crate::rules::lufs::history::{encode, minute_of};
+use crate::rules::lufs::history::{PointMinute, encode, minute_of};
 use fohmixer_proto::lufs::SILENT_TENTHS;
 
 /// 2026-11-15 10:00:00 UTC.
@@ -26,7 +26,7 @@ fn date(y: i32, m: u8, d: u8) -> UtcDate {
 fn line(m: i64, slots: &[i16]) -> String {
     MinuteLine {
         m,
-        points: vec![crate::rules::lufs::history::PointMinute {
+        points: vec![PointMinute {
             instance: "band".into(),
             target: VOX.into(),
             values: encode(slots),
@@ -159,7 +159,7 @@ fn a_window_carries_the_fader_from_the_day_files_and_from_ram_beside_the_reading
     faders[1] = HOLE;
     let with_f = MinuteLine {
         m: T0 - 120_000,
-        points: vec![crate::rules::lufs::history::PointMinute {
+        points: vec![PointMinute {
             instance: "band".into(),
             target: VOX.into(),
             values: encode(&[-240; 60]),
@@ -570,4 +570,46 @@ fn a_window_whose_set_is_never_known_sends_no_transport_or_song() {
     assert_eq!(series.play.len(), 7);
     assert_eq!(series.play[6], Some(false));
     assert_eq!(series.song.len(), 7);
+}
+
+#[test]
+fn several_points_seconds_come_unbucketed_from_the_files_and_the_hour() {
+    let keys = "live_set tracks 7";
+    let dir = tempfile::tempdir().unwrap();
+    let point = |target: &str, reading: i16, fader: Option<i16>| PointMinute {
+        instance: "band".into(),
+        target: target.into(),
+        values: encode(&[reading; 60]),
+        faders: fader.map(|f| encode(&[f; 60])),
+    };
+    let minute = MinuteLine {
+        m: T0 - 60_000,
+        points: vec![point(VOX, -200, Some(-30)), point(keys, -310, None)],
+        sets: Vec::new(),
+    };
+    let path = dir
+        .path()
+        .join(day_files::file_name(STEM, date(2026, 11, 15)));
+    std::fs::write(path, minute.text() + "\n").unwrap();
+    let (history, _rx) = LufsHistory::channel(Some(dir.path().to_path_buf()), 4);
+    history.sample(T0, || vec![with_fader("band", VOX, Some(-190), Some(0))]);
+    let points = [("band", VOX), ("band", keys), ("band", "live_set tracks 9")];
+    let points = points.map(|(instance, target)| (instance.to_string(), target.to_string()));
+    let all = history.seconds(&points, T0 - 2000, T0 + 1000).unwrap();
+    let of = |readings: [i16; 3], faders: [i16; 3]| Seconds {
+        readings: readings.to_vec(),
+        faders: faders.to_vec(),
+    };
+    assert_eq!(
+        all,
+        [
+            of([-200, -200, -190], [-30, -30, 0]),
+            of([-310, -310, HOLE], [HOLE; 3]),
+            of([HOLE; 3], [HOLE; 3]),
+        ]
+    );
+    // A minute that only touches the window gives it nothing.
+    let after = history.seconds(&points[..1], T0 - 180_000, T0 - 60_000);
+    assert!(after.unwrap()[0].readings.iter().all(|r| *r == HOLE));
+    assert!(history.seconds(&points, T0, T0).is_err());
 }

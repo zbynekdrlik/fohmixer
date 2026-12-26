@@ -12,6 +12,7 @@ use fohmixer_proto::sectors::pool;
 pub fn login_line(role: Option<Role>, one_instance: bool) -> Option<&'static str> {
     match role? {
         Role::Mbc => Some("logged in: MBC"),
+        Role::Review => Some("logged in: REVIEW"),
         Role::Engineer => one_instance.then_some("logged in: ENGINEER"),
     }
 }
@@ -38,6 +39,10 @@ mod tests {
             Some("logged in: ENGINEER")
         );
         assert_eq!(login_line(Some(Role::Engineer), false), None);
+        assert_eq!(
+            login_line(Some(Role::Review), false),
+            Some("logged in: REVIEW")
+        );
         assert_eq!(login_line(None, true), None);
         assert_eq!(login_line(None, false), None);
     }
