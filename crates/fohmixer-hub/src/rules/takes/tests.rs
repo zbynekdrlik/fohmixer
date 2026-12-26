@@ -696,6 +696,53 @@ fn a_fire_that_started_live_is_halted_and_its_start_is_not_a_song() {
 }
 
 #[test]
+fn a_start_waits_for_the_answer_of_a_fire_that_a_stop_overtook() {
+    let started = || {
+        let mut takes = playing();
+        let shots = takes.looks(1);
+        takes.transport(Some(false), 1050.0);
+        // Live plays again before the fire is answered: maybe by it.
+        assert!(takes.transport(Some(true), 1080.0).is_empty());
+        assert!(takes.position(Some(100.1), 1090.0).is_empty());
+        (takes, shots)
+    };
+    let (mut takes, shots) = started();
+    let acts = takes.fired(1, &shots, Some(false), &[Ok(false), Ok(false)], 9, 1100.0);
+    assert_eq!(acts[0], Act::Halt);
+    assert!(
+        takes.position(Some(100.2), 1110.0).is_empty(),
+        "its own start"
+    );
+
+    // It was somebody's start.
+    let (mut takes, shots) = started();
+    assert!(
+        takes
+            .fired(1, &shots, Some(true), &[Ok(false), Ok(false)], 9, 1100.0)
+            .is_empty()
+    );
+    assert_eq!(fires(&takes.position(Some(100.2), 1110.0)).len(), 1);
+
+    let (mut takes, _) = started();
+    assert!(takes.fire_failed(1, "no answer").is_empty());
+    assert_eq!(fires(&takes.position(Some(100.2), 1110.0)).len(), 1);
+
+    // Nor longer than Live's longest answer.
+    let (mut takes, _) = started();
+    let last = 1000.0 + HALT_MS;
+    assert!(takes.position(Some(100.2), last - 1.0).is_empty());
+    assert_eq!(fires(&takes.position(Some(100.3), last)).len(), 1);
+
+    // The same with the second fire of a run, into other slots.
+    let mut takes = playing();
+    let shots = takes.looks(1);
+    let acts = takes.fired(1, &shots, Some(true), &[Ok(true), Ok(false)], 9, 1020.0);
+    assert_eq!(fires(&acts).len(), 1);
+    takes.transport(Some(false), 1050.0);
+    assert!(takes.transport(Some(true), 1080.0).is_empty());
+}
+
+#[test]
 fn a_fire_that_started_live_before_the_stop_is_heard_ends_the_run() {
     let mut takes = playing();
     let shots = takes.looks(1);
