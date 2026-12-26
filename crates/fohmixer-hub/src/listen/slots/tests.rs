@@ -108,7 +108,7 @@ fn a_pages_take_never_moves_the_recording_or_its_turn() {
     vox_and_band(&listen, now);
     listen.heard(announce(7, "Vox 2", "FOH Band"), now);
     let mut turns = listen.turns();
-    let (to, _got) = sink();
+    let (to, got) = sink();
     let recording = listen.start_review("master", "FOH Master", "Band In", to);
     assert!(
         !turns.has_changed().unwrap(),
@@ -122,6 +122,8 @@ fn a_pages_take_never_moves_the_recording_or_its_turn() {
     drop(first);
     drop(second);
     assert!(listen.accepts(6, now), "the recording listens on");
+    listen.send_packets(6, vec![packet("on")], now);
+    assert_eq!(got.lock().unwrap().len(), 1, "and gets its packets");
     let told: Vec<(String, bool)> = std::iter::from_fn(|| records.try_recv().ok())
         .map(|r| {
             (
