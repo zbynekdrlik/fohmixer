@@ -183,6 +183,10 @@ fn without_a_running_service_the_last_one_or_the_chosen_one_shows() {
     );
     let newer = verdict(Some(&item), &days, None, TODAY);
     assert_eq!(newer.note, last.note, "the change came before that service");
+    // At its last sung second: still that service's.
+    days.changes = vec![change(days.lines[1].last, -40, 0)];
+    let at_its_end = verdict(Some(&item), &days, Some(TODAY - 8), TODAY);
+    assert_eq!(at_its_end.note, picked.note);
     // Too high reads as such.
     days.lines = vec![sung(TODAY - 5, -210, Some(-40))];
     assert_eq!(

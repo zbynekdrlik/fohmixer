@@ -60,7 +60,7 @@ impl Fit {
     pub fn now(item: &TrimItem) -> Option<Self> {
         let off = item.off?;
         Some(match item.hint {
-            Some(hint) if hint < 0 => Self::High,
+            Some(hint) if hint.is_negative() => Self::High,
             Some(_) => Self::Low,
             None => Self::of(off),
         })
