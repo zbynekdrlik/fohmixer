@@ -25,7 +25,7 @@ const SECS_10: Duration = Duration::from_secs(10);
 const VOX: &str = "Hand2 #";
 const OTHER: &str = "Hand3 #";
 
-type Socket =
+pub(crate) type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 fn site() -> PathBuf {
@@ -54,7 +54,7 @@ async fn hub(dir: &Path, host: &mut Host, port: u16) -> TestHub {
 }
 
 /// A page's audio socket.
-async fn audio(hub: &TestHub) -> Socket {
+pub(crate) async fn audio(hub: &TestHub) -> Socket {
     let url = format!("ws://{}/ws/audio?token={}", hub.addr, hub.token);
     tokio_tungstenite::connect_async(url)
         .await
@@ -62,14 +62,14 @@ async fn audio(hub: &TestHub) -> Socket {
         .0
 }
 
-async fn send(ws: &mut Socket, msg: Value) {
+pub(crate) async fn send(ws: &mut Socket, msg: Value) {
     ws.send(Message::Text(msg.to_string().into()))
         .await
         .unwrap();
 }
 
 /// The next status message (packets passed over).
-async fn told(ws: &mut Socket) -> Value {
+pub(crate) async fn told(ws: &mut Socket) -> Value {
     let deadline = Instant::now() + SECS_10;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -85,7 +85,7 @@ async fn told(ws: &mut Socket) -> Value {
 }
 
 /// The next `n` packets (status messages passed over).
-async fn packets(ws: &mut Socket, n: usize) -> Vec<Vec<u8>> {
+pub(crate) async fn packets(ws: &mut Socket, n: usize) -> Vec<Vec<u8>> {
     let deadline = Instant::now() + SECS_10;
     let mut out = Vec::new();
     while out.len() < n {
@@ -103,7 +103,7 @@ async fn packets(ws: &mut Socket, n: usize) -> Vec<Vec<u8>> {
 }
 
 /// The power of `hz` in `samples` (Goertzel).
-fn power(samples: &[f32], hz: f64) -> f64 {
+pub(crate) fn power(samples: &[f32], hz: f64) -> f64 {
     let w = 2.0 * std::f64::consts::PI * hz / f64::from(SAMPLE_RATE);
     let coeff = 2.0 * w.cos();
     let (mut s1, mut s2) = (0.0f64, 0.0f64);
@@ -115,13 +115,13 @@ fn power(samples: &[f32], hz: f64) -> f64 {
     s1 * s1 + s2 * s2 - coeff * s1 * s2
 }
 
-fn rms(samples: &[f32]) -> f64 {
+pub(crate) fn rms(samples: &[f32]) -> f64 {
     let sum: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
     (sum / samples.len() as f64).sqrt()
 }
 
 /// The packets decoded, left and right.
-fn decode(packets: &[Vec<u8>]) -> (Vec<f32>, Vec<f32>) {
+pub(crate) fn decode(packets: &[Vec<u8>]) -> (Vec<f32>, Vec<f32>) {
     let mut dec = opus::Decoder::new(SAMPLE_RATE, opus::Channels::Stereo).unwrap();
     let (mut left, mut right) = (Vec::new(), Vec::new());
     for packet in packets {

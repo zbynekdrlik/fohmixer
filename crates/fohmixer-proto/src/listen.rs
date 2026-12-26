@@ -9,8 +9,9 @@
 //! samples to the hub over TCP as Jitter matrices ([`jitnet`]). The hub
 //! cuts them into 20 ms frames at 48 kHz ([`frames`]), encodes Opus and
 //! sends one packet per frame on `/ws/audio` ([`AudioClientMsg`],
-//! [`AudioServerMsg`]). One track at a time on a hub: the newest start
-//! wins, the pages it takes the track from are told `taken`.
+//! [`AudioServerMsg`]). One track at a time for the pages: the newest
+//! start wins, the pages it takes the track from are told `taken`; the
+//! recording of the band's mix (#320) listens beside them.
 //!
 //! Pure: no I/O.
 
@@ -90,16 +91,19 @@ pub struct ListenStatus {
     /// The devices heard within the last few seconds.
     #[serde(default)]
     pub devices: Vec<ListenDeviceStatus>,
-    /// The track listened to now.
+    /// The track the pages listen to now.
     #[serde(default)]
     pub target: Option<ListenTargetStatus>,
+    /// The track the recording listens to now (#320); absent while none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ListenTargetStatus>,
     /// The devices' audio connections open now.
     #[serde(default)]
     pub connections: usize,
     /// The 20 ms frames cut from the selected device's audio.
     #[serde(default)]
     pub frames: u64,
-    /// The Opus packets sent to the pages' sockets' channel.
+    /// The Opus packets made (each once, whoever listens).
     #[serde(default)]
     pub packets: u64,
     /// The polls sent to the devices heard (#264: `/fohmixer/listen/poll`,

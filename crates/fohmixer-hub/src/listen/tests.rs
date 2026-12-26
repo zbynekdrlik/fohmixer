@@ -1,7 +1,7 @@
 use super::*;
 use fohmixer_proto::listen::wire::parents_in;
 
-fn announce(device: i32, track: &str, set: &str) -> Announce {
+pub(super) fn announce(device: i32, track: &str, set: &str) -> Announce {
     Announce {
         device,
         version: "v1.50.0".into(),
@@ -13,7 +13,7 @@ fn announce(device: i32, track: &str, set: &str) -> Announce {
 }
 
 /// A device's poll port in the tests: 40000 + its id.
-fn port_of(device: i32) -> u16 {
+pub(super) fn port_of(device: i32) -> u16 {
     40_000 + u16::try_from(device).unwrap()
 }
 
@@ -31,7 +31,7 @@ fn heard(list: &[(i32, &str, Instant)]) -> BTreeMap<i32, Heard> {
         .collect()
 }
 
-fn listen() -> (Arc<Listen>, std::sync::mpsc::Receiver<Value>) {
+pub(super) fn listen() -> (Arc<Listen>, std::sync::mpsc::Receiver<Value>) {
     let (events, records) = EventLog::channel(64);
     (Listen::new(events, no_sets()), records)
 }
@@ -114,8 +114,8 @@ fn listeners_share_a_track_and_the_last_one_ends_it() {
         vec![(port_of(5), false), (port_of(6), false)]
     );
     assert_eq!(
-        listen.frame_port(t0),
-        None,
+        listen.frame_ports(t0),
+        BTreeSet::new(),
         "no frames while nobody listens"
     );
     let a = listen.start("band", "FOH Band", "Vox 1", 1, "10.0.0.5");
@@ -131,14 +131,14 @@ fn listeners_share_a_track_and_the_last_one_ends_it() {
         listen.polls(t0),
         vec![(port_of(5), true), (port_of(6), false)]
     );
-    assert_eq!(listen.frame_port(t0), Some(port_of(5)));
+    assert_eq!(listen.frame_ports(t0), BTreeSet::from([port_of(5)]));
     drop(a);
     assert!(listen.accepts(5, t0), "one listener left");
     drop(b);
     assert!(!listen.accepts(5, t0));
     assert_eq!(listen.status(t0).target, None);
     assert_eq!(listen.polls(t0)[0], (port_of(5), false), "the end stops it");
-    assert_eq!(listen.frame_port(t0), None);
+    assert_eq!(listen.frame_ports(t0), BTreeSet::new());
     let start = records.try_recv().unwrap();
     assert_eq!(start["what"], "start");
     assert_eq!(start["track"], "Vox 1");
@@ -148,10 +148,14 @@ fn listeners_share_a_track_and_the_last_one_ends_it() {
     // The next track is the next turn.
     let c = listen.start("band", "FOH Band", "Vox 2", 3, "10.0.0.7");
     assert_eq!(c.turn(), 2);
-    assert_eq!(listen.frame_port(t0), Some(port_of(6)));
+    assert_eq!(listen.frame_ports(t0), BTreeSet::from([port_of(6)]));
     let d = listen.start("band", "FOH Band", "Vox 3", 4, "10.0.0.8");
     assert_eq!(d.turn(), 3);
-    assert_eq!(listen.frame_port(t0), None, "no device on Vox 3");
+    assert_eq!(
+        listen.frame_ports(t0),
+        BTreeSet::new(),
+        "no device on Vox 3"
+    );
     assert!(listen.polls(t0).iter().all(|(_, on)| !on));
     assert_eq!(
         listen.status(t0).target.unwrap().problem.as_deref(),
@@ -239,8 +243,11 @@ fn a_stale_device_is_forgotten_at_the_next_announce() {
 #[tokio::test]
 async fn packets_reach_every_subscriber_and_are_counted() {
     let (listen, _records) = listen();
+    let now = Instant::now();
+    listen.heard(announce(5, "Vox 1", "FOH Band"), now);
+    let _lease = listen.start("band", "FOH Band", "Vox 1", 1, "10.0.0.5");
     let mut rx = listen.subscribe();
-    listen.send_packet(Bytes::from_static(b"op"));
+    listen.send_packets(5, vec![Packet::of(b"op".to_vec(), &[])], now);
     // Bounded: a packet that never comes fails here, never hangs the suite.
     assert_eq!(
         rx.try_recv()
@@ -405,7 +412,7 @@ async fn the_newest_start_takes_the_track_and_the_old_leases_leave_nothing() {
     assert!(listen.accepts(6, t0) && !listen.accepts(5, t0));
     // A packet carries the turn it was sent in.
     let mut rx = listen.subscribe();
-    listen.send_packet(Bytes::from_static(b"x"));
+    listen.send_packets(6, vec![Packet::of(b"x".to_vec(), &[])], t0);
     assert_eq!(rx.try_recv().unwrap().0, 2);
     // The taken pages leaving changes nothing.
     drop(a);
@@ -450,10 +457,10 @@ fn a_set_loaded_while_listening_is_followed() {
     listen.heard(announce(9, "Vox 1", "Other Set"), t0);
     let _lease = listen.start("band", "FOH Band", "Vox 1", 1, "10.0.0.5");
     assert!(listen.accepts(5, t0));
-    assert_eq!(listen.frame_port(t0), Some(port_of(5)));
+    assert_eq!(listen.frame_ports(t0), BTreeSet::from([port_of(5)]));
     *set.lock().unwrap() = Some("Other Set".to_string());
     assert!(listen.accepts(9, t0) && !listen.accepts(5, t0));
-    assert_eq!(listen.frame_port(t0), Some(port_of(9)));
+    assert_eq!(listen.frame_ports(t0), BTreeSet::from([port_of(9)]));
     assert_eq!(
         listen.polls(t0),
         vec![(port_of(5), false), (port_of(9), true)]
@@ -465,20 +472,22 @@ fn a_set_loaded_while_listening_is_followed() {
 }
 
 /// A Listen whose rack switches come to the test's queue (#238).
-fn racked() -> (Arc<Listen>, tokio::sync::mpsc::UnboundedReceiver<rack::Job>) {
+pub(super) fn racked() -> (Arc<Listen>, tokio::sync::mpsc::UnboundedReceiver<rack::Job>) {
     let (events, _records) = EventLog::channel(64);
     let (racks, jobs) = tokio::sync::mpsc::unbounded_channel();
     (Listen::with_racks(events, no_sets(), Some(racks)), jobs)
 }
 
 /// The switches queued so far, `(track, on, waited for)`.
-fn queued(jobs: &mut tokio::sync::mpsc::UnboundedReceiver<rack::Job>) -> Vec<(String, bool, bool)> {
+pub(super) fn queued(
+    jobs: &mut tokio::sync::mpsc::UnboundedReceiver<rack::Job>,
+) -> Vec<(String, bool, bool)> {
     std::iter::from_fn(|| jobs.try_recv().ok())
         .map(|job| (job.switch.track, job.switch.on, job.done.is_some()))
         .collect()
 }
 
-fn job(track: &str, on: bool, waited: bool) -> (String, bool, bool) {
+pub(super) fn job(track: &str, on: bool, waited: bool) -> (String, bool, bool) {
     (track.to_string(), on, waited)
 }
 

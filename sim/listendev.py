@@ -39,6 +39,10 @@ drops the frame poll too (the patch's frame gate is not on Device On, but a
 device switched off catches no audio), and the hello goes once per
 connection (the patch sends it again with each announce while on; the hub
 records only a change).
+
+``listenpause`` interrupts a stream (#320): for that long the device answers
+no frame poll and the sound of that time is lost, as when Live's audio or
+Max's main thread stands.
 """
 
 import itertools
@@ -213,6 +217,7 @@ class ListenDevice:
         self.started = None
         self.sent = 0
         self.streamed = 0
+        self.paused_until = None
         self.conn = None
         self.socket = None
         self.port = 0
@@ -230,6 +235,15 @@ class ListenDevice:
         """The whole frames it owes at ``now`` since its stream started."""
         due = int((now - self.started) * self.rate + 1e-6) // FRAME
         return max(0, min(due - self.sent // FRAME, MAX_FRAMES))
+
+    def pause(self, now, seconds):
+        """Its stream stands for ``seconds``, the sound of them lost."""
+        self.paused_until = now + seconds
+        if self.started is not None:
+            self.started += seconds
+
+    def paused(self, now):
+        return self.paused_until is not None and now < self.paused_until
 
     def samples(self, frames):
         """``frames`` frames of the tone from where it stands, interleaved."""
@@ -326,6 +340,9 @@ class ListenDevices:
         track.delete_device(track._devices.index(top))
         return True
 
+    def pause(self, device, seconds):
+        device.pause(self._clock(), seconds)
+
     def reload(self):
         """Every device Live runs announces itself once, as at its load
         (the ``listenload`` line: a test's hub starts after its host, and
@@ -368,7 +385,7 @@ class ListenDevices:
             return
         kind, on = parsed
         if kind == "frame":
-            if device.on:
+            if device.on and not device.paused(now):
                 self._stream(device, now)
             return
         if kind == "move":
@@ -477,8 +494,8 @@ def device_line(line):
 
 
 def tone_line(line):
-    """A ``tone``, ``streamed`` or ``listenrack`` line's ``(verb, where,
-    index, hz)``, or None."""
+    """A ``tone``, ``listenpause``, ``streamed`` or ``listenrack`` line's
+    ``(verb, where, index, hz or ms)``, or None."""
     words = line.split()
     if len(words) < 3 or words[1] not in ("track", "return", "master"):
         return None
@@ -493,6 +510,8 @@ def tone_line(line):
             return None
         if 0 <= hz < RATE / 2:
             return "tone", words[1], int(words[2]), hz
+    if words[0] == "listenpause" and len(words) == 4 and words[3].isdigit():
+        return "listenpause", words[1], int(words[2]), int(words[3])
     return None
 
 
@@ -513,8 +532,9 @@ def device_control(listens, song, parsed):
 def tone_control(listens, song, parsed):
     """A ``tone`` line (the newest device's tone; answers it), a
     ``streamed`` line (the samples per channel it streamed since it was
-    added) or a ``listenrack`` line (its rack's ``Device On``, 0 or 1, #238),
-    -1 for no such track, device or rack."""
+    added), a ``listenrack`` line (its rack's ``Device On``, 0 or 1, #238) or
+    a ``listenpause`` line (its stream stands for that many ms, #320; answers
+    them), -1 for no such track, device or rack."""
     verb, where, index, hz = parsed
     track = track_of(song, where, index)
     placed = listens.on(track) if track is not None else []
@@ -525,5 +545,8 @@ def tone_control(listens, song, parsed):
     if verb == "listenrack":
         rack = placed[-1].rack
         return -1 if rack is None else int(rack.parameters[0].value >= 0.5)
+    if verb == "listenpause":
+        listens.pause(placed[-1], hz / 1000.0)
+        return hz
     placed[-1].tone = hz
     return int(hz)
