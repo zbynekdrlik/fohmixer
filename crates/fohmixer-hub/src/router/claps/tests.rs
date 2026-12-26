@@ -473,6 +473,7 @@ async fn a_dot_and_a_stop_from_a_page() {
     let _ = told(&page);
     router.claps_beat(1, 4, true);
     assert_eq!(steps(&rx)[0]["why"], "no such beat");
+    assert_eq!(router.claps.refused, 2);
     router.claps_beat(1, 2, true);
     let got = steps(&rx);
     assert_eq!(got[0]["step"], "beat");
@@ -751,4 +752,18 @@ async fn clips_the_rule_cannot_follow_keep_the_device_silent() {
         router.claps.silent,
         "clips not followed are unknown: never clap over them"
     );
+}
+
+#[tokio::test]
+async fn another_claps_track_of_the_same_live_keeps_its_transport() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut router, _own, _rx) = offline_router(dir.path());
+    ready(&mut router);
+    let mut other = track();
+    other.label = "CLAPS 2".into();
+    router.claps_layout(Some(other));
+    let set = (router.claps.tempo, router.claps.numerator);
+    assert_eq!(set, (Some(120.0), Some(4.0)), "one set, one transport");
+    router.claps_layout(None);
+    assert_eq!((router.claps.tempo, router.claps.numerator), (None, None));
 }

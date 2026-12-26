@@ -831,3 +831,21 @@ fn the_os_found_records_fields() {
         })
     );
 }
+
+#[test]
+fn only_a_send_refused_for_another_datagram_goes_again() {
+    // What the socket says to each send, and what the poll makes of it.
+    let sends = |answers: &[Option<io::ErrorKind>]| {
+        let mut left = answers.iter();
+        let sent = send_twice(|| match left.next().expect("a send too many") {
+            None => Ok(1),
+            Some(kind) => Err((*kind).into()),
+        });
+        (sent.is_ok(), left.len())
+    };
+    let (reset, full) = (io::ErrorKind::ConnectionReset, io::ErrorKind::WouldBlock);
+    assert_eq!(sends(&[None, None]), (true, 1), "one send is enough");
+    assert_eq!(sends(&[Some(reset), None]), (true, 0));
+    assert_eq!(sends(&[Some(reset), Some(reset), None]), (false, 1));
+    assert_eq!(sends(&[Some(full), None]), (false, 1), "its own refusal");
+}

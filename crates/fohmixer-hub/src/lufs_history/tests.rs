@@ -571,3 +571,30 @@ fn a_window_whose_set_is_never_known_sends_no_transport_or_song() {
     assert_eq!(series.play[6], Some(false));
     assert_eq!(series.song.len(), 7);
 }
+
+#[test]
+fn only_a_minute_with_a_second_of_the_window_is_read() {
+    let (start, end) = (T0, T0 + 10 * MINUTE_MS);
+    for (m, read) in [
+        (start - MINUTE_MS - 1, false),
+        (start - MINUTE_MS, false),
+        (start - MINUTE_MS + 1, true),
+        (start, true),
+        (end - 1, true),
+        (end, false),
+    ] {
+        assert_eq!(meets(m, start, end), read, "{}", m - start);
+    }
+}
+
+#[test]
+fn a_minute_is_in_its_file_once_its_burst_is_flushed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (events, _records) = EventLog::channel(8);
+    let mut writer = LufsWriter::new(dir.path().to_path_buf(), LIMITS, events);
+    writer.take(MinuteLine::parse(&line(minute_of(T0), &[-230; 60])).unwrap());
+    let kept = || std::fs::read_to_string(dir.path().join("lufs-2026-11-15.jsonl")).unwrap();
+    assert_eq!(kept(), "", "buffered");
+    writer.flush();
+    assert_eq!(kept().lines().count(), 1);
+}

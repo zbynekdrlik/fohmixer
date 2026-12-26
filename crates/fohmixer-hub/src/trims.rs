@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 use crate::day_files::{self, UtcDate};
 use crate::rules::lufs::known::KnownTrims;
 use crate::rules::lufs::verdict::Judge;
+use crate::secrets::stored;
 
 pub mod day;
 
@@ -106,9 +107,9 @@ impl TrimStore {
         let Some(dir) = &self.dir else {
             return T::default();
         };
-        let text = match std::fs::read(dir.join(name)) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        let text = match stored(&dir.join(name)) {
+            Ok(Some(text)) => text,
+            Ok(None) => return T::default(),
             Err(error) => {
                 tracing::warn!(file = name, error = %error, "input trims: a file cannot be read");
                 return T::default();
@@ -185,11 +186,8 @@ pub fn merged(text: &str, lines: Vec<KeptLine>) -> String {
 pub fn put(dir: &Path, day: UtcDate, lines: Vec<KeptLine>) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = day_path(dir, day);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error),
-    };
+    let text = String::from_utf8(stored(&path)?.unwrap_or_default())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     crate::atomic_write(&path, &merged(&text, lines))
 }
 

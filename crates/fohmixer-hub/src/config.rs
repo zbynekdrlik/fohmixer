@@ -2214,6 +2214,12 @@ mod tests {
             }
         );
         assert!(Config::parse("[claps]\nport = 0\ndevice_port = 0\n", &data()).is_ok());
+        // As many pitches as there may be, up to the highest one.
+        let most = "[claps]\nnotes = [1, 2, 3, 4, 5, 6, 7, 127]\n";
+        assert_eq!(
+            Config::parse(most, &data()).unwrap().claps.notes,
+            [1, 2, 3, 4, 5, 6, 7, 127]
+        );
     }
 
     #[test]

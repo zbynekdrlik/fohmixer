@@ -17,6 +17,11 @@ fn heard(ports: &mut PollPorts<char>, key: char, port: u16, now: Instant) -> Hea
     ports.heard(&key, port, now, kept_at(now))
 }
 
+/// Each key is a device of its own.
+fn one_each() -> PollPorts<char> {
+    PollPorts::with_same(|a, b| a == b)
+}
+
 fn quiet() -> Heard<char> {
     Heard {
         from: None,
@@ -31,7 +36,7 @@ fn the_older_key_answering_after_a_newer_one_named_its_port_is_shared() {
     // announced once and hears nothing; the one that still answers is the
     // older key, heard after the newer one named the port.
     let t0 = Instant::now();
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     assert_eq!(heard(&mut ports, 'a', P, t0), quiet());
     assert_eq!(heard(&mut ports, 'a', P, t0 + ms(33)), quiet());
     assert_eq!(
@@ -64,6 +69,7 @@ fn the_older_key_answering_after_a_newer_one_named_its_port_is_shared() {
         }
     );
     assert_eq!(ports.len(), 2);
+    assert!(!ports.is_empty());
     assert_eq!(ports.ports(), 2);
 }
 
@@ -84,7 +90,7 @@ fn a_key_that_replaces_another_of_its_device_on_its_port_is_no_share() {
         assert_eq!(heard(&mut ports, 'A', P, t0 + ms(33 * n)), quiet(), "{n}");
     }
     // Two keys that named the port at the same time: no order, no share.
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'a', P, t0);
     heard(&mut ports, 'b', P, t0);
     assert_eq!(heard(&mut ports, 'a', P, t0 + ms(33)), quiet());
@@ -98,7 +104,7 @@ fn a_key_that_went_stale_while_another_device_answers_on_its_port_is_shared() {
     // before the first binder's (out of bind order): the one that answers
     // hears, the stale one is deaf.
     let t0 = Instant::now();
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'a', P, t0);
     heard(&mut ports, 'b', P, t0 + ms(10));
     assert_eq!(
@@ -111,7 +117,7 @@ fn a_key_that_went_stale_while_another_device_answers_on_its_port_is_shared() {
         "the newer key's window ended at 510 ms"
     );
     // Out of bind order: the deaf one's announce came first.
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'b', P, t0);
     assert_eq!(
         heard(&mut ports, 'a', P, t0 + ms(5)),
@@ -133,7 +139,7 @@ fn a_remembered_key_is_moved_for_again_each_window_until_it_is_forgotten() {
     // lost): the port is moved again each window while the deaf key is
     // remembered, 15 s after it was last heard.
     let t0 = Instant::now();
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'a', P, t0);
     heard(&mut ports, 'b', P, t0 + ms(10));
     let mut moves = Vec::new();
@@ -158,7 +164,7 @@ fn a_remembered_key_is_moved_for_again_each_window_until_it_is_forgotten() {
 #[test]
 fn three_keys_on_a_port_are_moved_one_window_apart_until_one_is_left() {
     let t0 = Instant::now();
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'a', P, t0);
     heard(&mut ports, 'b', P, t0 + ms(10));
     heard(&mut ports, 'c', P, t0 + ms(20));
@@ -180,7 +186,7 @@ fn three_keys_on_a_port_are_moved_one_window_apart_until_one_is_left() {
 fn a_key_that_moved_onto_another_devices_port_is_newer_there() {
     // Its time on the port starts again: the device already there hears.
     let t0 = Instant::now();
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'a', P, t0);
     heard(&mut ports, 'c', Q, t0 + ms(10));
     assert_eq!(heard(&mut ports, 'a', Q, t0 + ms(20)).from, Some(P));
@@ -201,7 +207,7 @@ fn a_key_heard_more_than_its_announce_is_never_taken_for_a_deaf_one() {
     // that left and whose port a new device drew, were heard more than
     // once: their staleness proves nothing.
     let t0 = Instant::now();
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     for n in 0..10 {
         heard(&mut ports, 'a', P, t0 + ms(33 * n));
     }
@@ -220,7 +226,7 @@ fn a_key_heard_more_than_its_announce_is_never_taken_for_a_deaf_one() {
         "the first binder answers again: the newcomer is deaf"
     );
     // A device that left; a new one draws its port within the 15 s.
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     for n in 0..10 {
         heard(&mut ports, 'x', P, t0 + ms(33 * n));
     }
@@ -245,7 +251,7 @@ fn a_key_answers_when_heard_again_at_a_polls_pace_never_in_a_burst() {
     assert!(!answers(t0 + ms(5), t0), "a clock that went back");
     assert_eq!((BURST_MS, ANSWER_MS), (10, 1000));
     // A load's burst, then nothing: deaf once stale.
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     for n in 0..20 {
         heard(&mut ports, 'a', P, t0 + ms(33 * n));
     }
@@ -259,7 +265,7 @@ fn a_key_answers_when_heard_again_at_a_polls_pace_never_in_a_burst() {
         "b's window ended at 1200 ms: its burst is no answer"
     );
     // A Device On turning 1 two seconds later: still no answer.
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     for n in 0..80 {
         heard(&mut ports, 'a', P, t0 + ms(33 * n));
     }
@@ -280,7 +286,7 @@ fn a_newer_key_that_answered_and_left_is_no_share() {
     // Inside one Live two devices on a port both hear and answer; the newer
     // one is deleted: its stale key answered, so the older one is left.
     let t0 = Instant::now();
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'a', P, t0);
     heard(&mut ports, 'b', P, t0 + ms(10));
     for n in 1..10 {
@@ -391,7 +397,7 @@ fn a_keys_window_is_its_kinds_and_one_device_is_its_kind_and_id() {
 #[test]
 fn a_moved_port_is_polled_for_its_window_with_its_keys() {
     let t0 = Instant::now();
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'a', P, t0);
     heard(&mut ports, 'b', P, t0 + ms(10));
     assert!(heard(&mut ports, 'a', P, t0 + ms(20)).shared.is_some());
@@ -416,7 +422,7 @@ fn a_moved_port_is_polled_for_its_window_with_its_keys() {
 #[test]
 fn due_names_the_kept_keys_ports_of_the_pick_each_once() {
     let t0 = Instant::now();
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'a', P, t0);
     heard(&mut ports, 'b', P, t0);
     heard(&mut ports, 'c', Q, t0);
@@ -437,7 +443,7 @@ fn a_port_is_moved_again_only_after_its_window() {
     assert!(moving(t0, t0 + ms(4999)));
     assert!(!moving(t0, t0 + ms(5000)));
     // The same pair still on one port after the window: moved again.
-    let mut ports = PollPorts::default();
+    let mut ports = one_each();
     heard(&mut ports, 'a', P, t0);
     heard(&mut ports, 'b', P, t0 + ms(10));
     assert!(heard(&mut ports, 'a', P, t0 + ms(20)).shared.is_some());
@@ -492,7 +498,7 @@ fn a_port_found_shared_is_moved_once_a_window_and_polled_for_every_key() {
     // The OS table names no key: the port is polled on for the window for
     // every kind, so the deaf device, whichever its kind, is learned.
     let t0 = Instant::now();
-    let mut ports: PollPorts<char> = PollPorts::default();
+    let mut ports: PollPorts<char> = one_each();
     assert!(ports.found(P, t0));
     assert!(!ports.found(P, t0 + ms(4999)), "within the move's window");
     assert!(ports.found(Q, t0 + ms(10)), "a port of its own");

@@ -370,6 +370,14 @@ mod tests {
     }
 
     #[test]
+    fn a_file_without_a_port_means_smixers_own() {
+        let dir = mbc_data();
+        std::fs::write(dir.path().join(SMIXER_FILE), r#"{"on": true}"#).unwrap();
+        let said = run(dir.path(), Ask::Show).unwrap();
+        assert_eq!(said, "mbc is smixer, port 39121");
+    }
+
+    #[test]
     fn a_bad_file_leaves_the_mixer_as_it_is() {
         let dir = mbc_data();
         let mut hub = Switcher::open(dir.path(), &mbc());

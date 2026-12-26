@@ -325,6 +325,12 @@ struct Window<'a> {
     set: &'a mut SetSlots,
 }
 
+/// Whether the minute from `m` has a second of the window from `start` to
+/// before `end`: only such a line's values are read.
+fn meets(m: i64, start: i64, end: i64) -> bool {
+    m + MINUTE_MS > start && m < end
+}
+
 /// Fills the window's slots (one a second from `start`) from the day files
 /// of `dir` for the seconds before `end`; a minute without the fader or the
 /// set (an older hub's line) leaves those slots holes; a later minute's
@@ -335,7 +341,7 @@ fn read_window(dir: &Path, point: &Point, (start, end): (i64, i64), window: Wind
         return;
     }
     let first = day_files::date_of(start);
-    let last = day_files::date_of(end - 1);
+    let last = day_files::date_of(end);
     let days = day_files::days_between(first, last);
     for k in 0..=days {
         let Some(date) = first.checked_add(time::Duration::days(k)) else {
@@ -343,7 +349,7 @@ fn read_window(dir: &Path, point: &Point, (start, end): (i64, i64), window: Wind
         };
         let path = dir.join(day_files::file_name(STEM, date));
         each_line(&path, |line| {
-            if line.m + MINUTE_MS <= start || line.m >= end {
+            if !meets(line.m, start, end) {
                 return;
             }
             if let Some(values) = line.slots(&point.0, &point.1) {

@@ -144,6 +144,24 @@ pub const UNFOLD_CLIENT: ClientId = ClientId::MAX;
 /// The router's subscriber that follows the Tuner markers (#68).
 pub const MARKERS_CLIENT: ClientId = ClientId::MAX - 1;
 
+/// Every subscriber of the hub itself: no page, so none of what they follow
+/// counts as a page's in `/api/status`.
+const OWN_CLIENTS: [ClientId; 13] = [
+    RULES_CLIENT,
+    UNFOLD_CLIENT,
+    MARKERS_CLIENT,
+    reverb::REVERB_CLIENT,
+    autotune::AUTOTUNE_CLIENT,
+    songmap::SONGMAP_CLIENT,
+    lufs::LEVELS_CLIENT,
+    rec::REC_CLIENT,
+    scenes::SCENES_CLIENT,
+    claps::CLAPS_CLIENT,
+    takes::TAKES_CLIENT,
+    trim::TRIM_CLIENT,
+    review::REVIEW_CLIENT,
+];
+
 /// A message to the router.
 pub enum RouterMsg {
     /// An event of an instance's task.
@@ -1293,46 +1311,12 @@ impl Router {
                 let _ = reply.send(RouterStatus {
                     subscriptions: names
                         .clone()
-                        .map(|n| {
-                            let own = [
-                                UNFOLD_CLIENT,
-                                MARKERS_CLIENT,
-                                RULES_CLIENT,
-                                reverb::REVERB_CLIENT,
-                                autotune::AUTOTUNE_CLIENT,
-                                songmap::SONGMAP_CLIENT,
-                                lufs::LEVELS_CLIENT,
-                                rec::REC_CLIENT,
-                                scenes::SCENES_CLIENT,
-                                claps::CLAPS_CLIENT,
-                                takes::TAKES_CLIENT,
-                                review::REVIEW_CLIENT,
-                                trim::TRIM_CLIENT,
-                            ];
-                            (n.clone(), self.subs.subscriptions_besides(n, &own))
-                        })
+                        .map(|n| (n.clone(), self.subs.subscriptions_besides(n, &OWN_CLIENTS)))
                         .collect(),
                     unfolded: unfold::by_instance(self.unfold.held()),
                     listeners: names
                         .clone()
-                        .map(|n| {
-                            let own = [
-                                UNFOLD_CLIENT,
-                                MARKERS_CLIENT,
-                                RULES_CLIENT,
-                                reverb::REVERB_CLIENT,
-                                autotune::AUTOTUNE_CLIENT,
-                                songmap::SONGMAP_CLIENT,
-                                lufs::LEVELS_CLIENT,
-                                rec::REC_CLIENT,
-                                scenes::SCENES_CLIENT,
-                                claps::CLAPS_CLIENT,
-                                takes::TAKES_CLIENT,
-                                review::REVIEW_CLIENT,
-                                trim::TRIM_CLIENT,
-                            ];
-                            (n.clone(), self.subs.listeners_besides(n, &own))
-                        })
+                        .map(|n| (n.clone(), self.subs.listeners_besides(n, &OWN_CLIENTS)))
                         .collect(),
                     playing: names.map(|n| (n.clone(), self.transport_now(n))).collect(),
                     script_missing: self.script_missing.clone(),
@@ -2340,23 +2324,12 @@ mod tests {
     fn each_of_the_routers_own_subscribers_has_its_own_number() {
         // Two that share one take each other's values: git merges two new
         // ones without a conflict (#319 and #320 did).
-        let own = [
-            RULES_CLIENT,
-            UNFOLD_CLIENT,
-            MARKERS_CLIENT,
-            reverb::REVERB_CLIENT,
-            autotune::AUTOTUNE_CLIENT,
-            songmap::SONGMAP_CLIENT,
-            lufs::LEVELS_CLIENT,
-            rec::REC_CLIENT,
-            scenes::SCENES_CLIENT,
-            claps::CLAPS_CLIENT,
-            takes::TAKES_CLIENT,
-            trim::TRIM_CLIENT,
-            review::REVIEW_CLIENT,
-        ];
-        let apart: std::collections::BTreeSet<ClientId> = own.into_iter().collect();
-        assert_eq!(apart.len(), own.len(), "{own:?}");
+        let apart: std::collections::BTreeSet<ClientId> = OWN_CLIENTS.into_iter().collect();
+        assert_eq!(apart.len(), OWN_CLIENTS.len(), "{OWN_CLIENTS:?}");
+        // No page ever gets one: the pages count up from 1.
+        for own in OWN_CLIENTS.into_iter().filter(|c| *c != RULES_CLIENT) {
+            assert!(own > ClientId::MAX - 64, "{own}");
+        }
     }
 
     #[tokio::test]

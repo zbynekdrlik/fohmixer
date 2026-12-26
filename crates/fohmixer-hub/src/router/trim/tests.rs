@@ -1150,3 +1150,177 @@ fn live_says_the_monitoring_as_an_enum_or_a_number() {
     assert_eq!(monitoring_of(&json!(null)), None);
     assert_eq!(monitoring_of(&json!(7)), None);
 }
+
+const TRACK_2: &str = "live_set tracks 4";
+const OUTPUT_2: &str = "live_set tracks 4 devices 1 parameters 5";
+
+fn reading(target: &str, tenths: i16) -> LufsItem {
+    LufsItem {
+        instance: "band".into(),
+        target: target.into(),
+        tenths: Some(tenths),
+        voice: None,
+        problem: None,
+    }
+}
+
+/// `Vox 1` and `Vox 2`, each with one trim of the same name, at -4 dB and
+/// at +2 dB, the table knowing its Live.
+async fn duo() -> Rig {
+    let mut rig = rig();
+    rig.router.subs.connected("band");
+    rig.router.lufs.points = vec![mic(TRACK, "Vox 1"), mic(TRACK_2, "Vox 2")];
+    rig.router.trim_layout();
+    for (track, output, tenths) in [(TRACK, OUTPUT, -40), (TRACK_2, OUTPUT_2, 20)] {
+        rig.heard(track, "devices", devices(&["Trim IN 1"]));
+        let asked = rig.asked().await;
+        asked.answer(utility(&format!("{track} devices 1")).to_vec());
+        rig.turn().await;
+        rig.heard(output, "value", json!(value_of(tenths)));
+    }
+    rig
+}
+
+impl Rig {
+    /// What each mic's one trim is told as.
+    fn both(&self) -> Vec<Option<i16>> {
+        let told = &self.router.trim.told;
+        told.iter().map(|i| i.trims[0].tenths).collect()
+    }
+
+    /// The values asked for from Live since the last look.
+    fn asked_for(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        for batch in self.router.subs.drain_outgoing() {
+            for command in batch.commands {
+                if command["name"] == "add_listener" {
+                    let prop = command["args"]["prop"].as_str().unwrap();
+                    let target = command["target"].as_str().unwrap();
+                    out.push(format!("{target} {prop}"));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+}
+
+#[tokio::test]
+async fn each_mic_hears_only_its_own_track() {
+    let mut rig = duo().await;
+    assert_eq!(rig.both(), [Some(-40), Some(20)]);
+    rig.heard(TRACK_2, MONITORING, json!({"$enum": "OFF", "value": 2}));
+    let mics = &rig.router.trim.mics;
+    assert_eq!(mics[0].monitoring, None);
+    assert_eq!(mics[1].monitoring, monitoring_of(&json!(2)));
+    // Each has its own level, in whatever order the readings come.
+    for track in [TRACK, TRACK_2] {
+        rig.heard(track, MONITORING, json!({"$enum": "IN", "value": 0}));
+    }
+    rig.router.transport.get_mut("band").unwrap().playing = Some(true);
+    let readings = [reading(TRACK_2, -250), reading(TRACK, -293)];
+    for s in 0..130 {
+        let ms = SUNDAY + s * 1000;
+        rig.router.trim_judge(ms, "2026-12-20", &readings);
+    }
+    rig.router.trim_tell();
+    let told = &rig.router.trim.told;
+    assert_eq!((told[0].off, told[1].off), (Some(4), Some(0)));
+}
+
+#[tokio::test]
+async fn a_page_writes_the_one_mics_trim_it_named() {
+    let mut rig = duo().await;
+    rig.router.trim_msg(TrimMsg::Set {
+        client: 1,
+        id: "a".into(),
+        instance: "band".into(),
+        target: TRACK_2.into(),
+        device: "Trim IN 1".into(),
+        tenths: 0,
+    });
+    let asked = rig.asked().await;
+    asked.answer(vec![ok(Value::Null), ok(json!(0.0))]);
+    rig.turn().await;
+    assert_eq!(rig.both(), [Some(-40), Some(0)]);
+}
+
+#[tokio::test]
+async fn only_what_changed_is_asked_for_again() {
+    let mut rig = duo().await;
+    let all = [
+        format!("{TRACK} {DEVICES}"),
+        format!("{OUTPUT} value"),
+        format!("{TRACK_2} {DEVICES}"),
+        format!("{OUTPUT_2} value"),
+    ];
+    let first = rig.asked_for();
+    assert!(all.iter().all(|key| first.contains(key)), "{first:?}");
+    rig.router.trim_follow();
+    assert_eq!(rig.asked_for(), [""; 0]);
+    // A device put in: this track's trim is another place now.
+    rig.heard(TRACK_2, "devices", devices(&["Gate", "Trim IN 1"]));
+    let path = format!("{TRACK_2} devices 2");
+    rig.asked().await.answer(utility(&path).to_vec());
+    rig.turn().await;
+    assert_eq!(rig.asked_for(), [format!("{path} parameters 5 value")]);
+    // Another mic on the first track: its devices are listed for it, and
+    // the second mic's go on.
+    rig.router.lufs.points[0].label = "Vox 0".into();
+    rig.router.trim_layout();
+    let track = [DEVICES, MONITORING].map(|prop| format!("{TRACK} {prop}"));
+    let mut asked = track.to_vec();
+    asked.sort();
+    assert_eq!(rig.asked_for(), asked);
+}
+
+#[tokio::test]
+async fn a_walk_of_an_older_list_is_void() {
+    let mut rig = rig();
+    rig.heard(TRACK, "devices", devices(&["Trim IN 1"]));
+    let older = rig.asked().await;
+    rig.heard(TRACK, "devices", devices(&["Gate", "Trim IN 1"]));
+    let newer = rig.asked().await;
+    older.answer(utility(&format!("{TRACK} devices 1")).to_vec());
+    rig.turn().await;
+    assert_eq!(rig.item().trims, [], "its trim stood elsewhere");
+    let path = format!("{TRACK} devices 2");
+    newer.answer(utility(&path).to_vec());
+    rig.turn().await;
+    let gain = hub_key("band", &format!("{path} parameters 5"), "value", false);
+    assert!(rig.keys().contains(&gain));
+}
+
+#[tokio::test]
+async fn a_second_tick_of_one_second_does_nothing() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    rig.router.trim_tick(SUNDAY);
+    rig.sing(0, 130, -293);
+    let _ = rig.jobs.try_iter().count();
+    // Long since the day was kept: the next second keeps it, not this one.
+    rig.router.trim.kept_ms = 0;
+    rig.router.trim_tick(SUNDAY + 999);
+    assert_eq!(rig.jobs.try_iter().count(), 0);
+    rig.router.trim_tick(SUNDAY + 1000);
+    assert_eq!(rig.jobs.try_iter().count(), 2);
+}
+
+#[tokio::test]
+async fn a_verdict_moves_against_what_the_same_mic_was_told_as() {
+    let mut rig = duo().await;
+    rig.router.trim_tell();
+    let [mut first, mut second] = [0, 1].map(|i| rig.router.trim.told[i].clone());
+    first.off = Some(4);
+    second.off = None;
+    let mut elsewhere = first.clone();
+    elsewhere.instance = "mbc".into();
+    elsewhere.off = Some(-2);
+    let told = [second.clone(), elsewhere, first.clone()];
+    assert!(!moved(&told, &first) && !moved(&told, &second));
+    let mut now = first.clone();
+    now.hint = Some(4);
+    assert!(moved(&told, &now));
+    // One not told before has moved once it says something.
+    assert!(moved(&told[..1], &first) && !moved(&[], &second));
+}

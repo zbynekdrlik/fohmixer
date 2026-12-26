@@ -220,3 +220,22 @@ fn the_newline_that_ends_a_torn_line_counts_toward_the_cap() {
     files.flush();
     assert_eq!(read(dir.path(), "lufs", day), "partial\n");
 }
+
+#[test]
+fn a_date_is_ten_characters_in_its_own_shape() {
+    assert_eq!(parse_ymd("2026-01-05"), Some(date(2026, 1, 5)));
+    for bad in [
+        "",
+        "2026-01",
+        "2026-01-05-07",
+        "26-01-05",
+        "2026-1-05",
+        "2026-01-5",
+        "+026-01-05",
+        "2026-+1-05",
+        "2026-01-+5",
+        "2026-02-30",
+    ] {
+        assert_eq!(parse_ymd(bad), None, "{bad:?}");
+    }
+}

@@ -158,3 +158,21 @@ fn a_file_that_does_not_parse_begins_anew() {
     off.write(Job::Change(change(1, 0)));
     assert_eq!(off.days(3), TrimDays::default());
 }
+
+#[test]
+fn a_day_that_cannot_be_read_is_never_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let day = date("2026-12-20");
+    let lines = || vec![KeptLine::Change(change(1, 0))];
+    put(dir.path(), day, lines()).unwrap();
+    let path = day_path(dir.path(), day);
+    assert_eq!(
+        kept_lines(&std::fs::read_to_string(&path).unwrap()),
+        lines()
+    );
+    // Not a text: what it held stays for a person to look at.
+    std::fs::write(&path, [0xff, 0xfe]).unwrap();
+    let error = put(dir.path(), day, lines()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe]);
+}
