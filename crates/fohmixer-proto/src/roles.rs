@@ -1,8 +1,11 @@
 //! The logins' roles (#184, spec `docs/superpowers/specs/2026-11-12-mbc-instance-design.md`
 //! §6.4): the FOH engineer reaches everything, an MBC login only the Live
-//! set `mbc`. Every decision is pure and lives here; the hub enforces them
-//! at its three choke points (the HTTP routes, a WebSocket's inbound
-//! messages and its writer's outbound ones), the page only reads the role.
+//! set `mbc`, a review login no Live set at all, only the recordings of the
+//! band's mix (#320). Every decision is pure and lives here; the hub
+//! enforces them at its three choke points (the HTTP routes, a WebSocket's
+//! inbound messages and its writer's outbound ones), the page only reads the
+//! role. A role that is added starts with nothing: each `match` here names
+//! every role, so it is given what it may do one by one.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,11 +29,15 @@ pub enum Role {
     Engineer,
     /// The MBC operator: the Live set [`MBC_INSTANCE`] only.
     Mbc,
+    /// Who looks a service over (#320): the recordings of the band's mix and
+    /// their history, to read. It reaches no Live set, is served no layout
+    /// and changes nothing.
+    Review,
 }
 
 impl Role {
     /// Every role, in the order a PIN is tried at the login.
-    pub const ALL: [Role; 2] = [Role::Engineer, Role::Mbc];
+    pub const ALL: [Role; 3] = [Role::Engineer, Role::Mbc, Role::Review];
 
     /// Its name: of its PIN and logins, of `pin set-<name>`, in lines and
     /// records.
@@ -38,6 +45,7 @@ impl Role {
         match self {
             Role::Engineer => "engineer",
             Role::Mbc => "mbc",
+            Role::Review => "review",
         }
     }
 
@@ -51,6 +59,7 @@ impl Role {
         match self {
             Role::Engineer => true,
             Role::Mbc => instance == MBC_INSTANCE,
+            Role::Review => false,
         }
     }
 }
@@ -167,7 +176,9 @@ fn mbc_page(page: &Page) -> Option<Page> {
 /// global controls), a group, sub-page, pager, row or page left empty
 /// dropped, the default page kept when it is left, else the first page; a
 /// layout with no page left is one empty page ([`EMPTY_PAGE_ID`]). Its
-/// `report` (what the import dropped: track names) is not an MBC login's.
+/// `report` (what the import dropped: track names) is not an MBC login's. A
+/// review login gets a layout with nothing in it: its page is not made of
+/// the surface's.
 pub fn layout_for(role: Role, layout: &Layout) -> Layout {
     match role {
         Role::Engineer => layout.clone(),
@@ -197,6 +208,14 @@ pub fn layout_for(role: Role, layout: &Layout) -> Layout {
                 report: Value::Null,
             }
         }
+        Role::Review => Layout {
+            schema: layout.schema,
+            default_page: String::new(),
+            pages: Vec::new(),
+            global: Vec::new(),
+            config: Default::default(),
+            report: Value::Null,
+        },
     }
 }
 
@@ -220,7 +239,8 @@ fn mbc_sector_layout(layout: &SectorLayout) -> Option<SectorLayout> {
 /// MBC login every layout with only its faders (another Live set's slot
 /// left empty, the trailing ones dropped), a layout emptied that way
 /// dropped, except that a sector keeps its first layout, emptied, when it
-/// would be left with none. The revision is the document's.
+/// would be left with none; a review login none. The revision is the
+/// document's.
 pub fn sectors_for(role: Role, doc: &SectorsDoc) -> SectorsDoc {
     match role {
         Role::Engineer => doc.clone(),
@@ -245,17 +265,22 @@ pub fn sectors_for(role: Role, doc: &SectorsDoc) -> SectorsDoc {
                 })
                 .collect(),
         },
+        Role::Review => SectorsDoc {
+            rev: doc.rev,
+            sectors: Default::default(),
+        },
     }
 }
 
 /// Whether `role` may change the sectors document `doc` (a tick or an
 /// ARRANGE save): the engineer always; an MBC login only a document it sees
 /// whole (the MBC hub's, every fader an MBC one), never the FOH hub's,
-/// where it is served a derived view.
+/// where it is served a derived view; a review login never.
 pub fn may_edit_sectors(role: Role, doc: &SectorsDoc) -> bool {
     match role {
         Role::Engineer => true,
         Role::Mbc => sectors_for(role, doc) == *doc,
+        Role::Review => false,
     }
 }
 

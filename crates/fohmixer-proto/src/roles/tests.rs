@@ -61,9 +61,30 @@ fn the_engineer_reaches_every_instance_and_mbc_only_its_own() {
 }
 
 #[test]
+fn a_review_login_reaches_no_live_set_sees_no_control_and_changes_nothing() {
+    for instance in ["band", "master", "mbc", ""] {
+        assert!(!Role::Review.reaches(instance), "{instance}");
+    }
+    let mut whole = mixed();
+    whole.report = json!({"dropped": ["a track's name"]});
+    let got = layout_for(Role::Review, &whole);
+    assert_eq!(got.schema, whole.schema);
+    assert_eq!((got.pages, got.global), (Vec::new(), Vec::new()));
+    assert_eq!((got.default_page, got.report), (String::new(), Value::Null));
+    let own = doc(vec![(SectorId::Lu, vec![sl("lu1", vec![r("mbc", "X")])])]);
+    let seen = sectors_for(Role::Review, &own);
+    assert_eq!((seen.rev, seen.sectors.len()), (own.rev, 0));
+    assert!(!may_edit_sectors(Role::Review, &own));
+    assert!(!may_edit_sectors(Role::Review, &SectorsDoc::empty()));
+    let nothing = std::iter::empty();
+    assert!(!may_arrange(Role::Review, &SectorsDoc::empty(), nothing));
+}
+
+#[test]
 fn a_role_has_one_name_everywhere() {
     assert_eq!(Role::named("engineer"), Some(Role::Engineer));
     assert_eq!(Role::named("mbc"), Some(Role::Mbc));
+    assert_eq!(Role::named("review"), Some(Role::Review));
     for name in ["hub", "", "Engineer", "MBC"] {
         assert_eq!(Role::named(name), None, "{name}");
     }

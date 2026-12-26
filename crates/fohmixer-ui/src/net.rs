@@ -89,6 +89,17 @@ pub fn on_hello(
     }
 }
 
+/// The decision of a page without a socket (the review, #320) on the build
+/// the hub says it runs: another one's page is loaded, at most once a minute
+/// and never while this one `plays`.
+pub fn on_build(server_build: &str, plays: bool, now: f64, last: Option<f64>) -> Decision {
+    if server_build == fohmixer_proto::VERSION || plays || !may_reload(now, last) {
+        Decision::Keep
+    } else {
+        Decision::Reload
+    }
+}
+
 /// The decision when the hub never said hello, or closed the socket with
 /// the reload code.
 pub fn on_missing_hello(now: f64, last: Option<f64>) -> Decision {
@@ -263,6 +274,17 @@ mod tests {
             on_hello(2, 2, other, P, P, t, Some(t - 60_000.0)),
             Decision::Reload
         );
+    }
+
+    #[test]
+    fn a_page_without_a_socket_follows_the_hubs_build_too() {
+        let t = 1_000_000.0;
+        let other = |plays: bool, last: Option<f64>| on_build("0.0.0-other", plays, t, last);
+        assert_eq!(on_build(SAME, false, t, None), Decision::Keep);
+        assert_eq!(other(false, None), Decision::Reload);
+        assert_eq!(other(true, None), Decision::Keep);
+        assert_eq!(other(false, Some(t - 59_999.0)), Decision::Keep);
+        assert_eq!(other(false, Some(t - 60_000.0)), Decision::Reload);
     }
 
     #[test]

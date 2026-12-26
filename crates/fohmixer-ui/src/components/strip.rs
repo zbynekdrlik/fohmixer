@@ -380,11 +380,15 @@ fn DetailKey(strip: Strip) -> impl IntoView {
 /// One strip; `group_name` the group's name when the strip starts a run
 /// (#127, `InfoColumn`). Its Live set is said in its info column (#211),
 /// never by a pill in its head (the #63 instance tag is gone).
+///
+/// `read_only`: a recording's strip (#320), which nobody can touch: without
+/// the keys at its foot, and without a level, which nobody recorded.
 #[component]
 pub fn StripView(
     strip: Strip,
     settings: Settings,
     #[prop(optional, into)] group_name: Signal<Option<GroupLabel>>,
+    #[prop(optional)] read_only: bool,
 ) -> impl IntoView {
     let store = expect_context::<LiveStore>();
     // The strip its SEL opens the detail of (#71, #151).
@@ -412,7 +416,7 @@ pub fn StripView(
     let all: Vec<RwSignal<Slot>> = [volume, mute]
         .into_iter()
         .flatten()
-        .chain(meters.iter().copied())
+        .chain(meters.iter().copied().filter(|_| !read_only))
         .collect();
     let name = anchor_name(&strip.binding);
     let label = shown_label(strip.label.as_deref(), &name);
@@ -604,6 +608,13 @@ pub fn StripView(
     // The unity mark at the strip's home on the fader's law (#225; 0 dB
     // unless its Tuner carries `+HOME:<dB>`; `strip.css` `.fader::after`).
     let unity = unity_style(law, home_level);
+    let keys = (!read_only).then(|| {
+        view! {
+            <DetailKey strip=key_strip />
+            <ArmKey strip=arm_strip />
+            <ClapsColumn strip=claps_strip />
+        }
+    });
     // The fader link's mark (#130): `link.css` gives a leader's cap line
     // the accent.
     let flink_attr = move || flink.try_get().unwrap_or_default().name();
@@ -649,9 +660,7 @@ pub fn StripView(
                 <ScaleView law=law home_db=home_db />
                 {spring_view}
                 {fader}
-                <DetailKey strip=key_strip />
-                <ArmKey strip=arm_strip />
-                <ClapsColumn strip=claps_strip />
+                {keys}
             </div>
         </div>
     }

@@ -512,6 +512,11 @@ pub fn day_label(day: i64, today: i64) -> String {
     if day == today {
         return "TODAY".to_string();
     }
+    day_name(day)
+}
+
+/// A day's weekday and `D.M` (`SUN 15.11`).
+pub fn day_name(day: i64) -> String {
     // 1970-01-01 was a Thursday.
     let weekday = WEEKDAYS[(day + 4).rem_euclid(7) as usize];
     let (_, month, date) = civil(day);
@@ -537,6 +542,15 @@ pub fn civil(days: i64) -> (i64, i64, i64) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     (y, m, d)
+}
+
+/// The day since 1970-01-01 of a calendar date ([`civil`]'s inverse): a year
+/// that begins in March has its leap day last.
+pub fn day_of(year: i64, month: i64, date: i64) -> i64 {
+    let moved = (month + 9) % 12;
+    let year = year - moved / 10;
+    let leaps = year / 4 - year / 100 + year / 400;
+    365 * year + leaps + (moved * 306 + 5) / 10 + date - 719_469
 }
 
 /// The time under a finger at `frac` of the plot's width (0 left, 1

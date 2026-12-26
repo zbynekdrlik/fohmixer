@@ -224,15 +224,17 @@ class IntegrityTests(unittest.TestCase):
                 (root / rel).write_text("view! { <button on:click=move |_| go()>\"x\"</button> }\n", encoding="utf-8")
                 self.assertEqual(ci.violations(root), [], rel)
 
-    def test_the_login_page_and_other_crates_keep_their_touches(self) -> None:
-        tap = "view! { <div on:pointerdown=a></div> }\n"
-        for rel in ("crates/fohmixer-ui/src/pages/login.rs", "crates/fohmixer-hub/src/a.rs",
+    def test_the_pages_that_are_no_surface_and_other_crates_keep_their_touches(self) -> None:
+        tap = "view! { <div on:pointerdown=a on:click=b></div> }\n"
+        for rel in ("crates/fohmixer-ui/src/pages/login.rs", "crates/fohmixer-ui/src/pages/review.rs",
+                    "crates/fohmixer-ui/src/pages/review/player.rs", "crates/fohmixer-hub/src/a.rs",
                     "crates/fohmixer-ui/src/behave/a.rs"):
             with tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 (root / rel).parent.mkdir(parents=True)
                 (root / rel).write_text(tap, encoding="utf-8")
                 self.assertEqual(ci.violations(root), [], rel)
+        tap = "view! { <div on:pointerdown=a></div> }\n"
         self.put("crates/fohmixer-ui/src/pages/surface.rs", tap)
         self.assertEqual(ci.violations(self.root),
                          ["crates/fohmixer-ui/src/pages/surface.rs:1: tap target without use:owns_touches (#43)"])

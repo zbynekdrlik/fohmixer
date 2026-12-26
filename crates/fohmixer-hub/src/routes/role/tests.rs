@@ -2,6 +2,7 @@ use fohmixer_proto::client::HubStatus;
 use fohmixer_proto::roles::Role;
 
 use super::*;
+use crate::routes::review;
 
 #[test]
 fn every_api_route_has_a_role_decision() {
@@ -15,15 +16,15 @@ fn every_api_route_has_a_role_decision() {
     }
     assert_eq!(route_role("/api/client-error"), Some(RouteAccess::Open));
     assert_eq!(route_role("/api/client-report"), Some(RouteAccess::Open));
-    assert_eq!(route_role("/api/layout"), Some(RouteAccess::AnyRole));
-    assert_eq!(route_role("/api/status"), Some(RouteAccess::AnyRole));
-    assert_eq!(route_role("/ws"), Some(RouteAccess::AnyRole));
-    assert_eq!(route_role("/ws/audio"), Some(RouteAccess::AnyRole));
+    assert_eq!(route_role("/api/layout"), Some(RouteAccess::Mixer));
+    assert_eq!(route_role("/api/status"), Some(RouteAccess::Mixer));
+    assert_eq!(route_role("/ws"), Some(RouteAccess::Mixer));
+    assert_eq!(route_role("/ws/audio"), Some(RouteAccess::Mixer));
     // #219: the handler checks the point's Live set.
-    assert_eq!(route_role("/api/lufs/history"), Some(RouteAccess::AnyRole));
-    assert_eq!(route_role("/api/lufs/days"), Some(RouteAccess::AnyRole));
+    assert_eq!(route_role("/api/lufs/history"), Some(RouteAccess::Mixer));
+    assert_eq!(route_role("/api/lufs/days"), Some(RouteAccess::Mixer));
     // #291: a logged-in page's uses; the summary is the engineer's.
-    assert_eq!(route_role("/api/ui-usage"), Some(RouteAccess::AnyRole));
+    assert_eq!(route_role("/api/ui-usage"), Some(RouteAccess::Mixer));
     for path in [
         "/api/markers/migration",
         "/api/eq/picture",
@@ -31,6 +32,16 @@ fn every_api_route_has_a_role_decision() {
         "/api/ui-usage/summary",
     ] {
         assert_eq!(route_role(path), Some(RouteAccess::EngineerOnly), "{path}");
+    }
+    // #320: the recordings, the engineer's and the review's.
+    for path in [
+        review::DAYS,
+        review::SONGS,
+        review::HISTORY,
+        review::SOUND,
+        review::LOOKS,
+    ] {
+        assert_eq!(route_role(path), Some(RouteAccess::Review), "{path}");
     }
     // #207: the automation token, checked by the handler.
     assert_eq!(route_role("/api/scene"), Some(RouteAccess::Automation));
@@ -45,19 +56,29 @@ fn every_api_route_has_a_role_decision() {
 }
 
 #[test]
-fn an_engineers_route_takes_no_other_role_and_one_without_a_decision_nobody() {
+fn each_role_opens_only_what_is_its_own_and_a_route_without_a_decision_nobody() {
+    let opened = |role: Role| {
+        let all = [
+            (RouteAccess::Open, "open"),
+            (RouteAccess::Mixer, "mixer"),
+            (RouteAccess::Review, "review"),
+            (RouteAccess::EngineerOnly, "engineer"),
+            (RouteAccess::Automation, "automation"),
+        ];
+        // No login: the handler's own 401.
+        assert!(all.iter().all(|(access, _)| !refused(Some(*access), None)));
+        let opened = all
+            .iter()
+            .filter(|(access, _)| !refused(Some(*access), Some(role)));
+        opened.map(|(_, name)| *name).collect::<Vec<_>>()
+    };
+    let everything = ["open", "mixer", "review", "engineer", "automation"];
+    assert_eq!(opened(Role::Engineer), everything);
+    assert_eq!(opened(Role::Mbc), ["open", "mixer", "automation"]);
+    assert_eq!(opened(Role::Review), ["open", "review"]);
     for role in [None].into_iter().chain(Role::ALL.map(Some)) {
-        assert!(!refused(Some(RouteAccess::Open), role), "{role:?}");
-        assert!(!refused(Some(RouteAccess::AnyRole), role), "{role:?}");
-        assert!(!refused(Some(RouteAccess::Automation), role), "{role:?}");
         assert!(refused(None, role), "{role:?}");
     }
-    for role in Role::ALL {
-        let other = role != Role::Engineer;
-        assert_eq!(refused(Some(RouteAccess::EngineerOnly), Some(role)), other);
-    }
-    // No login: the handler's own 401.
-    assert!(!refused(Some(RouteAccess::EngineerOnly), None));
 }
 
 #[test]
@@ -84,6 +105,9 @@ fn the_mbc_status_holds_its_live_set_only() {
         );
     }
     assert_eq!(status_for(Role::Engineer, status.clone()), status);
+    let review = status_for(Role::Review, status.clone());
+    assert!(review.instances.is_empty() && review.layout.unresolved.is_empty());
+    assert_eq!((review.clients, review.login), (0, Default::default()));
     let mbc = status_for(Role::Mbc, status);
     assert_eq!(mbc.instances.len(), 1);
     assert_eq!(mbc.instances[0].name, "mbc");

@@ -141,6 +141,22 @@ impl TrimStore {
             .as_deref()
             .map_or_else(TrimDays::default, |dir| read_days(dir, days))
     }
+
+    /// The mics' lines of one day, none for a day without any (#320). Waits
+    /// and reads a file: call it off the async runtime.
+    pub fn of_day(&self, day: UtcDate) -> Vec<MicLine> {
+        self.written();
+        let path = self.dir.as_deref().map(|dir| day_path(dir, day));
+        path.filter(|path| path.exists())
+            .map(|path| lines_in(&path))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|line| match line {
+                KeptLine::Mic(line) => Some(line),
+                KeptLine::Change(_) => None,
+            })
+            .collect()
+    }
 }
 
 /// The day's file in `dir`.
@@ -234,6 +250,15 @@ fn day_files_in(dir: &Path) -> Vec<PathBuf> {
     files.into_iter().map(|(_, path)| path).collect()
 }
 
+/// A day file's lines; none, with a warn line, when it cannot be read.
+fn lines_in(path: &Path) -> Vec<KeptLine> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|error| {
+        tracing::warn!(file = %path.display(), error = %error, "input trims: a day cannot be read");
+        String::new()
+    });
+    kept_lines(&text)
+}
+
 /// The newest `days` days of `dir` with a mic's line, and the changes since
 /// the oldest of them.
 pub fn read_days(dir: &Path, days: usize) -> TrimDays {
@@ -243,12 +268,8 @@ pub fn read_days(dir: &Path, days: usize) -> TrimDays {
         if left == 0 {
             break;
         }
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            tracing::warn!(file = %path.display(), error = %error, "input trims: a day cannot be read");
-            String::new()
-        });
         let before = out.lines.len();
-        for line in kept_lines(&text) {
+        for line in lines_in(&path) {
             match line {
                 KeptLine::Mic(line) => out.lines.push(line),
                 KeptLine::Change(change) => out.changes.push(change),

@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use fohmixer_proto::roles::Role;
 use leptos::prelude::*;
 use wstack_login::{Tried, page};
 
@@ -26,16 +27,28 @@ pub enum Session {
     /// It gave no answer and is asked again.
     Unanswered,
     Out,
-    In,
+    In(Role),
 }
 
-/// The session of what the hub answered: who is in, if anybody.
+/// The session of what the hub answered: who is in, if anybody. A role this
+/// page does not know opens nothing here.
 pub fn session_of(who: Option<&str>) -> Session {
-    if who.is_some() {
-        Session::In
-    } else {
-        Session::Out
-    }
+    who.and_then(Role::named).map_or(Session::Out, Session::In)
+}
+
+/// What a try at the login gave: the session, or the words of its refusal.
+pub fn entered(tried: &Tried) -> Result<Session, String> {
+    let why = match tried {
+        Tried::In(name) => match session_of(Some(name)) {
+            Session::Out => "This page is older than the hub, reload it",
+            session => return Ok(session),
+        },
+        Tried::Wrong | Tried::Nobody => "Wrong PIN",
+        Tried::NoPin => "No PIN is set on this PC yet",
+        Tried::Wait(secs) => return Err(format!("Too many attempts, wait {secs} s")),
+        Tried::NoServer => "The hub did not answer, or cannot log anybody in (see its log)",
+    };
+    Err(why.to_string())
 }
 
 /// Asks the hub who is in until it answers, and says so in `session`.
@@ -55,26 +68,17 @@ pub fn ask(session: RwSignal<Session>) {
     });
 }
 
-/// What the login page says of a try; `None` when it let somebody in.
-pub fn refusal(tried: &Tried) -> Option<String> {
-    let why = match tried {
-        Tried::In(_) => return None,
-        Tried::Wrong | Tried::Nobody => "Wrong PIN",
-        Tried::NoPin => "No PIN is set on this PC yet",
-        Tried::Wait(secs) => return Some(format!("Too many attempts, wait {secs} s")),
-        Tried::NoServer => "The hub did not answer, or cannot log anybody in (see its log)",
-    };
-    Some(why.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn somebody_is_in_or_nobody_is() {
-        assert_eq!(session_of(Some("engineer")), Session::In);
+        for role in Role::ALL {
+            assert_eq!(session_of(Some(role.as_str())), Session::In(role));
+        }
         assert_eq!(session_of(None), Session::Out);
+        assert_eq!(session_of(Some("a role of a newer hub")), Session::Out);
     }
 
     #[test]
@@ -88,9 +92,14 @@ mod tests {
                 Tried::NoServer,
                 "The hub did not answer, or cannot log anybody in (see its log)",
             ),
+            (
+                Tried::In("a role of a newer hub".into()),
+                "This page is older than the hub, reload it",
+            ),
         ] {
-            assert_eq!(refusal(&tried).as_deref(), Some(says));
+            assert_eq!(entered(&tried), Err(says.to_string()));
         }
-        assert_eq!(refusal(&Tried::In("engineer".into())), None);
+        let review = Tried::In("review".into());
+        assert_eq!(entered(&review), Ok(Session::In(Role::Review)));
     }
 }

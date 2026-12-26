@@ -91,7 +91,9 @@ exclude_re = [
   # #90 added meta_content (a <meta>'s content: the page policy's revision
   # the hub wrote into the page, handed to the tested net::on_hello;
   # ableset.spec.ts reads it against the hub's hellos across a restart).
-  "fohmixer-ui/src/dom\\.rs.*(replace|in) (now|epoch_now|event_epoch|hidden|wall_now|log|error|set_style|set_attr|remove_attr|viewport|current_element|child|storage|storage_get|storage_set|storage_remove|prevent_on|event_element|computed|meta_content)( |$)",
+  # #320 added centre (a list scrolled to one of its parts; review.spec.ts
+  # finds the open song in the phone's row and the last move in its list).
+  "fohmixer-ui/src/dom\\.rs.*(replace|in) (now|epoch_now|event_epoch|hidden|wall_now|log|error|set_style|set_attr|remove_attr|viewport|current_element|child|storage|storage_get|storage_set|storage_remove|prevent_on|event_element|computed|meta_content|centre)( |$)",
   # net.rs: the browser's fetch (get, and get_text and get_blob on it: a
   # Pro-Q 4 card's last picture, #71 PR E; eq.spec.ts reads it after a
   # close), the layout asked for once the hub says that somebody is in
@@ -306,8 +308,24 @@ exclude_re = [
   # tested decision); login.spec.ts reloads a page that is in and one whose
   # hub does not answer.
   "fohmixer-ui/src/auth\\.rs.*(replace|in) ask( |$)",
-  # app.rs: the address bar (history.replaceState); page_path is tested.
-  "fohmixer-ui/src/app\\.rs.*(replace|in) show_path( |$)",
+  # app.rs: the address bar (history.replaceState, location.pathname);
+  # page_path is tested.
+  "fohmixer-ui/src/app\\.rs.*(replace|in) (show_path|path_now)( |$)",
+  # The review of the recordings (#320), its glue one browser call each.
+  # pages/review.rs: Shown's reads of the hub (the fetch, its JSON, a timer
+  # that asks again while the same day or song is still wanted) and song_key
+  # (the picked song's class). pages/review/sound.rs: Sound's calls into the
+  # audio element and the AudioContext, way_out (its nodes) and trouble (the
+  # element's error into the tested show::silent). pages/review/notes.rs:
+  # cause (a card's words, tested in causes.rs, put into its paragraphs).
+  # store/live/review.rs: a value, the colours and the readings into the
+  # store's signals. The decisions are the tested behave/review.rs and its
+  # modules; e2e/tests/review.spec.ts drives the glue (a day, a song, play,
+  # a seek, a drag along the wave, the gain the player got, the strips).
+  "fohmixer-ui/src/pages/review\\.rs.*(replace|in) (Shown::(ask|take|wants|later|come_back|load_days|told_days|open_day|shut|load_songs|open_song|load_song)|song_key|parsed)( |$)",
+  "fohmixer-ui/src/pages/review/sound\\.rs.*(replace|in) (Sound::(hear|open|toggle|wake|pause|play|now|seek|follow|close)|Inner::(plays|place|goes_to_begin|wake|goes)|way_out|trouble)( |$)",
+  "fohmixer-ui/src/pages/review/notes\\.rs.*(replace|in) cause( |$)",
+  "fohmixer-ui/src/store/live/review\\.rs.*(replace|in) LiveStore::(stood|painted|sounded)( |$)",
   # components: the failure flash (a timer) and a flag write through the
   # store.
   "fohmixer-ui/src/components/mod\\.rs.*(replace|in) fail_flash( |$)",

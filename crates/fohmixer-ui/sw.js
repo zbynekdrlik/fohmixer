@@ -10,6 +10,8 @@
 // AbleSet tab's probe image) stays the page's own: the worker's fetch of it
 // would fall under the worker's own policy, whose connect-src is 'self', and
 // fail before it left the browser, while the page's img-src allows it.
+// A recording's sound (#320) stays the browser's own too: its player asks for
+// parts of the file (`Range`), and nothing here has anything to add to that.
 self.addEventListener('install', function () {
     self.skipWaiting();
 });
@@ -17,7 +19,8 @@ self.addEventListener('activate', function (event) {
     event.waitUntil(self.clients.claim());
 });
 self.addEventListener('fetch', function (event) {
-    if (new URL(event.request.url).origin !== self.location.origin) {
+    var url = new URL(event.request.url);
+    if (url.origin !== self.location.origin || url.pathname === '/api/review/sound') {
         return;
     }
     event.respondWith(fetch(event.request));
