@@ -175,6 +175,11 @@ struct Conn {
     taking: bool,
 }
 
+/// A time as a latency chunk has it.
+fn ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
+}
+
 /// Reads a connection until it ends; the words of why.
 async fn connection(mut socket: TcpStream, listen: &Listen) -> &'static str {
     let mut conn = Conn {
@@ -220,9 +225,9 @@ async fn connection(mut socket: TcpStream, listen: &Listen) -> &'static str {
                 }
                 Ok(Some(Chunk::Matrix(m))) => {
                     conn.began = now;
-                    let before = conn.opened.elapsed().as_secs_f64() * 1000.0;
+                    let before = ms(conn.opened.elapsed());
                     on_matrix(&mut conn, &m, listen, now);
-                    let after = conn.opened.elapsed().as_secs_f64() * 1000.0;
+                    let after = ms(conn.opened.elapsed());
                     // Never wait on the device: a full socket drops it.
                     let answer = latency(m.order, m.time, before, after);
                     match answer_of(&socket.try_write(&answer)) {
@@ -393,6 +398,12 @@ mod tests {
         );
         assert!(!stalled(10, t0 + s(10), t0), "a clock that went back");
         assert_eq!((STALL, STALL_CHECK), (s(5000), s(1000)));
+    }
+
+    #[test]
+    fn a_latency_answers_times_are_milliseconds() {
+        assert_eq!(ms(Duration::from_micros(2500)), 2.5);
+        assert_eq!(ms(Duration::from_secs(3)), 3000.0);
     }
 
     #[test]
