@@ -445,6 +445,9 @@ fn the_chips_are_the_services_and_all_shows_every_day() {
     assert_eq!((five.len(), more), (5, false));
     let (five, more) = service_chips(&kept[..5], &history[..1], false, NOW);
     assert_eq!((five.len(), more), (5, true), "today has readings only");
+    // One service more than chips, and no other day.
+    let (five, more) = service_chips(&kept, &history[1..2], false, NOW);
+    assert_eq!((five.len(), more), (5, true));
     // No service yet: every day, as an output point shows them.
     let (plain, more) = service_chips(&[], &history, false, NOW);
     assert_eq!((plain.len(), more), (3, false));
