@@ -52,6 +52,7 @@
 //! touches.
 
 use std::rc::Rc;
+use wstack_look::finger::Down;
 
 use fohmixer_proto::colors::ColorKey;
 use fohmixer_proto::eq::{Crop, EqItem, EqState, FrameHead, PRODUCT};
@@ -62,7 +63,6 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
 use super::{down_of, owns_touches, trace_detail};
-use crate::behave::Down;
 use crate::behave::colour::colour_style;
 use crate::behave::eq::{
     AreaWatch, CardLock, Finger, ListLink, Look, Out, Point, STALE_TEXT, Spot, Viewer, can_open,

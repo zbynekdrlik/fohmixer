@@ -24,6 +24,7 @@
 //! type; [`PerfReport::fill`] writes them into the report's fields.
 
 use fohmixer_proto::client::ReportFields;
+use wstack_look::finger::Pointer;
 
 /// A window of frames: the rate and the longest gap are measured over this
 /// many ms of frames.
@@ -38,32 +39,12 @@ pub const TOUCHES_REPORTED: u32 = 2;
 /// lose some `pointerup`s).
 pub const POINTERS_MAX: usize = 20;
 
-/// A pointer's type (`PointerEvent.pointerType`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pointer {
-    Touch,
-    Mouse,
-    Pen,
-}
-
-impl Pointer {
-    /// The type a browser names; none for another or an empty one.
-    pub fn parse(pointer_type: &str) -> Option<Pointer> {
-        match pointer_type {
-            "touch" => Some(Pointer::Touch),
-            "mouse" => Some(Pointer::Mouse),
-            "pen" => Some(Pointer::Pen),
-            _ => None,
-        }
-    }
-
-    /// The name a report carries.
-    pub fn name(self) -> &'static str {
-        match self {
-            Pointer::Touch => "touch",
-            Pointer::Mouse => "mouse",
-            Pointer::Pen => "pen",
-        }
+/// The name a report carries for a pointer's type.
+pub fn pointer_name(pointer: Pointer) -> &'static str {
+    match pointer {
+        Pointer::Touch => "touch",
+        Pointer::Mouse => "mouse",
+        Pointer::Pen => "pen",
     }
 }
 
@@ -111,7 +92,7 @@ impl PerfReport {
         fields.fps = self.window.map(|w| format!("{:.1}", w.fps));
         fields.long_frame_ms = self.window.map(|w| format!("{:.0}", w.long_ms));
         fields.touches_max = Some(self.touches_max.to_string());
-        fields.pointer = self.pointer.map(|p| p.name().to_string());
+        fields.pointer = self.pointer.map(|p| pointer_name(p).to_string());
     }
 }
 
@@ -186,7 +167,7 @@ impl Perf {
     /// up): true when the page has never had as many at once, and at least
     /// [`TOUCHES_REPORTED`].
     pub fn down(&mut self, id: i32, pointer_type: &str, primary: bool) -> bool {
-        let pointer = Pointer::parse(pointer_type);
+        let pointer = Pointer::named(pointer_type);
         if primary {
             self.down.retain(|&(_, kind)| kind != pointer);
         }

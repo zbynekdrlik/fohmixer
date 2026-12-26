@@ -24,13 +24,12 @@
 //! the press to it), kept by [`EqUndos`] until the answer comes.
 
 use std::collections::{BTreeMap, VecDeque};
+use wstack_look::finger::{Down, Pointer};
 
 use fohmixer_proto::eq::Part;
 use serde_json::{Value, json};
 
 use super::moves::round1;
-use crate::behave::Down;
-use crate::diag::perf::Pointer;
 
 /// A finger's moves are summarized at least this often while it moves (ms
 /// of page time from the first move of a summary).
@@ -227,7 +226,7 @@ impl EqFingers {
 
     /// The fingers whose end never came (#124) that `by`, a pointer's down
     /// at `t`, ends: when it is primary, every finger of its type this
-    /// recorder keeps (`behave::Down::ends`, the screen's fingers' own
+    /// recorder keeps (`Down::ends`, the screen's fingers' own
     /// rule), a third finger the screen's fingers never took and one whose
     /// contact a dropout cut included: each one's moves, then `lost` at its
     /// last point. A second finger, or a pointer of another type, ends none.
@@ -485,7 +484,7 @@ mod tests {
         // #124: the recorder keeps every finger on the area (a third one
         // too, which the screen's fingers never take); a primary down ends
         // each one of its type as `lost`, its moves first, by the fingers'
-        // own rule (`behave::Down::ends`). A second finger or another type
+        // own rule (`Down::ends`). A second finger or another type
         // ends nothing.
         let mouse = Some(Pointer::Mouse);
         let mut fingers = EqFingers::default();

@@ -10,9 +10,7 @@
 
 use fohmixer_proto::layout::Press;
 use serde_json::Value;
-
-use super::Down;
-use crate::diag::perf::Pointer;
+use wstack_look::finger::{Down, Pointer};
 
 /// Two presses closer than this are a double tap.
 pub const DOUBLE_TAP_MS: f64 = 200.0;
@@ -138,8 +136,8 @@ impl ToggleCtl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diag::perf::Pointer;
     use serde_json::json;
+    use wstack_look::finger::Pointer;
 
     #[test]
     fn a_value_is_on_when_it_is_the_on_value() {

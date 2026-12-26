@@ -20,10 +20,9 @@
 //! outlasts the transport's last change by `SETTLE_MS` (`settling`).
 
 use fohmixer_proto::client::{HUB_AUTOTUNE_AUT, HUB_REVERB_AUT, HUB_STAGE_AUT};
+use wstack_look::finger::{Down, Pointer};
 
-use super::Down;
 use super::hold::Hold;
-use crate::diag::perf::Pointer;
 
 /// How long a rail button's press lasts before it turns its automatic mode
 /// on or off (the owner's ruling on #104: 1 s).

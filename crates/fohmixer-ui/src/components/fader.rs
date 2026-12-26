@@ -15,7 +15,7 @@
 //! unsent and a glide's end tell the store the release time (L4); a touch
 //! drops a `not_sent` write. Each touch's down, up and cancel goes to the
 //! page's flight recorder (#43, PR C): the down with where the touch started
-//! (`FaderCtl::press`), and each frame that sends from the finger with the
+//! (`Finger::press`), and each frame that sends from the finger with the
 //! pointer moves it carried (`diag::trace::moves::Trail`, PR D). A primary
 //! down of the held pointer's type ends a touch whose end the browser never
 //! delivered (#124) as a cancel, recorded `lost` before the new finger's
@@ -39,17 +39,18 @@ use fohmixer_proto::client::set_key;
 use leptos::html;
 use leptos::prelude::*;
 use serde_json::json;
+use wstack_look::Scale;
+use wstack_look::finger::{End, Finger, Taken, touch_end};
 
 use super::meter::TrackMeter;
 use super::{
     down_of, fail_flash, owns_touches, readiness, readiness_now, trace_move, trace_start,
     trace_touch,
 };
-use crate::behave::fader::{self as curve, FaderCtl, UNITY, VolumeLaw};
+use crate::behave::fader::{UNITY, VolumeLaw};
 use crate::behave::fader_link::{link_drag, link_volumes};
 use crate::behave::reverb::{Mark, aut_text, mark_of};
 use crate::behave::vca::{self, Drag, Home};
-use crate::behave::{Taken, TouchEnd, touch_end};
 use crate::binding::SubSpec;
 use crate::diag::trace::moves::{Axis, Press, Trail};
 use crate::dom;
@@ -63,7 +64,8 @@ pub enum Law {
     /// A track volume on its volume law (#63: Live's own by default), double
     /// tap to 0 dB.
     Volume(VolumeLaw),
-    /// A parameter's range, linear (`cc_linear`), read from Live.
+    /// A parameter's range, linear (`cc_linear`), read from Live (its upper
+    /// end above its lower one: `store::range_from`).
     Linear(RwSignal<Option<(f64, f64)>>),
 }
 
@@ -72,10 +74,10 @@ impl Law {
     fn pos(self, value: f64) -> Option<f64> {
         match self {
             Self::Volume(law) => Some(law.to_pos(value)),
-            Self::Linear(range) => range
-                .try_get_untracked()
-                .flatten()
-                .map(|r| curve::linear_pos(value, r)),
+            Self::Linear(range) => {
+                let (min, max) = range.try_get_untracked().flatten()?;
+                Some(Scale::even(min, max).part(value))
+            }
         }
     }
 
@@ -83,10 +85,10 @@ impl Law {
     fn value(self, p: f64) -> Option<f64> {
         match self {
             Self::Volume(law) => Some(law.to_live(p)),
-            Self::Linear(range) => range
-                .try_get_untracked()
-                .flatten()
-                .map(|r| curve::linear_value(p, r)),
+            Self::Linear(range) => {
+                let (min, max) = range.try_get_untracked().flatten()?;
+                Some(Scale::even(min, max).value(p))
+            }
         }
     }
 
@@ -335,9 +337,12 @@ pub fn FaderView(
     let drag = StoredValue::new(None::<Drag>);
     let home = StoredValue::new(None::<Home>);
     let ctl = StoredValue::new(
-        FaderCtl::new(shaping, law.glide_home(home_level))
-            .anchoring(law.anchors())
-            .law(law.shaping_law()),
+        Finger::new(
+            law.shaping_law().scale(),
+            shaping,
+            law.glide_home(home_level),
+        )
+        .anchoring(law.anchors()),
     );
     // The finger's moves between frames, for the flight recorder (#43 PR D).
     let trail = StoredValue::new(Trail::default());
@@ -454,18 +459,18 @@ pub fn FaderView(
         });
     };
 
-    // The end of a touch (`behave::touch_end`): the unsent move as a final
+    // The end of a touch (the shared `touch_end`): the unsent move as a final
     // `set`, or the release time of the write already sent (L4).
     // The flight recorder hears the end of this fader's own touches.
-    let ended = move |end: Option<TouchEnd>, what: &str, id: i32| {
+    let ended = move |end: Option<End>, what: &str, id: i32| {
         match end {
-            Some(TouchEnd::Send(p)) => sent_moves(p, send(p, true, None)),
-            Some(TouchEnd::Released) => {
+            Some(End::Send(p)) => sent_moves(p, send(p, true, None)),
+            Some(End::Released) => {
                 let _ = touched.try_with_value(|k| store.release(k));
             }
-            Some(TouchEnd::NotMine) | None => {}
+            Some(End::NotMine) | None => {}
         }
-        if end.is_some_and(TouchEnd::ends_touch) {
+        if end.is_some_and(End::ends_touch) {
             let _ = keys.try_with_value(|k| trace_touch(what, k, id));
             let _ = trail.try_update_value(|t| t.end(id));
         }
@@ -587,7 +592,7 @@ pub fn FaderView(
         // the furthest track's way; with a target that shows nothing there
         // is nothing to glide from, and the glide is dropped (both do
         // nothing without a glide). Another pointer's up touches no glide.
-        if vca && end.is_some_and(TouchEnd::ends_touch) {
+        if vca && end.is_some_and(End::ends_touch) {
             let begun = law.volume_law().and_then(|l| {
                 targets
                     .try_with_value(|all| Home::new(l, &shown_volumes(store, all)))
@@ -734,6 +739,7 @@ pub fn FaderView(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::behave::fader as curve;
 
     #[test]
     fn the_volume_law_is_the_fader_curve_with_a_glide_to_0_db() {
@@ -800,6 +806,7 @@ mod tests {
         assert!(law.can_map());
         assert_eq!(law.pos(0.0), Some(0.5));
         assert_eq!(law.value(0.25), Some(-7.5));
+        assert_eq!([-20.0, 20.0].map(|v| law.pos(v)), [Some(0.0), Some(1.0)]);
     }
 
     #[test]

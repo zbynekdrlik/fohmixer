@@ -1,5 +1,5 @@
 use super::*;
-use crate::behave::Down;
+use wstack_look::finger::Down;
 
 const NOW: i64 = 10_000_000_000;
 

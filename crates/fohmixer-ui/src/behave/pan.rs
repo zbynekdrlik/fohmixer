@@ -3,9 +3,7 @@
 //! glide it to the centre (#63: at iemmixer's 0.4 positions a second; the
 //! TouchOSC script jumped), grey when centred and cyan otherwise.
 
-use super::fader::Glide;
-use super::{Down, Lost, Motion, Start, Taken, TouchEnd, touch_end};
-use crate::diag::perf::Pointer;
+use wstack_look::finger::{Down, End, Glide, Lost, Motion, Pointer, Start, Taken, touch_end};
 
 /// The colour of a centred pan and of an off-centre one.
 pub const CENTERED: &str = "#646464";
@@ -138,7 +136,7 @@ impl PanCtl {
         Some(Taken {
             start: Start {
                 shown,
-                live: to_pos(live),
+                told: to_pos(live),
                 local,
                 from: self.pos,
             },
@@ -154,7 +152,7 @@ impl PanCtl {
     fn lose(&mut self, id: i32, now: f64) -> Lost {
         let hold_until = self.hold_until;
         let end = touch_end(true, self.cancel(id, now));
-        if end == TouchEnd::Released {
+        if end == End::Released {
             self.hold_until = hold_until;
         }
         Lost { pointer: id, end }
@@ -290,8 +288,6 @@ impl PanCtl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::behave::{Lost, TouchEnd};
-    use crate::diag::perf::Pointer;
 
     #[test]
     fn the_position_maps_to_minus_one_to_one() {
@@ -443,7 +439,7 @@ mod tests {
             Some(Taken {
                 start: Start {
                     shown: at,
-                    live: 0.75,
+                    told: 0.75,
                     local: true,
                     from: at,
                 },
@@ -461,11 +457,11 @@ mod tests {
     fn a_press_says_where_the_touch_started() {
         let mut p = PanCtl::default();
         let _ = p.frame(0.0, Some(0.0));
-        let start = |shown, live, local, from| {
+        let start = |shown, told, local, from| {
             Some(Taken {
                 start: Start {
                     shown,
-                    live,
+                    told,
                     local,
                     from,
                 },
@@ -523,13 +519,13 @@ mod tests {
             Some(Taken {
                 start: Start {
                     shown: 0.75,
-                    live: 0.75,
+                    told: 0.75,
                     local: false,
                     from: 0.75,
                 },
                 lost: Some(Lost {
                     pointer: 1,
-                    end: TouchEnd::Released,
+                    end: End::Released,
                 }),
             })
         );
@@ -559,7 +555,7 @@ mod tests {
             lost,
             Some(Lost {
                 pointer: 1,
-                end: TouchEnd::Send(0.5),
+                end: End::Send(0.5),
             })
         );
         assert_eq!(
@@ -593,12 +589,12 @@ mod tests {
         let Taken { start, lost } = p
             .press(Down::touch(2, true), 0.0, 200.0, 5_000.0, -0.5)
             .expect("a primary down takes the pan");
-        assert_eq!(lost.map(|l| l.end), Some(TouchEnd::Released));
+        assert_eq!(lost.map(|l| l.end), Some(End::Released));
         assert_eq!(
             start,
             Start {
                 shown: 0.75,
-                live: 0.25,
+                told: 0.25,
                 local: false,
                 from: 0.25,
             }
@@ -626,7 +622,7 @@ mod tests {
             p.hidden(5_000.0),
             Some(Lost {
                 pointer: 1,
-                end: TouchEnd::Released,
+                end: End::Released,
             })
         );
         assert!(!p.drives(1));

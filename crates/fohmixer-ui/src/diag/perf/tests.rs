@@ -173,15 +173,15 @@ fn a_due_report_not_sent_is_due_again_at_the_next_window() {
 }
 
 #[test]
-fn the_pointer_types_are_touch_mouse_and_pen() {
-    assert_eq!(Pointer::parse("touch"), Some(Pointer::Touch));
-    assert_eq!(Pointer::parse("mouse"), Some(Pointer::Mouse));
-    assert_eq!(Pointer::parse("pen"), Some(Pointer::Pen));
-    assert_eq!(Pointer::parse(""), None);
-    assert_eq!(Pointer::parse("Touch"), None);
-    assert_eq!(Pointer::Touch.name(), "touch");
-    assert_eq!(Pointer::Mouse.name(), "mouse");
-    assert_eq!(Pointer::Pen.name(), "pen");
+fn a_report_names_a_pointers_type_as_the_browser_does() {
+    for (pointer, name) in [
+        (Pointer::Touch, "touch"),
+        (Pointer::Mouse, "mouse"),
+        (Pointer::Pen, "pen"),
+    ] {
+        assert_eq!(pointer_name(pointer), name);
+        assert_eq!(Pointer::named(name), Some(pointer));
+    }
 }
 
 #[test]
