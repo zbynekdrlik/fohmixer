@@ -38,6 +38,7 @@ mod mute_guards;
 mod names;
 mod pin_cli;
 mod ping;
+mod places;
 mod presenter;
 mod rec;
 mod remote;

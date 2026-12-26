@@ -230,6 +230,7 @@ fn server_messages_round_trip() {
             linked: false,
             script_missing: false,
             smixer: false,
+            layout: None,
         },
         json!({"type": "instance", "name": "band", "online": true, "busy": false, "set_name": "Test Site"}),
     );
@@ -242,6 +243,7 @@ fn server_messages_round_trip() {
             linked: true,
             script_missing: false,
             smixer: false,
+            layout: None,
         },
         json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
                "linked": true}),
@@ -256,6 +258,7 @@ fn server_messages_round_trip() {
             linked: false,
             script_missing: true,
             smixer: false,
+            layout: None,
         },
         json!({"type": "instance", "name": "mbc", "online": false, "busy": false, "set_name": "",
                "script_missing": true}),
@@ -270,6 +273,7 @@ fn server_messages_round_trip() {
             linked: false,
             script_missing: false,
             smixer: true,
+            layout: None,
         },
         json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
                "smixer": true}),
@@ -453,6 +457,37 @@ fn the_served_protocol_range() {
     assert!(proto_ok(2));
     assert!(!proto_ok(1));
     assert!(!proto_ok(3));
+}
+
+#[test]
+fn an_instance_names_the_layout_its_places_are_in_and_a_page_what_it_shows() {
+    // #329. Without one (an older hub, none served) the key is left out.
+    let state = |layout| ServerMsg::Instance {
+        name: "mbc".into(),
+        online: true,
+        busy: false,
+        set_name: "set".into(),
+        linked: false,
+        script_missing: false,
+        smixer: false,
+        layout,
+    };
+    let wire = serde_json::to_value(state(Some(7))).unwrap();
+    assert_eq!(wire["layout"], 7);
+    assert_eq!(
+        serde_json::from_value::<ServerMsg>(wire).unwrap(),
+        state(Some(7))
+    );
+    let wire = serde_json::to_value(state(None)).unwrap();
+    assert_eq!(wire.get("layout"), None);
+    assert_eq!(
+        serde_json::from_value::<ServerMsg>(wire).unwrap(),
+        state(None)
+    );
+    round_trip_client(
+        ClientMsg::Shows { rev: 7 },
+        json!({"type": "shows", "rev": 7}),
+    );
 }
 
 #[test]

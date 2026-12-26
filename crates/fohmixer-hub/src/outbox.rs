@@ -673,6 +673,7 @@ mod tests {
             linked: false,
             script_missing: false,
             smixer: false,
+            layout: None,
         }
     }
 

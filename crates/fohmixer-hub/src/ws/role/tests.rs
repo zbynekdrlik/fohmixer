@@ -96,6 +96,7 @@ fn mbc_keeps_its_own_socket_messages() {
         json!({"type": "ping", "n": 7, "t": 1_790_000_000_000.25}),
         json!({"type": "trace", "events": []}),
         json!({"type": "idle", "on": true, "meter_ms": 250}),
+        json!({"type": "shows", "rev": 7}),
         json!({"type": "eq_frame_ack", "session": 7, "seq": 12}),
         // The router checks the documents.
         json!({"type": "sector_tick", "id": "s1", "layout": "lu-1",

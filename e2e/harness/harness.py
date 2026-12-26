@@ -33,8 +33,11 @@ what only the harness can do:
     POST /host/<name>/start {"site"}     a stopped host started again, with the
                                          test site, ``"empty"``: a Live with
                                          a new, empty set (#178), or ``"takes"``:
-                                         the vocal takes' set (#299); a running
-                                         host is restarted with it
+                                         the vocal takes' set (#299), or
+                                         ``"mbc"`` and ``"mbc-swapped"``: the
+                                         MBC set, and that set with its first
+                                         two tracks the other way round (#329);
+                                         a running host is restarted with it
     POST /hub/restart {"forget_logins"}  the hub stopped and started; with
                                          ``forget_logins`` it knows no login any
                                          more (its ``login/logins.json`` is gone)
@@ -251,7 +254,26 @@ SITES = {
     "test": SITE,
     "empty": os.path.join(REPO, "sim", "fixtures", "empty-set.json"),
     "takes": os.path.join(REPO, "sim", "fixtures", "takes-site.json"),
+    "mbc": MBC_SITE,
 }
+# The MBC set with its first two tracks the other way round (#329), each with
+# a volume of its own; written beside the logs when the MBC host starts.
+MBC_SWAPPED = "mbc-swapped"
+
+
+def swapped_site(folder):
+    """The path of the set ``MBC_SWAPPED``, written into ``folder``."""
+    with open(MBC_SITE, encoding="utf-8") as f:
+        site = json.load(f)
+    first, second = site["tracks"][:2]
+    first["volume"], second["volume"] = 0.6, 0.3
+    site["tracks"][:2] = [second, first]
+    path = os.path.join(folder, f"{MBC_SWAPPED}.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(site, f)
+    return path
+
+
 # The vocal takes' tracks on the site ``takes`` (#299).
 TAKES_TABLE = """[takes]
 instance = "band"
@@ -898,6 +920,7 @@ class Harness:
         self.mbc_data = None
         self.mbc_sectors_kept = None
         if self.mbc:
+            SITES[MBC_SWAPPED] = swapped_site(log_dir)
             self.hosts["mbc"] = Host(
                 "mbc", args.mbc_port, args.meters_hz, log_dir, args.mbc_lufs_port, MBC_SITE
             )

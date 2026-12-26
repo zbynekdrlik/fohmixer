@@ -171,6 +171,11 @@ pub enum ClientMsg {
     /// The page opened (`on`) or closed the Stream Deck tab (#52): only a
     /// client viewing it gets the keys' images (`deck_keys`).
     DeckView { on: bool },
+    /// Layout `rev` is on the page's screen (#329); 0 after a hello, until it
+    /// has the hub's. A write names a track by its number in that layout, so
+    /// the hub refuses one that was sent before the page showed the layout an
+    /// instance came back with. A client that never says it is not checked.
+    Shows { rev: u64 },
     /// The page went idle (`on`) or woke (#51): while idle the hub sends
     /// this client's meter values at most once per `meter_ms`, the louder
     /// value of each meter kept; `meter_ms` 0 pauses them until the page
@@ -504,6 +509,12 @@ pub enum ServerMsg {
         /// start Live for it; absent (false) from an older hub.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         smixer: bool,
+        /// The layout revision whose strips stand where this instance has
+        /// them (#329): a page shows the instance online only once it shows
+        /// that revision; absent while it is offline, without a layout and
+        /// from an older hub.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layout: Option<u64>,
     },
     /// A hub value (STAGE AUT).
     Hub { key: String, value: Value },

@@ -854,7 +854,8 @@ impl Router {
             .iter()
             .position(|m| m.point.instance == instance && m.point.target == target)
             .ok_or("unknown mic")?;
-        if !self.trim_settled(&self.trim.mics[at]) {
+        // The page's track number may be a neighbour's too (#329).
+        if !self.trim_settled(&self.trim.mics[at]) || self.places.refuses(client, instance) {
             return Err("the track or its devices changed and are being read".to_string());
         }
         if self.retry_due(instance) == Due::Wait {

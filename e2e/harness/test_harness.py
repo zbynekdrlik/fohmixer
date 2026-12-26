@@ -322,6 +322,15 @@ class HarnessTest(unittest.TestCase):
             {"answer": "LISTENERS 0"},
         )
 
+    def test_the_swapped_mbc_set_has_its_first_two_tracks_the_other_way_round(self):
+        with open(harness.MBC_SITE, encoding="utf-8") as f:
+            own = json.load(f)
+        with open(harness.swapped_site(self.data), encoding="utf-8") as f:
+            other = json.load(f)
+        said = [(t["name"], t["volume"]) for t in other["tracks"][:2]]
+        self.assertEqual(said, [(own["tracks"][1]["name"], 0.3), (own["tracks"][0]["name"], 0.6)])
+        self.assertEqual(other["tracks"][2:], own["tracks"][2:])
+
     def test_the_layout_file_is_replaced_and_reset(self):
         path = os.path.join(self.data, "layout.json")
         with open(LAYOUT, encoding="utf-8") as f:

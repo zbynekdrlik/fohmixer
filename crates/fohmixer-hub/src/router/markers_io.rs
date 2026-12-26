@@ -294,6 +294,7 @@ impl Router {
         for name in names {
             if self.reverb_settled(&name) {
                 self.reverb_tracks_known(&name);
+                self.places_known(&name);
             }
             self.autotune_release(&name, "settled");
         }
