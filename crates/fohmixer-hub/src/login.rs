@@ -4,8 +4,9 @@
 //! a cookie, and the hub the PINs' hashes and the logins, in `<data>/login/`.
 //!
 //! - [`HubLogin::open`] never stops the hub: a login that cannot be opened is
-//!   shut, says why ([`HubLogin::status`], every 401, the log) and is tried
-//!   again whenever somebody comes to log in.
+//!   shut and says why ([`HubLogin::status`], every 401, the log). The hub
+//!   tries it again by itself ([`HubLogin::keep_opening`]); meanwhile nobody
+//!   is told that he is out, so an open page waits and is in again after it.
 //! - A request, and the WebSocket it opens, is of the role of its cookie
 //!   ([`HubLogin::require`], [`HubLogin::over`]).
 //! - Every login, refusal and logout is a `login` record of the event log,
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::any;
 use fohmixer_proto::client::LoginStatus;
 use fohmixer_proto::roles::Role;
@@ -48,6 +49,9 @@ pub const PINS_FILE: &str = "pins.json";
 
 /// At most this many refusals in a [`crate::ration::GAP`] are recorded.
 pub const REFUSALS: u32 = 8;
+
+/// How often a shut login is tried again.
+const AGAIN: Duration = Duration::from_secs(2);
 
 /// How often a socket's login is looked at.
 const LOOK: Duration = Duration::from_secs(1);
@@ -82,30 +86,36 @@ impl HubLogin {
             open: OnceLock::new(),
             shut: Mutex::default(),
         };
-        login.opened();
+        login.try_open();
         if let Some(error) = login.status().error {
             tracing::warn!("nobody can log in as the engineer: {error}");
         }
         Arc::new(login)
     }
 
-    /// The open login; tries to open it when it is shut. Its error line comes
-    /// once for each reason, as anybody can ask again.
-    fn opened(&self) -> Option<&Open> {
-        if self.open.get().is_none() {
-            match open(&self.data_dir, &self.events) {
-                Ok(open) => drop(self.open.set(open)),
-                Err((what, error)) => {
-                    let why = format!("{what} ({}), the hub's log says more", error.kind());
-                    let mut shut = self.shut();
-                    if *shut != why {
-                        tracing::error!(%error, "{what}: nobody can log in");
-                        *shut = why;
-                    }
+    /// Tries to open it. The error line comes once for each reason.
+    fn try_open(&self) {
+        match open(&self.data_dir, &self.events) {
+            Ok(open) => drop(self.open.set(open)),
+            Err((what, error)) => {
+                let why = format!("{what} ({}), the hub's log says more", error.kind());
+                let mut shut = self.shut();
+                if *shut != why {
+                    tracing::error!(%error, "{what}: nobody can log in");
+                    *shut = why;
                 }
             }
         }
-        self.open.get()
+    }
+
+    /// Tries a shut login again until it is open.
+    pub async fn keep_opening(self: Arc<Self>) {
+        while self.open.get().is_none() {
+            tokio::time::sleep(AGAIN).await;
+            let login = Arc::clone(&self);
+            // It reads and writes files.
+            let _ = tokio::task::spawn_blocking(move || login.try_open()).await;
+        }
     }
 
     fn shut(&self) -> MutexGuard<'_, String> {
@@ -243,8 +253,8 @@ fn reason(why: &Refusal) -> &'static str {
     }
 }
 
-/// The login's addresses. While it is shut a login and a logout say why, and
-/// nobody is in.
+/// The login's addresses. While it is shut they say why, also to a page that
+/// asks who is in: `null` would send one with a good cookie to the PIN.
 pub fn routes<S: Clone + Send + Sync + 'static>(login: Arc<HubLogin>) -> Router<S> {
     let own = any(answer)
         // A PIN and a name; a literal for cargo-mutants.
@@ -257,19 +267,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>(login: Arc<HubLogin>) -> Router<
 }
 
 async fn answer(State(login): State<Arc<HubLogin>>, request: Request) -> Response {
-    // Asking who is in does not try to open it: that writes files.
-    let asks = request.uri().path() == SESSION;
-    let open = if asks {
-        login.open.get()
-    } else {
-        login.opened()
-    };
-    let Some(open) = open else {
-        if asks {
-            return axum::Json(Value::Null).into_response();
-        }
+    let Some(open) = login.open.get() else {
         let why = login.shut().clone();
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, "LOGIN_SHUT", &why);
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "LOGIN_SHUT", &why);
     };
     let Ok(answer) = open.routes.clone().oneshot(request).await;
     answer

@@ -53,8 +53,8 @@ pub fn App() -> impl IntoView {
     let page = move || match session.get() {
         Session::Asked => ().into_any(),
         Session::Unanswered => {
-            view! { <p class="unanswered" data-testid="unanswered">"Waiting for the hub"</p> }
-                .into_any()
+            let waiting = "Waiting for the hub (if it takes long, its log says why)";
+            view! { <p class="unanswered" data-testid="unanswered">{waiting}</p> }.into_any()
         }
         Session::Out => view! { <Login session=session /> }.into_any(),
         Session::In => view! { <Surface session=session /> }.into_any(),

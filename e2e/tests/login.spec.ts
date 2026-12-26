@@ -114,7 +114,7 @@ test.describe("A hub that does not say who is in", () => {
     let answers = false;
     await page.route("**/api/session", (route) => (answers ? route.continue() : route.abort("connectionrefused")));
     const opened = openSurface(page);
-    await expect(page.getByTestId("unanswered")).toHaveText("Waiting for the hub");
+    await expect(page.getByTestId("unanswered")).toHaveText("Waiting for the hub (if it takes long, its log says why)");
     await expect(page.getByTestId("login"), "nobody has to log in again").toHaveCount(0);
     answers = true;
     await opened;

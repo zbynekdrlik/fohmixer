@@ -585,7 +585,7 @@ impl Hub {
         let usage =
             usage::UsageLog::start(&config.data_dir).context("starting the UI usage log")?;
         let (router_tx, router_rx) = mpsc::unbounded_channel();
-        let mut tasks = Vec::new();
+        let mut tasks = vec![tokio::spawn(Arc::clone(&login).keep_opening())];
         let remote = Arc::new(RemoteState::default());
         let access = access_gate(config.access.as_ref(), &mut tasks)?;
         // AbleSet's name (#90): its own gate, the AbleSet application's
@@ -1151,8 +1151,8 @@ pub fn policy_rev(policy: &str) -> String {
 /// fohmixer's own Content-Security-Policy: WASM + inline scripts (Trunk's
 /// loader) and inline styles (Leptos); connections to this server only (the
 /// client WebSocket is same-origin, which 'self' covers); images may also be
-/// the page's own blobs (a Pro-Q 4 card's last picture, fetched with the
-/// token, #71). With `[ableset]` (#90; `framed`: its name and the `[tls]`
+/// the page's own blobs (a Pro-Q 4 card's last picture, which only the
+/// engineer's login is given, #71). With `[ableset]` (#90; `framed`: its name and the `[tls]`
 /// port) AbleSet's origins may be framed and probed as an image. With
 /// `[iem]` (#166; `iem`: its page's origin) that origin may be framed: it is
 /// fohmixer's own page saying what it frames, nothing of iemmixer's answers.

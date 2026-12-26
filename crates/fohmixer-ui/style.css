@@ -276,7 +276,9 @@ body {
     display: grid;
     place-items: center;
     margin: 0;
+    padding: 1rem;
     color: var(--muted);
+    text-align: center;
 }
 
 /* --- surface --- */

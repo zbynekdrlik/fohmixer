@@ -260,9 +260,12 @@ async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
     };
     assert_eq!(hub.login.status(), shut);
     let (status, _, body) = enter(&hub, json!({"pin": "2468"})).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body, json!({"code": "LOGIN_SHUT", "message": why}));
-    assert_eq!(session(&hub, "fohmixer=x").await, json!(null));
+    // Nor is a page told that nobody is in: it waits, and asks again.
+    let (status, _, body) = ask(&hub, Method::GET, SESSION, &[], &json!(null)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["message"], why);
     // Nobody is in, so the status can only refuse; it says why too.
     let (status, _, body) = ask(&hub, Method::GET, "/api/status", &[], &json!(null)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -270,11 +273,16 @@ async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
     // No login, so whatever waits for its end has nothing to wait for.
     hub.login.over(&HeaderMap::new(), Role::Engineer).await;
 
-    // Once the file is away it opens without a restart, when somebody logs
-    // in and not when a page only asks, and has no PIN.
+    // Once the file is away it opens by itself, and has no PIN.
     std::fs::rename(&old, dir.path().join("aside")).unwrap();
+    let opened = async {
+        while hub.login.status() == shut {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let opened = tokio::time::timeout(Duration::from_secs(20), opened);
+    opened.await.expect("it opens by itself");
     assert_eq!(session(&hub, "fohmixer=x").await, json!(null));
-    assert_eq!(hub.login.status(), shut);
     let (status, ..) = enter(&hub, json!({"pin": "2468"})).await;
     assert_eq!(status, StatusCode::CONFLICT, "no PIN is set");
     let status = hub.login.status();
