@@ -1,7 +1,8 @@
 //! The `Listen` rack's Device On (#238): the hub switches a track's rack on
-//! only while a page holds the listen of that track, so an idle `FohMixer
-//! Listen` device costs Live's audio thread nothing (dasio measured the idle
-//! devices making band Live's callback run long and lose blocks).
+//! only while a page (or the recording, #320) holds the listen of that
+//! track, so an idle `FohMixer Listen` device costs Live's audio thread
+//! nothing (dasio measured the idle devices making band Live's callback run
+//! long and lose blocks).
 //!
 //! The rack is a `RackDevice` named exactly [`RACK_NAME`] among the
 //! `devices` of the track found by its name, the name the page listens to:
@@ -14,9 +15,12 @@
 //! old one off. Nothing walks the tracks at the hub's start (#235: a walk
 //! costs audio blocks); the sets are saved with every rack off.
 //!
+//! The pages and the recording of the band's mix (#320) may hold one track:
+//! its rack goes off only when the last of the two leaves it ([`kept_on`]).
+//!
 //! The decisions are pure ([`start_switches`], [`leave_switch`],
-//! [`rack_of`], [`written`]); a failed write is one `listen` record and a
-//! warn line, and changes nothing else.
+//! [`kept_on`], [`rack_of`], [`written`]); a failed write is one `listen`
+//! record and a warn line, and changes nothing else.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -75,6 +79,15 @@ pub fn start_switches(start: Start, from: Option<&Target>, to: &Target) -> Vec<S
 /// the rack off once the last one left.
 pub fn leave_switch(target: &Target) -> Option<Switch> {
     (target.listeners == 0).then(|| Switch::of(target, false))
+}
+
+/// `switches` without the offs of the track `other`, the other slot's
+/// target (#320), still holds. An on goes out also when it does: written
+/// again it changes nothing, and it heals a rack a set loaded meanwhile
+/// brought back off.
+pub fn kept_on(switches: Vec<Switch>, other: Option<&Target>) -> Vec<Switch> {
+    let held = |s: &Switch| other.is_some_and(|t| t.instance == s.instance && t.track == s.track);
+    switches.into_iter().filter(|s| s.on || !held(s)).collect()
 }
 
 /// What a switch did.
