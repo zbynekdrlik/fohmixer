@@ -86,6 +86,36 @@ fn a_value_is_held_over_a_time_it_was_not_known() {
 }
 
 #[test]
+fn only_what_made_a_value_moved_a_fader() {
+    let to = |t: u64, v: Value, by: &str| json!({"t": t, "c": [{"strip": 0, "p": "volume", "v": v, "by": by}]});
+    let history = read(
+        head(),
+        &[
+            to(1000, json!(0.5), "page 3"),
+            // Its Live went away and came back as it was.
+            to(2000, json!(null), "live"),
+            to(3000, json!(0.5), "live"),
+            // It came back elsewhere.
+            to(4000, json!(null), "live"),
+            to(5000, json!(0.7), "live"),
+        ],
+    )
+    .unwrap();
+    let made = |strip: usize| {
+        let made = history.strips[strip].values.volume.made();
+        made.map(|s| (s.t, s.v, s.by.as_deref()))
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        (0, Some(0.7), None),
+        (1000, Some(0.5), Some("page 3")),
+        (5000, Some(0.7), Some("live")),
+    ];
+    assert_eq!(made(0), expected);
+    assert_eq!(made(1), [], "never known");
+}
+
+#[test]
 fn a_new_list_of_strips_names_them_anew_and_goes_on_with_the_same_ones() {
     let history = read(
         head(),
