@@ -22,10 +22,10 @@ use fohmixer_proto::client::set_key;
 use leptos::html;
 use leptos::prelude::*;
 use serde_json::json;
+use wstack_look::finger::{End, Taken, touch_end};
 
 use super::{down_of, fail_flash, owns_touches, readiness, trace_move, trace_start, trace_touch};
 use crate::behave::pan::{self, PanCtl};
-use crate::behave::{Taken, TouchEnd, touch_end};
 use crate::binding::SubSpec;
 use crate::diag::trace::moves::{Axis, Press, Trail};
 use crate::dom;
@@ -76,18 +76,18 @@ pub fn PanView(state: RwSignal<Slot>, spec: SubSpec) -> impl IntoView {
             .flatten();
         let _ = shown_key.try_with_value(|k| trace_move(trail, k, pan::to_pos(panning), seq));
     };
-    // The end of a touch (`behave::touch_end`): the unsent move as a final
+    // The end of a touch (the shared `touch_end`): the unsent move as a final
     // `set`, or the release time of the write already sent (L4).
     // The flight recorder hears the end of this pan's own touches.
-    let ended = move |end: Option<TouchEnd>, what: &str, id: i32| {
+    let ended = move |end: Option<End>, what: &str, id: i32| {
         match end {
-            Some(TouchEnd::Send(v)) => send(v, true),
-            Some(TouchEnd::Released) => {
+            Some(End::Send(v)) => send(v, true),
+            Some(End::Released) => {
                 let _ = key.try_with_value(|k| store.release(k));
             }
-            Some(TouchEnd::NotMine) | None => {}
+            Some(End::NotMine) | None => {}
         }
-        if end.is_some_and(TouchEnd::ends_touch) {
+        if end.is_some_and(End::ends_touch) {
             let _ = key.try_with_value(|k| trace_touch(what, k, id));
             let _ = trail.try_update_value(|t| t.end(id));
         }

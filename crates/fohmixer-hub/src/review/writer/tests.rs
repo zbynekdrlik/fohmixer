@@ -54,7 +54,6 @@ fn desk(keep_days: i64, min_free: u64) -> Desk {
     let writer = Writer::new(
         dir.path().join("review"),
         limits,
-        120,
         Arc::clone(&shared),
         events,
     );
@@ -284,7 +283,7 @@ fn a_hub_that_went_down_leaves_a_file_the_next_start_lists() {
         "two seconds are there"
     );
     let (events, _records) = EventLog::channel(8);
-    let mut next = Writer::new(desk.folder(), limits, 120, Arc::clone(&desk.shared), events);
+    let mut next = Writer::new(desk.folder(), limits, Arc::clone(&desk.shared), events);
     next.look_if_due(Instant::now());
     let one = &index(&desk.folder()).unwrap()[0];
     assert_eq!(

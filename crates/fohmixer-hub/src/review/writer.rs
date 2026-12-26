@@ -17,7 +17,7 @@ use fohmixer_proto::review::{Recording, ReviewEnd, ReviewGaps, ReviewHead, Revie
 use serde_json::json;
 
 use super::keep::{HISTORY, SOUND, append, path_of, remove, sweep};
-use super::opus_file::{OpusFile, SILENCE};
+use super::opus_file::{OpusFile, PRE_SKIP, SILENCE};
 use super::place::{FRAME_MS, Judge, Put, missing};
 use super::wave::Wave;
 use crate::day_files::{UtcDate, date_of, today, ymd};
@@ -206,7 +206,6 @@ struct Open {
 pub struct Writer {
     dir: PathBuf,
     limits: Limits,
-    pre_skip: u16,
     shared: Arc<Shared>,
     events: EventLog,
     open: Option<Open>,
@@ -216,17 +215,10 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn new(
-        dir: PathBuf,
-        limits: Limits,
-        pre_skip: u16,
-        shared: Arc<Shared>,
-        events: EventLog,
-    ) -> Self {
+    pub fn new(dir: PathBuf, limits: Limits, shared: Arc<Shared>, events: EventLog) -> Self {
         Self {
             dir,
             limits,
-            pre_skip,
             shared,
             events,
             open: None,
@@ -292,7 +284,7 @@ impl Writer {
         let sound = OpusFile::new(
             BufWriter::new(sound),
             1,
-            self.pre_skip,
+            PRE_SKIP,
             &format!("fohmixer {}", head.hub),
             &song,
         )?;
@@ -469,7 +461,7 @@ impl Writer {
     fn sweep(&mut self, cut_off: bool) -> io::Result<()> {
         let day = today();
         let keep = (self.limits.keep_days, self.limits.max_bytes);
-        let (files, used) = sweep(&self.dir, day, keep, cut_off.then_some(self.pre_skip))?;
+        let (files, used) = sweep(&self.dir, day, keep, cut_off.then_some(PRE_SKIP))?;
         self.swept = Some(day);
         let mut disk = self.shared.get();
         disk.files = files;

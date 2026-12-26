@@ -27,10 +27,9 @@
 use fohmixer_proto::sectors::{
     Pooled, Refusal, SectorId, Sectors, SectorsDoc, Slot, StripRef, grows_past_full, trim, units,
 };
+use wstack_look::finger::{Down, Pointer};
 
-use super::Down;
 use super::arrange_edit::Edit;
-use crate::diag::perf::Pointer;
 use crate::store::{CONNECTION_CLOSED, NOT_CONNECTED};
 
 /// How far (px) a finger moves before the strip under it is carried.

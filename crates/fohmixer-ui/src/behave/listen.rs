@@ -6,28 +6,23 @@
 //! `/ws/audio` (`fohmixer_proto::listen`, `.claude/rules/listen.md`): one
 //! track at a time on a hub, the newest start wins (`taken`).
 //!
-//! Pure: what a tap, a channel change, the socket and the hub's statuses do
-//! ([`Listen`]), the name the hub needs ([`track_name`], [`name_of`]), the
-//! foot's text ([`foot_text`]) and the volume's law ([`gain_db`]).
-//! `crate::listen` carries it out (the socket, the player).
+//! When the page plays, connects and gives up is the shared crate's
+//! (`wstack_listen::rules`, #325), as are the player and the volume's law.
+//! Here, pure, is what a track adds: which one is wanted and the asks for its
+//! name ([`Listen`], [`track_name`], [`name_of`]), what the hub's statuses mean
+//! for it, and the foot's text ([`foot_text`]). `crate::listen` carries it out
+//! (the socket, the player).
 
 use fohmixer_proto::layout::{Anchor, Binding};
 use fohmixer_proto::listen::{AudioClientMsg, AudioState};
 use serde_json::Value;
+use wstack_listen::rules::{self, Can, OPENING_MS, Phase, Player, SILENT_MS};
 
-/// The wait before a lost audio socket is opened again, ms.
-pub const RECONNECT_MS: u64 = 1000;
-/// Socket opens in a row that close before they open: then the hub's
-/// Listen is taken as not there (a hub with `[listen] port = 0` answers
-/// the handshake 503) and the page stops trying.
-pub const MAX_FAILED_OPENS: u32 = 3;
-/// The volume's place at a page's start (the mockup's 70 of 100).
-pub const VOLUME_DEFAULT: f64 = 0.7;
-/// The volume's dB at the slider's left end (above it; the end is silence).
-pub const MIN_DB: f64 = -40.0;
-/// The volume's dB at the slider's right end: a quiet track can be raised;
-/// the player's -1 dBFS limiter keeps it from clipping.
-pub const MAX_DB: f64 = 12.0;
+/// Why the hub ended it, as [`Phase::Ended`] has it.
+const TAKEN: &str = "taken";
+const REFUSED: &str = "refused";
+/// Why there is no sound, as [`Phase::Silent`] has it.
+const NO_SOURCE: &str = "no_source";
 
 /// A track to listen to: its Live instance, its track's name in Live (the
 /// hub picks the device on it by that name) and the label the page shows.
@@ -42,6 +37,11 @@ impl Target {
     /// Whether the hub's status names this track.
     fn named(&self, instance: Option<&str>, track: Option<&str>) -> bool {
         instance == Some(self.instance.as_str()) && track == Some(self.track.as_str())
+    }
+
+    /// Whether it is the same track, however it is labelled.
+    fn names(&self, other: &Self) -> bool {
+        self.named(Some(&other.instance), Some(&other.track))
     }
 
     /// The start message of this track.
@@ -87,120 +87,56 @@ pub fn name_of(outcome: &Result<Vec<Value>, String>) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// Where the page's listening stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phase {
-    /// Not listening.
-    Off,
-    /// Asked: the socket opens or the hub has not answered yet.
-    Opening,
-    /// The hub sends the track's packets.
-    Listening,
-    /// The hub hears nothing of the track (no device, two devices, the
-    /// instance offline, or silence).
-    NoSource,
-    /// The audio socket closed while listening: it opens again.
-    Lost,
-    /// Another page started another track (the newest start wins): stopped.
-    Taken,
-    /// The hub refused the start (a track this login does not reach).
-    Refused,
-    /// This browser has no Opus decoder (WebCodecs, a secure page).
-    NoDecoder,
-    /// The audio socket never opened [`MAX_FAILED_OPENS`] times in a row:
-    /// stopped.
-    Unavailable,
-}
-
-impl Phase {
-    /// The key's `data-state`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Phase::Off => "off",
-            Phase::Opening => "opening",
-            Phase::Listening => "listening",
-            Phase::NoSource => "no_source",
-            Phase::Lost => "lost",
-            Phase::Taken => "taken",
-            Phase::Refused => "refused",
-            Phase::NoDecoder => "no_decoder",
-            Phase::Unavailable => "unavailable",
-        }
+/// The key's `data-state`, and what the flight recorder calls it.
+pub fn state_name(phase: &Phase) -> &'static str {
+    match phase {
+        Phase::Off => "off",
+        Phase::Opening => "opening",
+        Phase::Playing => "listening",
+        Phase::Stopped => "stopped",
+        Phase::Fault => "fault",
+        Phase::Silent(_) => NO_SOURCE,
+        Phase::Lost => "lost",
+        Phase::Ended(why) if why == TAKEN => TAKEN,
+        Phase::Ended(_) => REFUSED,
+        Phase::TooOld | Phase::NotSecure => "no_decoder",
+        Phase::NoServer => "unavailable",
     }
 }
 
 /// What the glue does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
-    /// Start the player: inside the tap itself, since a browser lets a
-    /// page's audio start only in a user's gesture (a track's name to read
-    /// comes later).
-    Play,
-    /// Stop the player.
-    Silence,
-    /// Open the audio socket.
-    Open,
-    /// Open it again after [`RECONNECT_MS`], if [`Listen::reopen_due`]
-    /// still holds for this turn then.
-    Reopen(u64),
-    /// Close the audio socket (the hub's lease goes with it).
-    Close,
+    /// What the shared rules say.
+    Line(rules::Act),
     /// Send this on the open socket.
     Send(AudioClientMsg),
 }
 
-/// What an ask is for: a tap's start, or following another channel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Purpose {
-    Start,
-    Follow,
-}
-
-/// The page's listening: the track wanted, the phase, whether the audio
-/// socket is open, the last track's label (the foot names a track taken or
-/// refused), the ask waiting for its track's name, the socket's turn (a
-/// reopen of an older turn does nothing) and the opens in a row that never
-/// opened.
-#[derive(Debug, Clone, PartialEq)]
+/// The page's listening: the track wanted, the ask waiting for a track's
+/// name, and the shared rules for the connection.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Listen {
+    line: rules::Listen,
+    /// The socket is open.
+    is_open: bool,
     want: Option<Target>,
-    phase: Phase,
-    open: bool,
-    last: Option<String>,
+    /// The hub has said how it stands with the track wanted; what comes
+    /// before is still the one before it.
+    is_answered: bool,
     /// The newest ask; an answer to an older one is stale.
     asked: u64,
-    /// What the newest ask is for, with the label it shows meanwhile.
-    pending: Option<(Purpose, String)>,
-    turn: u64,
-    fails: u32,
-    /// A socket opened since the tap: later losses are an outage (a hub
-    /// restarting, a Wi-Fi gap), never a hub without Listen.
-    opened_once: bool,
-}
-
-impl Default for Listen {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// The label of the channel whose track is asked for.
+    pending: Option<String>,
+    /// The last track's label: the foot names a track taken or refused.
+    last: Option<String>,
+    /// The last turn whose socket was opened again, or was not to be.
+    settled: u32,
 }
 
 impl Listen {
-    pub fn new() -> Self {
-        Self {
-            want: None,
-            phase: Phase::Off,
-            open: false,
-            last: None,
-            asked: 0,
-            pending: None,
-            turn: 0,
-            fails: 0,
-            opened_once: false,
-        }
-    }
-
-    pub fn phase(&self) -> Phase {
-        self.phase
+    pub fn phase(&self) -> &Phase {
+        self.line.phase()
     }
 
     /// The track wanted.
@@ -208,58 +144,47 @@ impl Listen {
         self.want.as_ref()
     }
 
-    /// Whether the key is lit: a track is wanted, or a tap's start waits
-    /// for its track's name.
-    pub fn lit(&self) -> bool {
-        self.want.is_some() || matches!(self.pending, Some((Purpose::Start, _)))
+    /// Whether the key is lit.
+    pub fn is_on(&self) -> bool {
+        self.line.is_on()
     }
 
     /// The label the foot names: the track asked for, else the wanted
     /// one's, else the last one's.
     pub fn label(&self) -> Option<&str> {
         self.pending
-            .as_ref()
-            .map(|(_, label)| label.as_str())
+            .as_deref()
             .or(self.want.as_ref().map(|t| t.label.as_str()))
             .or(self.last.as_deref())
     }
 
     /// A new ask: every older answer is stale from now on.
-    fn ask(&mut self, purpose: Purpose, label: String) -> u64 {
+    fn ask(&mut self, label: String) -> u64 {
         self.asked += 1;
-        self.pending = Some((purpose, label));
+        self.pending = Some(label);
         self.asked
     }
 
-    /// The 🎧 key's tap on the detail of the channel shown as `label`;
-    /// `decoder`: the browser decodes Opus. Lit (or a start still waiting
-    /// for its name), it stops; else it starts the player and asks for the
-    /// channel's track (its number: answer it with [`Listen::answer`]).
-    pub fn tap(&mut self, label: String, decoder: bool) -> (Vec<Act>, Option<u64>) {
-        if self.lit() {
-            let was = self.want.take();
-            // The ask waiting goes: its late answer finds nothing pending.
-            let pending = self.pending.take().map(|(_, label)| label);
-            self.last = was.as_ref().map(|t| t.label.clone()).or(pending);
-            self.phase = Phase::Off;
-            self.open = false;
-            let acts = if was.is_some() {
-                vec![Act::Close, Act::Silence]
-            } else {
-                vec![Act::Silence]
-            };
+    /// The 🎧 key's tap on the detail of the channel shown as `label`; `can`
+    /// the browser play it at all? Lit, it stops; else the player starts and
+    /// the socket opens at once, and the channel's track is asked for (its
+    /// number: answer it with [`Listen::answer`]).
+    pub fn tap(&mut self, label: String, can: Can) -> (Vec<Act>, Option<u64>) {
+        if self.is_on() {
+            return (self.stop(), None);
+        }
+        let acts = acts_of(self.line.press(can));
+        if !self.is_on() {
+            self.last = Some(label);
             return (acts, None);
         }
-        self.last = Some(label.clone());
-        if !decoder {
-            self.phase = Phase::NoDecoder;
-            return (Vec::new(), None);
-        }
-        self.phase = Phase::Opening;
-        self.fails = 0;
-        self.opened_once = false;
-        let n = self.ask(Purpose::Start, label);
-        (vec![Act::Play], Some(n))
+        (acts, Some(self.ask(label)))
+    }
+
+    fn stop(&mut self) -> Vec<Act> {
+        // It is lit, and a browser that could play it still can.
+        let acts = self.line.press(Can::Play);
+        self.over(acts)
     }
 
     /// The detail shows the channel labelled `label` now: while listening
@@ -267,14 +192,7 @@ impl Listen {
     /// mockup: picking another channel keeps listening); none: nothing to
     /// follow.
     pub fn follow(&mut self, label: String) -> Option<u64> {
-        if !self.lit() {
-            return None;
-        }
-        let purpose = match self.pending {
-            Some((Purpose::Start, _)) => Purpose::Start,
-            _ => Purpose::Follow,
-        };
-        Some(self.ask(purpose, label))
+        self.is_on().then(|| self.ask(label))
     }
 
     /// The answer to ask `n`: the channel's track (none: its name is not
@@ -283,94 +201,80 @@ impl Listen {
         if n != self.asked {
             return Vec::new();
         }
-        let Some((purpose, label)) = self.pending.take() else {
+        let Some(label) = self.pending.take() else {
             return Vec::new();
         };
-        match (purpose, target) {
-            (Purpose::Start, None) => {
-                self.last = Some(label);
-                self.phase = Phase::Off;
-                vec![Act::Silence]
+        match (target, self.want.as_mut()) {
+            // Nothing there: what it hears goes on.
+            (None, Some(_)) => Vec::new(),
+            (None, None) => {
+                self.pending = Some(label);
+                self.stop()
             }
-            (Purpose::Start, Some(target)) => {
-                self.phase = Phase::Opening;
-                let act = self.start_act(&target);
+            (Some(target), Some(want)) if want.names(&target) => {
+                want.label = target.label;
+                Vec::new()
+            }
+            (Some(target), _) => {
                 self.want = Some(target);
-                vec![act]
+                self.start()
             }
-            (Purpose::Follow, None) => Vec::new(),
-            (Purpose::Follow, Some(target)) => self.follow_track(target),
         }
     }
 
-    /// The start of `target`: sent when the socket is open, else the socket
-    /// opens (and asks once open).
-    fn start_act(&self, target: &Target) -> Act {
-        if self.open {
-            Act::Send(target.start())
-        } else {
-            Act::Open
-        }
-    }
-
-    /// Another channel's track while listening: the same track keeps
-    /// listening with its new label, another is asked for.
-    fn follow_track(&mut self, target: Target) -> Vec<Act> {
-        let Some(want) = self.want.as_mut() else {
+    /// Asks the hub for the track wanted, on the socket that is open.
+    fn start(&mut self) -> Vec<Act> {
+        self.is_answered = false;
+        let Some(want) = self.want.as_ref().filter(|_| self.is_open) else {
             return Vec::new();
         };
-        if want.instance == target.instance && want.track == target.track {
-            want.label = target.label;
-            return Vec::new();
-        }
-        self.phase = Phase::Opening;
-        let acts = if self.open {
-            vec![Act::Send(target.start())]
-        } else {
-            Vec::new()
-        };
-        self.want = Some(target);
-        acts
+        // Until its own sound is there.
+        self.line.packet(Player::Starts);
+        vec![Act::Send(want.start())]
     }
 
-    /// The audio socket opened: the wanted track is asked for; with none
-    /// wanted any more it closes again.
+    /// The audio socket opened: the wanted track is asked for, once its name
+    /// is known.
     pub fn opened(&mut self) -> Vec<Act> {
-        self.opened_once = true;
-        self.open = true;
-        match &self.want {
-            Some(target) => vec![Act::Send(target.start())],
-            None => {
-                self.open = false;
-                vec![Act::Close]
-            }
-        }
+        // Stopped meanwhile: this socket is closed already.
+        self.is_open = self.is_on();
+        self.start()
     }
 
-    /// The audio socket closed: while a track is wanted it opens again,
-    /// unless the first [`MAX_FAILED_OPENS`] opens since the tap all closed
-    /// before they opened (a hub with Listen off answers the handshake 503;
-    /// once a socket opened, a loss is an outage and it keeps trying).
+    /// The audio socket closed, or was as good as closed ([`patience`]).
     pub fn closed(&mut self) -> Vec<Act> {
-        let was_open = std::mem::take(&mut self.open);
-        if !was_open && !self.opened_once {
-            self.fails += 1;
-        }
-        if self.want.is_none() {
-            return Vec::new();
-        }
-        if self.fails >= MAX_FAILED_OPENS {
-            return self.end(Phase::Unavailable);
-        }
-        self.phase = Phase::Lost;
-        self.turn += 1;
-        vec![Act::Reopen(self.turn)]
+        self.is_open = false;
+        let acts = self.line.closed();
+        self.over(acts)
     }
 
-    /// Whether a reopen of `turn` is still due: a track is wanted, no
-    /// socket opened since, and no newer turn.
-    pub fn reopen_due(&self, turn: u64) -> bool {
-        self.want.is_some() && !self.open && turn == self.turn
+    /// Whether the socket waited for in `turn` is still wanted.
+    pub fn is_due(&self, turn: u32) -> bool {
+        self.line.is_due(turn)
+    }
+
+    /// The hub has said whether somebody is logged in still (`is_in`), or it
+    /// was not waited for any longer: whether the socket of `turn` is opened
+    /// now. What comes first settles it.
+    pub fn opens_again(&mut self, turn: u32, is_in: bool) -> bool {
+        if turn <= self.settled {
+            return false;
+        }
+        self.settled = turn;
+        is_in && self.is_due(turn)
+    }
+
+    /// The hub said something, be it only that it is there.
+    pub fn heard(&mut self) {
+        self.line.opened();
+    }
+
+    /// A packet came, and so it stands with the player.
+    pub fn packet(&mut self, player: Player) {
+        self.heard();
+        if self.is_answered {
+            self.line.packet(player);
+        }
     }
 
     /// The hub's `audio_status`. A status of another track (one asked
@@ -381,62 +285,89 @@ impl Listen {
         instance: Option<&str>,
         track: Option<&str>,
     ) -> Vec<Act> {
+        self.heard();
         let Some(want) = self.want.as_ref() else {
             return Vec::new();
         };
-        let ours = want.named(instance, track);
-        match state {
-            AudioState::Listening if ours => self.phase = Phase::Listening,
-            AudioState::NoSource if ours => self.phase = Phase::NoSource,
-            AudioState::Taken if ours => return self.end(Phase::Taken),
+        let is_ours = want.named(instance, track);
+        let ended = match state {
+            AudioState::Listening if is_ours => {
+                self.is_answered = true;
+                self.line.packet(Player::Starts);
+                return Vec::new();
+            }
+            AudioState::NoSource if is_ours => {
+                self.is_answered = true;
+                self.line.told(NO_SOURCE.to_string());
+                return Vec::new();
+            }
+            AudioState::Taken if is_ours => TAKEN,
             // A refusal of the wanted track, or of a message the hub could
             // not read (none named); never a late one of a track asked
             // before a follow.
-            AudioState::Refused if ours || instance.is_none() => {
-                return self.end(Phase::Refused);
-            }
-            _ => {}
+            AudioState::Refused if is_ours || instance.is_none() => REFUSED,
+            _ => return Vec::new(),
+        };
+        let acts = self.line.ended(ended.to_string());
+        self.over(acts)
+    }
+
+    /// Whether the hub only says again, as it does every second, that there is
+    /// no sound: nothing for the flight recorder.
+    pub fn knows(&self, state: AudioState) -> bool {
+        state == AudioState::NoSource && matches!(self.phase(), Phase::Silent(_))
+    }
+
+    /// When it has ended nothing is wanted any more, and an ask still waiting
+    /// is void too.
+    fn over(&mut self, acts: Vec<rules::Act>) -> Vec<Act> {
+        if !self.is_on() {
+            self.is_open = false;
+            let asked = self.pending.take();
+            self.last = self
+                .want
+                .take()
+                .map(|t| t.label)
+                .or(asked)
+                .or(self.last.take());
         }
-        Vec::new()
-    }
-
-    /// Listening ends by the hub's word (or the hub's Listen is not there):
-    /// an ask still waiting is void too.
-    fn end(&mut self, phase: Phase) -> Vec<Act> {
-        self.last = self.want.take().map(|t| t.label);
-        self.pending = None;
-        self.phase = phase;
-        self.open = false;
-        vec![Act::Close, Act::Silence]
+        acts_of(acts)
     }
 }
 
-/// The column foot's line: what the page listens to, or why it stopped;
-/// none while off.
-pub fn foot_text(phase: Phase, label: Option<&str>) -> Option<String> {
+fn acts_of(acts: Vec<rules::Act>) -> Vec<Act> {
+    acts.into_iter().map(Act::Line).collect()
+}
+
+/// In how many ms to look again whether a socket still speaks, when it
+/// `has_spoken` or not and has been silent for `silent` ms; none when it is as
+/// good as closed. A browser is not always told that a connection is dead; the
+/// hub says at least every second that it is there. Its first word may come at
+/// any time, and from then on [`SILENT_MS`] count: never a longer wait.
+pub fn patience(has_spoken: bool, silent: f64) -> Option<u32> {
+    let most = if has_spoken { SILENT_MS } else { OPENING_MS };
+    let left = f64::from(most) - silent.max(0.0);
+    (left > 0.0).then_some((left.ceil() as u32).min(SILENT_MS))
+}
+
+/// The column foot's line: what the page listens to, or why it does not hear
+/// it; none while off.
+pub fn foot_text(phase: &Phase, label: Option<&str>) -> Option<String> {
     let label = label.unwrap_or("");
-    match phase {
-        Phase::Off => None,
-        Phase::Opening | Phase::Listening => Some(format!("listening {label}")),
-        Phase::NoSource => Some(format!("{label}: no source")),
-        Phase::Lost => Some(format!("{label}: reconnecting")),
-        Phase::Taken => Some(format!("{label}: taken by another page")),
-        Phase::Refused => Some(format!("{label}: refused")),
-        Phase::NoDecoder => Some("no audio decoder in this browser".to_string()),
-        Phase::Unavailable => Some(format!("{label}: the hub's Listen does not answer")),
-    }
-}
-
-/// The volume's dB at its place `pos` (0 to 1): silence (none) at 0, else
-/// [`MIN_DB`] to [`MAX_DB`] in a straight line.
-pub fn gain_db(pos: f64) -> Option<f64> {
-    let pos = pos.clamp(0.0, 1.0);
-    (pos > 0.0).then_some(MIN_DB + pos * (MAX_DB - MIN_DB))
-}
-
-/// The player's linear gain at `pos`.
-pub fn gain(pos: f64) -> f64 {
-    gain_db(pos).map_or(0.0, |db| 10f64.powf(db / 20.0))
+    let why = match phase {
+        Phase::Off => return None,
+        Phase::Opening | Phase::Playing => return Some(format!("listening {label}")),
+        Phase::TooOld => return Some("no audio decoder in this browser".to_string()),
+        Phase::NotSecure => return Some("no sound on a page without https".to_string()),
+        Phase::Stopped => "touch the screen to hear it",
+        Phase::Fault => "this browser cannot play it",
+        Phase::Silent(_) => "no source",
+        Phase::Lost => "reconnecting",
+        Phase::Ended(why) if why == TAKEN => "taken by another page",
+        Phase::Ended(_) => "refused",
+        Phase::NoServer => "the hub's Listen does not answer",
+    };
+    Some(format!("{label}: {why}"))
 }
 
 /// Whether the key's lift is a tap: the lift of the finger that went down

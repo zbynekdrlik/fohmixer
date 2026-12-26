@@ -1231,18 +1231,21 @@ async fn each_mic_hears_only_its_own_track() {
 #[tokio::test]
 async fn a_page_writes_the_one_mics_trim_it_named() {
     let mut rig = duo().await;
-    rig.router.trim_msg(TrimMsg::Set {
-        client: 1,
-        id: "a".into(),
-        instance: "band".into(),
-        target: TRACK_2.into(),
-        device: "Trim IN 1".into(),
-        tenths: 0,
-    });
-    let asked = rig.asked().await;
-    asked.answer(vec![ok(Value::Null), ok(json!(0.0))]);
-    rig.turn().await;
-    assert_eq!(rig.both(), [Some(-40), Some(0)]);
+    // Twice: once written, it is that mic's trim that is free again.
+    for tenths in [0, 10] {
+        rig.router.trim_msg(TrimMsg::Set {
+            client: 1,
+            id: "a".into(),
+            instance: "band".into(),
+            target: TRACK_2.into(),
+            device: "Trim IN 1".into(),
+            tenths,
+        });
+        let asked = rig.asked().await;
+        asked.answer(vec![ok(Value::Null), ok(json!(value_of(tenths)))]);
+        rig.turn().await;
+        assert_eq!(rig.both(), [Some(-40), Some(tenths)]);
+    }
 }
 
 #[tokio::test]

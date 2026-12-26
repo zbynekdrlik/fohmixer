@@ -10,7 +10,7 @@ use fohmixer_proto::layout::Strip;
 use leptos::prelude::*;
 
 use super::{owns_touches, trace_touch};
-use crate::behave::listen::{foot_text, inside_box, lift_taps, volume_at};
+use crate::behave::listen::{foot_text, inside_box, lift_taps, state_name, volume_at};
 use crate::listen::Listener;
 use crate::store::LiveStore;
 
@@ -28,7 +28,7 @@ pub fn ListenKey(strip: Strip) -> impl IntoView {
     let view = listener.map(|l| l.view);
     let lit = move || view.and_then(|v| v.try_with(|v| v.lit)).unwrap_or(false);
     let state = move || {
-        view.and_then(|v| v.try_with(|v| v.phase.name()))
+        view.and_then(|v| v.try_with(|v| state_name(&v.phase)))
             .unwrap_or("off")
     };
     // A tap at its lift: a browser lets a page's audio start only in a
@@ -161,7 +161,7 @@ pub fn ListenLine() -> impl IntoView {
         listener
             .and_then(|l| {
                 l.view
-                    .try_with(|v| foot_text(v.phase, v.label.as_deref()))
+                    .try_with(|v| foot_text(&v.phase, v.label.as_deref()))
                     .flatten()
             })
             .map(|text| {

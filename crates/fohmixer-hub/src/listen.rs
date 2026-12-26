@@ -47,7 +47,6 @@
 //! ([`choose`], [`start_of`], [`rack::start_switches`],
 //! [`rack::leave_switch`], [`rack::kept_on`]) with their own tests.
 
-pub mod encoder;
 pub mod poll;
 pub mod rack;
 pub mod session;
@@ -152,7 +151,7 @@ pub fn shared_ports(ports: impl IntoIterator<Item = u16>) -> u64 {
 }
 
 /// The Live set's name of an instance as its script told it now; none while
-/// it is unknown (the hub's `HubInner::set_name`).
+/// it is unknown (the hub's is `crate::set_name_of`).
 pub type SetNames = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// A [`SetNames`] that knows no set: the target keeps the name it started
@@ -400,6 +399,11 @@ impl Listen {
             let _ = racks.send(rack::Job { switch, done });
         }
         first
+    }
+
+    /// The Live set's name of `instance` now ([`SetNames`]).
+    pub fn set_name(&self, instance: &str) -> Option<String> {
+        (self.sets)(instance)
     }
 
     /// The state, each target's set name read again ([`SetNames`]; kept

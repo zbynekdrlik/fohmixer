@@ -47,7 +47,6 @@ use tokio::task::JoinHandle;
 
 use crate::config::ReviewCfg;
 use crate::events::EventLog;
-use crate::listen::encoder::Encoder;
 use crate::listen::{Lease, Listen, SetNames};
 use faders::Faders;
 use marks::Mark;
@@ -451,15 +450,11 @@ pub fn spawn(
     events: EventLog,
     heard: mpsc::UnboundedReceiver<Heard>,
 ) -> anyhow::Result<(Arc<Review>, JoinHandle<()>)> {
-    let pre_skip = Encoder::new()
-        .and_then(|mut encoder| encoder.lookahead())
-        .context("reading the Opus encoder's lookahead")?;
     let review = Arc::new(Review::default());
     let (queue, orders, queued) = writer::queue();
     let writer = Writer::new(
         cfg.folder.clone(),
         cfg.limits(),
-        pre_skip,
         Arc::clone(&review.disk),
         events.clone(),
     );

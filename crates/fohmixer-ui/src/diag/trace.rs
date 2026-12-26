@@ -80,6 +80,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use fohmixer_proto::client::ClientMsg;
 use serde_json::{Map, Value, json};
+use wstack_listen::play::Stats;
 
 use crate::behave::idle::IDLE_FRAME_MS;
 use crate::behave::presenter::{MiniFit, RailRoom};
@@ -301,15 +302,35 @@ pub fn tab(t: f64, step: TabStep<'_>) -> Value {
 }
 
 /// A step of Listen (#210 phase 2): `what` `tap` (the 🎧 key), `follow`
-/// (another channel picked while listening), `open`, `close` (the audio
-/// socket) or `status` (the hub's word); `phase` the page's phase after it
-/// (`behave::listen::Phase::name`); the instance and track asked for.
+/// (another channel picked while listening), `answer` (its track's name),
+/// `open`, `close` (the audio socket), `status` (the hub's word) or `sound`
+/// (the player goes on or not); `phase` the page's phase after it
+/// (`behave::listen::state_name`); the instance and track asked for.
 /// Essential: rare, and what a "the sound stopped" report is read from.
 pub fn listen(t: f64, what: &str, phase: &str, track: Option<(&str, &str)>) -> Value {
     let mut event = json!({"ev": "listen", "t": t, "what": what, "phase": phase});
     if let Some((instance, track)) = track {
         event["instance"] = json!(instance);
         event["track"] = json!(track);
+    }
+    event
+}
+
+/// How the playing goes (#325), every 10 s and at its end: the packets that
+/// came and were played, how often it was interrupted, and in ms what it wants
+/// ready, has ready, and since when no packet came.
+pub fn listen_stats(t: f64, phase: &str, track: Option<(&str, &str)>, stats: &Stats) -> Value {
+    let mut event = listen(t, "stats", phase, track);
+    event["packets"] = json!(stats.packets);
+    event["played"] = json!(stats.played);
+    event["dropouts"] = json!(stats.dropouts);
+    event["store"] = json!(stats.store.round());
+    event["ahead"] = json!(stats.ahead.round());
+    if let Some(since) = stats.since {
+        event["since"] = json!(since.round());
+    }
+    if let Some(error) = &stats.error {
+        event["error"] = json!(error);
     }
     event
 }

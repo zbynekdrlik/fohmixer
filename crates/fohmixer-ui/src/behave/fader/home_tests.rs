@@ -2,6 +2,7 @@
 //! mark and the double tap's glide from 0 dB to that level.
 
 use super::*;
+use wstack_look::finger::{Down, Finger, GLIDE_SPEED};
 
 const TRAVEL: f64 = 100.0;
 
@@ -29,12 +30,12 @@ fn a_home_level_is_its_live_volume_on_the_strips_law() {
 
 /// A plain fader whose double tap glides to `to`, double tapped at Live's
 /// position `live` (two taps 60 ms apart), its glide's arrival time.
-fn double_tapped(to: f64, live: f64) -> (FaderCtl, f64) {
-    let mut f = FaderCtl::new(false, Some(to));
-    f.down(1, true, 500.0, TRAVEL, 0.0, live);
-    f.up(1, 20.0);
-    f.down(1, true, 500.0, TRAVEL, 60.0, live);
-    f.up(1, 80.0);
+fn double_tapped(to: f64, live: f64) -> (Finger, f64) {
+    let mut f = Finger::new(VolumeLaw::Live.scale(), false, Some(to));
+    for at in [0.0, 60.0] {
+        f.press(Down::touch(1, true), 500.0, TRAVEL, at, live);
+        f.up(1, at + 20.0);
+    }
     let arrive = 80.0 + (to - live).abs() / GLIDE_SPEED * 1000.0 + 1.0;
     (f, arrive)
 }

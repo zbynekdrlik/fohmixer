@@ -53,7 +53,7 @@ What is recorded and when is in the ticket's ROZHODNUTÉ comments of 25.12.2026 
 
 The types are `fohmixer_proto::review`; read and write them through serde, never by hand. Every time is ms since the file's start unless it says UTC, every place is beats of the songs' set's arrangement, a volume is Live's own 0 to 1 (`fohmixer_proto` has the dB curve), a mute a bool; `null` is "not known" (its Live went away: all of that set's values are `null` until it is back).
 
-- `<name>.opus`: Ogg Opus, 48 kHz stereo, 20 ms packets, a page a second. The sound of the tapped track **before its own fader and mute**.
+- `<name>.opus`: Ogg Opus, 48 kHz stereo, 20 ms packets, a page a second; a player leaves out its first `PRE_SKIP` samples (120, `opus_file.rs`: what the shared encoder is late by, #325). The sound of the tapped track **before its own fader and mute**.
 - `<name>.jsonl`: the history. `<name>` is `song-YYYY-MM-DD-HHMMSSmmm`, the start in UTC.
 - `recordings.jsonl`: the index, a line a finished file. The file being written is not in it; it is in `/api/status` `review`. A file no sound ever came for is deleted, it is in no index.
 

@@ -15,6 +15,9 @@ pub(super) fn read(playing: i64, empty: Option<&[u32]>) -> Checked {
     }
 }
 
+/// When a fire of [`playing`]'s run 1 counts as never answered.
+const UNASKED: f64 = 1000.0 + HALT_MS;
+
 /// Two helper tracks (184 and 185), read and armed, slots 0 to 3 empty; the
 /// switch on, arrangement record off, 120 bpm; Live stands at 100.
 pub(super) fn ready() -> Takes {
@@ -36,7 +39,8 @@ pub(super) fn ready() -> Takes {
     takes
 }
 
-/// The same, playing since 1000 ms: run 1 fired in both slots 0.
+/// The same, playing since 1000 ms: run 1 fired in both slots 0, and not
+/// answered. A start after a stop waits for that answer until [`UNASKED`].
 pub(super) fn playing() -> Takes {
     let mut takes = ready();
     assert_eq!(fires(&takes.transport(Some(true), 1000.0)).len(), 1);
@@ -540,8 +544,8 @@ fn the_record_of_the_end_says_where_the_first_jump_was() {
         (&json!("stop"), &json!(101.0))
     );
     // The next takes have a jump of their own, or none.
-    takes.transport(Some(true), 2000.0);
-    let acts = takes.transport(Some(false), 2100.0);
+    takes.transport(Some(true), UNASKED);
+    let acts = takes.transport(Some(false), UNASKED + 100.0);
     assert_eq!(logged(&acts, "ended").unwrap().0["jump"], Value::Null);
 
     let mut takes = playing();
@@ -696,6 +700,53 @@ fn a_fire_that_started_live_is_halted_and_its_start_is_not_a_song() {
 }
 
 #[test]
+fn a_start_waits_for_the_answer_of_a_fire_that_a_stop_overtook() {
+    let started = || {
+        let mut takes = playing();
+        let shots = takes.looks(1);
+        takes.transport(Some(false), 1050.0);
+        // Live plays again before the fire is answered: maybe by it.
+        assert!(takes.transport(Some(true), 1080.0).is_empty());
+        assert!(takes.position(Some(100.1), 1090.0).is_empty());
+        (takes, shots)
+    };
+    let (mut takes, shots) = started();
+    let acts = takes.fired(1, &shots, Some(false), &[Ok(false), Ok(false)], 9, 1100.0);
+    assert_eq!(acts[0], Act::Halt);
+    assert!(
+        takes.position(Some(100.2), 1110.0).is_empty(),
+        "its own start"
+    );
+
+    // It was somebody's start.
+    let (mut takes, shots) = started();
+    assert!(
+        takes
+            .fired(1, &shots, Some(true), &[Ok(false), Ok(false)], 9, 1100.0)
+            .is_empty()
+    );
+    assert_eq!(fires(&takes.position(Some(100.2), 1110.0)).len(), 1);
+
+    let (mut takes, _) = started();
+    assert!(takes.fire_failed(1, "no answer").is_empty());
+    assert_eq!(fires(&takes.position(Some(100.2), 1110.0)).len(), 1);
+
+    // Nor longer than Live's longest answer.
+    let (mut takes, _) = started();
+    let last = 1000.0 + HALT_MS;
+    assert!(takes.position(Some(100.2), last - 1.0).is_empty());
+    assert_eq!(fires(&takes.position(Some(100.3), last)).len(), 1);
+
+    // The same with the second fire of a run, into other slots.
+    let mut takes = playing();
+    let shots = takes.looks(1);
+    let acts = takes.fired(1, &shots, Some(true), &[Ok(true), Ok(false)], 9, 1020.0);
+    assert_eq!(fires(&acts).len(), 1);
+    takes.transport(Some(false), 1050.0);
+    assert!(takes.transport(Some(true), 1080.0).is_empty());
+}
+
+#[test]
 fn a_fire_that_started_live_before_the_stop_is_heard_ends_the_run() {
     let mut takes = playing();
     let shots = takes.looks(1);
@@ -714,14 +765,14 @@ fn an_answer_of_an_old_run_does_nothing() {
     let mut takes = playing();
     let shots = takes.looks(1);
     takes.transport(Some(false), 2000.0);
-    takes.transport(Some(true), 3000.0);
+    takes.transport(Some(true), UNASKED);
     let acts = takes.fired(
         1,
         &shots,
         Some(true),
         &[Err("no".into()), Ok(true)],
         9,
-        1500.0,
+        UNASKED + 500.0,
     );
     assert!(acts.is_empty());
     assert_eq!(takes.looks(2).len(), 2);
@@ -732,7 +783,7 @@ fn an_answer_of_an_old_run_does_nothing() {
         Some(true),
         &[Err("no".into()), Ok(true)],
         9,
-        1500.0,
+        UNASKED + 500.0,
     );
     assert!(stops(&acts).is_empty() && fires(&acts).is_empty());
 }
@@ -752,7 +803,7 @@ fn a_moved_track_keeps_its_take_and_its_arm_is_heard_again() {
     // The arm of the one that stayed is kept, the other's waited for.
     takes.checked(Ok(vec![read(0, Some(&[1])), read(0, Some(&[1]))]));
     takes.transport(Some(false), 2000.0);
-    let acts = takes.transport(Some(true), 3000.0);
+    let acts = takes.transport(Some(true), UNASKED);
     assert_eq!(why(&acts, "idle"), "the helper tracks are not read yet");
     assert_eq!(fires(&takes.set_arm(0, Ok(true))).len(), 1);
 }
@@ -777,8 +828,8 @@ fn slots_that_ran_out_are_read_again_after_the_stop() {
     takes.transport(Some(false), 2000.0);
     assert_eq!(takes.slots_due(), [false; 2]);
     takes.checked(Ok(vec![read(-2, Some(&[7])), read(-2, Some(&[7, 8]))]));
-    takes.transport(Some(true), 3000.0);
-    takes.transport(Some(false), 4000.0);
+    takes.transport(Some(true), UNASKED);
+    takes.transport(Some(false), UNASKED + 1000.0);
     assert_eq!(
         takes.slots_due(),
         [true, false],

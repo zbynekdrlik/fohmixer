@@ -4,7 +4,7 @@
 
 use super::moves::{Axis, Press, Trail, touch_start};
 use super::*;
-use crate::behave::Start;
+use wstack_look::finger::Start;
 
 /// Volume keys of the 90th-percentile length at the service of 2026-10-04
 /// (69 characters), with invented names.
@@ -114,7 +114,7 @@ fn a_30_s_drag_of_two_faders_at_60_hz_keeps_every_move_at_the_real_cap() {
     };
     let start = Start {
         shown: 0.3,
-        live: 0.3,
+        told: 0.3,
         local: false,
         from: 0.3,
     };

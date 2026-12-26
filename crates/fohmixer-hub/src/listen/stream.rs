@@ -24,7 +24,8 @@ use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{JoinHandle, JoinSet};
 
-use super::encoder::Encoder;
+use wstack_listen::encode::Encoder;
+
 use super::{Listen, Packet};
 
 /// The most audio connections at once. One device streams at a time, but

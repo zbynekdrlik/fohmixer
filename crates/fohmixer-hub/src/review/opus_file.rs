@@ -12,10 +12,13 @@ use super::place::FRAME_MS;
 
 /// The packets of a page: a second.
 pub const PAGE_PACKETS: u64 = 1000 / FRAME_MS;
+/// How many samples the hub's encoder is behind its input: a player leaves
+/// them out at the start. 2.5 ms: it does not look ahead for speech.
+pub const PRE_SKIP: u16 = 120;
 /// 20 ms of silence, stereo: CELT fullband, its silence flag set.
 pub const SILENCE: [u8; 3] = [0xFC, 0xFF, 0xFE];
 
-/// The `OpusHead` packet; `pre_skip`: the encoder's lookahead in samples.
+/// The `OpusHead` packet; `pre_skip` as [`PRE_SKIP`].
 pub fn opus_head(pre_skip: u16) -> Vec<u8> {
     let mut head = b"OpusHead\x01".to_vec();
     head.push(CHANNELS as u8);
@@ -281,6 +284,53 @@ mod tests {
             FRAME
         );
         assert!(pcm.iter().all(|s| s.abs() < 1e-6), "{:?}", &pcm[..4]);
+    }
+
+    #[test]
+    fn a_decoded_tone_comes_as_late_as_a_player_leaves_out() {
+        // No shift of this up to 20 ms looks like another one.
+        let tone = |n: usize| {
+            let at = |hertz: f32| (std::f32::consts::TAU * hertz * n as f32 / 48_000.0).sin();
+            0.3 * at(50.0) + 0.2 * at(370.0) + 0.1 * at(1_130.0)
+        };
+        let mut encoder = wstack_listen::encode::Encoder::new().unwrap();
+        let mut decoder = Decoder::new(SAMPLE_RATE, Channels::Stereo).unwrap();
+        let mut heard = Vec::new();
+        for frame in 0..50 {
+            let samples: Vec<f32> = (0..FRAME * CHANNELS)
+                .map(|n| tone(frame * FRAME + n / CHANNELS))
+                .collect();
+            let packet = encoder.encode(&samples).unwrap();
+            let mut pcm = vec![0.0; FRAME * CHANNELS];
+            decoder.decode_float(&packet, &mut pcm, false).unwrap();
+            heard.extend(pcm.into_iter().step_by(CHANNELS));
+        }
+        // How far it is off when it is so many samples late; the start left out.
+        let off = |late: usize| -> f32 {
+            let some = (heard.len() / 2..).take(4_800);
+            some.map(|n| (heard[n] - tone(n - late)).powi(2)).sum()
+        };
+        let late = (0..FRAME).min_by(|a, b| off(*a).total_cmp(&off(*b)));
+        assert_eq!(late, Some(usize::from(PRE_SKIP)));
+    }
+
+    #[test]
+    fn a_recording_has_128_kbit_a_second() {
+        // Noise, as busy as music gets, 10 s long.
+        let mut last = 1_u32;
+        let mut noise = || {
+            last = last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            0.5 * (f64::from(last) / f64::from(u32::MAX) - 0.5) as f32
+        };
+        let mut encoder = wstack_listen::encode::Encoder::new().unwrap();
+        let bytes: usize = (0..500)
+            .map(|_| {
+                let samples: Vec<f32> = (0..FRAME * CHANNELS).map(|_| noise()).collect();
+                encoder.encode(&samples).unwrap().len()
+            })
+            .sum();
+        let kbit = bytes * 8 / 10 / 1000;
+        assert!((126..=130).contains(&kbit), "{kbit}");
     }
 
     #[test]
