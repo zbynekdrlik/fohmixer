@@ -18,7 +18,15 @@ const FOLLOW_S: f64 = 0.015;
 const OGG_OPUS: &str = "audio/ogg; codecs=opus";
 /// What the page hears of the player; `timeupdate` comes some four times a
 /// second while it plays, in the background too, where no frame does.
-const EVENTS: [&str; 6] = ["play", "pause", "ended", "error", "loadstart", "timeupdate"];
+const EVENTS: [&str; 7] = [
+    "loadstart",
+    "loadedmetadata",
+    "play",
+    "pause",
+    "ended",
+    "error",
+    "timeupdate",
+];
 
 struct Inner {
     audio: HtmlAudioElement,
@@ -78,8 +86,8 @@ impl Sound {
         });
         self.follow();
         let now = self.inner.try_with_value(|inner| {
-            let audio = &inner.as_ref()?.audio;
-            Some((!audio.paused(), trouble(audio)))
+            let inner = inner.as_ref()?;
+            Some((inner.plays(), trouble(&inner.audio)))
         });
         if let Some(Some((playing, trouble))) = now {
             if self.playing.try_get_untracked() != Some(playing) {
@@ -110,10 +118,10 @@ impl Sound {
 
     /// Play or pause, in the press itself.
     pub fn toggle(self) {
-        let paused = self
+        let plays = self
             .inner
-            .try_with_value(|inner| inner.as_ref().is_some_and(|inner| inner.audio.paused()));
-        if paused == Some(true) {
+            .try_with_value(|inner| inner.as_ref().is_some_and(Inner::plays));
+        if plays == Some(false) {
             let _ = self.inner.try_update_value(|inner| {
                 if let Some(inner) = inner {
                     inner.wake();
@@ -205,6 +213,10 @@ impl Sound {
 }
 
 impl Inner {
+    fn plays(&self) -> bool {
+        show::plays(self.audio.paused(), self.audio.error().is_some())
+    }
+
     /// Where the player is, seconds.
     fn place(&self) -> f64 {
         self.begin.unwrap_or_else(|| self.audio.current_time())

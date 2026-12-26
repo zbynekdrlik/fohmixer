@@ -69,7 +69,7 @@ pub fn moves(history: &History) -> Vec<Move> {
         .iter()
         .enumerate()
         .flat_map(|(at, strip)| {
-            gestures(strip.values.volume.steps())
+            gestures(strip.values.volume.made())
                 .into_iter()
                 .filter_map(move |open| listed(&open, at, &strip.label))
         })
@@ -78,7 +78,7 @@ pub fn moves(history: &History) -> Vec<Move> {
     all
 }
 
-fn gestures(steps: &[Step<f64>]) -> Vec<Open> {
+fn gestures<'a>(steps: impl Iterator<Item = &'a Step<f64>>) -> Vec<Open> {
     let mut all: Vec<Open> = Vec::new();
     let mut open = false;
     let mut before = None;
@@ -125,16 +125,33 @@ pub fn current(moves: &[Move], t: u64) -> Option<usize> {
     moves.partition_point(|one| one.t <= t).checked_sub(1)
 }
 
-/// Who set the strip's fader as it stands at `t`; none: Live, or it stood so
-/// when the song began.
-pub fn who(history: &History, strip: usize, t: u64) -> Option<By> {
-    let volume = &history.strips.get(strip)?.values.volume;
-    By::of(volume.step(t)?.by.as_deref()?)
+/// Who set every strip's fader, from when on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Setters(Vec<Vec<(u64, Option<By>)>>);
+
+impl Setters {
+    pub fn of(history: &History) -> Self {
+        let strips = history.strips.iter().map(|strip| {
+            let made = strip.values.volume.made();
+            made.map(|step| (step.t, step.by.as_deref().and_then(By::of)))
+                .collect()
+        });
+        Self(strips.collect())
+    }
+
+    /// Who set the strip's fader as it stands at `t`; none: Live, or it stood
+    /// so when the song began.
+    pub fn at(&self, strip: usize, t: u64) -> Option<By> {
+        let set = self.0.get(strip)?;
+        let next = set.partition_point(|(from, _)| *from <= t);
+        set[..next].last()?.1
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use fohmixer_proto::volume::volume_of;
+    use serde_json::json;
 
     use super::*;
     use crate::behave::review::fixture::{history, volume};
@@ -211,11 +228,43 @@ mod tests {
         assert_eq!(told(&[("VOX", 0.85)], &back), []);
     }
 
+    /// A strip whose Live is away from `t` on.
+    fn gone(t: u64) -> serde_json::Value {
+        json!({"t": t, "c": [{"strip": 0, "p": "volume", "v": null, "by": "live"}]})
+    }
+
     #[test]
-    fn a_move_from_or_to_a_value_nobody_knows_is_not_listed() {
-        let gone = serde_json::json!({"t": 500, "c": [
-            {"strip": 0, "p": "volume", "v": null, "by": "live"}]});
-        let lines = [gone, volume(1_000, 0, at(-8.0), "page 1")];
+    fn a_live_that_went_away_and_came_back_moved_nothing() {
+        let lines = [
+            volume(1_000, 0, at(-4.0), "page 1"),
+            gone(1_100),
+            volume(1_900, 0, at(-4.0), "live"),
+            volume(2_000, 0, at(-8.0), "page 1"),
+            gone(5_000),
+            volume(9_000, 0, at(-8.0), "live"),
+        ];
+        let vox = [("VOX", 0.85)];
+        assert_eq!(
+            told(&vox, &lines),
+            [(1_000, "VOX".to_string(), 0, -80, By::Hand)]
+        );
+        let setters = Setters::of(&history(&vox, &lines));
+        let by = [999, 1_000, 6_000, 9_000].map(|t| setters.at(0, t));
+        let hand = Some(By::Hand);
+        assert_eq!(by, [None, hand, hand, hand]);
+        // It came back somewhere else: nobody knows who moved it.
+        let mut moved = lines.to_vec();
+        moved.push(gone(10_000));
+        moved.push(volume(12_000, 0, at(-2.0), "live"));
+        let setters = Setters::of(&history(&vox, &moved));
+        assert_eq!([11_999, 12_000].map(|t| setters.at(0, t)), [hand, None]);
+    }
+
+    #[test]
+    fn a_move_from_a_value_nobody_knew_is_not_listed() {
+        let late = json!({"t": 500, "strips": [{"instance": "band", "track": "LATE",
+            "label": "LATE", "kind": "standard", "volume": null, "mute": null}]});
+        let lines = [late, volume(1_000, 0, at(-8.0), "page 1")];
         assert_eq!(told(&[("VOX", 0.85)], &lines), []);
     }
 
@@ -237,13 +286,13 @@ mod tests {
             volume(2_000, 0, at(-2.0), "live"),
             volume(3_000, 0, at(-4.0), "rule:scenes"),
         ];
-        let history = history(&[("VOX", 0.85)], &lines);
-        let at = [0, 1_000, 1_999, 2_000, 3_000].map(|t| who(&history, 0, t));
+        let setters = Setters::of(&history(&[("VOX", 0.85)], &lines));
+        let at = [0, 1_000, 1_999, 2_000, 3_000].map(|t| setters.at(0, t));
         assert_eq!(
             at,
             [None, Some(By::Hand), Some(By::Hand), None, Some(By::Rule)]
         );
-        assert_eq!(who(&history, 1, 0), None);
+        assert_eq!(setters.at(1, 0), None);
         assert_eq!((By::Hand.text(), By::Rule.text()), ("HAND", "RULE"));
         assert_eq!(By::of("page"), None);
     }

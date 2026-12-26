@@ -6,6 +6,7 @@ use fohmixer_proto::review::position;
 use fohmixer_proto::review::reads::{DayPart, ReviewTake};
 
 use super::heard::Heard;
+use crate::behave::lufs_history::{SECOND_MS, day_name, day_of, hh_mm, hh_mm_ss};
 
 /// The wave's bars.
 pub const BARS: usize = 150;
@@ -16,7 +17,6 @@ const LOWEST: f64 = 0.03;
 /// The bands' songs count in four (`+CLAPS` too); the history keeps no time
 /// signature.
 const BEATS_A_BAR: f64 = 4.0;
-const DAY_S: u64 = 86_400;
 
 /// A length or a place in a song: `3:37`.
 pub fn length(ms: u64) -> String {
@@ -26,13 +26,12 @@ pub fn length(ms: u64) -> String {
 
 /// A time of day from its seconds: `10:01`.
 pub fn hour(clock_s: u32) -> String {
-    format!("{:02}:{:02}", clock_s / 3600, clock_s / 60 % 60)
+    hh_mm(i64::from(clock_s) * SECOND_MS, 0)
 }
 
 /// The time of day at `t` of a song that started at `clock_s`: `10:06:18`.
 pub fn wall(clock_s: u32, t: u64) -> String {
-    let s = (u64::from(clock_s) + t / 1000) % DAY_S;
-    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    hh_mm_ss(i64::from(clock_s) * SECOND_MS, t.cast_signed())
 }
 
 /// A day, `2026-12-20`, as people say it: `SUN 20.12`.
@@ -40,20 +39,9 @@ pub fn day(day: &str) -> String {
     let mut parts = day.splitn(3, '-').map(str::parse::<i64>);
     let mut next = || parts.next()?.ok();
     match (next(), next(), next()) {
-        (Some(year), Some(month), Some(date)) => {
-            format!("{} {date}.{month}", weekday(year, month, date))
-        }
+        (Some(year), Some(month), Some(date)) => day_name(day_of(year, month, date)),
         _ => day.to_string(),
     }
-}
-
-/// Zeller's rule: the year begins in March, so its leap day is its last.
-fn weekday(year: i64, month: i64, date: i64) -> &'static str {
-    let moved = (month + 9) % 12;
-    let year = year - moved / 10;
-    let days = 365 * year + year / 4 - year / 100 + year / 400 + (moved * 306 + 5) / 10 + date;
-    // 1 March of the year 0 was a Wednesday.
-    ["TUE", "WED", "THU", "FRI", "SAT", "SUN", "MON"][days.rem_euclid(7) as usize]
 }
 
 /// A part of the day's list, and when it began.
@@ -92,6 +80,11 @@ pub fn first_song(songs: &[ReviewTake]) -> Option<&ReviewTake> {
         .iter()
         .find(|song| song.part == DayPart::Service)
         .or_else(|| songs.first())
+}
+
+/// The day a page opens: the newest, unless one is open already.
+pub fn first_day(days: &[String], open: Option<&str>) -> Option<String> {
+    days.first().filter(|_| open.is_none()).cloned()
 }
 
 /// The day before (`older`) or after `day` in the list, the newest first.
@@ -154,6 +147,12 @@ pub fn wave(history: &History, heard: &Heard, len_ms: u64) -> Vec<f64> {
         .into_iter()
         .map(|db| (1.0 + (db - loudest) / RELIEF_DB).max(LOWEST))
         .collect()
+}
+
+/// Whether the player sounds: one whose file failed still says that it is not
+/// paused.
+pub fn plays(paused: bool, failed: bool) -> bool {
+    !(paused || failed)
 }
 
 /// What the page says of a sound that does not play: `unknown`, the browser
@@ -279,6 +278,9 @@ mod tests {
         assert_eq!(next("2026-12-20", false), None);
         assert_eq!(next("2026-12-13", true), None);
         assert_eq!(next("2026-12-14", true), None);
+        assert_eq!(first_day(&days, None).as_deref(), Some("2026-12-20"));
+        assert_eq!(first_day(&days, Some("2026-12-17")), None);
+        assert_eq!(first_day(&[], None), None);
     }
 
     #[test]
@@ -374,6 +376,8 @@ mod tests {
     fn a_sound_that_does_not_play_says_what_to_do() {
         assert!(silent(true).contains("18.4 or later"));
         assert!(silent(false).contains("press play again"));
+        let plays = [(false, false), (true, false), (false, true)].map(|(p, f)| plays(p, f));
+        assert_eq!(plays, [true, false, false]);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use fohmixer_proto::review::reads::{ReviewLook, ReviewLooks, ReviewSongs, Review
 
 use super::causes::{self, Card};
 use super::heard::Heard;
-use super::moves::{Move, moves};
+use super::moves::{Move, Setters, moves};
 use super::{show, strips};
 use crate::behave::fader::VolumeLaw;
 use crate::behave::lufs::point_key;
@@ -21,6 +21,7 @@ pub struct Song {
     pub history: History,
     pub heard: Heard,
     pub moves: Vec<Move>,
+    pub setters: Setters,
     /// The strips to draw, as `history.strips` lists them, their colours and
     /// their faders' law.
     pub strips: Vec<Strip>,
@@ -40,6 +41,7 @@ impl Song {
         let shown = strips::strips(&history, &found);
         Self {
             moves: moves(&history),
+            setters: Setters::of(&history),
             colors: strips::colors(&shown, &found),
             law: looks.law.into(),
             wave: show::wave(&history, &heard, take.len_ms),
@@ -90,6 +92,7 @@ mod tests {
 
     use super::*;
     use crate::behave::review::fixture::{history, volume};
+    use crate::behave::review::moves::By;
 
     #[test]
     fn a_song_holds_what_its_page_shows() {
@@ -132,6 +135,7 @@ mod tests {
         };
         let song = Song::of(&day, &take, history, &looks);
         assert_eq!((song.strips.len(), song.moves.len()), (2, 1));
+        assert_eq!(song.setters.at(1, 1_000), Some(By::Hand));
         assert_eq!(song.law, VolumeLaw::TouchOsc);
         assert_eq!(song.wave.len(), show::BARS);
         let calm: Vec<_> = song

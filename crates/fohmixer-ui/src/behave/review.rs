@@ -12,7 +12,9 @@
 //! - `show`: the words, the wave, the days and the bar.
 //! - `song`: an open song, all of the above made once.
 //! - `scrub`: the finger on the wave.
+//! - `asks`: the page's questions to the hub and its answers.
 
+pub mod asks;
 pub mod causes;
 pub mod heard;
 pub mod moves;

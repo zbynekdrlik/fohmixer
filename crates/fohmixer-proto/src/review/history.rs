@@ -42,6 +42,17 @@ impl<T: Copy + PartialEq> Track<T> {
         &self.0
     }
 
+    /// The steps that made a value: none that only says it is not known (its
+    /// Live went away), nor the one that tells the same value again after that.
+    pub fn made(&self) -> impl Iterator<Item = &Step<T>> {
+        let mut last = None;
+        self.0.iter().filter(move |step| {
+            let made = step.v.is_some() && step.v != last;
+            last = step.v.or(last);
+            made
+        })
+    }
+
     /// The step `t` stands in; none before the first.
     pub fn step(&self, t: u64) -> Option<&Step<T>> {
         let next = self.0.partition_point(|step| step.t <= t);

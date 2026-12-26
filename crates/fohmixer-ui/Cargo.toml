@@ -100,4 +100,5 @@ web-sys = { version = "0.3", features = [
 ] }
 
 # Serialization (the hub protocol, the panic report, the remembered pages)
+serde = "1.0"
 serde_json = "1.0"

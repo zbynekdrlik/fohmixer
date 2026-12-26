@@ -1,6 +1,7 @@
 /* fohmixer: the review of the recordings (#320; the owner's approved mockup
    docs/mockups/service-review-v2.html). A page of its own, no mixing
-   surface: its lists scroll and its keys are plain buttons. The strips are
+   surface: its lists scroll and its keys are plain buttons. Everything here
+   stands under `.rv`: the app has one bundle of styles. The strips are
    strip.css's, at a fixed size, with nobody to touch them. */
 
 .rv {
@@ -41,7 +42,7 @@
     white-space: nowrap;
 }
 
-.day {
+.rv .day {
     display: grid;
     place-items: center;
     min-width: 36px;
@@ -56,16 +57,16 @@
     white-space: nowrap;
 }
 
-.day.on {
+.rv .day.on {
     color: var(--text);
 }
 
-.day:disabled {
+.rv .day:disabled {
     opacity: 0.35;
     cursor: default;
 }
 
-.ro {
+.rv .ro {
     margin-left: auto;
     color: #7a7a92;
     font: 700 12px/1 var(--display);
@@ -73,7 +74,7 @@
     white-space: nowrap;
 }
 
-.day.out {
+.rv .day.out {
     margin-left: 6px;
     font-size: 13px;
     letter-spacing: 0.07em;
@@ -90,7 +91,7 @@
     padding: 10px 10px max(10px, env(safe-area-inset-bottom));
 }
 
-.songs {
+.rv .songs {
     position: relative;
     flex: none;
     width: 232px;
@@ -101,7 +102,7 @@
     touch-action: pan-y;
 }
 
-.songs h3 {
+.rv .songs h3 {
     display: flex;
     justify-content: space-between;
     margin: 10px 6px 6px;
@@ -110,7 +111,7 @@
     letter-spacing: 0.1em;
 }
 
-.song {
+.rv .song {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -126,23 +127,23 @@
     text-align: left;
 }
 
-.songs .song {
+.rv .songs .song {
     touch-action: pan-x pan-y;
 }
 
-.song b {
+.rv .song b {
     overflow: hidden;
     font: 700 17px/1.1 var(--display);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.song span {
+.rv .song span {
     color: #7a7a92;
     font: 500 12px/1 var(--mono);
 }
 
-.song.on {
+.rv .song.on {
     border-color: var(--accent);
     background: #1d1d33;
     color: #fff;
@@ -168,20 +169,20 @@
     touch-action: pan-y;
 }
 
-.pl {
+.rv .pl {
     flex: none;
     padding: 10px 12px;
     border-radius: 10px;
     background: #1a1a26;
 }
 
-.pl-h {
+.rv .pl-h {
     display: flex;
     align-items: center;
     gap: 14px;
 }
 
-.play {
+.rv .play {
     display: grid;
     flex: none;
     place-items: center;
@@ -193,12 +194,12 @@
     color: var(--accent);
 }
 
-.ti {
+.rv .ti {
     min-width: 0;
 }
 
-.ti b,
-.bar b {
+.rv .ti b,
+.rv .bar b {
     display: block;
     overflow: hidden;
     font: 700 22px/1.1 var(--display);
@@ -206,26 +207,26 @@
     white-space: nowrap;
 }
 
-.ti span,
-.bar span {
+.rv .ti span,
+.rv .bar span {
     color: #7a7a92;
     font: 600 13px/1.4 var(--ui);
     white-space: nowrap;
 }
 
-.bar {
+.rv .bar {
     flex: none;
     margin-left: auto;
     text-align: right;
 }
 
-.cl {
+.rv .cl {
     flex: none;
     font: 600 24px/1 var(--mono);
     white-space: nowrap;
 }
 
-.cl small {
+.rv .cl small {
     color: #7a7a92;
     font-size: 14px;
 }
@@ -239,7 +240,7 @@
 /* --- the wave --- */
 
 /* A finger along it seeks, one across it scrolls the page. */
-.wave {
+.rv .wave {
     position: relative;
     display: flex;
     align-items: flex-end;
@@ -251,17 +252,17 @@
     touch-action: pan-y;
 }
 
-.wave i {
+.rv .wave i {
     flex: 1;
     border-radius: 1px;
     background: #34344c;
 }
 
-.wave i.p {
+.rv .wave i.p {
     background: #5d8f8c;
 }
 
-.wave u {
+.rv .wave u {
     position: absolute;
     top: 8px;
     bottom: 0;
@@ -269,7 +270,7 @@
     background: var(--text);
 }
 
-.mv {
+.rv .mv {
     position: absolute;
     top: 0;
     width: 9px;
@@ -280,13 +281,13 @@
     pointer-events: none;
 }
 
-.mv.rule {
+.rv .mv.rule {
     background: #5c5c78;
 }
 
 /* --- the strips --- */
 
-.st {
+.rv .st {
     flex: none;
     overflow-x: auto;
     padding: 6px;
@@ -316,7 +317,7 @@
 }
 
 /* Where SEL is on the surface. */
-.who {
+.rv .who {
     position: absolute;
     bottom: 24px;
     left: 9px;
@@ -325,33 +326,33 @@
     letter-spacing: 0.07em;
 }
 
-.who.hand {
+.rv .who.hand {
     color: #c9a35a;
 }
 
 /* --- under the strips --- */
 
-.lower {
+.rv .lower {
     display: flex;
     flex: 1 0 150px;
     gap: 10px;
     min-height: 150px;
 }
 
-.lower h4 {
+.rv .lower h4 {
     margin: 0 0 6px;
     color: #7a7a92;
     font: 700 12px/1.2 var(--display);
     letter-spacing: 0.09em;
 }
 
-.lower p {
+.rv .lower p {
     margin: 0 0 6px;
     color: #7a7a92;
     font: 600 14px/1.45 var(--ui);
 }
 
-.mvs {
+.rv .mvs {
     position: relative;
     flex: none;
     width: 300px;
@@ -362,13 +363,13 @@
     touch-action: pan-y;
 }
 
-.mvs ul {
+.rv .mvs ul {
     margin: 0;
     padding: 0;
     list-style: none;
 }
 
-.mvs li {
+.rv .mvs li {
     display: grid;
     grid-template-columns: 38px 72px minmax(0, 1fr) auto;
     align-items: baseline;
@@ -377,11 +378,11 @@
     font: 600 13px/1 var(--ui);
 }
 
-.mvs li span {
+.rv .mvs li span {
     font: 500 12px/1 var(--mono);
 }
 
-.mvs li b {
+.rv .mvs li b {
     overflow: hidden;
     padding-right: 4px;
     color: #d6d6e4;
@@ -390,22 +391,22 @@
     white-space: nowrap;
 }
 
-.mvs em {
+.rv .mvs em {
     font-style: normal;
 }
 
-.mvs small {
+.rv .mvs small {
     color: #7a7a92;
     font: 700 11px/1 var(--display);
     letter-spacing: 0.07em;
 }
 
-.mvs li.now b,
-.mvs li.now em {
+.rv .mvs li.now b,
+.rv .mvs li.now em {
     color: #fff;
 }
 
-.why {
+.rv .why {
     display: grid;
     flex: 1;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -413,7 +414,7 @@
     min-width: 0;
 }
 
-.why > div {
+.rv .why > div {
     overflow-y: auto;
     padding: 10px 12px;
     border-radius: 10px;
@@ -421,11 +422,11 @@
     touch-action: pan-y;
 }
 
-.why p.off {
+.rv .why p.off {
     color: #b9b9cc;
 }
 
-.why p.off b {
+.rv .why p.off b {
     color: #c9a35a;
     white-space: nowrap;
 }
@@ -442,11 +443,11 @@
         font-size: 16px;
     }
 
-    .ro {
+    .rv .ro {
         display: none;
     }
 
-    .day.out {
+    .rv .day.out {
         margin-left: auto;
     }
 
@@ -456,7 +457,7 @@
         touch-action: pan-y;
     }
 
-    .songs {
+    .rv .songs {
         display: flex;
         gap: 6px;
         width: auto;
@@ -465,11 +466,11 @@
         touch-action: pan-x pan-y;
     }
 
-    .songs h3 {
+    .rv .songs h3 {
         display: none;
     }
 
-    .song {
+    .rv .song {
         flex: none;
         width: auto;
         margin: 0;
@@ -480,37 +481,37 @@
         overflow-y: visible;
     }
 
-    .pl-h {
+    .rv .pl-h {
         gap: 10px;
     }
 
-    .bar span,
-    .ti span {
+    .rv .bar span,
+    .rv .ti span {
         display: none;
     }
 
-    .bar b {
+    .rv .bar b {
         font-size: 18px;
     }
 
-    .cl {
+    .rv .cl {
         font-size: 18px;
     }
 
-    .cl small {
+    .rv .cl small {
         font-size: 12px;
     }
 
-    .lower {
+    .rv .lower {
         flex: none;
         flex-direction: column;
     }
 
-    .mvs {
+    .rv .mvs {
         width: auto;
     }
 
-    .why {
+    .rv .why {
         flex: none;
         grid-template-columns: minmax(0, 1fr);
     }

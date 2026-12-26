@@ -158,6 +158,7 @@ fn Wave(
             on:pointermove=on_move
             on:pointerup=on_up
             on:pointercancel=on_cancel
+            on:lostpointercapture=on_cancel
         >
             {bars}
             <u data-testid="cursor" style=cursor></u>

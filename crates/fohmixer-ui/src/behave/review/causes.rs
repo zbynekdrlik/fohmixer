@@ -130,8 +130,13 @@ pub fn faders(history: &History, looks: &[Option<&ReviewLook>], len_ms: u64) -> 
         })
         .collect();
     away.sort_by_key(|(_, _, far)| -far);
+    let homes = looks.iter().flatten().filter_map(|look| look.home_db);
+    let stand = match homes.map(f64::abs).fold(0.0, f64::max) {
+        0.0 => "at 0: the automation alone",
+        _ => "at home: the automation alone",
+    };
     if away.is_empty() {
-        return says("all at 0: the automation alone");
+        return says(&format!("all {stand}"));
     }
     Card {
         off: away
@@ -142,7 +147,7 @@ pub fn faders(history: &History, looks: &[Option<&ReviewLook>], len_ms: u64) -> 
                 after: "",
             })
             .collect(),
-        calm: vec!["the rest at 0: the automation alone".to_string()],
+        calm: vec![format!("the rest {stand}")],
     }
 }
 
@@ -152,8 +157,7 @@ fn is_engineers(strip: &Strip, reverb: bool) -> bool {
     let moved: Vec<Option<By>> = strip
         .values
         .volume
-        .steps()
-        .iter()
+        .made()
         .filter_map(|step| step.by.as_deref())
         .map(By::of)
         .collect();
@@ -163,12 +167,16 @@ fn is_engineers(strip: &Strip, reverb: bool) -> bool {
 /// The parts of the file in which the set played; the whole of it when
 /// nothing is known of that.
 fn playing(marks: &[ReviewMark], len_ms: u64) -> Vec<(u64, u64)> {
-    let ends = marks.iter().skip(1).map(|mark| mark.t).chain([len_ms]);
-    let played: Vec<(u64, u64)> = marks
+    // A mark comes every second: they are few parts, not thousands.
+    let parts: Vec<&[ReviewMark]> = marks
+        .chunk_by(|one, next| one.playing == next.playing)
+        .collect();
+    let ends = parts.iter().skip(1).map(|part| part[0].t).chain([len_ms]);
+    let played: Vec<(u64, u64)> = parts
         .iter()
         .zip(ends)
-        .filter(|(mark, end)| mark.playing && mark.t < *end)
-        .map(|(mark, end)| (mark.t, end))
+        .filter(|(part, end)| part[0].playing && part[0].t < *end)
+        .map(|(part, end)| (part[0].t, end))
         .collect();
     if played.is_empty() {
         vec![(0, len_ms)]
@@ -221,13 +229,17 @@ fn stood_at(strip: &Strip, song: &[(u64, u64)], home: i32) -> Option<i16> {
     })
 }
 
-/// `−8 dB`, `+3 dB`, `−∞`.
+/// `−8 dB`, `+3 dB`, `0 dB`, `−∞`.
 fn whole_db(tenths: i16) -> String {
     if tenths <= FADER_FLOOR_TENTHS {
         return "−∞".to_string();
     }
-    let db = (f64::from(tenths) / 10.0).round();
-    let sign = if db.is_sign_negative() { "−" } else { "+" };
+    let db = (f64::from(tenths) / 10.0).round() as i32;
+    let sign = match db.signum() {
+        0 => "",
+        1 => "+",
+        _ => "−",
+    };
     format!("{sign}{} dB", db.abs())
 }
 
@@ -411,6 +423,20 @@ mod tests {
             "playing": false}]});
         let after = [stop, volume(20_001, 0, volume_of(-8.0), "page 1")];
         assert!(off(&stood(&[("VOX", 0.85)], &after)).is_empty());
+        // Down while it stood still, and up when it went on.
+        let mark = |t: u64, playing: bool| {
+            json!({"t": t, "marks": [{"t": t, "beat": 64.0,
+            "tempo": 120.0, "playing": playing}]})
+        };
+        let pause = [
+            mark(5_000, true),
+            mark(10_000, false),
+            mark(11_000, false),
+            volume(11_500, 0, volume_of(-8.0), "page 1"),
+            volume(79_000, 0, 0.85, "page 1"),
+            mark(80_000, true),
+        ];
+        assert!(off(&stood(&[("VOX", 0.85)], &pause)).is_empty());
         let mut never = history(&[("VOX", volume_of(-8.0))], &[]);
         for mark in &mut never.marks {
             mark.playing = false;
@@ -426,6 +452,12 @@ mod tests {
             off(&stood(&[("VOX", 0.85)], &[line]))
         };
         assert!(at("live").is_empty());
+        // A Live that was away for a while moved nothing.
+        let gone =
+            json!({"t": 40_000, "c": [{"strip": 0, "p": "volume", "v": null, "by": "live"}]});
+        let away = [gone, volume(42_000, 0, volume_of(-8.0), "live")];
+        let stands = stood(&[("VOX", volume_of(-8.0))], &away);
+        assert_eq!(off(&stands), ["VOX −8 dB"]);
         assert!(at("rule:reverb").is_empty());
         assert_eq!(at("page 1"), ["VOX −8 dB"]);
     }
@@ -441,14 +473,24 @@ mod tests {
             lufs: None,
             readings: Vec::new(),
         };
-        let one = |look: &ReviewLook, lines: &[Value]| {
-            let history = history(&[("X", volume_of(-6.0))], lines);
-            off(&faders(&history, &[Some(look)], 100_000))
+        let stands = |look: &ReviewLook, db: f64, lines: &[Value]| {
+            let history = history(&[("X", volume_of(db))], lines);
+            faders(&history, &[Some(look)], 100_000)
         };
+        let one = |look: &ReviewLook, lines: &[Value]| off(&stands(look, -6.0, lines));
         assert!(one(&look(Some(-6.0), false), &[]).is_empty());
         assert_eq!(one(&look(Some(-3.0), false), &[]), ["X −6 dB"]);
         assert!(one(&look(None, true), &[]).is_empty());
         let hand = [volume(1_000, 0, volume_of(-9.0), "page 1")];
         assert_eq!(one(&look(None, true), &hand), ["X −9 dB"]);
+        // In words that are true of them.
+        let home = look(Some(-6.0), false);
+        let calm = ["all at home: the automation alone"];
+        assert_eq!(stands(&home, -6.0, &[]).calm, calm);
+        let away = stands(&home, 0.0, &[]);
+        assert_eq!(off(&away), ["X 0 dB"]);
+        assert_eq!(away.calm, ["the rest at home: the automation alone"]);
+        assert_eq!(off(&stands(&home, -0.4, &[])), ["X 0 dB"]);
+        assert_eq!(stands(&look(Some(0.0), false), 0.0, &[]).calm, NONE);
     }
 }

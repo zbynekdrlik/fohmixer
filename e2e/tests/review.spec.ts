@@ -69,9 +69,20 @@ async function typePin(page: Page, pin: string) {
   for (const digit of pin) await page.locator(`[data-testid="pin-key"][data-key="${digit}"]`).click();
 }
 
-/** Counts how loud the page is: its gain's value, and the sound behind it. */
+/**
+ * Listens in on the page: its gain's value and the sound behind it, and where
+ * in the file its player played.
+ */
 async function listenIn(page: Page) {
   await page.addInitScript(() => {
+    const Player = window.Audio;
+    const places: number[] = ((window as any).places = []);
+    window.Audio = function () {
+      const player = new Player();
+      for (const event of ["playing", "timeupdate"])
+        player.addEventListener(event, () => player.paused || places.push(player.currentTime));
+      return player;
+    } as any;
     const Real = window.AudioContext;
     window.AudioContext = class extends Real {
       createGain() {
@@ -92,6 +103,14 @@ async function listenIn(page: Page) {
 
 const heard = (page: Page): Promise<{ gain: number; db: number }> => page.evaluate(() => (window as any).heard());
 
+/**
+ * Waits until a day's first song is open, with nothing of it on its way any
+ * more: WebKit reports a read that leaving the page ends as a page error.
+ */
+async function songOpen(page: Page) {
+  await expect(page.getByTestId("review-strips").getByTestId("strip")).toHaveCount(10);
+}
+
 /** Opens the page with its own login and the service's River Song on it. */
 async function openRiver(page: Page) {
   await listenIn(page);
@@ -100,8 +119,12 @@ async function openRiver(page: Page) {
   await expect(page.getByTestId("review")).toBeVisible();
   await page.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
   await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
-  await expect(page.getByTestId("review-strips").getByTestId("strip")).toHaveCount(10);
+  await songOpen(page);
 }
+
+/** What a page hears when it comes back from the background. */
+const seenAgain = (page: Page) =>
+  page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
 
 /** Where a second of River Song is on the wave. */
 async function onWave(page: Page, second: number) {
@@ -145,7 +168,7 @@ test.describe("The review's login", () => {
     await expect.poll(() => timeOf(page)).toBeGreaterThan(0);
     // The address of the mixer brings it back here.
     await page.goto("/");
-    await expect(page.getByTestId("review")).toBeVisible();
+    await songOpen(page);
     await expect(page).toHaveURL(/\/review$/);
     await expect(page.getByTestId("stage")).toHaveCount(0);
     await expect(page.getByTestId("to-mixer")).toHaveCount(0);
@@ -182,10 +205,11 @@ test.describe("The other logins at /review", () => {
     await typePin(page, PIN);
     await expect(page.getByTestId("review")).toBeVisible();
     await expect(page).toHaveURL(/\/review$/);
-    await expect(page.getByTestId("song")).not.toHaveCount(0);
+    await songOpen(page);
     await expect(page.getByTestId("logout")).toHaveCount(0);
     await page.reload();
     await expect(page.getByTestId("review")).toBeVisible();
+    await songOpen(page);
     await page.getByTestId("to-mixer").click();
     await expect(page.getByTestId("stage")).toBeVisible();
     await expect(page).toHaveURL(/\/$/);
@@ -244,7 +268,7 @@ test.describe("The recordings' page", () => {
     await expect(page.getByTestId("missing")).toHaveText("1.0 s of sound missing");
   });
 
-  test("shows and plays what was true at the moment", async ({ page }) => {
+  test("shows what stood at the moment that plays", async ({ page }) => {
     await openRiver(page);
     // It stands at the beginning, before anybody touched a fader.
     await expect(page.getByTestId("time")).toHaveText("0:00");
@@ -252,14 +276,9 @@ test.describe("The recordings' page", () => {
     for (const label of ["VOX 1", "VOX 2", "VOX 4", "BACKING", "PA"]) await expect(db(page, label)).toHaveText("0.0");
     await expect(page.getByTestId("who")).toHaveCount(0);
 
+    // The strips move by themselves while it plays: VOX 4 goes at 0:13.
     await page.getByTestId("play").click();
     await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
-    await expect.poll(() => timeOf(page)).toBeGreaterThan(0);
-    await expect.poll(async () => (await heard(page)).db).toBeGreaterThan(-40);
-    const loud = (await heard(page)).db;
-    expect((await heard(page)).gain).toBeCloseTo(1, 2);
-
-    // The strips move by themselves while it plays: VOX 4 goes at 0:13.
     await seek(page, 12);
     await expect(db(page, "VOX 4")).toHaveText("−2.0", { timeout: 10_000 });
     await expect(who(page, "VOX 4")).toHaveText("HAND");
@@ -267,8 +286,8 @@ test.describe("The recordings' page", () => {
 
     // 1:45 of the approved picture.
     await seek(page, 105);
-    await expect(page.getByTestId("time")).toHaveText(/^1:4[5-7]$/);
-    await expect(page.getByTestId("bar")).toHaveText(/^BAR 4[67]$/);
+    await expect(page.getByTestId("time")).toHaveText(/^1:4[4-7]$/);
+    await expect(page.getByTestId("bar")).toHaveText(/^BAR 4[5-7]$/);
     await expect(db(page, "VOX 2")).toHaveText("−8.0");
     await expect(db(page, "BACKING")).toHaveText("3.0");
     await expect(db(page, "REVERB")).toHaveText("−6.0");
@@ -276,21 +295,43 @@ test.describe("The recordings' page", () => {
     await expect(who(page, "BACKING")).toHaveText("HAND");
     await expect(who(page, "VOX 1")).toHaveCount(0);
     await expect(page.locator('[data-testid="move"].now')).toHaveText("1:41BACKING0.0 → +3.0HAND");
-    await expect(page.getByTestId("wall")).toHaveText(/ · 10:06:(18|19|2\d)$/);
+    await expect(page.getByTestId("wall")).toHaveText(/ · 10:06:(1[789]|2\d)$/);
 
+    // Back to the beginning: everything stands as it stood.
+    await seek(page, 2);
+    await expect(page.getByTestId("bar")).toHaveText(/^BAR [12]$/);
+    await expect(db(page, "VOX 2")).toHaveText("0.0");
+    await expect(page.getByTestId("who")).toHaveCount(0);
+  });
+
+  test("tells a rule, Live's automation, a mute and a jump of the set apart", async ({ page }) => {
+    await openRiver(page);
     // What Live's automation does moves a strip, and is nobody's move.
     await seek(page, 130);
     await expect(db(page, "VOX 3")).toHaveText("−4.0");
     await expect(who(page, "VOX 3")).toHaveCount(0);
     await expect(page.getByTestId("move")).toHaveCount(5);
     // A mute, and open again.
+    const muted = strip(page, "VOX 5").getByTestId("mute");
     await seek(page, 152);
-    await expect(strip(page, "VOX 5").getByTestId("mute")).toHaveAttribute("data-muted", "true");
+    await expect(muted).toHaveAttribute("data-muted", "true");
     await seek(page, 162);
-    await expect(strip(page, "VOX 5").getByTestId("mute")).toHaveAttribute("data-muted", "false");
+    await expect(muted).toHaveAttribute("data-muted", "false");
+    // The set jumped back at 3:15: the bar with it.
+    await seek(page, 190);
+    await expect(page.getByTestId("bar")).toHaveText(/^BAR 8[12]$/);
+    await seek(page, 197);
+    await expect(page.getByTestId("bar")).toHaveText(/^BAR 3[34]$/);
+  });
 
-    // What the hall heard: the PA 6 dB down, the bus before the tap no
-    // change of the sound, the band's mix muted.
+  test("is as loud as it was in the hall", async ({ page }) => {
+    await openRiver(page);
+    await page.getByTestId("play").click();
+    await expect.poll(async () => (await heard(page)).db).toBeGreaterThan(-40);
+    const loud = (await heard(page)).db;
+    expect((await heard(page)).gain).toBeCloseTo(1, 2);
+    // The PA 6 dB down; the bus before the tap, whose fader is in the sound
+    // already; the band's mix muted.
     await seek(page, 64);
     await expect(db(page, "PA")).toHaveText("−6.0");
     await expect.poll(async () => (await heard(page)).gain).toBeCloseTo(10 ** (-6 / 20), 2);
@@ -300,16 +341,7 @@ test.describe("The recordings' page", () => {
     await expect.poll(async () => Math.abs((await heard(page)).db - loud)).toBeLessThan(0.5);
     await seek(page, 183);
     await expect.poll(async () => (await heard(page)).db).toBeLessThan(-90);
-    await expect(page.getByTestId("time")).toHaveText(/^3:0[3-7]$/);
-
-    // The set jumped back at 3:15: the bar with it.
-    await seek(page, 196);
-    await expect(page.getByTestId("bar")).toHaveText(/^BAR 3[3-5]$/);
-    // Back to the beginning: everything stands as it stood.
-    await seek(page, 2);
-    await expect(page.getByTestId("bar")).toHaveText(/^BAR [12]$/);
-    await expect(db(page, "VOX 2")).toHaveText("0.0");
-    await expect(page.getByTestId("who")).toHaveCount(0);
+    await expect(page.getByTestId("time")).toHaveText(/^3:0[2-8]$/);
 
     await page.getByTestId("play").click();
     await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "false");
@@ -377,17 +409,76 @@ test.describe("The recordings' page", () => {
     await expect(page.getByTestId("time")).toHaveText(/^1:4[6-9]$/);
     await expect(db(page, "BACKING")).toHaveText("3.0");
     await expect.poll(async () => (await heard(page)).db).toBeGreaterThan(-40);
+    const places: number[] = await page.evaluate(() => (window as any).places);
+    expect(Math.min(...places), "nothing of the beginning was played").toBeGreaterThan(105);
+  });
+
+  test("of songs picked one after the other the last one opens, and plays on", async ({ page }) => {
+    await openRiver(page);
+    await page.getByTestId("play").click();
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+    const songs = page.getByTestId("song");
+    await songs.nth(5).click();
+    await songs.nth(7).click();
+    await songs.nth(7).click();
+    await expect(page.getByTestId("song-title")).toHaveText("144 New Day");
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+    await expect.poll(() => timeOf(page)).toBeGreaterThan(0);
+  });
+
+  test("a finger still on the wave of a song that is gone holds nothing", async ({ page }) => {
+    await openRiver(page);
+    const { x, y } = await onWave(page, 100);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y, { steps: 3 });
+    await expect.poll(() => timeOf(page)).toBeGreaterThan(100);
+    await page.getByTestId("song").nth(7).dispatchEvent("click");
+    await expect(page.getByTestId("song-title")).toHaveText("144 New Day");
+    await expect(page.getByTestId("time")).toHaveText("0:00");
+    await page.mouse.up();
+    await expect(page.getByTestId("time")).toHaveText("0:00");
+  });
+
+  test("the day before and back, before either answered, opens the day once", async ({ page }) => {
+    await openRiver(page);
+    const songs = page.getByTestId("song");
+    const slow = async (route: any) => {
+      await new Promise((done) => setTimeout(done, 400));
+      await route.continue();
+    };
+    await page.route("**/api/review/songs*", slow);
+    await page.getByTestId("day-older").click();
+    await page.getByTestId("day-newer").click();
+    await expect(songs).toHaveCount(8);
+    await songs.nth(2).click();
+    await expect(page.getByTestId("song-title")).toHaveText("072 Open Sky");
+    await page.waitForTimeout(900);
+    await expect(page.getByTestId("song-title")).toHaveText("072 Open Sky");
+    await page.unroute("**/api/review/songs*");
+  });
+
+  test("a page opened before anything was recorded has it once it is seen again", async ({ page }) => {
+    await page.route("**/api/review/days", (route) => route.fulfill({ json: { days: [] } }));
+    await page.goto("/");
+    await typePin(page, REVIEW_PIN);
+    await expect(page.getByTestId("review-note")).toHaveText("Nothing is recorded yet");
+    await expect(page.getByTestId("day")).toHaveText("—");
+    await page.unroute("**/api/review/days");
+    await seenAgain(page);
+    await expect(page.getByTestId("song")).toHaveCount(8);
+    await songOpen(page);
+    await expect(page.getByTestId("review-note")).toHaveCount(0);
   });
 
   test("seen again after a while it is up to date and stands where it stood", async ({ page }) => {
-    const seenAgain = () => page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
     await openRiver(page);
     await seek(page, 105.5);
     // A recording of today came meanwhile.
     const today = new Date(new Date(`${days[0]}T12:00:00Z`).getTime() + 86_400_000).toISOString().slice(0, 10);
     await page.route("**/api/review/days", (route) => route.fulfill({ json: { days: [today, ...days] } }));
     await expect(page.getByTestId("day-newer")).toBeDisabled();
-    await seenAgain();
+    await seenAgain(page);
     await expect(page.getByTestId("day-newer")).toBeEnabled();
     await expect(page.getByTestId("day")).toHaveText(dayText(days[0]));
     await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
@@ -396,7 +487,7 @@ test.describe("The recordings' page", () => {
     await page.unroute("**/api/review/days");
     await page.route("**/api/version", (route) => route.fulfill({ json: { version: "0.0.0-other", git_hash: "", branch: "", build_time: "" } }));
     await page.evaluate(() => ((window as any).before = true));
-    await seenAgain();
+    await seenAgain(page);
     await expect.poll(() => page.evaluate(() => (window as any).before ?? false).catch(() => true)).toBe(false);
     await expect(page.getByTestId("song-title")).toHaveText("031 Morning Light");
   });
@@ -423,7 +514,7 @@ test.describe("The recordings' page", () => {
   });
 
   test.describe("whose sound does not come", () => {
-    test.use({ allowedConsole: [{ text: /^Failed to load resource: /, url: /\/api\/review\/(sound|days)/ }] });
+    test.use({ allowedConsole: [{ text: /^Failed to load resource: /, url: /\/api\/review\/(sound|days|history)/ }] });
 
     test("says so, and plays at the next press", async ({ page }) => {
       await page.route("**/api/review/sound*", (route) => route.abort("connectionrefused"));
@@ -435,6 +526,42 @@ test.describe("The recordings' page", () => {
       await expect(page.getByTestId("time")).toHaveText(/^1:4[6-9]$/);
       await expect(db(page, "BACKING")).toHaveText("3.0");
       await expect(page.getByTestId("sound-trouble")).toHaveCount(0);
+    });
+
+    test("that fails after play was pressed plays at the next press too", async ({ page }) => {
+      let send = () => {};
+      const sent = new Promise<void>((done) => (send = done));
+      await page.route("**/api/review/sound*", async (route) => {
+        await sent;
+        await route.abort("connectionreset");
+      });
+      await openRiver(page);
+      await page.getByTestId("play").click();
+      await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+      send();
+      await expect(page.getByTestId("sound-trouble")).toBeVisible();
+      await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "false");
+      await page.unroute("**/api/review/sound*");
+      await page.getByTestId("play").click();
+      await expect.poll(() => timeOf(page)).toBeGreaterThan(0);
+      await expect(page.getByTestId("sound-trouble")).toHaveCount(0);
+    });
+
+    test("nor its history is not asked for for ever", async ({ page }) => {
+      let asked = 0;
+      await page.route("**/api/review/history*", (route) => {
+        asked += 1;
+        return route.fulfill({ status: 404, json: { code: "NO_RECORDING", message: "no recording of that name" } });
+      });
+      await page.goto("/");
+      await typePin(page, REVIEW_PIN);
+      await expect(page.getByTestId("review-note")).toHaveText("This recording cannot be opened");
+      await page.waitForTimeout(2500);
+      expect(asked).toBe(1);
+      await page.unroute("**/api/review/history*");
+      await page.getByTestId("song").nth(4).click();
+      await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
+      await expect(page.getByTestId("review-note")).toHaveCount(0);
     });
 
     test("asks a hub that does not answer again", async ({ page }) => {

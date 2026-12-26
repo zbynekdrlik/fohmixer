@@ -90,9 +90,10 @@ pub fn on_hello(
 }
 
 /// The decision of a page without a socket (the review, #320) on the build
-/// the hub says it runs: another one's page is loaded, at most once a minute.
-pub fn on_build(server_build: &str, now: f64, last: Option<f64>) -> Decision {
-    if server_build == fohmixer_proto::VERSION || !may_reload(now, last) {
+/// the hub says it runs: another one's page is loaded, at most once a minute
+/// and never while this one `plays`.
+pub fn on_build(server_build: &str, plays: bool, now: f64, last: Option<f64>) -> Decision {
+    if server_build == fohmixer_proto::VERSION || plays || !may_reload(now, last) {
         Decision::Keep
     } else {
         Decision::Reload
@@ -278,12 +279,12 @@ mod tests {
     #[test]
     fn a_page_without_a_socket_follows_the_hubs_build_too() {
         let t = 1_000_000.0;
-        assert_eq!(on_build(SAME, t, None), Decision::Keep);
-        assert_eq!(on_build("0.0.0-other", t, None), Decision::Reload);
-        let just_now = Some(t - 59_999.0);
-        assert_eq!(on_build("0.0.0-other", t, just_now), Decision::Keep);
-        let a_minute_ago = Some(t - 60_000.0);
-        assert_eq!(on_build("0.0.0-other", t, a_minute_ago), Decision::Reload);
+        let other = |plays: bool, last: Option<f64>| on_build("0.0.0-other", plays, t, last);
+        assert_eq!(on_build(SAME, false, t, None), Decision::Keep);
+        assert_eq!(other(false, None), Decision::Reload);
+        assert_eq!(other(true, None), Decision::Keep);
+        assert_eq!(other(false, Some(t - 59_999.0)), Decision::Keep);
+        assert_eq!(other(false, Some(t - 60_000.0)), Decision::Reload);
     }
 
     #[test]

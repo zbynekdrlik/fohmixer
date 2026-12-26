@@ -315,8 +315,8 @@ exclude_re = [
   # store's signals. The decisions are the tested behave/review.rs and its
   # modules; e2e/tests/review.spec.ts drives the glue (a day, a song, play,
   # a seek, a drag along the wave, the gain the player got, the strips).
-  "fohmixer-ui/src/pages/review\\.rs.*(replace|in) (Shown::(ask|read|come_back|load_days|open_day|load_songs|open_song|load_song|again)|song_key)( |$)",
-  "fohmixer-ui/src/pages/review/sound\\.rs.*(replace|in) (Sound::(hear|open|toggle|wake|pause|play|now|seek|follow|close)|Inner::(place|goes_to_begin|wake|goes)|way_out|trouble)( |$)",
+  "fohmixer-ui/src/pages/review\\.rs.*(replace|in) (Shown::(ask|take|wants|later|come_back|load_days|told_days|open_day|shut|load_songs|open_song|load_song)|song_key|parsed)( |$)",
+  "fohmixer-ui/src/pages/review/sound\\.rs.*(replace|in) (Sound::(hear|open|toggle|wake|pause|play|now|seek|follow|close)|Inner::(plays|place|goes_to_begin|wake|goes)|way_out|trouble)( |$)",
   "fohmixer-ui/src/pages/review/notes\\.rs.*(replace|in) cause( |$)",
   "fohmixer-ui/src/store/live/review\\.rs.*(replace|in) LiveStore::(stood|painted|sounded)( |$)",
   # components: the failure flash (a timer) and a flag write through the

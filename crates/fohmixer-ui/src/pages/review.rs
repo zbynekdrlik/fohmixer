@@ -20,6 +20,7 @@ use fohmixer_proto::review::reads::{self, ReviewDays, ReviewLooks, ReviewSongs, 
 use fohmixer_proto::roles::Role;
 use leptos::html;
 use leptos::prelude::*;
+use serde::de::DeserializeOwned;
 
 use self::notes::Notes;
 use self::player::Player;
@@ -27,6 +28,7 @@ use self::sound::Sound;
 use self::strips::Strips;
 use crate::app::version_text;
 use crate::auth::{self, Session};
+use crate::behave::review::asks::{Answer, Asks, What};
 use crate::behave::review::show;
 use crate::behave::review::song::Song;
 use crate::{dom, net, raf};
@@ -49,8 +51,11 @@ struct Shown {
     /// The file picked, and its song once it is here.
     file: RwSignal<Option<String>>,
     song: RwSignal<Option<Arc<Song>>>,
-    /// The hub gave no answer to the last question.
-    waiting: RwSignal<bool>,
+    /// What the hub did not answer, in words.
+    note: RwSignal<Option<&'static str>>,
+    /// The moment under a finger that drags along the wave.
+    scrub: RwSignal<Option<u64>>,
+    asks: StoredValue<Asks>,
     sound: Sound,
 }
 
@@ -63,112 +68,155 @@ impl Shown {
             songs: RwSignal::new(None),
             file: RwSignal::new(None),
             song: RwSignal::new(None),
-            waiting: RwSignal::new(false),
+            note: RwSignal::new(None),
+            scrub: RwSignal::new(None),
+            asks: StoredValue::new(Asks::default()),
             sound: Sound::new(),
         }
     }
 
-    /// The body of a read; none: no answer, or not this one. A login that is
-    /// over goes back to the PIN.
-    async fn ask(self, url: &str) -> Option<String> {
-        match net::get_text(url).await {
-            Ok((200, body)) => return Some(body),
-            Ok((401 | 403, _)) => auth::ask(self.session),
+    /// Asks the hub; a login that is over goes back to the PIN.
+    async fn ask<T>(self, url: &str, read: impl FnOnce(&str) -> Option<T>) -> Answer<T> {
+        let got = net::get_text(url).await;
+        match &got {
+            Ok((200, _)) => {}
             Ok((status, body)) => {
-                dom::log(&format!(
-                    "review: HTTP {status}: {}",
-                    net::api_message(&body)
-                ));
+                let why = net::api_message(body);
+                dom::log(&format!("review: HTTP {status}: {why}"));
             }
             Err(why) => dom::log(&format!("review: no answer: {why}")),
+        }
+        let answer = Answer::of(got, read);
+        if matches!(answer, Answer::Out) {
+            auth::ask(self.session);
+        }
+        answer
+    }
+
+    /// The answer to question `nth`, if the page still wants it: it says
+    /// what does not come, and asks `again` for what may.
+    fn take<T>(
+        self,
+        nth: u64,
+        what: What,
+        answer: Answer<T>,
+        again: impl Fn() + 'static,
+    ) -> Option<T> {
+        if !self.wants(nth) {
+            return None;
+        }
+        let _ = self.note.try_set(answer.note(what));
+        match answer {
+            Answer::Here(it) => return Some(it),
+            Answer::Later => self.later(nth, again),
+            Answer::Out | Answer::Never => {}
         }
         None
     }
 
-    /// A read the page waits for, which it says when it does not come.
-    async fn read(self, url: String) -> Option<String> {
-        let body = self.ask(&url).await;
-        let _ = self.waiting.try_set(body.is_none());
-        body
+    fn wants(self, nth: u64) -> bool {
+        self.asks.try_with_value(|asks| asks.wants(nth)) == Some(true)
+    }
+
+    /// Asks `again` soon, unless something else was asked for meanwhile.
+    fn later(self, nth: u64, again: impl Fn() + 'static) {
+        set_timeout(
+            move || {
+                let here = matches!(self.session.try_get_untracked(), Some(Session::In(_)));
+                if here && self.wants(nth) {
+                    again();
+                }
+            },
+            ASK_AGAIN,
+        );
     }
 
     fn load_days(self) {
+        let Some(nth) = self.asks.try_update_value(Asks::day) else {
+            return;
+        };
         leptos::task::spawn_local(async move {
-            let body = self.read(reads::DAYS.to_string()).await;
-            let Some(told) = body.and_then(|b| serde_json::from_str::<ReviewDays>(&b).ok()) else {
-                self.again(move || self.load_days(), move || true);
-                return;
-            };
-            let newest = told.days.first().cloned();
-            let _ = self.days.try_set(Some(told.days));
-            if let Some(day) = newest {
-                self.open_day(day);
+            let answer = self.ask(reads::DAYS, parsed::<ReviewDays>).await;
+            if let Some(told) = self.take(nth, What::List, answer, move || self.load_days()) {
+                self.told_days(told.days);
             }
         });
     }
 
-    fn open_day(self, day: String) {
-        self.sound.pause();
-        let _ = self.day.try_set(Some(day.clone()));
-        let _ = self.songs.try_set(None);
-        let _ = self.file.try_set(None);
-        let _ = self.song.try_set(None);
-        self.load_songs(day);
+    fn told_days(self, days: Vec<String>) {
+        let open = self.day.try_get_untracked().flatten();
+        let first = show::first_day(&days, open.as_deref());
+        let _ = self.days.try_set(Some(days));
+        if let Some(day) = first {
+            self.open_day(day);
+        }
     }
 
-    fn load_songs(self, day: String) {
+    fn open_day(self, day: String) {
+        let Some(nth) = self.asks.try_update_value(Asks::day) else {
+            return;
+        };
+        let _ = self.day.try_set(Some(day.clone()));
+        let _ = self.songs.try_set(None);
+        self.shut();
+        let _ = self.file.try_set(None);
+        self.load_songs(nth, day);
+    }
+
+    /// Nothing is open: no song, no finger on its wave.
+    fn shut(self) {
+        self.sound.pause();
+        let _ = self.scrub.try_set(None);
+        let _ = self.song.try_set(None);
+        let _ = self.note.try_set(None);
+    }
+
+    fn load_songs(self, nth: u64, day: String) {
         leptos::task::spawn_local(async move {
-            let body = self.read(format!("{}?day={day}", reads::SONGS)).await;
-            // Another day may have been picked meanwhile.
-            let of = day.clone();
-            let wanted = move || self.day.try_get_untracked().flatten() == Some(of.clone());
-            if !wanted() {
-                return;
-            }
-            let Some(songs) = body.and_then(|b| serde_json::from_str::<ReviewSongs>(&b).ok())
-            else {
-                self.again(move || self.load_songs(day.clone()), wanted);
+            let url = format!("{}?day={day}", reads::SONGS);
+            let answer = self.ask(&url, parsed::<ReviewSongs>).await;
+            let again = move || self.load_songs(nth, day.clone());
+            let Some(songs) = self.take(nth, What::List, answer, again) else {
                 return;
             };
             let first = show::first_song(&songs.songs).cloned();
             let songs = Arc::new(songs);
             let _ = self.songs.try_set(Some(songs.clone()));
             if let Some(take) = first {
-                self.open_song(songs, take, false);
+                self.open_song(songs, take);
             }
         });
     }
 
-    /// Opens a song; `play`: it plays once it is here.
-    fn open_song(self, day: Arc<ReviewSongs>, take: ReviewTake, play: bool) {
-        self.sound.pause();
+    /// Opens a song; one picked while another plays goes on playing.
+    fn open_song(self, day: Arc<ReviewSongs>, take: ReviewTake) {
+        let plays = self.sound.playing.try_get_untracked() == Some(true);
+        let Some(nth) = self.asks.try_update_value(|asks| asks.song(plays)) else {
+            return;
+        };
+        self.shut();
         let _ = self.file.try_set(Some(take.file.clone()));
-        let _ = self.song.try_set(None);
-        self.load_song(day, take, play);
+        self.load_song(nth, day, take);
     }
 
-    fn load_song(self, day: Arc<ReviewSongs>, take: ReviewTake, play: bool) {
+    fn load_song(self, nth: u64, day: Arc<ReviewSongs>, take: ReviewTake) {
         leptos::task::spawn_local(async move {
-            let history = self.read(format!("{}?file={}", reads::HISTORY, take.file));
-            let history = history.await.and_then(|text| History::read(&text));
-            let looks = self.read(format!("{}?file={}", reads::LOOKS, take.file));
-            let looks = looks
-                .await
-                .and_then(|b| serde_json::from_str::<ReviewLooks>(&b).ok());
-            let of = take.file.clone();
-            let wanted = move || self.file.try_get_untracked().flatten() == Some(of.clone());
-            if !wanted() {
+            let again = {
+                let (day, take) = (day.clone(), take.clone());
+                move || self.load_song(nth, day.clone(), take.clone())
+            };
+            let history = format!("{}?file={}", reads::HISTORY, take.file);
+            let history = self.ask(&history, History::read).await;
+            let Some(history) = self.take(nth, What::Song, history, again.clone()) else {
                 return;
-            }
-            let Some((history, looks)) = history.zip(looks) else {
-                let _ = self.waiting.try_set(true);
-                self.again(
-                    move || self.load_song(day.clone(), take.clone(), play),
-                    wanted,
-                );
+            };
+            let looks = format!("{}?file={}", reads::LOOKS, take.file);
+            let looks = self.ask(&looks, parsed::<ReviewLooks>).await;
+            let Some(looks) = self.take(nth, What::Song, looks, again) else {
                 return;
             };
             let song = Song::of(&day, &take, history, &looks);
+            let play = self.asks.try_update_value(Asks::opened) == Some(true);
             self.sound.open(&take.file, song.heard.clone(), play);
             let _ = self.song.try_set(Some(Arc::new(song)));
         });
@@ -180,50 +228,41 @@ impl Shown {
     fn come_back(self) {
         self.sound.wake();
         leptos::task::spawn_local(async move {
-            let version = self.ask("/api/version").await;
-            let build = version.and_then(|b| serde_json::from_str::<VersionInfo>(&b).ok());
-            let playing = self.sound.playing.try_get_untracked() != Some(false);
-            if let Some(build) = build.filter(|_| !playing)
-                && net::on_build(&build.version, dom::wall_now(), net::last_reload())
+            let build = self.ask("/api/version", parsed::<VersionInfo>).await;
+            let plays = self.sound.playing.try_get_untracked() != Some(false);
+            let now = dom::wall_now();
+            if let Answer::Here(build) = build
+                && net::on_build(&build.version, plays, now, net::last_reload())
                     == net::Decision::Reload
             {
-                net::reload(dom::wall_now(), "the hub runs another build");
+                net::reload(now, "the hub runs another build");
                 return;
             }
-            let days = self.ask(reads::DAYS).await;
-            if let Some(told) = days.and_then(|b| serde_json::from_str::<ReviewDays>(&b).ok()) {
-                let _ = self.days.try_set(Some(told.days));
+            if let Answer::Here(told) = self.ask(reads::DAYS, parsed::<ReviewDays>).await {
+                self.told_days(told.days);
             }
             let Some(Some(day)) = self.day.try_get_untracked() else {
                 return;
             };
-            let songs = self.ask(&format!("{}?day={day}", reads::SONGS)).await;
-            let songs = songs.and_then(|b| serde_json::from_str::<ReviewSongs>(&b).ok());
+            let url = format!("{}?day={day}", reads::SONGS);
+            let songs = self.ask(&url, parsed::<ReviewSongs>).await;
             let here = self.day.try_get_untracked().flatten() == Some(day);
-            if let Some(songs) = songs.filter(|_| here) {
+            if let (true, Answer::Here(songs)) = (here, songs) {
                 let _ = self.songs.try_set(Some(Arc::new(songs)));
             }
         });
     }
+}
 
-    fn again(self, ask: impl Fn() + 'static, wanted: impl Fn() -> bool + 'static) {
-        set_timeout(
-            move || {
-                let here = matches!(self.session.try_get_untracked(), Some(Session::In(_)));
-                if here && wanted() {
-                    ask();
-                }
-            },
-            ASK_AGAIN,
-        );
-    }
+fn parsed<T: DeserializeOwned>(body: &str) -> Option<T> {
+    serde_json::from_str(body).ok()
 }
 
 #[component]
 pub fn Review(session: RwSignal<Session>, role: Role) -> impl IntoView {
     let shown = Shown::new(session);
     let sound = shown.sound;
-    let scrub = RwSignal::new(None::<u64>);
+    let scrub = shown.scrub;
     let place = RwSignal::new(0_u64);
     let at = Memo::new(move |_| {
         let dragged = scrub.try_get().flatten();
@@ -256,17 +295,9 @@ pub fn Review(session: RwSignal<Session>, role: Role) -> impl IntoView {
         })
     };
     let note = move || {
-        let words = if shown.waiting.try_get().unwrap_or(false) {
-            "The hub does not answer, asking again"
-        } else if shown
-            .days
-            .try_with(|d| d.as_ref().is_some_and(Vec::is_empty))
-            == Some(true)
-        {
-            "Nothing is recorded yet"
-        } else {
-            return None;
-        };
+        let days = shown.days.try_with(|days| days.as_ref().map(Vec::len));
+        let empty = (days.flatten() == Some(0)).then_some("Nothing is recorded yet");
+        let words = shown.note.try_get().flatten().or(empty)?;
         Some(view! { <p class="rv-note" data-testid="review-note">{words}</p> })
     };
     view! {
@@ -404,11 +435,7 @@ fn song_key(shown: Shown, day: Arc<ReviewSongs>, take: ReviewTake) -> impl IntoV
     let on = move || shown.file.try_with(|open| open.as_ref() == Some(&file)) == Some(true);
     let title = take.song.title();
     let length = show::length(take.len_ms);
-    // A song picked while another plays goes on playing.
-    let pick = move |_| {
-        let play = shown.sound.playing.try_get_untracked().unwrap_or(false);
-        shown.open_song(day.clone(), take.clone(), play);
-    };
+    let pick = move |_| shown.open_song(day.clone(), take.clone());
     view! {
         <button type="button" class="song" class:on=on data-testid="song" on:click=pick>
             <b>{title}</b>

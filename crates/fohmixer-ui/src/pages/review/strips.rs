@@ -7,7 +7,7 @@ use fohmixer_proto::layout::MeterSource;
 use leptos::prelude::*;
 
 use crate::auth::Session;
-use crate::behave::review::moves::{By, who};
+use crate::behave::review::moves::By;
 use crate::behave::review::song::Song;
 use crate::behave::review::strips::{mute_slot, volume_slot};
 use crate::binding::{StripSubs, strip_subs};
@@ -65,7 +65,7 @@ pub fn Strips(song: Arc<Song>, at: Memo<u64>, session: RwSignal<Session>) -> imp
         .enumerate()
         .map(|(nth, strip)| {
             let of = song.clone();
-            let by = Memo::new(move |_| who(&of.history, nth, at.try_get()?));
+            let by = Memo::new(move |_| of.setters.at(nth, at.try_get()?));
             view! {
                 <div class="slot">
                     <StripView strip=strip.clone() settings=settings read_only=true />
