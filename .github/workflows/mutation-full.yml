@@ -109,7 +109,8 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.list.outputs.total }}
         run: |
-          set -uo pipefail
+          # The runner starts bash with -e: a survivor (exit 2) is no failure here.
+          set +e -uo pipefail
           read -r -a crates <<< "$PACKAGES"
           packages=()
           for c in "${crates[@]}"; do packages+=(--package "$c"); done

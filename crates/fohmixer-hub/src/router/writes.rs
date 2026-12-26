@@ -24,7 +24,8 @@
 //! rule first (the hand), and the acks of the rule's writes go to it. The
 //! scene rule (#207, `router/scenes.rs`) writes through here as its own
 //! client too (`SCENES_CLIENT`), and every other writer's key stops its
-//! glide.
+//! glide. Each batch notes its keys' authors for the recording of the
+//! band's mix (#320, `router/review.rs`).
 
 use std::collections::BTreeSet;
 
@@ -32,6 +33,7 @@ use fohmixer_proto::client::{AckItem, MAX_SETS, set_key};
 use serde_json::{Value, json};
 
 use super::reverb::REVERB_CLIENT;
+use super::review::author;
 use super::scenes::SCENES_CLIENT;
 use super::{Router, RouterMsg};
 use crate::clock::one_way_delay;
@@ -226,6 +228,12 @@ impl Router {
             json!({"instance": instance, "batch": batch.id, "n": batch.items.len(), "sent": sent}),
         );
         let result = live.call(batch.commands());
+        self.review_wrote(
+            batch
+                .items
+                .iter()
+                .map(|(key, want)| (key.clone(), author(want.client))),
+        );
         let tx = self.io.tx.clone();
         let instance = instance.to_string();
         let id = batch.id;

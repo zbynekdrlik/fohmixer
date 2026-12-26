@@ -167,6 +167,7 @@ async fn a_page_is_told_the_reverb_faders_at_attach_and_at_a_new_layout() {
         autotune: Vec::new(),
         lufs: Vec::new(),
         claps: None,
+        review: Vec::new(),
     });
     let told = reverb(&first);
     assert_eq!(told.last().map(|s| s.faders.len()), Some(1));

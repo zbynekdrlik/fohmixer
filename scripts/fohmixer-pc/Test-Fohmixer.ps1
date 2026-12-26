@@ -607,6 +607,17 @@ try {
     $badTakes = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Takes "`r`n[takes]`r`ninstance = `"band`"`r`nswitch = `"TAKES #`"`r`npairs = []`r`n"
     $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badTakes -Dir $checkDir }
     Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[takes] pairs')) 'hub-toml-check-refuses-takes-without-a-pair'
+    # ---- the recording of the band's mix (#320): an installed [review] table is kept after [takes] ----
+    $wantReview = "`r`n[review]`r`ninstance = `"master`"`r`ntrack = `"Band In`"`r`npath = [`r`n  { instance = `"band`", track = `"To Hall`" },`r`n  { instance = `"master`", track = `"Band In`" },`r`n]`r`nsongs = `"band`"`r`nfolder = 'C:\FohmixerReview'`r`n"
+    $withReview = New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3 -Claps $wantClaps -Takes $wantTakes -Review $wantReview -Remote $gotRemote
+    Assert ($withReview -ceq ($baseToml + $wantClaps + $wantTakes + $wantReview + $gotRemote)) 'review-table-after-takes-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withReview -Name 'review') -ceq $wantReview) 'installed-review-table-read-back-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withReview -Name 'takes') -ceq $wantTakes) 'installed-takes-table-unchanged-by-review'
+    $reviewToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Review $wantReview
+    Assert ((Test-FohHubToml -Exe $HubExe -Text $reviewToml -Dir $checkDir) -like '*: OK*') 'hub-toml-check-accepts-the-review-table'
+    $badReview = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Review $wantReview.Replace('C:\FohmixerReview', 'review')
+    $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badReview -Dir $checkDir }
+    Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[review] folder')) 'hub-toml-check-refuses-a-review-folder-that-is-no-whole-path'
     Assert (@(Get-ChildItem -LiteralPath $checkDir -Force).Count -eq 0) 'hub-toml-check-of-the-eq-table-leaves-no-file'
     # The hosts file keeps its encoding: ANSI (a non-ASCII byte in a comment), UTF-8 with a byte order mark.
     $ansiHosts = Join-Path $base 'hosts-ansi'
@@ -1091,6 +1102,13 @@ try {
     Assert ($r11c.code -eq 0 -and $r11c.out.Contains('the [takes] table kept as installed')) "install-11c-with-a-takes-table-exits-0 ($($r11c.out))"
     Assert ([IO.File]::ReadAllText($tomlC) -ceq $wantTakesC) 'install-11c-keeps-the-takes-table-after-claps'
     Assert ($r11c.out -match '"takes":\s*true') 'install-11c-result-says-takes'
+    # ---- install 11d (#320): a [review] table written by hand after it is kept too ----
+    $wantReviewC = $wantTakesC + "`r`n[review]`r`ninstance = `"master`"`r`ntrack = `"Band In`"`r`npath = [`r`n  { instance = `"band`", track = `"To Hall`" },`r`n  { instance = `"master`", track = `"Band In`" },`r`n]`r`nsongs = `"band`"`r`nfolder = 'C:\FohmixerReview'`r`n"
+    [IO.File]::WriteAllText($tomlC, $wantReviewC)
+    $r11d = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataC })
+    Assert ($r11d.code -eq 0 -and $r11d.out.Contains('the [review] table kept as installed')) "install-11d-with-a-review-table-exits-0 ($($r11d.out))"
+    Assert ([IO.File]::ReadAllText($tomlC) -ceq $wantReviewC) 'install-11d-keeps-the-review-table-after-takes'
+    Assert ($r11d.out -match '"review":\s*true') 'install-11d-result-says-review'
     # Back to the toml the later steps expect.
     [IO.File]::WriteAllText($tomlC, $wantEqC)
     # A config the hub refuses stops the install before any change: checked
