@@ -33,12 +33,6 @@ fn line_with(m: i64, instance: &str, tenths: i16, fader: Option<i16>) -> String 
     .text()
 }
 
-/// A token of `role` for the hub.
-fn token(hub: &TestHub, role: Role) -> String {
-    let secret = std::fs::read_to_string(hub.dir.join("secrets").join("jwt_secret")).unwrap();
-    fohmixer_hub::auth::issue_token(secret.trim(), fohmixer_hub::auth::now_secs(), role).unwrap()
-}
-
 #[tokio::test]
 async fn the_history_of_earlier_runs_is_served_and_an_mbc_login_reaches_only_its_own_points() {
     let dir = tempfile::tempdir().unwrap();
@@ -117,7 +111,7 @@ async fn the_history_of_earlier_runs_is_served_and_an_mbc_login_reaches_only_its
     assert_eq!(body["code"], "BAD_WINDOW", "{body}");
 
     // An MBC login: its own Live set's points only.
-    let mbc = token(&hub, Role::Mbc);
+    let mbc = hub.login_as(Role::Mbc).await;
     let band_path = path.clone();
     let mbc_path = path.replace("instance=band", "instance=mbc");
     let (code, body) = http(hub.addr, "GET", &band_path, Some(&mbc), None).await;
@@ -136,7 +130,7 @@ async fn the_history_of_earlier_runs_is_served_and_an_mbc_login_reaches_only_its
     assert_eq!(code, 200, "{body}");
     let series: HistorySeries = serde_json::from_value(body).unwrap();
     assert_eq!(series.values[0], Some(-140));
-    // No token: 401.
+    // No login: 401.
     let (code, _) = http(hub.addr, "GET", &band_path, None, None).await;
     assert_eq!(code, 401);
 

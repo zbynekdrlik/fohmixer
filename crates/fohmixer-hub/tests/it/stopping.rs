@@ -36,11 +36,12 @@ where
     }
 }
 
-/// The head of a WebSocket upgrade of `path` on `addr`, but its last empty
+/// The head of the WebSocket upgrade of `login` on `addr`, but its last empty
 /// line: the hub has not got the whole request yet.
-fn upgrade_head(addr: SocketAddr, path: &str) -> String {
+fn upgrade_head(addr: SocketAddr, login: &str) -> String {
     format!(
-        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+        "GET /ws?proto=2 HTTP/1.1\r\nHost: {addr}\r\nCookie: {login}\r\n\
+         Connection: Upgrade\r\nUpgrade: websocket\r\n\
          Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
     )
 }
@@ -68,7 +69,7 @@ fn a_page_whose_upgrade_ends_after_the_stop_is_closed() {
         let dir = tempfile::tempdir().unwrap();
         let hub = TestHub::start(vec![], dir.path()).await;
         let addr = hub.addr;
-        let path = format!("/ws?token={}&proto=2", hub.token);
+        let login = hub.login.clone();
         // An attached page: its first message after the hello is the
         // router's, and its close proves the router has taken the stop.
         let mut attached = hub.client().await;
@@ -87,7 +88,7 @@ fn a_page_whose_upgrade_ends_after_the_stop_is_closed() {
         // takes a worker preempted across a whole round trip, 0 of 1008
         // loaded runs.
         let mut late = TcpStream::connect(addr).await.unwrap();
-        late.write_all(upgrade_head(addr, &path).as_bytes())
+        late.write_all(upgrade_head(addr, &login).as_bytes())
             .await
             .unwrap();
         let (code, _) = http(addr, "GET", "/api/version", None, None).await;

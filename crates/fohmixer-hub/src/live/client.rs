@@ -586,7 +586,7 @@ async fn run(
             tell_smixer(&cfg.name, &smixer, &events, now.smixer, now.port);
         }
         let place = place(&cfg);
-        let attempt = match instance_request(&cfg, secret.as_ref(), crate::auth::now_secs()) {
+        let attempt = match instance_request(&cfg, secret.as_ref(), crate::events::now_secs()) {
             Ok(request) => {
                 let connect = tokio::time::timeout(
                     CONNECT_TIMEOUT,

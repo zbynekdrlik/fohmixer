@@ -14,7 +14,7 @@ import {
   pageEvents,
   runCheck,
   strip,
-  token,
+  login,
   until,
 } from "./support/live";
 
@@ -185,9 +185,9 @@ test.describe("The recording watch with the vocal takes (#299)", () => {
   test.beforeEach(async () => {
     await harness("/host/band/start", { site: "takes" });
     await harness("/hub/takes", { on: true });
-    const bearer = await token();
+    const cookie = await login();
     await until(
-      () => hubStatus(bearer),
+      () => hubStatus(cookie),
       (s) =>
         s.takes?.tracks.length === 2 &&
         s.takes.tracks.every((t: any) => !t.problem) &&
@@ -206,9 +206,9 @@ test.describe("The recording watch with the vocal takes (#299)", () => {
     await harness("/host/band/start");
     // Maybe none: a `beforeEach` can fail before it opens one.
     live?.close();
-    const bearer = await token();
+    const cookie = await login();
     await until(
-      () => hubStatus(bearer),
+      () => hubStatus(cookie),
       (s) => s.instances.filter((i: any) => FOH_LIVES.includes(i.name)).every((i: any) => i.online && i.set_name === "Test Site"),
       "both Lives online on the test site",
       15_000,

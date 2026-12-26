@@ -22,8 +22,9 @@
 //!   is no navigation (a LAN browser opens AbleSet without its password),
 //!   and at most [`MAX_REQUESTS`] at a time (one more: 503 at once).
 //! - The upstream request ([`strip_request`]): no hop-by-hop header, no
-//!   forwarding or Cloudflare header, no Access cookie, exactly one `Host`
-//!   (the one the dispatch matched). Nothing is added: AbleSet sees what a
+//!   forwarding or Cloudflare header, no Access cookie and none of the
+//!   hub's login (`login.rs`), exactly one `Host` (the one the dispatch
+//!   matched). Nothing is added: AbleSet sees what a
 //!   browser on the PC sends, with the public `Host` (the owner's decision:
 //!   fohmixer's access rules are the lock).
 //! - When AbleSet does not answer, or the hub refuses, the hub answers
@@ -88,7 +89,7 @@ use crate::events::EventLog;
 use crate::ration::Ration;
 pub use crate::ration::{CLIENT_TEXT, clip};
 use crate::ws::Opener;
-use crate::{Hub, routes, tls::Slot};
+use crate::{Hub, login, routes};
 
 pub mod link;
 pub mod proxy;
@@ -637,7 +638,7 @@ impl AbleSet {
         dest: Option<&str>,
         failure: Failure,
     ) -> Response {
-        let error = crate::auth::error_response;
+        let error = crate::routes::error_response;
         let answer = match &failure {
             Failure::Method(_) => {
                 let allow = [(
@@ -1450,18 +1451,15 @@ pub fn refusal(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Failur
 /// The plain-HTTP listener's redirect of AbleSet's name to HTTPS (307),
 /// under `[tls] redirect_http`, once its certificate serves.
 async fn https_redirect(State(hub): State<Hub>, request: Request, next: Next) -> Response {
-    let serving = hub
-        .https
-        .get()
-        .filter(|https| https.serves(Slot::AbleSet))
-        .map(|https| https.addr().port());
     let name = hub
         .config
         .ableset
         .as_ref()
+        .map(|ableset| &ableset.name)
         .filter(|_| hub.config.tls.as_ref().is_some_and(|tls| tls.redirect_http));
     let (host, proxied, path) = routes::redirect_inputs(&request);
-    let target = name.and_then(|cfg| routes::redirect_to(host, proxied, &cfg.name, serving, path));
+    let target =
+        name.and_then(|name| routes::redirect_to(host, proxied, name, hub.https_port(name), path));
     match target {
         Some(location) => axum::response::Redirect::temporary(&location).into_response(),
         None => next.run(request).await,
@@ -1556,12 +1554,14 @@ pub fn answer_policy(headers: &mut HeaderMap) {
 /// A `Set-Cookie` value of AbleSet's kept on its own name (its `Domain`
 /// attribute out: host-only); none for a Cloudflare cookie (a name
 /// starting `CF_`, any case), which on a parent domain would shadow
-/// fohmixer's Access cookie at Cloudflare's edge.
+/// fohmixer's Access cookie at Cloudflare's edge, and none for one with a
+/// name of the hub's login (#321), which would log its page out or in as
+/// somebody else.
 pub fn host_only_cookie(set_cookie: &str) -> Option<String> {
     let mut parts = set_cookie.split(';').map(str::trim);
     let pair = parts.next().unwrap_or("");
     let name = pair.split('=').next().unwrap_or("").trim();
-    if name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("cf_")) {
+    if name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("cf_")) || login::is_cookie(pair) {
         return None;
     }
     let attributes = parts.filter(|attribute| {
@@ -1598,8 +1598,9 @@ pub fn https_location(location: &str, name: &str) -> Option<String> {
 }
 
 /// The upstream request's headers (#90 §3.3): hop-by-hop ones, every
-/// proxy header (`access::PROXY_HEADERS`) and the Access cookie out;
-/// everything else (`Host`, `Origin`, the other cookies, …) kept.
+/// proxy header (`access::PROXY_HEADERS`), the Access cookie and the
+/// login's (#321) out; everything else (`Host`, `Origin`, the other
+/// cookies, …) kept.
 pub fn strip_request(headers: &mut HeaderMap) {
     strip_hop_by_hop(headers);
     let forwarding: Vec<_> = headers
@@ -1610,7 +1611,7 @@ pub fn strip_request(headers: &mut HeaderMap) {
     for name in forwarding {
         headers.remove(name);
     }
-    let cookies = without_access_cookie(
+    let cookies = without_our_cookies(
         headers
             .get_all(header::COOKIE)
             .iter()
@@ -1642,14 +1643,18 @@ pub fn strip_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
-/// The cookies without the Access cookie (the hub's to check, never
-/// AbleSet's to see), joined; none when no other is left.
-pub fn without_access_cookie<'a>(cookies: impl Iterator<Item = &'a str>) -> Option<String> {
+/// The cookies without the hub's own to check, the Access cookie and the
+/// login's (#321), which AbleSet never sees, joined; none when no other is
+/// left.
+pub fn without_our_cookies<'a>(cookies: impl Iterator<Item = &'a str>) -> Option<String> {
     let kept: Vec<&str> = cookies
         .flat_map(|c| c.split(';'))
         .map(str::trim)
         .filter(|pair| !pair.is_empty())
-        .filter(|pair| pair.split('=').next().map(str::trim) != Some(JWT_COOKIE))
+        .filter(|pair| {
+            let name = pair.split('=').next().unwrap_or("").trim();
+            name != JWT_COOKIE && !login::is_cookie(pair)
+        })
         .collect();
     (!kept.is_empty()).then(|| kept.join("; "))
 }
@@ -1675,7 +1680,7 @@ pub fn down_answer(dest: Option<&str>, timed_out: bool) -> Response {
         (StatusCode::BAD_GATEWAY, "ABLESET_DOWN")
     };
     if !matches!(dest, Some("document" | "iframe")) {
-        return crate::auth::error_response(status, code, "AbleSet on the PC does not answer");
+        return crate::routes::error_response(status, code, "AbleSet on the PC does not answer");
     }
     let page = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
         <meta http-equiv=\"refresh\" content=\"5\"><title>AbleSet</title>\

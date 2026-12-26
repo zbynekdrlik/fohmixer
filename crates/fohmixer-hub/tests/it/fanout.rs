@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::support::{Client, Host, TestHub, runtime, serial};
+use crate::support::{Client, Host, TestHub, runtime, serial, upgrade};
 use fohmixer_proto::client::{ClientMsg, ServerMsg, UI_PROTO};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
@@ -154,9 +154,10 @@ fn a_client_that_never_reads_delays_nobody_and_is_closed() {
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.set_recv_buffer_size(4096).unwrap();
         let tcp = socket.connect(hub.addr).await.unwrap();
-        let (mut stuck, _) = tokio_tungstenite::client_async(hub.ws_url(), tcp)
-            .await
-            .unwrap();
+        let (mut stuck, _) =
+            tokio_tungstenite::client_async(upgrade(&hub.ws_url(), &hub.login), tcp)
+                .await
+                .unwrap();
         let hello = tokio::time::timeout(SECS_3, stuck.next()).await.unwrap();
         assert!(matches!(hello, Some(Ok(Message::Text(_)))), "{hello:?}");
         hub.status_until(SECS_3, |s| s.clients == 3).await;
@@ -948,8 +949,8 @@ fn the_handshake_is_hello_and_a_protocol_mismatch_closes_with_4001() {
         // Protocol 1 (before #43) and a future 3 are not served: a hello,
         // then the reload code.
         for (query, hello) in [("proto=1", true), ("proto=3", true), ("", false)] {
-            let url = format!("ws://{}/ws?token={}&{query}", hub.addr, hub.token);
-            let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.unwrap();
+            let request = upgrade(&format!("ws://{}/ws?{query}", hub.addr), &hub.login);
+            let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
             let mut got_hello = false;
             let code = loop {
                 match tokio::time::timeout(SECS_3, ws.next()).await.unwrap() {
@@ -964,14 +965,14 @@ fn the_handshake_is_hello_and_a_protocol_mismatch_closes_with_4001() {
             assert_eq!(code, 4001, "{query}");
             assert_eq!(got_hello, hello, "{query}");
         }
-        // Without a valid token there is no WebSocket.
-        for token in ["", "not.a.token"] {
-            let url = format!("ws://{}/ws?token={token}&proto=2", hub.addr);
-            match tokio_tungstenite::connect_async(url.as_str()).await {
+        // Without a login there is no WebSocket.
+        for login in ["other=x", "fohmixer=nothing"] {
+            let request = upgrade(&hub.ws_url(), login);
+            match tokio_tungstenite::connect_async(request).await {
                 Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
                     assert_eq!(response.status(), 401);
                 }
-                other => panic!("{token:?}: {:?}", other.map(|_| ())),
+                other => panic!("{login:?}: {:?}", other.map(|_| ())),
             }
         }
         hub.stop().await;

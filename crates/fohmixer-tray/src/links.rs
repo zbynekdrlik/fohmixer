@@ -195,7 +195,6 @@ mod tests {
             [[instances]]\r\nname = \"band\"\r\nport = 39101\r\n\r\n\
             [[instances]]\r\nname = \"master\"\r\nport = 39102\r\n\r\n\
             [tls]\r\nname = \"foh.example.org\"\r\nport = 443\r\n\r\n\
-            [acme]\r\nemail = \"owner@example.org\"\r\n\r\n\
             [access]\r\nteam_domain = \"team.cloudflareaccess.com\"\r\naud = [\"aud-1\"]\r\n\r\n\
             [tunnel]\r\nready_url = \"http://127.0.0.1:20241/ready\"\r\n";
         let links = Links::parse(text).unwrap();

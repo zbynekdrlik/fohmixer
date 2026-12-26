@@ -319,7 +319,7 @@ impl Server {
     }
 
     async fn serve(self, stream: TcpStream, peer: SocketAddr) {
-        let now = crate::auth::now_secs();
+        let now = crate::events::now_secs();
         // None: the request never reached the check (no WebSocket upgrade).
         let mut admission: Option<Admission> = None;
         // The callback's error type is tungstenite's own `ErrorResponse`.

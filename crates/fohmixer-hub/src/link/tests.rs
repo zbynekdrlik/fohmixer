@@ -41,7 +41,7 @@ fn the_secret_survives_store_and_load() {
     assert_eq!(load(&secrets).unwrap(), Some(secret(4)), "replaced");
     assert_eq!(
         secret_path(&secrets),
-        secrets.join(format!("link_secret.{}", crate::sealed::SEALED_EXT))
+        secrets.join(format!("link_secret.{}", crate::secrets::SEALED_EXT))
     );
     assert!(secret_path(&secrets).is_file());
 }
@@ -53,7 +53,7 @@ fn a_bad_secret_stores_nothing_and_a_bad_file_is_an_error() {
     assert!(!dir.path().join(SECRETS_DIR).exists());
     let secrets = dir.path().join(SECRETS_DIR);
     std::fs::create_dir_all(&secrets).unwrap();
-    crate::sealed::write(&secret_path(&secrets), &[1; 31]).unwrap();
+    wstack_https::sealed::write(&secret_path(&secrets), &[1; 31]).unwrap();
     let error = load(&secrets).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     assert!(error.to_string().contains("link set-secret"), "{error}");

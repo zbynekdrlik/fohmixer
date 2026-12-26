@@ -91,7 +91,7 @@ The full text of this rule is in `.claude/rules-reference/deploy-pc.md`, which i
 ## Newest sections, in full
 
 - **The Tuner-marker migration on the PC (#68, 2026-10-09):** what worked, in order.
-  - `GET /api/markers/migration` with a minted token: every row found once, 0 problems.
+  - `GET /api/markers/migration` with the engineer's login: every row found once, 0 problems.
   - The Tuners went in through the hub's `cmd` (`live_set tracks N` + `insert_device ["Tuner", <chain length>]`; Live 12.3+, the script calls any object-model function), each read back, switched off (`… devices M parameters 0` value 0). One insert holds Live's main thread longer than the hub's 3 s request timeout: the call answers `no result within 3 s` although it completes, so read the chain back with retries, never trust the call's answer.
   - `POST` named them all.
   - `fohmixer-hub markers frame <data layout.json> <new file>` → `layout check`.

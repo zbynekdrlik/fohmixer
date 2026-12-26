@@ -33,11 +33,14 @@ what only the harness can do:
     POST /host/<name>/start {"site"}     a stopped host started again, with the
                                          test site, ``"empty"``: a Live with
                                          a new, empty set (#178), or ``"takes"``:
-                                         the vocal takes' set (#299); a running
-                                         host is restarted with it
-    POST /hub/restart {"rotate_secret"}  the hub stopped and started; with
-                                         ``rotate_secret`` its JWT secret is new,
-                                         so every token it issued is refused
+                                         the vocal takes' set (#299), or
+                                         ``"mbc"`` and ``"mbc-swapped"``: the
+                                         MBC set, and that set with its first
+                                         two tracks the other way round (#329);
+                                         a running host is restarted with it
+    POST /hub/restart {"forget_logins"}  the hub stopped and started; with
+                                         ``forget_logins`` it knows no login any
+                                         more (its ``login/logins.json`` is gone)
     POST /hub/layout {"layout": {...}}   a new layout file (the hub picks it up)
     POST /hub/layout/reset               the original layout file back
     POST /hub/sectors {"doc": {...}}     a new sectors.json (#148; the hub polls it)
@@ -140,7 +143,7 @@ what only the harness can do:
     GET  /cdn-cgi/access/certs           the test Access key set (``--access-key``)
 
 Remote access (#17): with ``--public-name`` the hub serves that name over HTTPS
-on ``--https-port`` with the test certificate (copied into its store
+on ``--https-port`` with the test certificate (put where the hub keeps it,
 ``tls/``); with ``--access-team`` internet requests need an Access JWT signed by
 ``--access-key`` (an RSA key made by ``openssl genrsa``), whose public half this
 harness serves as the team's key set.
@@ -154,8 +157,8 @@ AbleSet's name (#90): with ``--fake-ableset-port`` the harness starts
 ``fake_ableset.py`` there (0: any free port); with ``--ableset-name`` and a
 public name the hub's config gets ``[ableset]`` (that name, the fake as its
 upstream, ``--ableset-aud`` as its Access audience) and the name's own
-certificate (``--ableset-cert``, ``--ableset-key``) goes into its store
-``tls/ableset/``.
+certificate (``--ableset-cert``, ``--ableset-key``) goes where the hub keeps
+it, ``tls/<name>/``.
 
 Presenter's stage (#90): with ``--fake-presenter-port`` the harness starts
 ``fake_presenter.py`` there (0: any free port) and the hub's config gets
@@ -242,14 +245,33 @@ STREAM_READOUT = {
     "binding": {"instance": "mbc", "anchor": {"kind": "ctrl", "id": "stream"}},
 }
 # What the MBC hub's data folder takes from the FOH hub's (#184): the PINs.
-PIN_FILES = ("pin_hashes.json", "pepper.test", "pepper.dpapi")
+PIN_FILES = ("login/pins.json", "secrets/pepper.test", "secrets/pepper.dpapi")
 # The sets a stopped host can start with again (#178): the test site, or a
 # Live with a new, empty set (none of the layout's names resolve).
 SITES = {
     "test": SITE,
     "empty": os.path.join(REPO, "sim", "fixtures", "empty-set.json"),
     "takes": os.path.join(REPO, "sim", "fixtures", "takes-site.json"),
+    "mbc": MBC_SITE,
 }
+# The MBC set with its first two tracks the other way round (#329), each with
+# a volume of its own; written beside the logs when the MBC host starts.
+MBC_SWAPPED = "mbc-swapped"
+
+
+def swapped_site(folder):
+    """The path of the set ``MBC_SWAPPED``, written into ``folder``."""
+    with open(MBC_SITE, encoding="utf-8") as f:
+        site = json.load(f)
+    first, second = site["tracks"][:2]
+    first["volume"], second["volume"] = 0.6, 0.3
+    site["tracks"][:2] = [second, first]
+    path = os.path.join(folder, f"{MBC_SWAPPED}.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(site, f)
+    return path
+
+
 # The vocal takes' tracks on the site ``takes`` (#299).
 TAKES_TABLE = """[takes]
 instance = "band"
@@ -450,13 +472,13 @@ def replace_doc(path, doc, kept):
 
 
 def copy_pins(src, dst):
-    """The FOH hub's PIN files into the MBC hub's ``secrets`` (#184): the
-    same engineer and MBC PINs on both; the ones that exist only."""
-    os.makedirs(dst, exist_ok=True)
+    """The PIN files of the FOH hub's data folder into the MBC hub's (#184):
+    the same engineer and MBC PINs on both; the ones that exist only."""
     for name in PIN_FILES:
-        path = os.path.join(src, name)
+        path, to = os.path.join(src, name), os.path.join(dst, name)
         if os.path.exists(path):
-            shutil.copyfile(path, os.path.join(dst, name))
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            shutil.copyfile(path, to)
 
 
 def b64url(data):
@@ -687,11 +709,14 @@ def ableset_of(args, fake):
     }
 
 
-def copy_cert(cert, key, folder):
-    """A certificate and its key into a store folder of the hub."""
+def keep_cert(cert, key, folder):
+    """A certificate and its key into ``folder``, as the hub keeps one (#321:
+    one file, sealed on Windows only)."""
     os.makedirs(folder, exist_ok=True)
-    shutil.copyfile(cert, os.path.join(folder, "cert.pem"))
-    shutil.copyfile(key, os.path.join(folder, "key.pem"))
+    with open(os.path.join(folder, "certificate.sealed"), "wb") as kept:
+        for part in (cert, key):
+            with open(part, "rb") as pem:
+                kept.write(pem.read())
 
 
 class Host:
@@ -827,15 +852,15 @@ class Hub:
                 time.sleep(0.1)
         raise RuntimeError("the hub did not answer")
 
-    def restart(self, rotate_secret, between=None):
+    def restart(self, forget_logins, between=None):
         """Stops and starts the hub; ``between`` runs while it is stopped."""
         stop_process(self.proc, "the hub")
         if between is not None:
             between()
-        if rotate_secret:
-            secret = os.path.join(self.data, "secrets", "jwt_secret")
-            if os.path.exists(secret):
-                os.remove(secret)
+        if forget_logins:
+            logins = os.path.join(self.data, "login", "logins.json")
+            if os.path.exists(logins):
+                os.remove(logins)
         self.start()
 
     def stop(self):
@@ -890,6 +915,7 @@ class Harness:
         self.mbc_data = None
         self.mbc_sectors_kept = None
         if self.mbc:
+            SITES[MBC_SWAPPED] = swapped_site(log_dir)
             self.hosts["mbc"] = Host(
                 "mbc", args.mbc_port, args.meters_hz, log_dir, args.mbc_lufs_port, MBC_SITE
             )
@@ -902,7 +928,7 @@ class Harness:
             "jwks_url": f"http://127.0.0.1:{args.control_port}{CERTS_PATH}",
         }
         if args.public_name:
-            copy_cert(args.tls_cert, args.tls_key, os.path.join(self.data, "tls"))
+            keep_cert(args.tls_cert, args.tls_key, os.path.join(self.data, "tls"))
         self.remote = remote
         self.ableset_fake = None
         if args.fake_ableset_port is not None:
@@ -921,8 +947,8 @@ class Harness:
             self.presenter_fake = fake_presenter.Child(args.fake_presenter_port)
             self.presenter_fake.start()
         if self.ableset and args.ableset_cert:
-            tls = os.path.join(self.data, "tls", "ableset")
-            copy_cert(args.ableset_cert, args.ableset_key, tls)
+            folder = os.path.join(self.data, "tls", args.ableset_name)
+            keep_cert(args.ableset_cert, args.ableset_key, folder)
         self.http_port = args.http_port
         self.fake = None
         if args.fake_companion_port is not None:
@@ -957,7 +983,7 @@ class Harness:
         FOH hub so its link is up when the FOH hub dials it."""
         data = self.data.rstrip(os.sep) + "-mbc"
         os.makedirs(data, exist_ok=True)
-        copy_pins(os.path.join(self.data, "secrets"), os.path.join(data, "secrets"))
+        copy_pins(self.data, data)
         line = link_secret_line()
         store_link_secret(args.hub, self.data, line)
         store_link_secret(args.hub, data, line)
@@ -1200,7 +1226,7 @@ class Harness:
                 self.mbc_sectors_kept = None
             return 200, {"ok": True}
         if parts == ["hub", "restart"] and self.hub is not None:
-            self.hub.restart(bool(body.get("rotate_secret")))
+            self.hub.restart(bool(body.get("forget_logins")))
             return 200, {"ok": True}
         if parts == ["hub", "layout"]:
             self.write_layout(body["layout"])

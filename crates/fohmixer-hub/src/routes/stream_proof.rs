@@ -9,7 +9,7 @@
 //! The checks are the automation gate's (`automation_gate::gate`, as
 //! `POST /api/scene`'s): an internet request 403 (`LAN_ONLY`), a hub
 //! with neither token 503 (`NO_AUTOMATION`), a missing or wrong token 401
-//! (`UNAUTHORIZED`; the PIN's session token is no automation token). Every
+//! (`UNAUTHORIZED`; a login's cookie is no automation token). Every
 //! refusal is one `stream_proof` record with `refused` and one warn line,
 //! at most [`REFUSED_LINES`] per `ration::GAP` (`automation_gate::note`).
 
@@ -26,8 +26,8 @@ use fohmixer_proto::roles::MBC_INSTANCE;
 use super::automation_gate::{self, Gate, Refusal};
 use crate::Hub;
 use crate::access;
-use crate::auth::bearer;
 use crate::automation::AutomationToken;
+use crate::routes::bearer;
 
 /// The route's path.
 pub const PATH: &str = "/api/mbc/stream-proof";

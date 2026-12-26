@@ -19,7 +19,7 @@ fn a_good_config_passes_and_a_bad_one_is_exit_2_with_why() {
     let file = dir.path().join("fohmixer-hub.toml.check");
     std::fs::write(
         &file,
-        "http_port = 8480\n[tls]\nname = \"foh.example.org\"\nport = 443\n[acme]\n",
+        "http_port = 8480\n[tls]\nname = \"foh.example.org\"\nport = 443\n",
     )
     .unwrap();
     let out = check(&file);
@@ -28,14 +28,14 @@ fn a_good_config_passes_and_a_bad_one_is_exit_2_with_why() {
     assert!(stderr.ends_with(": OK\n"), "{stderr}");
     std::fs::write(
         &file,
-        "http_port = 8480\n[tls]\nname = \"foh.example.org\"\n[acme]\ndirectory = \"http://ca.example.org/dir\"\n",
+        "http_port = 8480\n[tls]\nname = \"foh.example.org\"\n[acme]\nemail = \"owner@example.org\"\n",
     )
     .unwrap();
     let out = check(&file);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("fohmixer-hub.toml.check"), "{stderr}");
-    assert!(stderr.contains("an https URL"), "{stderr}");
+    assert!(stderr.contains("unknown field `acme`"), "{stderr}");
     assert!(out.stdout.is_empty());
 }
 

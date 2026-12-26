@@ -1,5 +1,5 @@
 //! The LUFS history's API (#219, the design on the ticket), read only and
-//! a token's: an MBC login reaches only its own Live set's points
+//! for a login: an MBC one reaches only its own Live set's points
 //! (`Role::reaches`), as everywhere else.
 //!
 //! - `GET /api/lufs/history?instance=&target=&from=&to=` (UTC ms, at most
@@ -20,7 +20,7 @@ use serde::Deserialize;
 
 use super::role::role_forbidden;
 use crate::Hub;
-use crate::auth::{Rejection, error_response};
+use crate::routes::{Rejection, error_response};
 
 /// The query of `GET /api/lufs/history`.
 #[derive(Debug, Deserialize)]
@@ -38,10 +38,10 @@ pub struct DaysQuery {
     pub target: String,
 }
 
-/// The token's role, refused 403 `ROLE` for a point of a Live set it does
+/// The login's role, refused 403 `ROLE` for a point of a Live set it does
 /// not reach.
 fn reach(hub: &Hub, headers: &HeaderMap, instance: &str) -> Result<Role, Rejection> {
-    let (_, role) = hub.auth.require(headers)?;
+    let role = hub.login.require(headers)?;
     if role.reaches(instance) {
         Ok(role)
     } else {

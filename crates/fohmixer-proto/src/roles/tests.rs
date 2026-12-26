@@ -61,23 +61,21 @@ fn the_engineer_reaches_every_instance_and_mbc_only_its_own() {
 }
 
 #[test]
-fn a_token_subject_names_a_role() {
-    assert_eq!(Role::from_sub("engineer"), Some(Role::Engineer));
-    assert_eq!(Role::from_sub("mbc"), Some(Role::Mbc));
-    for sub in ["hub", "", "Engineer", "MBC"] {
-        assert_eq!(Role::from_sub(sub), None, "{sub}");
+fn a_role_has_one_name_everywhere() {
+    assert_eq!(Role::named("engineer"), Some(Role::Engineer));
+    assert_eq!(Role::named("mbc"), Some(Role::Mbc));
+    for name in ["hub", "", "Engineer", "MBC"] {
+        assert_eq!(Role::named(name), None, "{name}");
     }
-    for role in [Role::Engineer, Role::Mbc] {
-        assert_eq!(Role::from_sub(role.sub()), Some(role));
-        assert_eq!(role.as_str(), role.sub());
+    for role in Role::ALL {
+        assert_eq!(Role::named(role.as_str()), Some(role));
+        assert_eq!(serde_json::to_value(role).unwrap(), json!(role.as_str()));
+        assert_eq!(
+            serde_json::from_value::<Role>(json!(role.as_str())).unwrap(),
+            role
+        );
     }
-    assert_eq!(Role::Engineer.sub(), "engineer");
-    assert_eq!(Role::Mbc.sub(), "mbc");
-    assert_eq!(serde_json::to_value(Role::Mbc).unwrap(), json!("mbc"));
-    assert_eq!(
-        serde_json::from_value::<Role>(json!("engineer")).unwrap(),
-        Role::Engineer
-    );
+    assert_eq!(Role::ALL[0], Role::Engineer, "its PIN is tried first");
 }
 
 #[test]

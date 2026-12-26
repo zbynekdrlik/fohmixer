@@ -7,11 +7,23 @@
 //! refusal of a window is told apart, so it is logged once.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 /// Peers whose budget is tracked at once (a memory bound under a flood).
 pub const MAX_PEERS: usize = 256;
+
+/// The budget key of a peer address: IPv4 as is, IPv6 reduced to its /64 (a
+/// single device usually holds a whole /64).
+pub fn client_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        v4 => v4,
+    }
+}
 
 /// What a request got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +122,19 @@ mod tests {
 
     fn peer(n: u8) -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(10, 0, 0, n))
+    }
+
+    #[test]
+    fn ipv6_clients_share_a_budget_per_64_prefix() {
+        let a: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:1:2:bbbb:cccc:dddd:eeee".parse().unwrap();
+        let other: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(client_key(a), client_key(b), "one /64 is one client");
+        assert_ne!(client_key(a), client_key(other));
+        assert_eq!(client_key(a), "2001:db8:1:2::".parse::<IpAddr>().unwrap());
+        let mapped: IpAddr = "::ffff:10.0.0.5".parse().unwrap();
+        assert_eq!(client_key(mapped), peer(5), "a mapped IPv4 is the IPv4");
+        assert_eq!(client_key(peer(5)), peer(5), "IPv4 keys are unchanged");
     }
 
     const USES_MAX: u32 = 600;

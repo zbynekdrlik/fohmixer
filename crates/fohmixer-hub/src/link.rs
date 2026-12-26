@@ -22,11 +22,11 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, deco
 use serde::{Deserialize, Serialize};
 
 use crate::provision::ProvisionError;
-use crate::secrets::SECRETS_DIR;
+use crate::secrets::{SEALED_EXT, SECRETS_DIR};
 
 pub mod server;
 
-/// The secret file's name without its extension (`sealed::SEALED_EXT`).
+/// The secret file's name without its extension (`secrets::SEALED_EXT`).
 pub const SECRET_STEM: &str = "link_secret";
 /// The secret's length in bytes.
 pub const SECRET_BYTES: usize = 32;
@@ -59,7 +59,7 @@ impl LinkSecret {
 
 /// `<secrets_dir>/link_secret.<ext>`.
 pub fn secret_path(secrets_dir: &Path) -> PathBuf {
-    secrets_dir.join(format!("{SECRET_STEM}.{}", crate::sealed::SEALED_EXT))
+    secrets_dir.join(format!("{SECRET_STEM}.{}", SEALED_EXT))
 }
 
 /// The secret of one line of `input`: standard base64 of exactly 32 bytes
@@ -76,16 +76,14 @@ pub fn read_secret(mut input: impl BufRead) -> Result<LinkSecret, ProvisionError
 
 /// Seals `secret` into `<data_dir>/secrets/`, replacing a stored one.
 pub fn store(data_dir: &Path, secret: &LinkSecret) -> std::io::Result<()> {
-    let secrets_dir = data_dir.join(SECRETS_DIR);
-    std::fs::create_dir_all(&secrets_dir)?;
-    crate::sealed::write(&secret_path(&secrets_dir), &secret.0)
+    wstack_https::sealed::write(&secret_path(&data_dir.join(SECRETS_DIR)), &secret.0)
 }
 
 /// The stored secret, `None` when none is set. A file that does not open or
 /// does not hold 32 bytes is an error, never taken as missing.
 pub fn load(secrets_dir: &Path) -> std::io::Result<Option<LinkSecret>> {
     let path = secret_path(secrets_dir);
-    let Some(bytes) = crate::sealed::read(&path)? else {
+    let Some(bytes) = wstack_https::sealed::read(&path)? else {
         return Ok(None);
     };
     LinkSecret::of(&bytes).map(Some).ok_or_else(|| {

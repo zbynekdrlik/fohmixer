@@ -10,7 +10,9 @@ fn every_api_route_has_a_role_decision() {
     }
     assert_eq!(route_role("/api/nothing"), None);
     assert_eq!(route_role("/api/version"), Some(RouteAccess::Open));
-    assert_eq!(route_role("/api/auth"), Some(RouteAccess::Open));
+    for path in [LOGIN, LOGOUT, SESSION, "/api/auth"] {
+        assert_eq!(route_role(path), Some(RouteAccess::Open), "{path}");
+    }
     assert_eq!(route_role("/api/client-error"), Some(RouteAccess::Open));
     assert_eq!(route_role("/api/client-report"), Some(RouteAccess::Open));
     assert_eq!(route_role("/api/layout"), Some(RouteAccess::AnyRole));
@@ -43,19 +45,18 @@ fn every_api_route_has_a_role_decision() {
 }
 
 #[test]
-fn only_an_mbc_token_on_an_engineer_route_or_a_route_without_a_decision_is_refused() {
-    for role in [None, Some(Role::Engineer), Some(Role::Mbc)] {
+fn an_engineers_route_takes_no_other_role_and_one_without_a_decision_nobody() {
+    for role in [None].into_iter().chain(Role::ALL.map(Some)) {
         assert!(!refused(Some(RouteAccess::Open), role), "{role:?}");
         assert!(!refused(Some(RouteAccess::AnyRole), role), "{role:?}");
         assert!(!refused(Some(RouteAccess::Automation), role), "{role:?}");
         assert!(refused(None, role), "{role:?}");
     }
-    assert!(refused(Some(RouteAccess::EngineerOnly), Some(Role::Mbc)));
-    assert!(!refused(
-        Some(RouteAccess::EngineerOnly),
-        Some(Role::Engineer)
-    ));
-    // No token: the handler's own 401.
+    for role in Role::ALL {
+        let other = role != Role::Engineer;
+        assert_eq!(refused(Some(RouteAccess::EngineerOnly), Some(role)), other);
+    }
+    // No login: the handler's own 401.
     assert!(!refused(Some(RouteAccess::EngineerOnly), None));
 }
 
@@ -69,6 +70,7 @@ fn the_mbc_status_holds_its_live_set_only() {
         "scenes": {"on": true, "strips": 3, "unknown": 1, "known": 4, "last": "intro",
                    "glides": 2, "writes": 9},
         "stream_proof": {"automation": true, "read_only": true},
+        "login": {"pins": ["engineer"], "error": "why"},
     }))
     .unwrap();
     for name in ["band", "mbc", "master"] {
@@ -106,6 +108,8 @@ fn the_mbc_status_holds_its_live_set_only() {
             writes: 0,
         }
     );
+    // #321: whose PINs are set is the engineer's to see.
+    assert_eq!(mbc.login, Default::default());
     // #274: which tokens the stream proof takes are set, never a value.
     assert_eq!(
         mbc.stream_proof,

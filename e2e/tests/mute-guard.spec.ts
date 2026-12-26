@@ -15,7 +15,7 @@ import {
   selectPage,
   setMuteGuards,
   strip,
-  token,
+  login,
   track,
   until,
 } from "./support/live";
@@ -78,8 +78,8 @@ test.describe("The mute guard (#203)", () => {
     context,
   }) => {
     const other = await context.newPage();
-    const bearer = await token();
-    const guards = async () => (await hubStatus(bearer)).mute_guards.strips;
+    const cookie = await login();
+    const guards = async () => (await hubStatus(cookie)).mute_guards.strips;
     try {
       await openSurface(page);
       const mute = strip(page, "Hand2 #").getByTestId("mute");

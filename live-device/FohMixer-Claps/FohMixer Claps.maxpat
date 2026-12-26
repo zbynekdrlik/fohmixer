@@ -594,7 +594,7 @@
 				"box": {
 					"id": "obj-hello",
 					"maxclass": "newobj",
-					"text": "pack /fohmixer/claps 1 v2.3.0 0",
+					"text": "pack /fohmixer/claps 1 v2.4.0 0",
 					"numinlets": 4,
 					"numoutlets": 1,
 					"outlettype": [
@@ -664,7 +664,7 @@
 						60.0,
 						18.0
 					],
-					"text": "v2.3.0",
+					"text": "v2.4.0",
 					"varname": "version"
 				}
 			},

@@ -1,6 +1,6 @@
 //! The hub's state as the tray sees it: `GET /api/version` on the hub's
 //! local address, the one endpoint it answers without a login (the
-//! instances and the layout, `/api/status`, need a token). An answer with
+//! instances and the layout, `/api/status`, need one). An answer with
 //! the hub's `VersionInfo` is a running hub; anything else is a hub that does
 //! not answer, with a short reason for the tooltip and the whole error for
 //! the log.

@@ -569,6 +569,16 @@ impl Subs {
         std::mem::take(&mut self.deliveries)
     }
 
+    /// What each client subscribed to on `instance` holds now (#329).
+    pub fn cached_items(&self, instance: &str) -> Vec<(ClientId, ValueItem)> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| e.instance == instance)
+            .filter_map(|(key, e)| Some((e, e.cached.as_ref()?.item(key))))
+            .flat_map(|(e, item)| e.clients.iter().map(move |c| (*c, item.clone())))
+            .collect()
+    }
+
     /// The clients subscribed to the hub key `key` (none without an entry).
     pub fn clients_of(&self, key: &str) -> Vec<ClientId> {
         self.entries

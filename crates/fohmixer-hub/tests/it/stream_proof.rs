@@ -199,8 +199,13 @@ fn a_proof_request_is_refused_without_the_token_or_from_the_internet() {
         )
         .await;
         assert_eq!(code, 401);
-        // The PIN login's token is no automation token.
-        let (code, _) = proof(hub.addr, Some(&hub.token), &[]).await;
+        // A login is no automation token.
+        let (code, _) = proof(
+            hub.addr,
+            Some(hub.login.trim_start_matches("fohmixer=")),
+            &[],
+        )
+        .await;
         assert_eq!(code, 401);
         // Through a proxy (the internet path): refused before the token.
         let (code, _) = proof(

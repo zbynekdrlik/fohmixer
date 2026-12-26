@@ -4,7 +4,7 @@ import fs from "node:fs";
 import type { Browser } from "@playwright/test";
 
 import { expect, pageCrashedMessage, test, watchCrash } from "./support/fixtures";
-import { token } from "./support/live";
+import { login, seed } from "./support/live";
 
 // A crash of the test browser's page process (#9) must fail its test at once
 // and name itself. Before, a WebKit page that crashed while loading the
@@ -78,10 +78,10 @@ function after<T>(ms: number, value: T): Promise<T> {
  * on the page, both within `CRASH_REPORTED_MS`.
  */
 async function crashMidLoad(browser: Browser, root: number, browserName: string, baseURL: string | undefined) {
-  const page = await (await browser.newContext({ baseURL })).newPage();
+  const context = await browser.newContext({ baseURL });
+  await seed(context, await login());
+  const page = await context.newPage();
   const crash = watchCrash(page, browserName);
-  const seeded = await token();
-  await page.addInitScript((t) => localStorage.setItem("fohmixer_token", t), seeded);
   await page.goto("/", { waitUntil: "commit" });
   // The page has its script context first. Playwright's expect looks once
   // before it retries, and that first look waits for the frame's context

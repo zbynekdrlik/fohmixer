@@ -14,17 +14,19 @@ use axum::{
 use fohmixer_proto::client::{HubStatus, LayoutStatus};
 use fohmixer_proto::roles::{MBC_INSTANCE, Role};
 
+use wstack_login::{LOGIN, LOGOUT, SESSION};
+
 use crate::Hub;
-use crate::auth::{bearer, error_response};
+use crate::routes::error_response;
 
 /// Who may call an API route (#184).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteAccess {
-    /// No token: the version, the pages' reports, the login.
+    /// No login: the version, the pages' reports, the login itself.
     Open,
     /// Any login; the handler serves a role its own view.
     AnyRole,
-    /// The engineer's login only: an MBC token gets 403 `ROLE`.
+    /// The engineer's login only: an MBC login gets 403 `ROLE`.
     EngineerOnly,
     /// No login: the handler checks the automation token itself (#207,
     /// `POST /api/scene`; #267, `GET /api/mbc/stream-proof`).
@@ -37,6 +39,9 @@ pub const API_PATHS: &[&str] = &[
     "/api/version",
     "/api/client-error",
     "/api/client-report",
+    LOGIN,
+    LOGOUT,
+    SESSION,
     "/api/auth",
     "/api/layout",
     "/api/status",
@@ -58,11 +63,13 @@ pub const API_PATHS: &[&str] = &[
 /// which [`role_gate`] refuses to everyone).
 pub fn route_role(path: &str) -> Option<RouteAccess> {
     match path {
-        "/api/version" | "/api/client-error" | "/api/client-report" | "/api/auth" => {
-            Some(RouteAccess::Open)
-        }
+        "/api/version" | "/api/client-error" | "/api/client-report" => Some(RouteAccess::Open),
+        LOGIN | LOGOUT | SESSION => Some(RouteAccess::Open),
+        // The login of before #321 (`routes::before`): it lets nobody in.
+        "/api/auth" => Some(RouteAccess::Open),
         // The LUFS history (#219) and the input trims' days (#319): the
-        // handler serves a role its own Live set's. The pages' uses (#291): a logged-in page's only.
+        // handler serves a role its own Live set's. The pages' uses (#291): a
+        // logged-in page's only.
         "/api/layout" | "/api/status" | "/api/lufs/history" | "/api/lufs/days"
         | "/api/trim/days" | "/ws" | "/ws/audio" | "/api/ui-usage" => Some(RouteAccess::AnyRole),
         // The UI usage's summary (#291): every page's uses.
@@ -74,13 +81,13 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
     }
 }
 
-/// Whether a request with a token of `role` (none: no valid token, which
-/// the handler answers 401) is refused before its handler.
+/// Whether a request of `role` (none: no login, which the handler answers
+/// 401) is refused before its handler.
 pub fn refused(access: Option<RouteAccess>, role: Option<Role>) -> bool {
     match access {
         None => true,
         Some(RouteAccess::Open | RouteAccess::AnyRole | RouteAccess::Automation) => false,
-        Some(RouteAccess::EngineerOnly) => role == Some(Role::Mbc),
+        Some(RouteAccess::EngineerOnly) => role.is_some_and(|role| role != Role::Engineer),
     }
 }
 
@@ -97,7 +104,7 @@ pub async fn role_gate(
     next: Next,
 ) -> Response {
     let access = route_role(path.as_str());
-    let role = hub.auth.role(bearer(request.headers()));
+    let role = hub.login.role(request.headers());
     if !refused(access, role) {
         return next.run(request).await;
     }
@@ -178,6 +185,7 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
             review: None,
             // Whether a token is set, never a value: the MBC sees it too.
             stream_proof: status.stream_proof,
+            login: Default::default(),
         },
     }
 }

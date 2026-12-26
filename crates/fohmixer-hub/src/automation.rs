@@ -20,12 +20,12 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use crate::provision::ProvisionError;
-use crate::secrets::SECRETS_DIR;
+use crate::secrets::{SEALED_EXT, SECRETS_DIR};
 
 /// One kind of token: its file and its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Kind {
-    /// The token file's name without its extension (`sealed::SEALED_EXT`).
+    /// The token file's name without its extension (`secrets::SEALED_EXT`).
     pub stem: &'static str,
     /// Its name in a message.
     pub what: &'static str,
@@ -106,7 +106,7 @@ pub fn same_token(known: &[u8], presented: &[u8]) -> bool {
 
 /// `<secrets_dir>/<stem>.<ext>`.
 pub fn token_path(kind: Kind, secrets_dir: &Path) -> PathBuf {
-    secrets_dir.join(format!("{}.{}", kind.stem, crate::sealed::SEALED_EXT))
+    secrets_dir.join(format!("{}.{}", kind.stem, SEALED_EXT))
 }
 
 /// The token of one line of `input` (its line end and outer spaces cut).
@@ -125,16 +125,14 @@ pub fn read_token(kind: Kind, mut input: impl BufRead) -> Result<AutomationToken
 
 /// Seals `token` into `<data_dir>/secrets/`, replacing a stored one.
 pub fn store(kind: Kind, data_dir: &Path, token: &AutomationToken) -> std::io::Result<()> {
-    let secrets_dir = data_dir.join(SECRETS_DIR);
-    std::fs::create_dir_all(&secrets_dir)?;
-    crate::sealed::write(&token_path(kind, &secrets_dir), &token.0)
+    wstack_https::sealed::write(&token_path(kind, &data_dir.join(SECRETS_DIR)), &token.0)
 }
 
 /// The stored token, `None` when none is set. A file that does not open or
 /// does not hold a token is an error, never taken as missing.
 pub fn load(kind: Kind, secrets_dir: &Path) -> std::io::Result<Option<AutomationToken>> {
     let path = token_path(kind, secrets_dir);
-    let Some(bytes) = crate::sealed::read(&path)? else {
+    let Some(bytes) = wstack_https::sealed::read(&path)? else {
         return Ok(None);
     };
     std::str::from_utf8(&bytes)
@@ -311,7 +309,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let secrets = dir.path().join(SECRETS_DIR);
         std::fs::create_dir_all(&secrets).unwrap();
-        crate::sealed::write(&token_path(AUTOMATION, &secrets), b"short").unwrap();
+        wstack_https::sealed::write(&token_path(AUTOMATION, &secrets), b"short").unwrap();
         let err = load(AUTOMATION, &secrets).unwrap_err();
         assert!(err.to_string().contains("automation set-token"), "{err}");
         let (token, warning) = usable(AUTOMATION, Err(err));
@@ -330,7 +328,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let secrets = dir.path().join(SECRETS_DIR);
         std::fs::create_dir_all(&secrets).unwrap();
-        crate::sealed::write(&token_path(STREAM_PROOF, &secrets), b"short").unwrap();
+        wstack_https::sealed::write(&token_path(STREAM_PROOF, &secrets), b"short").unwrap();
         assert!(
             load(AUTOMATION, &secrets).unwrap().is_none(),
             "its own file"

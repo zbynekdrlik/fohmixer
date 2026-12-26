@@ -677,6 +677,9 @@ impl Router {
                     }
                 }
             };
+            if !self.page_gets(&key) {
+                continue;
+            }
             for client in self.subs.clients_of(&key) {
                 if let Some(outbox) = self.clients.get(&client) {
                     if edge {

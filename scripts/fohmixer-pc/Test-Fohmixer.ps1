@@ -418,34 +418,34 @@ try {
     }
     Assert ((Get-FohPublicUrl -Name 'foh.example.org' -HttpsPort 443) -ceq 'https://foh.example.org/') 'public-url-without-the-default-port'
     Assert ((Get-FohPublicUrl -Name 'foh.example.org' -HttpsPort 8443) -ceq 'https://foh.example.org:8443/') 'public-url-with-another-port'
-    $wantRemote = "`r`n[tls]`r`nname = `"foh.example.org`"`r`nport = 443`r`n`r`n[acme]`r`nemail = `"owner@example.org`"`r`n" +
+    $wantRemote = "`r`n[tls]`r`nname = `"foh.example.org`"`r`nport = 443`r`n" +
         "`r`n[access]`r`nteam_domain = `"team.cloudflareaccess.com`"`r`naud = [`"aud-1`", `"aud-2`"]`r`n" +
         "`r`n[tunnel]`r`nready_url = `"http://127.0.0.1:20241/ready`"`r`n"
-    $gotRemote = Get-FohRemoteToml -Name 'foh.example.org' -HttpsPort 443 -AcmeEmail 'owner@example.org' `
+    $gotRemote = Get-FohRemoteToml -Name 'foh.example.org' -HttpsPort 443 `
         -AccessTeam 'team.cloudflareaccess.com' -AccessAud @('aud-1', 'aud-2') -Tunnel -TunnelMetricsPort 20241
-    Assert ($gotRemote -ceq $wantRemote) 'remote-toml-has-tls-acme-access-and-tunnel'
+    Assert ($gotRemote -ceq $wantRemote) 'remote-toml-has-tls-access-and-tunnel'
     Assert ((Get-FohRemoteToml -Name '') -ceq '') 'remote-toml-empty-without-a-name'
-    Assert ((Get-FohRemoteToml -Name 'foh.example.org' -AcmeEmail 'a\b"c@example.org') -like '*email = "a\\b\"c@example.org"*') 'remote-toml-escapes-backslash-and-quote'
-    $staging = 'https://acme-staging-v02.api.letsencrypt.org/directory'
-    Assert ((Get-FohRemoteToml -Name 'foh.example.org' -HttpsPort 8443 -AcmeDirectory $staging) -ceq
-        ("`r`n[tls]`r`nname = `"foh.example.org`"`r`nport = 8443`r`n`r`n[acme]`r`ndirectory = `"$staging`"`r`n")) 'remote-toml-without-access-or-tunnel'
+    $escaped = Get-FohRemoteToml -Name 'foh.example.org' -IemUrl 'https://iem.example.org/' -IemTitle 'a\b"c'
+    Assert ($escaped.Contains('title = "a\\b\"c"')) 'remote-toml-escapes-backslash-and-quote'
+    Assert ((Get-FohRemoteToml -Name 'foh.example.org' -HttpsPort 8443) -ceq
+        "`r`n[tls]`r`nname = `"foh.example.org`"`r`nport = 8443`r`n") 'remote-toml-without-access-or-tunnel'
     # AbleSet's name (#90): [ableset] last; access_aud only when given; the title only when not the hub's default.
     $wantAbleSet = "`r`n[ableset]`r`nname = `"ableset.example.org`"`r`naccess_aud = [`"aud-a`"]`r`n"
-    $ablesetRemote = Get-FohRemoteToml -Name 'foh.example.org' -HttpsPort 443 -AcmeEmail 'owner@example.org' `
+    $ablesetRemote = Get-FohRemoteToml -Name 'foh.example.org' -HttpsPort 443 `
         -AccessTeam 'team.cloudflareaccess.com' -AccessAud @('aud-1', 'aud-2') -Tunnel -TunnelMetricsPort 20241 `
         -AbleSetName 'ableset.example.org' -AbleSetAccessAud @('aud-a') -AbleSetTitle 'AbleSet'
     Assert ($ablesetRemote -ceq ($wantRemote + $wantAbleSet)) 'remote-toml-has-ableset-last-without-the-default-title'
     $lanOnly = Get-FohRemoteToml -Name 'foh.example.org' -AbleSetName 'ableset.example.org' -AbleSetTitle 'Set "1"'
-    Assert ($lanOnly.EndsWith("`r`n[acme]`r`n`r`n[ableset]`r`nname = `"ableset.example.org`"`r`ntitle = `"Set \`"1\`"`"`r`n")) 'remote-toml-ableset-lan-only-with-its-own-title'
+    Assert ($lanOnly.EndsWith("`r`nport = 443`r`n`r`n[ableset]`r`nname = `"ableset.example.org`"`r`ntitle = `"Set \`"1\`"`"`r`n")) 'remote-toml-ableset-lan-only-with-its-own-title'
     # iemmixer's page (#166): [iem] last, after [ableset]; the title only when not the hub's default.
     $wantIem = "`r`n[iem]`r`nurl = `"https://iem.example.org/`"`r`n"
-    $iemRemote = Get-FohRemoteToml -Name 'foh.example.org' -HttpsPort 443 -AcmeEmail 'owner@example.org' `
+    $iemRemote = Get-FohRemoteToml -Name 'foh.example.org' -HttpsPort 443 `
         -AccessTeam 'team.cloudflareaccess.com' -AccessAud @('aud-1', 'aud-2') -Tunnel -TunnelMetricsPort 20241 `
         -AbleSetName 'ableset.example.org' -AbleSetAccessAud @('aud-a') -AbleSetTitle 'AbleSet' `
         -IemUrl 'https://iem.example.org/' -IemTitle 'IEM MIXER'
     Assert ($iemRemote -ceq ($wantRemote + $wantAbleSet + $wantIem)) 'remote-toml-has-iem-last-without-the-default-title'
     $iemOwnTitle = Get-FohRemoteToml -Name 'foh.example.org' -IemUrl 'https://iem.example.org/' -IemTitle 'Monitors'
-    Assert ($iemOwnTitle.EndsWith("`r`n[acme]`r`n`r`n[iem]`r`nurl = `"https://iem.example.org/`"`r`ntitle = `"Monitors`"`r`n")) 'remote-toml-iem-with-its-own-title'
+    Assert ($iemOwnTitle.EndsWith("`r`nport = 443`r`n`r`n[iem]`r`nurl = `"https://iem.example.org/`"`r`ntitle = `"Monitors`"`r`n")) 'remote-toml-iem-with-its-own-title'
     $hostsBlock = "# BEGIN fohmixer (Install-Fohmixer.ps1, #17: the public name on this PC)`r`n127.0.0.1 foh.example.org`r`n# END fohmixer`r`n"
     Assert ((Get-FohHostsText -Text '' -Name 'foh.example.org') -ceq $hostsBlock) 'hosts-block-into-an-empty-file'
     $hostsOrig = "# Copyright (c) Microsoft`r`n127.0.0.1 localhost"
@@ -486,8 +486,8 @@ try {
     New-Item -ItemType Directory -Force -Path $checkDir | Out-Null
     $goodToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Remote $gotRemote
     Assert ((Test-FohHubToml -Exe $HubExe -Text $goodToml -Dir $checkDir) -like '*: OK*') 'hub-toml-check-accepts-the-install-toml'
-    $badToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Remote (Get-FohRemoteToml -Name 'foh.example.org' -AcmeDirectory 'http://acme.example.org/directory')
-    Assert ((ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badToml -Dir $checkDir }) -like '*refused by the hub (exit 2)*an https URL*') 'hub-toml-check-refuses-with-the-hubs-reason'
+    $badToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Remote (Get-FohRemoteToml -Name 'foh.example.org' -HttpsPort 18481)
+    Assert ((ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badToml -Dir $checkDir }) -like '*refused by the hub (exit 2)*port 18481 is the HTTP port*') 'hub-toml-check-refuses-with-the-hubs-reason'
     $ablesetToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Remote $ablesetRemote
     Assert ((Test-FohHubToml -Exe $HubExe -Text $ablesetToml -Dir $checkDir) -like '*: OK*') 'hub-toml-check-accepts-the-ableset-table'
     $crossSite = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Remote (Get-FohRemoteToml -Name 'foh.example.org' -AbleSetName 'ableset.example.net')
@@ -517,6 +517,22 @@ try {
     Assert ((Get-FohInstalledRemoteToml -Text (New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3)) -ceq '') 'installed-remote-tables-none-without-tls'
     Assert ((Get-FohInstalledRemoteToml -Text ((New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3) + $ablesetRemote)) -ceq $ablesetRemote) 'installed-remote-tables-carry-ableset'
     Assert ((Get-FohInstalledRemoteToml -Text ((New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3) + $iemRemote)) -ceq $iemRemote) 'installed-remote-tables-carry-iem'
+    # A toml of an install before #321: its [acme] table goes, every other line
+    # stays, and the hub (which refuses the table) takes what is left.
+    $oldAcme = "`r`n`r`n[acme]`r`nemail = `"owner@example.org`"`r`n"
+    $oldRemote = $iemRemote.Replace("port = 443`r`n", "port = 443$oldAcme")
+    $oldToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Remote $oldRemote
+    Assert ((ErrorOf { Test-FohHubToml -Exe $HubExe -Text $oldToml -Dir $checkDir }) -like '*refused by the hub (exit 2)*unknown field*acme*') 'hub-toml-check-refuses-an-acme-table'
+    Assert ((Get-FohInstalledRemoteToml -Text $oldToml) -ceq $iemRemote) 'installed-remote-tables-without-the-old-acme-table'
+    foreach ($c in @(
+            @{ what = 'at-the-end'; text = "`r`n[acme]`r`nemail = `"owner@example.org`"`r`n"; left = '' },
+            @{ what = 'empty'; text = "`r`n[acme]`r`n`r`n[access]`r`n"; left = "`r`n[access]`r`n" },
+            @{ what = 'with-every-setting'; text = "`r`n[acme]`r`nemail = `"a@example.org`"`r`n`r`ndirectory = `"https://ca.example.org/dir`"`r`npropagation_s = 5`r`n`r`n[sites]`r`n"; left = "`r`n[sites]`r`n" },
+            @{ what = 'with-a-note-inside'; text = "`r`n[acme]`r`n# Who is told`r`nemail = `"a@example.org`"`r`n`r`n[access]`r`n"; left = "`r`n[access]`r`n" },
+            @{ what = 'before-a-hand-written-note'; text = "`r`n[acme]`r`n`r`n# The mixer`r`n[sites]`r`n"; left = "`r`n# The mixer`r`n[sites]`r`n" })) {
+        $tlsOnly = "`r`n[tls]`r`nname = `"foh.example.org`"`r`nport = 443`r`n"
+        Assert ((Get-FohInstalledRemoteToml -Text ("http_port = 1`r`n" + $tlsOnly + $c.text)) -ceq ($tlsOnly + $c.left)) "installed-acme-table-taken-out-$($c.what)"
+    }
     # ---- the Stream Deck tab (#52): the [companion] table ----
     $wantCompanion = "`r`n[companion]`r`nhost = `"companion.example.org`"`r`nport = 16622`r`n"
     Assert ((Get-FohCompanionToml -Endpoint 'companion.example.org') -ceq $wantCompanion) 'companion-toml-default-port'
@@ -964,7 +980,7 @@ try {
     New-Item -ItemType Directory -Force -Path $deskR | Out-Null
     $tunnelR = Join-Path $base 'tunnel-remote'
     $remoteOver = @{
-        DataDir = $dataR; PublicName = 'foh.example.org'; HttpsPort = 18443; AcmeEmail = 'owner@example.org'
+        DataDir = $dataR; PublicName = 'foh.example.org'; HttpsPort = 18443
         AccessTeam = 'team.cloudflareaccess.com'; AccessAud = 'aud-1, aud-2'; HostsFile = $hostsR; BandDesktop = $deskR
         TunnelDir = $tunnelR; TunnelMetricsPort = 20299; AbleSetName = 'ableset.example.org'; AbleSetAccessAud = 'aud-a'
         IemUrl = 'https://iem.example.org/'
@@ -1019,7 +1035,7 @@ try {
     $r5 = Invoke-PsInput $install ($argsR + '-SetTunnelToken') $fakeToken
     Assert ($r5.code -eq 0) 'install-5-remote-exits-0'
     Assert (-not $r5.out.Contains($fakeToken)) 'install-5-never-prints-the-tunnel-token'
-    $tablesR = @{ Name = 'foh.example.org'; HttpsPort = 18443; AcmeEmail = 'owner@example.org'; AccessTeam = 'team.cloudflareaccess.com'
+    $tablesR = @{ Name = 'foh.example.org'; HttpsPort = 18443; AccessTeam = 'team.cloudflareaccess.com'
         AccessAud = @('aud-1', 'aud-2'); Tunnel = $true; TunnelMetricsPort = 20299 }
     $wantR = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Remote (Get-FohRemoteToml @tablesR `
         -AbleSetName 'ableset.example.org' -AbleSetAccessAud @('aud-a') -IemUrl 'https://iem.example.org/')
@@ -1045,6 +1061,12 @@ try {
     $newer = @(Get-ChangedFiles $watchR)
     Assert ($newer.Count -eq 0) "install-7-keeps-the-remote-access ($($newer -join ', '))"
     Assert ([IO.File]::ReadAllText((Join-Path $dataR 'fohmixer-hub.toml')) -ceq $wantR) 'install-7-keeps-the-ableset-and-iem-tables'
+    # The same update over the toml of an install before #321: only its [acme] table goes.
+    [IO.File]::WriteAllText((Join-Path $dataR 'fohmixer-hub.toml'), $wantR.Replace("port = 18443`r`n", "port = 18443$oldAcme"))
+    $r7b = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR })
+    Assert ($r7b.code -eq 0 -and $r7b.out -like '*remote access kept as installed*') "install-7b-over-an-acme-table-exits-0 ($($r7b.out))"
+    Assert ([IO.File]::ReadAllText((Join-Path $dataR 'fohmixer-hub.toml')) -ceq $wantR) 'install-7b-takes-the-acme-table-out'
+    Set-Stamps $watchR
     # ---- install 8: the Stream Deck tab (#52): -CompanionHost writes [companion], an update keeps it ----
     $dataC = Join-Path $base 'data-companion'
     $r8 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataC; CompanionHost = '10.0.0.7:16700' })
@@ -1116,11 +1138,9 @@ try {
     foreach ($r in @(
             # (No '[' in a -like pattern: it opens a character class.)
             @{ remote = $false; over = @{ HttpPort = 18443 }; says = '*port 18443 is the HTTP port*'; what = 'the-kept-https-port-as-the-http-port' },
-            @{ remote = $true; over = @{ AcmeDirectory = 'http://acme.example.org/directory' }; says = '*an https URL*'; what = 'a-plain-http-acme-directory' },
-            # No quote here: Windows PowerShell 5.1 passes one to powershell.exe unescaped (it is lost).
-            @{ remote = $true; over = @{ AcmeEmail = 'owner example.org' }; says = '*an address like owner@example.org*'; what = 'an-acme-email-with-a-space' },
-            # A backslash reaches the hub as given (escaped in the toml), and the hub refuses it.
-            @{ remote = $true; over = @{ AcmeEmail = 'owner\x@example.org' }; says = '*an address like owner@example.org*'; what = 'an-acme-email-with-a-backslash' },
+            # A backslash reaches the hub as given (escaped in the toml), and the hub refuses it. (No quote
+            # here: Windows PowerShell 5.1 passes one to powershell.exe unescaped, and it is lost.)
+            @{ remote = $true; over = @{ AccessAud = 'aud\x' }; says = '*AUD tag*'; what = 'a-backslash-in-an-aud' },
             @{ remote = $true; over = @{ AccessAud = 'aud-1, aud.2' }; says = '*AUD tag*'; what = 'a-dot-in-an-aud' },
             @{ remote = $true; over = @{ AbleSetName = 'ableset.example.net' }; says = '*(the same site)*'; what = 'a-cross-site-ableset-name' })) {
         $o = @{}

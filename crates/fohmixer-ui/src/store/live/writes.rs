@@ -48,6 +48,14 @@ impl LiveStore {
         self.note_intents();
     }
 
+    /// The strips of `instance` have other track numbers now (#329): what is
+    /// open was meant for the old ones, so it is recorded as not sent and
+    /// dropped, or it would show on a neighbour's fader.
+    pub(super) fn forget_writes(self, instance: &str) {
+        self.keep_back(instance);
+        let _ = self.inner.try_update_value(|i| i.intents.forget(instance));
+    }
+
     /// `instance` is back (#43, L4): its open writes go again, as new
     /// writes in one `sets` message (#127: a linked tap's in one batch); a
     /// release too old to send blindly is `not_sent` now.
@@ -167,12 +175,18 @@ impl LiveStore {
         let _ = self.set_each(&items, is_final, failed);
     }
 
-    /// Sends a `set`: whether the socket took it. One it took holds the
+    /// Sends a `set`: whether the socket took it (never one to an instance
+    /// whose layout the page does not show yet, nor one between a hello and
+    /// the hub's layout, #329: it goes when the instance is back). One it
+    /// took holds the
     /// flight recorder's next batch (#43 PR D); one it did not take stays
     /// open in the intent store, its frame's move record names it, and the
     /// recorder hears if it is not sent again (`note_intents`).
     fn sent_set(self, msg: &ClientMsg) -> bool {
-        let sent = self.send(msg);
+        let held = self
+            .inner
+            .try_with_value(|i| i.conn.ready() && !i.conn.placed() || i.places.holds(msg));
+        let sent = held == Some(false) && self.send(msg);
         if sent {
             let _ = diag::with_trace(Recorder::set_went);
         }

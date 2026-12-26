@@ -272,14 +272,11 @@ async fn post(hub: &Hub, body: String) -> StatusCode {
 }
 
 async fn status_json(hub: &Hub) -> Value {
-    let token = hub
-        .auth
-        .issue(fohmixer_proto::roles::Role::Engineer)
-        .unwrap();
+    let cookie = crate::login::tests::cookie(hub, fohmixer_proto::roles::Role::Engineer).await;
     let response = lan(crate::app_router(hub.clone()))
         .oneshot(
             Request::get("/api/status")
-                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::COOKIE, cookie)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -291,7 +288,7 @@ async fn status_json(hub: &Hub) -> Value {
 }
 
 #[tokio::test]
-async fn a_report_needs_no_token_and_is_listed_in_the_status() {
+async fn a_report_needs_no_login_and_is_listed_in_the_status() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
     let body = json!({
@@ -312,7 +309,7 @@ async fn a_report_needs_no_token_and_is_listed_in_the_status() {
     let kept = status["client_reports"].as_array().unwrap();
     assert_eq!(kept.len(), 1);
     let at = kept[0]["at"].as_u64().unwrap();
-    assert!(at.abs_diff(crate::auth::now_secs()) <= 5, "{at}");
+    assert!(at.abs_diff(crate::events::now_secs()) <= 5, "{at}");
     assert_eq!(
         kept[0],
         json!({

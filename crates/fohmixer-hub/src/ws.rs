@@ -1,4 +1,4 @@
-//! `/ws?token=<jwt>&proto=2` — a client's WebSocket (S3 design note §3; the
+//! `/ws?proto=2` — a client's WebSocket (S3 design note §3; the
 //! session shape of iemmixer's `mixer_ws.rs` @ 22372bc).
 //!
 //! The first message is `hello`; a client without a protocol, or with one
@@ -29,15 +29,16 @@
 //! [`Opener`]): the peer, the address Cloudflare forwarded (through the
 //! tunnel the peer is cloudflared), `lan` / `internet` as the Access check
 //! classifies the upgrade, and the host of the page's `Origin`. A tab that
-//! holds a token reconnects without a login line, and a bundle from before
+//! is logged in reconnects without a login line, and a bundle from before
 //! the client reports sends none, so for every socket that passes the
 //! protocol check these two lines are the only trace sure to name its
 //! client.
 //!
-//! Roles (#184): the socket's role is its token's; every message it sends
-//! passes [`role::inbound`] first and every message its writer writes
-//! passes [`role::outbound`], so an MBC login neither reaches nor sees the
-//! FOH side.
+//! Roles (#184): the socket's role is its login's (the cookie of the
+//! upgrade, #321), and it is closed when that login is over
+//! ([`LOGIN_OVER`]); every message it sends passes [`role::inbound`] first
+//! and every message its writer writes passes [`role::outbound`], so an MBC
+//! login neither reaches nor sees the FOH side.
 
 pub mod role;
 
@@ -66,6 +67,7 @@ use crate::clock::ClockSync;
 use crate::live::subs::ClientId;
 use crate::outbox::Outbox;
 use crate::router::{RouterMsg, TrimMsg};
+use crate::routes::before;
 
 /// How long one message may take to reach a client.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -73,9 +75,14 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// The query of `/ws`.
 #[derive(Debug, serde::Deserialize)]
 pub struct WsQuery {
+    /// Only a page of before #321 has one (`routes::before`): it opens
+    /// nothing, and tells such a page apart.
     pub token: Option<String>,
     pub proto: Option<u32>,
 }
+
+/// Why a socket closed whose login is over.
+pub const LOGIN_OVER: &str = "its login is over";
 
 /// Who opened a socket, as its connect and disconnect lines name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,7 +158,7 @@ fn log_socket(what: &str, client: ClientId, opener: &Opener) {
     );
 }
 
-/// `GET /ws`: 401 without a valid token, else the upgrade. Both listeners
+/// `GET /ws`: 401 without a login, else the upgrade. Both listeners
 /// insert the peer (`ConnectInfo`), and the Access check refuses a request
 /// without one before it gets here.
 pub async fn ws_handler(
@@ -161,19 +168,23 @@ pub async fn ws_handler(
     headers: HeaderMap,
     Query(query): Query<WsQuery>,
 ) -> Response {
-    let Some(role) = hub.auth.role(query.token.as_deref()) else {
-        return crate::auth::unauthorized();
+    let role = match hub.login.require(&headers) {
+        Ok(role) => role,
+        Err(_) if before::is_socket(query.token.as_deref()) => return before::socket(ws),
+        Err(refused) => return refused.into_response(),
     };
     let who = opener(peer, &headers);
-    ws.on_upgrade(move |socket| session(socket, hub, query.proto, who, role))
-        .into_response()
+    ws.on_upgrade(async move |socket| {
+        let over = hub.login.over(&headers, role);
+        session(socket, &hub, query.proto, who, role, over).await;
+    })
 }
 
 fn text(msg: &ServerMsg) -> Message {
     Message::Text(serde_json::to_string(msg).unwrap_or_default().into())
 }
 
-async fn close_reload(mut socket: WebSocket) {
+pub(crate) async fn close_reload(mut socket: WebSocket) {
     let _ = socket
         .send(Message::Close(Some(CloseFrame {
             code: CLOSE_RELOAD,
@@ -182,7 +193,26 @@ async fn close_reload(mut socket: WebSocket) {
         .await;
 }
 
-async fn session(mut socket: WebSocket, hub: Hub, proto: Option<u32>, who: Opener, role: Role) {
+/// Closes a socket whose login is over and waits for the page's own close,
+/// [`SEND_TIMEOUT`] at most: one that is cut off instead is an error on the
+/// page's console.
+pub(crate) async fn end(socket: &mut WebSocket) {
+    let ended = async {
+        if socket.send(Message::Close(None)).await.is_ok() {
+            while let Some(Ok(_)) = socket.next().await {}
+        }
+    };
+    let _ = tokio::time::timeout(SEND_TIMEOUT, ended).await;
+}
+
+async fn session(
+    mut socket: WebSocket,
+    hub: &Hub,
+    proto: Option<u32>,
+    who: Opener,
+    role: Role,
+    over: impl Future<Output = ()>,
+) {
     let Some(proto) = proto else {
         tracing::info!("WebSocket without a protocol: asking the client to reload");
         close_reload(socket).await;
@@ -265,10 +295,12 @@ async fn session(mut socket: WebSocket, hub: Hub, proto: Option<u32>, who: Opene
         role,
         refusals: crate::ration::Ration::default(),
     };
+    let mut over = std::pin::pin!(over);
     let reason = loop {
         tokio::select! {
+            () = &mut over => break LOGIN_OVER,
             msg = stream.next() => match msg {
-                Some(Ok(Message::Text(t))) => handle_text(&hub, &mut conn, t.as_str()),
+                Some(Ok(Message::Text(t))) => handle_text(hub, &mut conn, t.as_str()),
                 Some(Ok(Message::Close(_))) => break "the client closed it",
                 Some(Err(_)) => break "a read from the client failed",
                 None => break "the connection ended",
@@ -279,10 +311,18 @@ async fn session(mut socket: WebSocket, hub: Hub, proto: Option<u32>, who: Opene
     };
     outbox.close();
     hub.route(RouterMsg::Detach { client });
-    writer.abort();
     log_socket("client disconnected", client, &who);
     hub.events
         .record("sock", sock_fields("close", client, &who, Some(reason)));
+    if reason == LOGIN_OVER {
+        // As [`end`] does; the writer, whose outbox is closed, sends the close.
+        let ended = async {
+            let _ = (&mut writer).await;
+            while let Some(Ok(_)) = stream.next().await {}
+        };
+        let _ = tokio::time::timeout(SEND_TIMEOUT, ended).await;
+    }
+    writer.abort();
 }
 
 /// Writes one message to a client within [`SEND_TIMEOUT`]; why it could
@@ -494,6 +534,7 @@ fn handle_text(hub: &Hub, conn: &mut Conn, text: &str) {
         Ok(ClientMsg::Trace { events }) => hub
             .events
             .record("trace", trace_fields(client, &conn.who.peer, &events)),
+        Ok(ClientMsg::Shows { rev }) => hub.route(RouterMsg::Shows { client, rev }),
         Ok(ClientMsg::DeckView { on }) => hub.route(RouterMsg::DeckView { client, on }),
         Ok(ClientMsg::DeckPress {
             key,

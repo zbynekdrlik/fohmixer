@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use fohmixer_proto::claps::ClapsState;
 use fohmixer_proto::client::{
-    CLOSE_RELOAD, ClientMsg, DeckKey, LiveCommand, POLICY_META, ServerMsg,
+    CLOSE_RELOAD, ClientMsg, DeckKey, LiveCommand, POLICY_META, ServerMsg, ValueItem,
 };
 use fohmixer_proto::eq::EqLock;
 use fohmixer_proto::layout::Layout;
@@ -30,11 +30,12 @@ use super::deck::{DeckInfo, DeckWaiting};
 use super::eq::inputs::Inputs;
 use super::eq::{EqListView, EqView};
 use super::intent::Intents;
+use super::places::{self, Places};
 use super::{
     HubAutotune, HubColors, HubLufs, HubMuteAlarms, HubMuteGuards, HubRec, HubReverb, HubScenes,
-    HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot, TOKEN_KEY,
-    next_range,
+    HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot, next_range,
 };
+use crate::auth::Session;
 use crate::behave::ableset::AbleSetInfo;
 use crate::behave::idle::IdleWatch;
 use crate::behave::iem::IemInfo;
@@ -98,8 +99,9 @@ impl Socket {
 }
 
 struct Inner {
-    token: String,
     conn: Conn,
+    /// The instances back before the page shows their layout (#329).
+    places: Places,
     slots: HashMap<String, ArcRwSignal<Slot>>,
     ranges: HashMap<(String, String), Range>,
     socket: Option<Socket>,
@@ -136,10 +138,10 @@ struct Inner {
 impl Inner {
     /// Every field spelled out (no struct-update base: see
     /// `.claude/rules/hub-rust.md`).
-    fn new(token: String) -> Self {
+    fn new() -> Self {
         Self {
-            token,
             conn: Conn::default(),
+            places: Places::default(),
             slots: HashMap::new(),
             ranges: HashMap::new(),
             socket: None,
@@ -174,8 +176,8 @@ impl Inner {
 #[derive(Clone, Copy)]
 pub struct LiveStore {
     inner: StoredValue<Inner, LocalStorage>,
-    /// The engineer's token; `None` sends the app to the login.
-    session: RwSignal<Option<String>>,
+    /// The app's session: `Out` shows the login.
+    session: RwSignal<Session>,
     /// The served layout.
     pub layout: RwSignal<Option<Arc<Layout>>>,
     /// Why there is no layout (the hub's words), while there is none.
@@ -269,10 +271,10 @@ pub struct LiveStore {
 }
 
 impl LiveStore {
-    /// A store for `token`; `session` is the app's token signal.
-    pub fn new(token: String, session: RwSignal<Option<String>>) -> Self {
+    /// A store of the app's `session`.
+    pub fn new(session: RwSignal<Session>) -> Self {
         Self {
-            inner: StoredValue::new_local(Inner::new(token)),
+            inner: StoredValue::new_local(Inner::new()),
             session,
             layout: RwSignal::new(None),
             layout_note: RwSignal::new(None),
@@ -310,7 +312,7 @@ impl LiveStore {
         }
     }
 
-    /// Connects: fetches the layout (checking the token), then opens the
+    /// Connects: fetches the layout (checking the login), then opens the
     /// socket; starts the dropout watch's own tick (`tick_link`), which runs
     /// until the store stops, and listens for the page hidden or shown and
     /// for its touches (#51, `listen_idle`).
@@ -345,49 +347,47 @@ impl LiveStore {
             .unwrap_or(true)
     }
 
-    fn token(self) -> String {
-        self.inner
-            .try_with_value(|i| i.token.clone())
-            .unwrap_or_default()
-    }
-
-    /// The token was refused: forget it and show the login (once).
+    /// The login is over (logged out elsewhere, its PIN set again): back to
+    /// the login page (once).
     fn logout(self) {
-        dom::log("the hub refused the token: back to the login");
+        dom::log("nobody is logged in here: back to the login");
         self.end_session();
     }
 
-    /// LOG OUT (#184): the login's token forgotten, back to the login.
-    pub fn log_out(self) {
-        dom::log("LOG OUT: back to the login");
-        self.end_session();
+    /// LOG OUT (#184): the hub ends the login, then back to the login page.
+    /// False when it did not: the device is still logged in and stays.
+    pub async fn log_out(self) -> bool {
+        let out = wstack_login::page::leave().await;
+        dom::log(&format!("LOG OUT: {out}"));
+        if out {
+            self.end_session();
+        }
+        out
     }
 
     fn end_session(self) {
         self.stop();
-        dom::storage_remove(TOKEN_KEY);
-        let _ = self.session.try_set(None);
+        let _ = self.session.try_set(Session::Out);
     }
 
     fn connect(self) {
         leptos::task::spawn_local(async move {
-            let token = self.token();
-            let answer = net::fetch_text("GET", "/api/layout", Some(&token), None).await;
+            let answer = net::fetch_layout().await;
             if self.stopped() {
                 return;
             }
-            match answer.map(|(status, body)| net::layout_fetch(status, &body)) {
-                Ok(LayoutFetch::Layout(served)) => {
+            match answer {
+                LayoutFetch::Layout(served) => {
                     self.show_layout(served.rev, served.layout);
                     self.open_socket();
                 }
-                Ok(LayoutFetch::Unauthorized) => self.logout(),
-                Ok(LayoutFetch::NoLayout(why)) => {
+                LayoutFetch::Unauthorized => self.logout(),
+                LayoutFetch::NoLayout(why) => {
                     dom::log(&format!("the hub serves no layout: {why}"));
                     let _ = self.layout_note.try_set(Some(why));
                     self.open_socket();
                 }
-                Ok(LayoutFetch::Failed(why)) | Err(why) => {
+                LayoutFetch::Failed(why) => {
                     dom::log(&format!("the hub did not answer: {why}"));
                     diag::record(&trace::sock(
                         dom::epoch_now(),
@@ -421,13 +421,50 @@ impl LiveStore {
     /// screen (`conn::replaces`): the controls under the engineer's fingers
     /// survive a reconnect (I4).
     fn show_layout(self, rev: u64, layout: Layout) {
-        let _ = self.inner.try_update_value(|i| i.conn.showing(rev));
+        let first = self.inner.try_update_value(|i| {
+            let first = !i.conn.placed();
+            i.conn.showing(rev);
+            first
+        });
         if self.layout_note.try_with_untracked(Option::is_some) == Some(true) {
             let _ = self.layout_note.try_set(None);
         }
         let current = self.layout.try_get_untracked().flatten();
-        if conn::replaces(current.as_deref(), &layout) {
+        let moved = conn::replaces(current.as_deref(), &layout);
+        let named = |which: fn(&BTreeMap<String, InstanceView>) -> Vec<String>| {
+            self.instances.try_with_untracked(which).unwrap_or_default()
+        };
+        if moved {
+            // A write from before to an instance that is not back yet
+            // carries a number that may be a neighbour's now (#329).
+            for name in named(places::offline) {
+                self.forget_writes(&name);
+            }
             let _ = self.layout.try_set(Some(Arc::new(layout)));
+        }
+        self.send(&ClientMsg::Shows { rev });
+        if first == Some(true) {
+            // What an instance that is back already kept for want of a
+            // layout.
+            for name in named(places::online) {
+                self.resend(&name);
+            }
+        }
+        self.places_known(rev);
+    }
+
+    /// Layout `rev` is on screen: the instances that waited for it are back
+    /// (#329), with what came for them meanwhile.
+    fn places_known(self, rev: u64) {
+        let known = self
+            .inner
+            .try_update_value(|i| i.places.known(rev))
+            .unwrap_or_default();
+        for back in known {
+            self.take_instance(back.name.clone(), back.view.clone());
+            for item in back.into_items() {
+                self.apply(&item.sub, item.value, item.display, item.error);
+            }
         }
     }
 
@@ -439,7 +476,6 @@ impl LiveStore {
         let url = net::ws_url(
             &location.protocol().unwrap_or_default(),
             &location.host().unwrap_or_default(),
-            &self.token(),
         );
         let ws = match web_sys::WebSocket::new(&url) {
             Ok(ws) => ws,
@@ -557,6 +593,7 @@ impl LiveStore {
             i.socket = None;
             // A socket that said hello: a dropout until the next hello.
             i.watch.lost(now);
+            i.places.closed();
             (i.conn.closed(), std::mem::take(&mut i.pending))
         }) else {
             return;
@@ -659,8 +696,19 @@ impl LiveStore {
                 display,
                 error,
             } => {
-                if !self.apply(&sub, value, display, error) {
-                    dom::log(&format!("a value for {sub}, no page wants it: dropped"));
+                let item = ValueItem {
+                    sub,
+                    value,
+                    display,
+                    error,
+                };
+                if let Some(item) = self.placed(item)
+                    && !self.apply(&item.sub, item.value, item.display, item.error)
+                {
+                    dom::log(&format!(
+                        "a value for {}, no page wants it: dropped",
+                        item.sub
+                    ));
                 }
             }
             ServerMsg::Values { items } => {
@@ -668,7 +716,7 @@ impl LiveStore {
                 // every meter value still on its way.
                 let mut dropped = 0usize;
                 let mut first = None;
-                for item in items {
+                for item in items.into_iter().filter_map(|i| self.placed(i)) {
                     if !self.apply(&item.sub, item.value, item.display, item.error) {
                         dropped += 1;
                         first.get_or_insert(item.sub);
@@ -688,8 +736,10 @@ impl LiveStore {
                 linked,
                 script_missing,
                 smixer,
+                layout,
             } => self.on_instance(
                 name,
+                layout,
                 InstanceView {
                     online,
                     busy,
@@ -921,6 +971,7 @@ impl LiveStore {
         let _ = diag::with_trace(trace::Recorder::soon);
         self.collect_dropouts();
         self.show_counter();
+        self.send(&ClientMsg::Shows { rev: 0 });
         for spec in &hello.specs {
             self.send_sub(spec);
         }
@@ -928,10 +979,38 @@ impl LiveStore {
         self.idle_hello();
     }
 
+    /// An instance's new state from the hub, its places in layout `layout`:
+    /// one that is back waits until the page shows that layout (#329).
+    fn on_instance(self, name: String, layout: Option<u64>, view: InstanceView) {
+        let old = self
+            .instances
+            .try_with_untracked(|all| all.get(&name).cloned())
+            .flatten();
+        let back = conn::back_online(old.as_ref(), &view);
+        let waits = self.inner.try_update_value(|i| {
+            let missing = layout.filter(|rev| back && i.conn.behind(*rev));
+            i.places.waits(&name, &view, missing)
+        });
+        if waits != Some(true) {
+            self.take_instance(name, view);
+        }
+    }
+
+    /// A value from the hub, none when its instance waits for its layout.
+    fn placed(self, item: ValueItem) -> Option<ValueItem> {
+        if self.inner.try_with_value(|i| i.places.any()) != Some(true) {
+            return Some(item);
+        }
+        let instance = self.instance_of(&item.sub);
+        self.inner
+            .try_update_value(|i| i.places.keep(instance.as_deref(), item))
+            .flatten()
+    }
+
     /// An instance's new state: its slots wait while it is offline; its
     /// parameter ranges are read again when it is back, idle again or on
     /// another set.
-    fn on_instance(self, name: String, view: InstanceView) {
+    fn take_instance(self, name: String, view: InstanceView) {
         let old = self
             .instances
             .try_with_untracked(|all| all.get(&name).cloned())
@@ -957,19 +1036,32 @@ impl LiveStore {
     }
 
     fn on_layout(self, rev: u64) {
-        if self.inner.try_with_value(|i| i.conn.shows(rev)) != Some(false) {
+        if let Some(socket) = self.inner.try_with_value(|i| i.conn.socket()) {
+            self.read_layout(socket, rev);
+        }
+    }
+
+    /// Reads layout `rev`, heard of on socket `socket`, until the screen
+    /// shows it (or a newer one) or that socket is gone.
+    fn read_layout(self, socket: u64, rev: u64) {
+        if self.inner.try_with_value(|i| i.conn.lacks(socket, rev)) != Some(true) {
             return;
         }
+        set_timeout(
+            move || self.read_layout(socket, rev),
+            Duration::from_millis(places::LAYOUT_RETRY_MS),
+        );
         leptos::task::spawn_local(async move {
-            let token = self.token();
-            let answer = net::fetch_text("GET", "/api/layout", Some(&token), None).await;
-            match answer.map(|(status, body)| net::layout_fetch(status, &body)) {
-                Ok(LayoutFetch::Layout(served)) => {
-                    dom::log(&format!("layout revision {}", served.rev));
-                    self.show_layout(served.rev, served.layout);
+            match net::fetch_layout().await {
+                LayoutFetch::Layout(served) => {
+                    let takes = |i: &Inner| i.conn.takes(socket, served.rev);
+                    if self.inner.try_with_value(takes) == Some(true) {
+                        dom::log(&format!("layout revision {}", served.rev));
+                        self.show_layout(served.rev, served.layout);
+                    }
                 }
-                Ok(LayoutFetch::Unauthorized) => self.logout(),
-                Ok(LayoutFetch::NoLayout(why) | LayoutFetch::Failed(why)) | Err(why) => {
+                LayoutFetch::Unauthorized => self.logout(),
+                LayoutFetch::NoLayout(why) | LayoutFetch::Failed(why) => {
                     dom::log(&format!("cannot load layout revision {rev}: {why}"));
                 }
             }

@@ -242,10 +242,7 @@ async fn the_kept_days_are_never_deleted_and_an_mbc_login_reaches_its_own() {
     let (code, body) = hub.get("/api/trim/days").await;
     assert_eq!(code, 200, "{body}");
     assert_eq!(read(body).len(), 6);
-    let secret = std::fs::read_to_string(hub.dir.join("secrets").join("jwt_secret")).unwrap();
-    let mbc =
-        fohmixer_hub::auth::issue_token(secret.trim(), fohmixer_hub::auth::now_secs(), Role::Mbc)
-            .unwrap();
+    let mbc = hub.login_as(Role::Mbc).await;
     let path = "/api/trim/days?days=2";
     let (code, body) = http(hub.addr, "GET", path, Some(&mbc), None).await;
     assert_eq!(code, 200, "{body}");

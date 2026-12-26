@@ -22,7 +22,8 @@ import {
   shown,
   strip,
   groupLabelOf,
-  token,
+  login,
+  seed,
   track,
   until,
   volume,
@@ -851,14 +852,7 @@ test.describe("Many clients (F20)", () => {
 
 /** Opens the surface while the band host is stalled (its values held back). */
 async function openSurfaceDuringStall(page: import("@playwright/test").Page) {
-  const seeded = await token();
-  await page.addInitScript((t) => {
-    try {
-      localStorage.setItem("fohmixer_token", t);
-    } catch {
-      // storage blocked: the test then fails on the login page
-    }
-  }, seeded);
+  await seed(page.context(), await login());
   await page.goto("/");
   await expect(page.getByTestId("stage")).toBeVisible();
 }

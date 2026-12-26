@@ -30,6 +30,7 @@ pub mod deck;
 pub mod eq;
 pub mod intent;
 mod live;
+pub mod places;
 
 use std::collections::BTreeMap;
 
@@ -605,9 +606,6 @@ pub fn next_range(
 /// The write key (`instance|target|prop`, #43) of a subscription's key
 /// (`instance|target|prop|display`): the protocol's own inverse of its key.
 pub use fohmixer_proto::client::write_key_of as write_key;
-
-/// The key under which the engineer's token is stored.
-pub const TOKEN_KEY: &str = "fohmixer_token";
 
 /// Why a request never got the hub's answer: it was not sent (no socket).
 pub const NOT_CONNECTED: &str = "not connected to the hub";

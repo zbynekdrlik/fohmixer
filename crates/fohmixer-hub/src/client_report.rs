@@ -214,13 +214,13 @@ pub async fn client_report(
     let origin = access::classify(Some(peer), &headers);
     let source = source(origin);
     let report = ClientReport {
-        at: crate::auth::now_secs(),
+        at: crate::events::now_secs(),
         peer: peer.ip().to_string(),
         client: forwarded_client(origin, &headers),
         source: source.to_string(),
         fields: clean_fields(fields),
     };
-    let key = crate::login_guard::client_key(peer.ip());
+    let key = crate::peer_budget::client_key(peer.ip());
     let f = &report.fields;
     match hub.reports.record(key, Instant::now(), report.clone()) {
         Admit::Keep => tracing::info!(

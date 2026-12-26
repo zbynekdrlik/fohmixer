@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import type { Browser, BrowserContextOptions } from "@playwright/test";
 
 import { expect, test, watchCrash } from "../tests/support/fixtures";
-import { harness, servedLayout, token, until } from "../tests/support/live";
+import { harness, login, seed, servedLayout, until } from "../tests/support/live";
 import { jscEnv, jscOf, webProcesses } from "./processes";
 
 // The WebKit wasm trap (#43), on demand. Playwright's Linux WebKit now and
@@ -131,20 +131,14 @@ function summary(report: Report): string {
 async function load(
   browser: Browser,
   options: BrowserContextOptions,
-  seeded: string,
+  cookie: string,
   n: number,
   report: Report,
   checkProcess: boolean,
 ) {
   const context = await browser.newContext(options);
   try {
-    await context.addInitScript((t) => {
-      try {
-        localStorage.setItem("fohmixer_token", t);
-      } catch {
-        // storage blocked: the load then fails on the login page
-      }
-    }, seeded);
+    await seed(context, cookie);
     const page = await context.newPage();
     const crash = watchCrash(page, "webkit");
     const errors: Fault[] = [];
@@ -257,13 +251,13 @@ test.describe("The WebKit wasm trap at page load, on demand (#43)", () => {
       page_process_jsc: [],
     };
     save(report);
-    const seeded = await token();
+    const cookie = await login();
     await harness("/hub/layout", { layout: stressLayout() });
     try {
       await until(servedLayout, servesStress, "the hub serving the 32-strip layout");
       const began = Date.now();
       for (let n = 1; n <= LOADS; n++) {
-        const fault = await load(browser, options, seeded, n, report, n === 1);
+        const fault = await load(browser, options, cookie, n, report, n === 1);
         report.loads = n;
         report.ms_per_load = Math.round((Date.now() - began) / n);
         if (fault || n % SAVE_EVERY === 0) save(report);

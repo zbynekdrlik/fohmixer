@@ -12,14 +12,11 @@
 //! port = 39102
 //!
 //! # Remote access (#17), every table optional:
-//! [tls]                  # the HTTPS listener for the one public name
+//! [tls]                  # the HTTPS listener for the one public name, with a
+//!                        # Let's Encrypt certificate that the hub keeps good
 //! name = "foh.example.org"
 //! port = 443
 //! redirect_http = true   # http://<name>:<http_port> -> https (never by IP, never a tunnel request)
-//! [acme]                 # its Let's Encrypt certificate, by DNS-01 on Cloudflare
-//! email = "owner@example.org"
-//! directory = "https://acme-v02.api.letsencrypt.org/directory"
-//! propagation_s = 20
 //! [access]               # the Cloudflare Access app in front of the tunnel
 //! team_domain = "team.cloudflareaccess.com"
 //! aud = ["<the app's AUD tag>"]
@@ -27,9 +24,8 @@
 //! ready_url = "http://127.0.0.1:20241/ready"
 //!
 //! # AbleSet's own page behind the hub (#90), optional: its name, served on
-//! # the [tls] listener with a certificate of its own (SNI, from
-//! # <data>/tls/ableset/; [acme] gets it too); one label beside or under
-//! # the [tls] name (the same site). Requests for it go to AbleSet's web app
+//! # the [tls] listener with a certificate of its own; one label beside or
+//! # under the [tls] name (the same site). Requests for it go to AbleSet's web app
 //! # on this PC, behind fohmixer's access rules (LAN open; the internet
 //! # needs the AbleSet Access application's own assertion).
 //! [ableset]
@@ -135,13 +131,6 @@ pub const MIN_LAYOUT_POLL_MS: u64 = 50;
 
 /// The HTTPS port when `[tls]` does not set one.
 pub const DEFAULT_HTTPS_PORT: u16 = 443;
-/// Let's Encrypt's production directory, the `[acme]` default.
-pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
-/// How long a new DNS-01 record gets to reach Cloudflare's name servers
-/// before the CA is asked to check it (certbot's Cloudflare plugin waits 10 s).
-pub const DEFAULT_PROPAGATION_S: u64 = 20;
-/// The longest allowed propagation wait.
-pub const MAX_PROPAGATION_S: u64 = 600;
 /// cloudflared's readiness endpoint (its `--metrics 127.0.0.1:20241`).
 pub const DEFAULT_TUNNEL_READY_URL: &str = "http://127.0.0.1:20241/ready";
 /// Companion's Satellite API port when `[companion]` does not set one.
@@ -210,14 +199,6 @@ fn default_true() -> bool {
     true
 }
 
-fn default_acme_directory() -> String {
-    LETS_ENCRYPT.to_string()
-}
-
-fn default_propagation_s() -> u64 {
-    DEFAULT_PROPAGATION_S
-}
-
 fn default_tunnel_ready_url() -> String {
     DEFAULT_TUNNEL_READY_URL.to_string()
 }
@@ -264,20 +245,6 @@ pub struct TlsCfg {
     pub port: u16,
     #[serde(default = "default_true")]
     pub redirect_http: bool,
-}
-
-/// `[acme]`: the certificate for the `[tls]` name from an ACME CA by DNS-01
-/// through the Cloudflare DNS API (the token is `fohmixer-hub cloudflare
-/// set-token`'s, never in this file).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AcmeCfg {
-    #[serde(default)]
-    pub email: Option<String>,
-    #[serde(default = "default_acme_directory")]
-    pub directory: String,
-    #[serde(default = "default_propagation_s")]
-    pub propagation_s: u64,
 }
 
 /// `[access]`: the Cloudflare Access application whose signed assertion an
@@ -817,19 +784,6 @@ pub fn same_site_name(tls: &str, name: &str) -> bool {
     sibling || parent.eq_ignore_ascii_case(tls)
 }
 
-/// Whether `value` is an e-mail address for the ACME account's contact:
-/// `local@domain`, the domain a DNS name, no space, quote, angle bracket or
-/// separator in the local part (the CA refuses the account otherwise).
-pub fn is_email(value: &str) -> bool {
-    value.split_once('@').is_some_and(|(local, domain)| {
-        !local.is_empty()
-            && is_dns_name(domain)
-            && !local
-                .chars()
-                .any(|c| c.is_whitespace() || "\"<>@\\,;".contains(c))
-    })
-}
-
 /// Whether `value` is an Access application's AUD tag: letters, digits, `-`
 /// and `_` (Cloudflare's are 64 hex digits), never empty.
 pub fn is_aud(value: &str) -> bool {
@@ -947,8 +901,6 @@ pub struct Config {
     #[serde(default)]
     pub tls: Option<TlsCfg>,
     #[serde(default)]
-    pub acme: Option<AcmeCfg>,
-    #[serde(default)]
     pub access: Option<AccessCfg>,
     #[serde(default)]
     pub tunnel: Option<TunnelCfg>,
@@ -1013,7 +965,6 @@ impl Config {
             layout_poll_ms: DEFAULT_LAYOUT_POLL_MS,
             allowed_hosts: Vec::new(),
             tls: None,
-            acme: None,
             access: None,
             tunnel: None,
             ableset: None,
@@ -1185,25 +1136,6 @@ impl Config {
             }
             if tls.port == self.http_port {
                 bail!("[tls] port {} is the HTTP port", tls.port);
-            }
-        }
-        if let Some(acme) = &self.acme {
-            if self.tls.is_none() {
-                bail!("[acme] needs [tls]: the certificate is for its name");
-            }
-            if !url_allowed(&acme.directory) {
-                bail!("[acme] directory {:?}: an https URL", acme.directory);
-            }
-            if let Some(email) = &acme.email
-                && !is_email(email)
-            {
-                bail!("[acme] email {email:?}: an address like owner@example.org");
-            }
-            if acme.propagation_s > MAX_PROPAGATION_S {
-                bail!(
-                    "[acme] propagation_s {} is above {MAX_PROPAGATION_S}",
-                    acme.propagation_s
-                );
             }
         }
         if let Some(access) = &self.access {
@@ -1466,7 +1398,6 @@ mod tests {
     }
 
     const REMOTE: &str = "[tls]\nname = \"foh.example.org\"\n\
-        [acme]\nemail = \"owner@example.org\"\n\
         [access]\nteam_domain = \"team.cloudflareaccess.com\"\naud = [\"aud-1\", \"aud-2\"]\n\
         [tunnel]\n";
 
@@ -1479,14 +1410,6 @@ mod tests {
                 name: "foh.example.org".into(),
                 port: 443,
                 redirect_http: true
-            })
-        );
-        assert_eq!(
-            config.acme,
-            Some(AcmeCfg {
-                email: Some("owner@example.org".into()),
-                directory: "https://acme-v02.api.letsencrypt.org/directory".into(),
-                propagation_s: 20
             })
         );
         let access = config.access.clone().unwrap();
@@ -1507,7 +1430,7 @@ mod tests {
         );
         let explicit = Config::parse(
             "allowed_hosts = [\"foh.local\"]\n[tls]\nname = \"foh.example.org\"\nport = 8443\n\
-             redirect_http = false\n[acme]\ndirectory = \"http://127.0.0.1:9/dir\"\npropagation_s = 0\n\
+             redirect_http = false\n\
              [access]\nteam_domain = \"t.example.com\"\naud = [\"a\"]\n\
              jwks_url = \"http://127.0.0.1:9/certs\"\n[tunnel]\nready_url = \"http://127.0.0.1:1/ready\"\n",
             &data(),
@@ -1515,8 +1438,6 @@ mod tests {
         .unwrap();
         let tls = explicit.tls.clone().unwrap();
         assert_eq!((tls.port, tls.redirect_http), (8443, false));
-        assert_eq!(explicit.acme.clone().unwrap().propagation_s, 0);
-        assert_eq!(explicit.acme.as_ref().unwrap().email, None);
         assert_eq!(
             explicit.access.as_ref().unwrap().jwks(),
             "http://127.0.0.1:9/certs"
@@ -1527,10 +1448,7 @@ mod tests {
         );
         let none = Config::parse("", &data()).unwrap();
         assert!(none.trusted_hosts().is_empty());
-        assert_eq!(
-            (none.tls, none.acme, none.access, none.tunnel),
-            (None, None, None, None)
-        );
+        assert_eq!((none.tls, none.access, none.tunnel), (None, None, None));
     }
 
     #[test]
@@ -1546,18 +1464,10 @@ mod tests {
                 "[tls]\nname = \"foh.example.org\"\ncolour = 1\n",
                 "unknown field",
             ),
-            ("[acme]\n", "[acme] needs [tls]"),
+            // Of a hub before #321: the installer takes it out.
             (
-                "[tls]\nname = \"foh.example.org\"\n[acme]\ndirectory = \"http://ca.example.org/dir\"\n",
-                "an https URL",
-            ),
-            (
-                "[tls]\nname = \"foh.example.org\"\n[acme]\npropagation_s = 601\n",
-                "above 600",
-            ),
-            (
-                "[tls]\nname = \"foh.example.org\"\n[acme]\nemail = \"owner example.org\"\n",
-                "an address like owner@example.org",
+                "[tls]\nname = \"foh.example.org\"\n[acme]\n",
+                "unknown field `acme`",
             ),
             (
                 "[access]\nteam_domain = \"team\"\naud = [\"a\"]\n",
@@ -1587,13 +1497,6 @@ mod tests {
             let error = format!("{:#}", Config::parse(text, &data()).unwrap_err());
             assert!(error.contains(message), "{text}: {error}");
         }
-        assert!(
-            Config::parse(
-                "[tls]\nname = \"foh.example.org\"\n[acme]\npropagation_s = 600\n",
-                &data()
-            )
-            .is_ok()
-        );
     }
 
     #[test]
@@ -2027,7 +1930,6 @@ mod tests {
     #[test]
     fn a_fetched_url_is_https_or_http_on_loopback() {
         for url in [
-            "https://acme-v02.api.letsencrypt.org/directory",
             "https://team.cloudflareaccess.com/cdn-cgi/access/certs",
             "http://127.0.0.1:20241/ready",
             "http://localhost:9/x",
@@ -2063,32 +1965,6 @@ mod tests {
         let error = format!("{:#}", Config::load(dir.path()).unwrap_err());
         assert!(error.starts_with("config "), "{error}");
         assert!(error.contains(CONFIG_FILE), "{error}");
-    }
-
-    #[test]
-    fn an_acme_contact_is_an_address() {
-        for good in ["owner@example.org", "a.b-c+d@foh.example.org"] {
-            assert!(is_email(good), "{good}");
-        }
-        for bad in [
-            "",
-            "owner",
-            "owner.example.org",
-            "@example.org",
-            "owner@",
-            "owner@localhost",
-            "owner@10.0.0.5",
-            "own er@example.org",
-            "own\ter@example.org",
-            "\"owner\"@example.org",
-            "<owner>@example.org",
-            "a@b@example.org",
-            "a,b@example.org",
-            "a;b@example.org",
-            "a\\b@example.org",
-        ] {
-            assert!(!is_email(bad), "{bad}");
-        }
     }
 
     #[test]

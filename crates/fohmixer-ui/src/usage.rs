@@ -19,10 +19,10 @@
 //! `pointerdown` ([`counts`]): one edit is one use.
 //!
 //! The uses wait in a [`Queue`]: a batch goes [`SEND_AFTER_MS`] after the
-//! first unsent use, one at a time, with the page's token (the login
-//! page's uses wait until the login gives one); it stays the queue's until
+//! first unsent use, one at a time (the login page's uses wait
+//! until somebody is in); it stays the queue's until
 //! the hub answers 2xx, and a send that fails (the hub restarting, a Wi-Fi
-//! blip, the tunnel down, an expired token) puts it back at the front and
+//! blip, the tunnel down, a login that is over) puts it back at the front and
 //! is tried again later ([`Queue::sent`], [`Queue::retry_ms`]); the next
 //! batch tells the hub the failed sends and the dropped uses. One send is
 //! armed at a time ([`Queue::arm`]). Every send is `keepalive`, so the one
@@ -324,6 +324,8 @@ thread_local! {
     static QUEUE: RefCell<Queue> = RefCell::new(Queue::default());
     /// The band Live set plays (`ServerMsg::Rec`); none: not known.
     static LIVE: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Whether somebody is logged in here.
+    static LOGGED_IN: Cell<bool> = const { Cell::new(false) };
     /// The ids warned about (once each).
     static WARNED: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
@@ -463,16 +465,21 @@ fn automation() -> bool {
         .unwrap_or(false)
 }
 
-/// Sends the next batch with the page's token (`leaving`: the page is
-/// hidden or left, so at most this one batch goes); without a token the
-/// uses wait for the login (armed again, unless leaving).
+/// Whether somebody is logged in here (the app says it).
+pub fn note_login(is_in: bool) {
+    let _ = LOGGED_IN.try_with(|l| l.set(is_in));
+}
+
+/// Sends the next batch (`leaving`: the page is hidden or left, so at most
+/// this one batch goes); while nobody is logged in the uses wait for the
+/// login (armed again, unless leaving).
 fn flush(leaving: bool) {
-    let Some(token) = crate::auth::stored_token() else {
+    if !LOGGED_IN.try_with(Cell::get).unwrap_or(false) {
         if !leaving {
             arm(SEND_AFTER_MS);
         }
         return;
-    };
+    }
     let now = crate::dom::epoch_now();
     let automation = automation();
     let batch = QUEUE
@@ -482,14 +489,14 @@ fn flush(leaving: bool) {
     let Some(batch) = batch else {
         return;
     };
-    post(&serde_json::to_string(&batch).unwrap_or_default(), &token);
+    post(&serde_json::to_string(&batch).unwrap_or_default());
 }
 
 /// POSTs a batch, `keepalive` (one batch in flight, within
 /// [`BATCH_MAX_BYTES`]: it survives the page being left), aborted after
 /// [`SEND_DEADLINE_MS`]; then tells the queue whether the hub took it (a
 /// 2xx) and arms the next send when more waits.
-fn post(body: &str, token: &str) {
+fn post(body: &str) {
     let request = web_sys::window().and_then(|window| {
         let init = web_sys::RequestInit::new();
         init.set_method("POST");
@@ -500,7 +507,6 @@ fn post(body: &str, token: &str) {
         init.set_signal(Some(&abort.signal()));
         let headers = web_sys::Headers::new().ok()?;
         let _ = headers.set("content-type", "application/json");
-        let _ = headers.set("authorization", &format!("Bearer {token}"));
         init.set_headers(&headers);
         let request = web_sys::Request::new_with_str_and_init(USAGE_PATH, &init).ok()?;
         let answer = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request));

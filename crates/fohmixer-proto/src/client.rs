@@ -1,5 +1,5 @@
 //! The client protocol, hub ⇄ UI (S3 design note §3): JSON text frames on
-//! `/ws?token=<jwt>&proto=2`, plus the JSON bodies of the hub's API.
+//! `/ws?proto=2`, plus the JSON bodies of the hub's API.
 //!
 //! The hub never reinterprets Live's values: a `cmd` is the FohMixer script's
 //! own envelope (S2 design note §3.10) with the instance added, and values
@@ -171,6 +171,11 @@ pub enum ClientMsg {
     /// The page opened (`on`) or closed the Stream Deck tab (#52): only a
     /// client viewing it gets the keys' images (`deck_keys`).
     DeckView { on: bool },
+    /// Layout `rev` is on the page's screen (#329); 0 after a hello, until it
+    /// has the hub's. A write names a track by its number in that layout, so
+    /// the hub refuses one that was sent before the page showed the layout an
+    /// instance came back with. A client that never says it is not checked.
+    Shows { rev: u64 },
     /// The page went idle (`on`) or woke (#51): while idle the hub sends
     /// this client's meter values at most once per `meter_ms`, the louder
     /// value of each meter kept; `meter_ms` 0 pauses them until the page
@@ -504,6 +509,12 @@ pub enum ServerMsg {
         /// start Live for it; absent (false) from an older hub.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         smixer: bool,
+        /// The layout revision whose strips stand where this instance has
+        /// them (#329): a page shows the instance online only once it shows
+        /// that revision; absent while it is offline, without a layout and
+        /// from an older hub.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layout: Option<u64>,
     },
     /// A hub value (STAGE AUT).
     Hub { key: String, value: Value },
@@ -1397,22 +1408,6 @@ pub fn meter_pace(on: bool, meter_ms: Option<u32>) -> Pace {
     }
 }
 
-/// `POST /api/auth` body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AuthRequest {
-    pub pin: String,
-}
-
-/// `POST /api/auth` answer: the token, its lifetime (s) and, since #184,
-/// the role its PIN matched (none from an older hub: the engineer).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AuthResponse {
-    pub token: String,
-    pub expires_in: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<crate::roles::Role>,
-}
-
 /// The body of an API error.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiError {
@@ -1536,38 +1531,22 @@ pub struct HttpsStatus {
     pub bound: bool,
     #[serde(default)]
     pub bind_error: Option<String>,
-    /// Whether it serves (it has a certificate).
-    pub serving: bool,
-    /// The served certificate's names and its end (Unix seconds).
-    pub cert_names: Vec<String>,
-    pub not_after: Option<i64>,
-    /// Whole days the certificate has left.
-    pub days_left: Option<i64>,
-    /// Why the stored certificate is not served, when it is not.
-    pub cert_error: Option<String>,
-    /// Whether the ACME client keeps the certificate (`[acme]`).
-    pub acme: bool,
-    /// The last ACME attempt's error, until one succeeds, and how many
-    /// attempts in a row failed.
-    pub acme_error: Option<String>,
-    pub acme_failures: u32,
-    /// When the ACME client last got a certificate (Unix seconds).
-    pub last_issued: Option<i64>,
+    /// The certificate of the `[tls]` name, beside the port.
+    #[serde(flatten)]
+    pub cert: CertStatus,
 }
 
-/// One name's certificate in `GET /api/status` (#90): the per-certificate
-/// fields of [`HttpsStatus`], with the same meaning.
+/// One name's certificate in `GET /api/status` (#90): the `[tls]` name's,
+/// AbleSet's and each `[sites]` name's.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CertStatus {
-    /// Whether the HTTPS listener serves it.
+    /// Whether the HTTPS listener has one that is still good.
     pub serving: bool,
-    pub cert_names: Vec<String>,
+    /// Its end (Unix seconds), and the whole days until then.
     pub not_after: Option<i64>,
     pub days_left: Option<i64>,
-    pub cert_error: Option<String>,
-    pub acme_error: Option<String>,
-    pub acme_failures: u32,
-    pub last_issued: Option<i64>,
+    /// Why there is none, or no newer one.
+    pub error: Option<String>,
 }
 
 /// AbleSet's own page behind the hub (#90) in `GET /api/status`: its name
@@ -1808,6 +1787,18 @@ pub struct HubStatus {
     /// defaults in an older hub's answer.
     #[serde(default)]
     pub stream_proof: StreamProofStatus,
+    /// Who can log in (#321); the defaults in an older hub's answer.
+    #[serde(default)]
+    pub login: LoginStatus,
+}
+
+/// `/api/status` `login` (#321).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginStatus {
+    /// The roles with a PIN, by name.
+    pub pins: Vec<String>,
+    /// Why nobody can log in as the engineer, when nobody can.
+    pub error: Option<String>,
 }
 
 /// `/api/status` `stream_proof` (#274): whether the automation token (#207)

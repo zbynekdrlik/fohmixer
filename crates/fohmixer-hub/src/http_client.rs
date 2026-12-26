@@ -1,18 +1,17 @@
-//! The hub's own HTTP client (#17): the Access signing keys, the Cloudflare
-//! DNS API and cloudflared's readiness. HTTPS checks the server against the
-//! platform's roots (the Windows certificate store on the PC); plain http is
-//! only ever used for a loopback URL (`config::url_allowed` decides what a
-//! config may name; the Cloudflare API is a constant https URL). Every
-//! exchange is bounded in time and in size, and an error names the URL,
-//! never a token.
+//! The hub's own HTTP client (#17): it reads the Access signing keys and
+//! cloudflared's readiness. HTTPS checks the server against the platform's
+//! roots (the Windows certificate store on the PC); plain http is only ever
+//! used for a loopback URL (`config::url_allowed` decides what a config may
+//! name). Every exchange is bounded in time and in size, and an error names
+//! the URL.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
-use axum::http::{Method, Request, header};
+use axum::http::{Request, header};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Empty, Limited};
 use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -21,7 +20,7 @@ use serde::de::DeserializeOwned;
 
 /// How long one exchange (the request and the whole answer) may take.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
-/// The largest answer read (a key set or an API answer is a few kB): 1 MiB.
+/// The largest answer read (a key set is a few kB): 1 MiB.
 pub const MAX_BODY: usize = 1_048_576;
 
 /// The `User-Agent` of every request.
@@ -54,7 +53,7 @@ impl Reply {
 /// A client, cheap to clone.
 #[derive(Clone)]
 pub struct HttpClient {
-    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    client: Client<HttpsConnector<HttpConnector>, Empty<Bytes>>,
     timeout: Duration,
 }
 
@@ -100,38 +99,13 @@ impl HttpClient {
         self
     }
 
-    /// `GET url`.
-    pub async fn get(&self, url: &str) -> anyhow::Result<Reply> {
-        self.send(Method::GET, url, None, None).await
-    }
-
-    /// One exchange: `method url`, a bearer token when given, a JSON body
-    /// when given. Any status is an answer; a failed connection, a timeout or
+    /// `GET url`. Any status is an answer; a failed connection, a timeout or
     /// an answer over [`MAX_BODY`] is an error naming the URL.
-    pub async fn send(
-        &self,
-        method: Method,
-        url: &str,
-        bearer: Option<&str>,
-        json: Option<&serde_json::Value>,
-    ) -> anyhow::Result<Reply> {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(url)
+    pub async fn get(&self, url: &str) -> anyhow::Result<Reply> {
+        let request = Request::get(url)
             .header(header::USER_AGENT, user_agent())
-            .header(header::ACCEPT, "application/json");
-        if let Some(token) = bearer {
-            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
-        }
-        let body = match json {
-            Some(value) => {
-                request = request.header(header::CONTENT_TYPE, "application/json");
-                Bytes::from(serde_json::to_vec(value)?)
-            }
-            None => Bytes::new(),
-        };
-        let request = request
-            .body(Full::new(body))
+            .header(header::ACCEPT, "application/json")
+            .body(Empty::new())
             .with_context(|| format!("a request to {url}"))?;
         let exchange = async {
             let response = self.client.request(request).await?;
@@ -155,7 +129,7 @@ impl HttpClient {
 mod tests {
     use super::*;
     use axum::Router;
-    use axum::http::HeaderMap;
+    use axum::http::{HeaderMap, Method};
     use axum::routing::{any, get};
 
     /// A server on 127.0.0.1 that echoes what it received, answers 418 at
@@ -173,8 +147,6 @@ mod tests {
                 "method": method.as_str(),
                 "user_agent": h(header::USER_AGENT),
                 "accept": h(header::ACCEPT),
-                "authorization": h(header::AUTHORIZATION),
-                "content_type": h(header::CONTENT_TYPE),
                 "body": String::from_utf8(body.to_vec()).unwrap(),
             }))
         }
@@ -193,7 +165,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_get_carries_the_agent_and_no_token() {
+    async fn a_get_says_who_asks_and_for_what() {
         let base = server().await;
         let reply = HttpClient::new()
             .unwrap()
@@ -208,30 +180,7 @@ mod tests {
             format!("fohmixer-hub/{}", fohmixer_proto::VERSION)
         );
         assert_eq!(seen["accept"], "application/json");
-        assert_eq!(seen["authorization"], serde_json::Value::Null);
-        assert_eq!(seen["content_type"], serde_json::Value::Null);
         assert_eq!(seen["body"], "");
-    }
-
-    #[tokio::test]
-    async fn a_send_carries_the_bearer_token_and_the_json_body() {
-        let base = server().await;
-        let body = serde_json::json!({"type": "TXT"});
-        let reply = HttpClient::new()
-            .unwrap()
-            .send(
-                Method::POST,
-                &format!("{base}/echo"),
-                Some("tok"),
-                Some(&body),
-            )
-            .await
-            .unwrap();
-        let seen: serde_json::Value = reply.json().unwrap();
-        assert_eq!(seen["method"], "POST");
-        assert_eq!(seen["authorization"], "Bearer tok");
-        assert_eq!(seen["content_type"], "application/json");
-        assert_eq!(seen["body"], r#"{"type":"TXT"}"#);
     }
 
     #[tokio::test]

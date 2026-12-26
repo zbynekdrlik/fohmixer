@@ -28,8 +28,8 @@ use serde_json::json;
 use super::automation_gate::{self, Gate, Refusal};
 use crate::Hub;
 use crate::access::{self, Origin};
-use crate::auth::{bearer, error_response};
 use crate::router::RouterMsg;
+use crate::routes::{bearer, error_response};
 
 /// The most refusal records and lines per `ration::GAP`.
 pub const REFUSED_LINES: u32 = 8;

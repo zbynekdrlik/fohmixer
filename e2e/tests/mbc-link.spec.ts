@@ -10,7 +10,7 @@ import {
   openSurface,
   resetSectors,
   setSectors,
-  token,
+  login,
   until,
   type SectorsDoc,
 } from "./support/live";
@@ -87,8 +87,8 @@ async function faderValue(fader: ReturnType<Page["locator"]>): Promise<number> {
 }
 
 /** Whether `mbc` is online on the FOH hub. */
-async function mbcOnline(bearer: string): Promise<boolean> {
-  const status = await hubStatus(bearer);
+async function mbcOnline(cookie: string): Promise<boolean> {
+  const status = await hubStatus(cookie);
   return status.instances.some((i: any) => i.name === "mbc" && i.online);
 }
 
@@ -107,8 +107,8 @@ test.describe("The MBC hub and its instance link (#184)", () => {
       }
       await harness("/mbc-hub/start").catch(() => undefined);
       await harness("/mbc-hub/smixer", { on: false });
-      const bearer = await token();
-      await until(() => mbcOnline(bearer), (on) => on, "mbc back online on the FOH hub", UP);
+      const cookie = await login();
+      await until(() => mbcOnline(cookie), (on) => on, "mbc back online on the FOH hub", UP);
       live ??= await LiveClient.open();
       await live.cmd("mbc", [{ target: VOLUME, name: "set_prop", args: { prop: "value", value: 0.85 } }]);
     } finally {
@@ -142,10 +142,10 @@ test.describe("The MBC hub and its instance link (#184)", () => {
   test("MBC faders are in ARRANGE's pool on the FOH page, never a tab or a VIEWS button", async ({ page }) => {
     await page.setViewportSize(IPAD);
     await openSurface(page);
-    const bearer = await token();
-    await until(() => mbcOnline(bearer), (on) => on, "mbc online on the FOH hub", UP);
+    const cookie = await login();
+    await until(() => mbcOnline(cookie), (on) => on, "mbc online on the FOH hub", UP);
     // The composed layout holds the MBC view, pool-only.
-    const { layout } = await (await fetch(`${new URL(page.url()).origin}/api/layout`, { headers: { authorization: `Bearer ${bearer}` } })).json();
+    const { layout } = await (await fetch(`${new URL(page.url()).origin}/api/layout`, { headers: { cookie } })).json();
     const view = layout.pages.find((p: any) => p.id === "view-MBC");
     expect(view?.pool_only, "the MBC group is a pool-only view").toBe(true);
     await expect(page.locator('[data-testid="tab"][data-page="view-MBC"]')).toHaveCount(0);
@@ -330,12 +330,102 @@ test.describe("The MBC hub and its instance link (#184)", () => {
     }
   });
 
+  test("a Live that comes back with its tracks in another order never shows a neighbour's fader (#329)", async ({ page, browser }) => {
+    // Hand 1 and Hand 2 change places and get volumes of their own; every
+    // value a page draws of them meanwhile is recorded, a frame at a time.
+    // The FOH page has a context of its own: a cookie knows no port, so the
+    // two hubs' logins on 127.0.0.1 would replace each other.
+    await setSectors(FOH_DOC);
+    const context = await browser.newContext({ viewport: IPAD, baseURL: test.info().project.use.baseURL });
+    const foh = await context.newPage();
+    const errors: string[] = [];
+    foh.on("console", (m) => {
+      if (m.type() === "error" || m.type() === "warning") errors.push(m.text());
+    });
+    foh.on("pageerror", (e) => errors.push(String(e)));
+    await openSurface(foh);
+    await openMbc(page);
+    for (const p of [page, foh]) {
+      await expect.poll(() => faderValue(mbcStrip(p, "Hand 1").getByTestId("fader")), { timeout: UP }).toBeCloseTo(0.85, 3);
+      await p.evaluate(() => {
+        const seen: Record<string, string[]> = { "Hand 1": [], "Hand 2": [] };
+        (window as any).__drawn = seen;
+        const look = () => {
+          for (const label of Object.keys(seen)) {
+            const fader = document.querySelector(
+              `[data-testid="strip"][data-instance="mbc"][data-label="${label}"] [data-testid="fader"]`,
+            );
+            const value = fader?.getAttribute("data-value");
+            if (value && seen[label].at(-1) !== value) seen[label].push(value);
+          }
+          requestAnimationFrame(look);
+        };
+        look();
+      });
+    }
+    try {
+      await harness("/host/mbc/start", { site: "mbc-swapped" });
+      for (const p of [page, foh]) {
+        await expect.poll(() => faderValue(mbcStrip(p, "Hand 1").getByTestId("fader")), { timeout: UP }).toBeCloseTo(0.6, 3);
+        await expect.poll(() => faderValue(mbcStrip(p, "Hand 2").getByTestId("fader")), { timeout: UP }).toBeCloseTo(0.3, 3);
+        await frames(p);
+        const drawn: Record<string, string[]> = await p.evaluate(() => (window as any).__drawn);
+        const numbers = (label: string) => drawn[label].map((v) => Math.round(Number(v) * 100) / 100);
+        expect(numbers("Hand 1"), "Hand 1 draws its own values only").toEqual([0.85, 0.6]);
+        expect(numbers("Hand 2"), "Hand 2 draws its own values only").toEqual([0.85, 0.3]);
+        // The strips are back.
+        await expect(p.getByTestId("strip-hint")).toHaveCount(0, { timeout: UP });
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await harness("/host/mbc/start", { site: "mbc" });
+      await context.close();
+    }
+  });
+
+  test("a finger held on a fader while the tracks change places never moves a neighbour (#329)", async ({ page }) => {
+    // Hand 1's fader is held when its Live comes back with Hand 1 and
+    // Hand 2 the other way round; the finger moves on all the time.
+    await openMbc(page);
+    const fader = (label: string) => mbcStrip(page, label).getByTestId("fader");
+    await expect.poll(() => faderValue(fader("Hand 1")), { timeout: UP }).toBeCloseTo(0.85, 3);
+    const box = (await fader("Hand 1").boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(x, y + 24, { steps: 4 });
+      await expect.poll(() => faderValue(fader("Hand 1"))).toBeLessThan(0.84);
+      let there = false;
+      const back = harness("/host/mbc/start", { site: "mbc-swapped" }).finally(() => {
+        there = true;
+      });
+      for (let i = 0; !there; i++) await page.mouse.move(x, y + 24 + (i % 8));
+      await back;
+      // Until Hand 2 shows its own track again, and a little longer.
+      const deadline = Date.now() + UP;
+      let after = 0;
+      for (let i = 0; after < 40; i++) {
+        await page.mouse.move(x, y + 24 + (i % 8));
+        if (Math.abs((await faderValue(fader("Hand 2"))) - 0.3) < 0.001) after++;
+        else expect(Date.now(), "Hand 2 is back with its own volume").toBeLessThan(deadline);
+      }
+      // Hand 2 is the first track now: a write by the old number would have
+      // moved it.
+      live = await LiveClient.open();
+      expect(await live.get("mbc", VOLUME, "value")).toBeCloseTo(0.3, 3);
+    } finally {
+      await page.mouse.up();
+      await harness("/host/mbc/start", { site: "mbc" });
+    }
+  });
+
   for (const size of [IPAD, { width: 844, height: 390 }]) {
     test(`the FOH foot names its own Lives only and keeps its room at ${size.width} × ${size.height}`, async ({ page }) => {
       await page.setViewportSize(size);
       await openSurface(page);
-      const bearer = await token();
-      await until(() => mbcOnline(bearer), (on) => on, "mbc online on the FOH hub", UP);
+      const cookie = await login();
+      await until(() => mbcOnline(cookie), (on) => on, "mbc online on the FOH hub", UP);
       await expect(page.locator('[data-testid="badge"][data-instance="band"]')).toHaveAttribute("data-live", "on", { timeout: UP });
       if (size.width < 1000) {
         await page.getByTestId("thin-burger").dispatchEvent("pointerdown");

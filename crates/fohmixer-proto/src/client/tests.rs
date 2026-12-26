@@ -230,6 +230,7 @@ fn server_messages_round_trip() {
             linked: false,
             script_missing: false,
             smixer: false,
+            layout: None,
         },
         json!({"type": "instance", "name": "band", "online": true, "busy": false, "set_name": "Test Site"}),
     );
@@ -242,6 +243,7 @@ fn server_messages_round_trip() {
             linked: true,
             script_missing: false,
             smixer: false,
+            layout: None,
         },
         json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
                "linked": true}),
@@ -256,6 +258,7 @@ fn server_messages_round_trip() {
             linked: false,
             script_missing: true,
             smixer: false,
+            layout: None,
         },
         json!({"type": "instance", "name": "mbc", "online": false, "busy": false, "set_name": "",
                "script_missing": true}),
@@ -270,6 +273,7 @@ fn server_messages_round_trip() {
             linked: false,
             script_missing: false,
             smixer: true,
+            layout: None,
         },
         json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
                "smixer": true}),
@@ -453,6 +457,37 @@ fn the_served_protocol_range() {
     assert!(proto_ok(2));
     assert!(!proto_ok(1));
     assert!(!proto_ok(3));
+}
+
+#[test]
+fn an_instance_names_the_layout_its_places_are_in_and_a_page_what_it_shows() {
+    // #329. Without one (an older hub, none served) the key is left out.
+    let state = |layout| ServerMsg::Instance {
+        name: "mbc".into(),
+        online: true,
+        busy: false,
+        set_name: "set".into(),
+        linked: false,
+        script_missing: false,
+        smixer: false,
+        layout,
+    };
+    let wire = serde_json::to_value(state(Some(7))).unwrap();
+    assert_eq!(wire["layout"], 7);
+    assert_eq!(
+        serde_json::from_value::<ServerMsg>(wire).unwrap(),
+        state(Some(7))
+    );
+    let wire = serde_json::to_value(state(None)).unwrap();
+    assert_eq!(wire.get("layout"), None);
+    assert_eq!(
+        serde_json::from_value::<ServerMsg>(wire).unwrap(),
+        state(None)
+    );
+    round_trip_client(
+        ClientMsg::Shows { rev: 7 },
+        json!({"type": "shows", "rev": 7}),
+    );
 }
 
 #[test]
@@ -733,15 +768,12 @@ fn api_bodies_round_trip() {
                 port: 443,
                 bound: true,
                 bind_error: None,
-                serving: true,
-                cert_names: vec!["foh.example.org".into()],
-                not_after: Some(1_800_000_000),
-                days_left: Some(60),
-                cert_error: None,
-                acme: true,
-                acme_error: Some("no Cloudflare API token".into()),
-                acme_failures: 2,
-                last_issued: Some(1_790_000_000),
+                cert: CertStatus {
+                    serving: true,
+                    not_after: Some(1_800_000_000),
+                    days_left: Some(60),
+                    error: Some("no Cloudflare API token".into()),
+                },
             }),
             access: true,
             tunnel: Some(TunnelStatus {
@@ -789,13 +821,9 @@ fn api_bodies_round_trip() {
             checked: Some(1_790_000_100),
             cert: CertStatus {
                 serving: true,
-                cert_names: vec!["ableset.example.org".into()],
                 not_after: Some(1_800_000_000),
                 days_left: Some(89),
-                cert_error: None,
-                acme_error: None,
-                acme_failures: 0,
-                last_issued: Some(1_790_000_000),
+                error: None,
             },
             sockets: 2,
         }),
@@ -1090,6 +1118,10 @@ fn api_bodies_round_trip() {
             automation: false,
             read_only: true,
         },
+        login: LoginStatus {
+            pins: vec!["mbc".into()],
+            error: Some("no engineer PIN".into()),
+        },
     };
     let json = serde_json::to_value(&status).unwrap();
     assert_eq!(json["link"]["listen"], "10.0.0.5:39201");
@@ -1105,6 +1137,17 @@ fn api_bodies_round_trip() {
             .unwrap()
             .stream_proof,
         StreamProofStatus::default()
+    );
+    // #321: who can log in, the defaults for an older hub.
+    assert_eq!(
+        json["login"],
+        json!({"pins": ["mbc"], "error": "no engineer PIN"})
+    );
+    let mut no_login = json.clone();
+    no_login.as_object_mut().unwrap().remove("login");
+    assert_eq!(
+        serde_json::from_value::<HubStatus>(no_login).unwrap().login,
+        LoginStatus::default()
     );
     // #220: claps, the defaults for an older hub.
     assert_eq!(json["claps"]["state"], "clip");
@@ -1362,7 +1405,12 @@ fn api_bodies_round_trip() {
         serde_json::from_value::<HubStatus>(older).unwrap().songmap,
         vec![]
     );
-    assert_eq!(json["remote"]["https"]["days_left"], 60);
+    // The certificate's fields stand beside the port's.
+    assert_eq!(
+        json["remote"]["https"],
+        json!({"port": 443, "bound": true, "bind_error": null, "serving": true,
+               "not_after": 1_800_000_000, "days_left": 60, "error": "no Cloudflare API token"})
+    );
     assert_eq!(json["remote"]["tunnel"]["ready_connections"], 4);
     assert_eq!(json["remote"]["access"], json!(true));
     assert_eq!(
@@ -1475,35 +1523,9 @@ fn api_bodies_round_trip() {
                "error": "not found: tracks[name=Nobody #]"})
     );
     assert_eq!(serde_json::from_value::<HubStatus>(json).unwrap(), status);
-    let auth = AuthResponse {
-        token: "t".into(),
-        expires_in: 60,
-        role: None,
-    };
     assert_eq!(
-        serde_json::to_value(&auth).unwrap(),
-        json!({"token": "t", "expires_in": 60})
-    );
-    let mbc = AuthResponse {
-        token: "t".into(),
-        expires_in: 60,
-        role: Some(crate::roles::Role::Mbc),
-    };
-    assert_eq!(
-        serde_json::to_value(&mbc).unwrap(),
-        json!({"token": "t", "expires_in": 60, "role": "mbc"})
-    );
-    assert_eq!(
-        serde_json::from_value::<AuthResponse>(json!({"token": "t", "expires_in": 60})).unwrap(),
-        auth
-    );
-    assert_eq!(
-        serde_json::from_value::<AuthRequest>(json!({"pin": "2468"})).unwrap(),
-        AuthRequest { pin: "2468".into() }
-    );
-    assert_eq!(
-        serde_json::to_value(ApiError::new("INVALID_PIN", "Invalid PIN")).unwrap(),
-        json!({"code": "INVALID_PIN", "message": "Invalid PIN"})
+        serde_json::to_value(ApiError::new("ROLE", "Not allowed")).unwrap(),
+        json!({"code": "ROLE", "message": "Not allowed"})
     );
 }
 
@@ -2313,6 +2335,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         takes: None,
         review: None,
         stream_proof: StreamProofStatus::default(),
+        login: LoginStatus::default(),
     };
     let mut json = serde_json::to_value(&status).unwrap();
     assert!(json.get("link").is_none(), "no [link]: no field");
