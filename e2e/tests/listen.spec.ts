@@ -2,6 +2,7 @@ import type { Locator, Page, WebSocket, WebSocketRoute } from "@playwright/test"
 import { test, expect } from "./support/fixtures";
 import {
   BASE,
+  HUB_SOCKET,
   MBC_MARKERS,
   fixtureLayout,
   harness,
@@ -344,12 +345,22 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     const detail = await openDetail(page, HAND2.name);
     await key(detail).click();
     await plays(page, 10);
+    // Lost is for a second only: what the page shows is written down.
+    await page.evaluate(() => {
+      const seen = new Set<string>();
+      (window as unknown as { __seen: Set<string> }).__seen = seen;
+      new MutationObserver(() => {
+        const of = (id: string) => document.querySelector(`[data-testid="${id}"]`);
+        const listen = of("listen-key");
+        seen.add([listen?.getAttribute("data-state"), listen?.getAttribute("aria-pressed"), of("listen-line")?.textContent].join("|"));
+      }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    const seen = () => page.evaluate(() => [...(window as unknown as { __seen: Set<string> }).__seen]);
     isDead = true;
-    await expect(key(detail)).toHaveAttribute("data-state", "lost", { timeout: 10_000 });
-    await expect(key(detail)).toHaveAttribute("aria-pressed", "true");
-    await expect(footLine(page)).toHaveText(`${HAND2.label}: reconnecting`);
+    await until(async () => sockets.length, (n) => n === 2, "another connection", 15_000);
     await expect(key(detail)).toHaveAttribute("data-state", "listening", { timeout: 10_000 });
     await plays(page, 10);
+    expect(await seen()).toContain(`lost|true|${HAND2.label}: reconnecting`);
     expect(sockets.length).toBe(2);
     await key(detail).click();
   });
@@ -408,15 +419,26 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await key(detail).click();
   });
 
-  test("a marker strip (its track by place) is heard by its track's name in Live", async ({ page }) => {
-    const cookie = await login();
-    await openSurface(page);
-    try {
+  test.describe("a marker strip (its track by place)", () => {
+    async function openMarkers(page: Page) {
+      await openSurface(page);
       await harness("/hub/layout", { layout: withMarkers() });
       await selectPage(page, "foh");
       expect(await hostLine("band", `tuner track 1 set '"Vox 1" +G:MARKERS'`)).toBe("TUNER 1");
       const marker = page.locator('.slot[data-group="markers"] [data-testid="strip"][data-label="Vox 1"]');
       await expect(marker).toHaveAttribute("data-track", "#2");
+    }
+
+    test.afterEach(async () => {
+      await hostLine("band", "tuner track 1 remove");
+      await harness("/hub/layout/reset");
+      const cookie = await login();
+      await until(async () => (await hubStatus(cookie)).layout.markers.found, (n: number) => n === MBC_MARKERS, "the Tuner markers gone", 10_000);
+    });
+
+    test("is heard by its track's name in Live", async ({ page }) => {
+      const cookie = await login();
+      await openMarkers(page);
       let detail = await openDetail(page, "#2");
       await key(detail).click();
       // The page read the track's name (Hand2 #) before it asked the hub.
@@ -433,31 +455,41 @@ test.describe("Listen to a fader in the browser (#210)", () => {
       await expect(footLine(page)).toHaveText("listening Vox 1");
       await key(detail).click();
       await expect(footLine(page)).toHaveCount(0);
-      await until(() => hubTarget(cookie), (t) => t === null, "the hub stopped sending");
+    });
 
-      // Stopped before Live has said the track's name: nothing is asked for.
+    test("stopped before Live has said its track's name is asked for nowhere", async ({ page }) => {
+      const cookie = await login();
       const since = Date.now();
       const sockets = audioSockets(page);
-      await hostLine("band", "stall 2000");
+      // Live's answers to what the page reads, held back once `isSlow`.
+      const held: (() => void)[] = [];
+      let isSlow = false;
+      await page.routeWebSocket(HUB_SOCKET, (ws) => {
+        ws.connectToServer().onMessage((message) => {
+          const isAnswer = typeof message === "string" && message.includes('"type":"result"');
+          if (isSlow && isAnswer) held.push(() => ws.send(message));
+          else ws.send(message);
+        });
+      });
+      await openMarkers(page);
+      const detail = await openDetail(page, "#2");
+      isSlow = true;
       await key(detail).click();
       await expect(footLine(page)).toHaveText("listening Vox 1");
+      await until(async () => held.length, (n) => n > 0, "Live's answer");
       await key(detail).click();
       await expect(footLine(page)).toHaveCount(0);
+      for (const send of held) send();
       await playerStopped(page, sockets);
-      const answered = (es: any[]) => es.some((e) => e.what === "answer");
       const steps = await until(
         async () => pageEvents(await hubEvents()).filter((e) => e.ev === "listen" && e.t >= since),
-        answered,
+        (es) => es.some((e) => e.what === "answer"),
         "Live's late answer",
         15000,
       );
       expect(steps.filter((e) => e.what === "answer").map((e) => e.phase)).toEqual(["off"]);
       expect(await hubTarget(cookie)).toBeNull();
-    } finally {
-      await hostLine("band", "tuner track 1 remove");
-      await harness("/hub/layout/reset");
-      await until(async () => (await hubStatus(cookie)).layout.markers.found, (n: number) => n === MBC_MARKERS, "the Tuner markers gone", 10_000);
-    }
+    });
   });
 });
 
