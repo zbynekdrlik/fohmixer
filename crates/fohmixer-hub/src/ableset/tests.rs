@@ -22,8 +22,9 @@ use tokio_tungstenite::tungstenite::{self, Message};
 
 use super::*;
 use crate::config::{DEFAULT_ABLESET_TITLE, DEFAULT_ABLESET_UPSTREAM};
+use crate::https::Https;
+use crate::test_certs::{TestCa, connect, shown};
 use crate::test_keys::{KeyServer, claims, jwks, key, sign};
-use crate::tls::test_certs::{TestCa, connect};
 use crate::ws::tests::logged;
 
 const NAME: &str = "ableset.example.org";
@@ -749,6 +750,17 @@ async fn a_request_over_the_limit_is_503_at_once_its_slot_held_while_an_answer_s
     assert_eq!(text_of(next).await, "fake /p");
 }
 
+/// The HTTPS listener with the certificate the hub keeps for [`NAME`], one
+/// the hub itself does not know of: the plain one sends nobody to it.
+async fn https_beside(hub: &Hub, header_read: Duration) -> Https {
+    let socket = Https::listen("127.0.0.1:0".parse().unwrap()).unwrap();
+    let certificates = crate::https::certificates(&hub.config, &hub.remote);
+    let app = crate::https_router(hub.clone());
+    let https = Https::serve(socket, app, certificates, header_read).unwrap();
+    shown(&hub.remote, NAME).await;
+    https
+}
+
 /// A hub with `[tls]`, `[ableset]` at `upstream` with the audiences `aud`,
 /// and `[access]` from `keys`.
 fn hub_with(dir: &std::path::Path, upstream: &str, keys: Option<&KeyServer>, aud: &[&str]) -> Hub {
@@ -1228,27 +1240,19 @@ async fn the_plain_listener_redirects_ablesets_name_once_its_certificate_serves(
     let upstream = fake().await;
     let dir = tempfile::tempdir().unwrap();
     let hub = hub_with(dir.path(), &upstream, None, &[]);
-    let https =
-        Arc::new(crate::https::Https::bind("127.0.0.1:0".parse().unwrap(), Router::new()).unwrap());
-    let _ = hub.https.set(Arc::clone(&https));
-    let ca = crate::tls::test_certs::TestCa::new();
-    let now = crate::events::now_secs() as i64;
-    let serve = |slot: Slot, name: &str| {
-        let (chain, key) = ca.leaf(&[name], now - 3600, now + 86_400);
-        let pem = crate::tls::checked(chain, key, name).unwrap();
-        https.set_cert(slot, name, &pem).unwrap();
-    };
+    let port = crate::test_certs::bare(&hub);
+    let serve = |name: &str| hub.remote.told(crate::test_certs::good(name));
     let host = format!("{NAME}:8480");
     let ask = || get_from(&host, "/x?y=1", "10.0.0.5", &[]);
     // Not while AbleSet's certificate is not served: no certificate, then
     // only the [tls] name's.
     assert_eq!(text_of(plain(&hub, ask()).await).await, "fake /x?y=1");
-    serve(Slot::Primary, TLS_NAME);
+    serve(TLS_NAME);
     assert_eq!(text_of(plain(&hub, ask()).await).await, "fake /x?y=1");
-    serve(Slot::AbleSet, NAME);
+    serve(NAME);
     let redirected = plain(&hub, ask()).await;
     assert_eq!(redirected.status(), StatusCode::TEMPORARY_REDIRECT);
-    let location = format!("https://{NAME}:{}/x?y=1", https.addr().port());
+    let location = format!("https://{NAME}:{port}/x?y=1");
     assert_eq!(redirected.headers()[header::LOCATION], location.as_str());
     assert_eq!(policies(redirected.headers()), [OURS]);
     // Never a tunnel request (refused here: no AbleSet audience), never on
@@ -1562,18 +1566,9 @@ async fn a_websocket_of_ablesets_name_is_a_byte_tunnel_on_both_listeners_until_a
     assert_eq!(refused(socket(lan().await, &url, &tunnel).await), 403);
     // HTTPS by AbleSet's name (SNI): AbleSet's close reaches the page.
     let ca = TestCa::new();
-    let now = crate::events::now_secs() as i64;
-    let https = crate::https::Https::bind(
-        "127.0.0.1:0".parse().unwrap(),
-        crate::https_router(hub.clone()),
-    )
-    .unwrap();
-    for (slot, name) in [(Slot::Primary, TLS_NAME), (Slot::AbleSet, NAME)] {
-        let (chain, key) = ca.leaf(&[name], now - 3600, now + 86_400);
-        let pem = crate::tls::checked(chain, key, name).unwrap();
-        https.set_cert(slot, name, &pem).unwrap();
-    }
-    let tls = connect(https.addr(), NAME, &ca.pem, true).await.unwrap();
+    ca.keep(&hub.config, NAME);
+    let https = https_beside(&hub, crate::HEADER_READ).await;
+    let tls = connect(https.addr(), NAME, &ca, true).await.unwrap();
     let secure = format!("wss://{NAME}/socket.io/?EIO=4");
     let (mut ws, _) = socket(tls, &secure, &[]).await.unwrap();
     let over = Message::text("over tls");
@@ -2600,19 +2595,9 @@ async fn a_tunnel_outlives_the_header_read_bound_on_both_listeners() {
     let hub = hub_with(dir.path(), &upstream, None, &[]);
     let bound = Duration::from_millis(300);
     let plain = listen_with(crate::app_router(hub.clone()), bound).await;
-    let https = crate::https::Https::bind(
-        "127.0.0.1:0".parse().unwrap(),
-        crate::https_router(hub.clone()),
-    )
-    .unwrap()
-    .header_read(bound);
     let ca = TestCa::new();
-    let now = crate::events::now_secs() as i64;
-    for (slot, name) in [(Slot::Primary, TLS_NAME), (Slot::AbleSet, NAME)] {
-        let (chain, key) = ca.leaf(&[name], now - 3600, now + 86_400);
-        let pem = crate::tls::checked(chain, key, name).unwrap();
-        https.set_cert(slot, name, &pem).unwrap();
-    }
+    ca.keep(&hub.config, NAME);
+    let https = https_beside(&hub, bound).await;
     // The bound is live on both listeners: a head that stops half way is
     // closed after it.
     let half = b"GET / HTTP/1.1\r\nHost: x\r\n";
@@ -2620,7 +2605,7 @@ async fn a_tunnel_outlives_the_header_read_bound_on_both_listeners() {
     tokio::io::AsyncWriteExt::write_all(&mut lan, half)
         .await
         .unwrap();
-    let mut tls = connect(https.addr(), NAME, &ca.pem, true).await.unwrap();
+    let mut tls = connect(https.addr(), NAME, &ca, true).await.unwrap();
     tokio::io::AsyncWriteExt::write_all(&mut tls, half)
         .await
         .unwrap();
@@ -2638,7 +2623,7 @@ async fn a_tunnel_outlives_the_header_read_bound_on_both_listeners() {
     let url = format!("ws://{NAME}:{}/socket.io/?EIO=4", plain.port());
     let lan = TcpStream::connect(plain).await.unwrap();
     let (mut ws, _) = socket(lan, &url, &[]).await.unwrap();
-    let tls = connect(https.addr(), NAME, &ca.pem, true).await.unwrap();
+    let tls = connect(https.addr(), NAME, &ca, true).await.unwrap();
     let secure = format!("wss://{NAME}/socket.io/?EIO=4");
     let (mut wss, _) = socket(tls, &secure, &[]).await.unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;

@@ -7,8 +7,12 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
+use wstack_https::{Certificate, Store, Token, sealed};
+
+use crate::config::Config;
+use crate::https::{TLS_DIR, stores};
 use crate::login::PINS_FILE;
-use crate::secrets::{SECRETS_DIR, create_private, stored};
+use crate::secrets::{SEALED_EXT, SECRETS_DIR, create_private, stored};
 
 /// The PIN hashes of before, in the secrets' folder: `{"engineer": …, "mbc": …}`.
 const OLD_PINS: &str = "pin_hashes.json";
@@ -47,6 +51,72 @@ pub fn pins(data_dir: &Path, to: &Path) -> io::Result<()> {
     create_private(&new, &serde_json::to_vec_pretty(&hashes)?)?;
     let names: Vec<&String> = hashes.keys().collect();
     tracing::info!(?names, "took over the PINs of the hub before");
+    Ok(())
+}
+
+/// Takes the certificates of before, with their keys, and the Cloudflare
+/// token to where they are kept now. What cannot be taken costs only itself:
+/// the log says why, and a new certificate is asked for.
+pub fn https(config: &Config) {
+    let tls = config.data_dir.join(TLS_DIR);
+    let ableset = config.ableset.iter().map(|_| tls.join("ableset"));
+    let sites = config.sites.keys().map(|name| {
+        let folder = format!("site-{}", name.to_ascii_lowercase());
+        tls.join("sites").join(folder)
+    });
+    let folders = std::iter::once(tls.clone()).chain(ableset).chain(sites);
+    for ((name, store), folder) in stores(config).into_iter().zip(folders) {
+        if folder == tls
+            && let Err(why) = token(&config.data_dir, &store)
+        {
+            tracing::warn!("the Cloudflare token of the hub before is not taken over: {why}");
+        }
+        if let Err(why) = certificate(&folder, &store, &name) {
+            tracing::warn!(
+                name,
+                "the certificate of the hub before is not taken over: {why}"
+            );
+        }
+    }
+}
+
+/// The Cloudflare token of before, unless one is kept already.
+fn token(data_dir: &Path, store: &Store) -> Result<(), String> {
+    if !matches!(store.token(), Ok(None)) {
+        return Ok(());
+    }
+    let old = data_dir
+        .join(SECRETS_DIR)
+        .join(format!("cloudflare_token.{SEALED_EXT}"));
+    let Some(text) = sealed::read(&old).map_err(|e| format!("{}: {e}", old.display()))? else {
+        return Ok(());
+    };
+    let token = Token::read(&text[..]).map_err(|e| format!("{}: {e}", old.display()))?;
+    store.keep_token(&token)?;
+    tracing::info!("took over the Cloudflare token of the hub before");
+    Ok(())
+}
+
+/// The certificate for `name` in the `folder` of before, unless one is kept
+/// already.
+fn certificate(folder: &Path, store: &Store, name: &str) -> Result<(), String> {
+    if !matches!(store.certificate(name), Ok(None)) {
+        return Ok(());
+    }
+    let read = |file: &str| {
+        let path = folder.join(file);
+        let bytes = stored(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = bytes.map(String::from_utf8).transpose();
+        // The error itself would have the key in it.
+        text.map_err(|_| format!("{}: it is no text", path.display()))
+    };
+    let (Some(chain), Some(key)) = (read("cert.pem")?, read("key.pem")?) else {
+        return Ok(());
+    };
+    let old = Certificate::read(format!("{chain}\n{key}"), name)
+        .map_err(|why| format!("{}: {why}", folder.display()))?;
+    store.keep_certificate(&old)?;
+    tracing::info!(name, "took over the certificate of the hub before");
     Ok(())
 }
 

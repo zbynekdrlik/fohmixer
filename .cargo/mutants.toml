@@ -11,12 +11,7 @@ profile = "mutants"
 test_tool = "nextest"
 
 exclude_globs = [
-  # Windows-only DPAPI calls (copied from iemmixer): not compiled on the
-  # Linux runners; the `windows` CI job builds them and runs the `pepper::`,
-  # `sealed::` and `cf_token::` tests against them.
-  "crates/fohmixer-hub/src/dpapi.rs",
-  # The Pro-Q 4 screen's Windows window backend (#71 PR E, as dpapi.rs): not
-  # compiled on the Linux runners; the `windows` CI job lints it and runs
+  # The Pro-Q 4 screen's Windows window backend (#71 PR E): not compiled on the Linux runners; the `windows` CI job lints it and runs
   # its `plugwin::win::` tests and the eq-probe CLI test against it, and the
   # PC run of `fohmixer-hub eq-probe` against Carla's bridge drives every
   # call (.claude/rules/plugin-window.md). Its decisions (the phases' flags
@@ -34,7 +29,7 @@ exclude_globs = [
   # decisions are the tested capture/display.rs (the monitors, the frames
   # a grab uses and holds, the editor's box in a monitor's frame).
   "crates/fohmixer-hub/src/plugwin/wgc_display.rs",
-  # The UDP table's read (#264, as dpapi.rs): Windows only; the `windows`
+  # The UDP table's read (#264): Windows only; the `windows`
   # job lints it. Its decisions are the tested udp_table.rs (`rows_of`,
   # `port_of`), poll_ports.rs (`shared_by_processes`) and lufs_udp.rs
   # (`os_moves`).
@@ -133,9 +128,9 @@ exclude_re = [
   # message's) and added on_binary (a Pro-Q 4 frame: heard, then on_frame);
   # eq.spec.ts draws the frames.
   # #184 added log_out (LOG OUT) beside logout, both through end_session
-  # (the store stopped, the token forgotten, the login shown); roles.spec.ts
-  # logs out and finds the login with no token kept.
-  "fohmixer-ui/src/store/live\\.rs.*(replace|in) LiveStore::(new|start|stop|stopped|token|logout|log_out|end_session|connect|retry|show_layout|open_socket|watch|drop_socket|on_close|heard|on_text|on_binary|on_hello|on_instance|on_layout|apply|mark_pending|slots_of|mark_stale|forget_unwanted|send|send_text|send_sub|slot|slot_signal|set_wanted|cmd|finish|set_hub|range|fetch_ranges|fetch_range)( |$)",
+  # (the store stopped, the login shown); roles.spec.ts logs out and finds
+  # the login, and that the cookie of before opens nothing (#321).
+  "fohmixer-ui/src/store/live\\.rs.*(replace|in) LiveStore::(new|start|stop|stopped|logout|log_out|end_session|connect|retry|show_layout|open_socket|watch|drop_socket|on_close|heard|on_text|on_binary|on_hello|on_instance|on_layout|apply|mark_pending|slots_of|mark_stale|forget_unwanted|send|send_text|send_sub|slot|slot_signal|set_wanted|cmd|finish|set_hub|range|fetch_ranges|fetch_range)( |$)",
   # store/live/live_down.rs (#178): a Live that is down, the store's glue,
   # one function at a time: word_of and instance_of (reads of the store's
   # signals), judging_slots (the wanted slots whose target judges_set, the
@@ -298,9 +293,10 @@ exclude_re = [
   # Pro-Q 4 screen never does, closed it does.
   "fohmixer-ui/src/store/live/idle\\.rs.*(replace|in) LiveStore::(listen_idle|unlisten_idle|end_idle|touched|tick_idle|sync_visibility|turn_idle|meter_ms|send_idle|idle_hello|ping_now)( |$)",
   "fohmixer-ui/src/store/live\\.rs.*(replace|in) (Socket::open|Socket::buffered|Socket::close|Inner::new|Inner::ping)( |$)",
-  # auth.rs: local storage and the login request (login_outcome, login_body
-  # and LoginError::message are the tested decisions).
-  "fohmixer-ui/src/auth\\.rs.*(replace|in) (stored_token|login)( |$)",
+  # auth.rs: who is in, asked of the hub until it answers (session_of is the
+  # tested decision); login.spec.ts reloads a page that is in and one whose
+  # hub does not answer.
+  "fohmixer-ui/src/auth\\.rs.*(replace|in) ask( |$)",
   # app.rs: the address bar (history.replaceState); page_path is tested.
   "fohmixer-ui/src/app\\.rs.*(replace|in) show_path( |$)",
   # components: the failure flash (a timer) and a flag write through the

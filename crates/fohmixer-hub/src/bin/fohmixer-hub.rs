@@ -5,7 +5,7 @@
 //!   fohmixer-hub pin set-mbc            the same for the MBC operator's PIN (#184); the two
 //!                                       PINs must differ (exit 2)
 //!   fohmixer-hub cloudflare set-token   read a Cloudflare API token from stdin, store it sealed
-//!                                       (the ACME client's DNS-01 records, #17)
+//!                                       (its records at Cloudflare prove the names, #17)
 //!   fohmixer-hub link set-secret        read the instance link's secret (32 bytes in base64)
 //!   fohmixer-hub automation set-token   read the automation token of POST /api/scene (#207)
 //!                                       from stdin, store it sealed (#184): exit 0, 2 for a bad one
@@ -126,7 +126,7 @@ fn pin_command(role: Role) -> ExitCode {
 /// error. The token is never printed.
 fn token_command() -> ExitCode {
     let stdin = std::io::stdin();
-    match fohmixer_hub::cf_token::run(&data_dir(), stdin.lock()) {
+    match fohmixer_hub::https::set_token(&data_dir(), stdin.lock()) {
         Ok(()) => {
             eprintln!("fohmixer-hub: stored the Cloudflare API token (sealed)");
             ExitCode::SUCCESS

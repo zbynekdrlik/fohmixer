@@ -733,15 +733,12 @@ fn api_bodies_round_trip() {
                 port: 443,
                 bound: true,
                 bind_error: None,
-                serving: true,
-                cert_names: vec!["foh.example.org".into()],
-                not_after: Some(1_800_000_000),
-                days_left: Some(60),
-                cert_error: None,
-                acme: true,
-                acme_error: Some("no Cloudflare API token".into()),
-                acme_failures: 2,
-                last_issued: Some(1_790_000_000),
+                cert: CertStatus {
+                    serving: true,
+                    not_after: Some(1_800_000_000),
+                    days_left: Some(60),
+                    error: Some("no Cloudflare API token".into()),
+                },
             }),
             access: true,
             tunnel: Some(TunnelStatus {
@@ -789,13 +786,9 @@ fn api_bodies_round_trip() {
             checked: Some(1_790_000_100),
             cert: CertStatus {
                 serving: true,
-                cert_names: vec!["ableset.example.org".into()],
                 not_after: Some(1_800_000_000),
                 days_left: Some(89),
-                cert_error: None,
-                acme_error: None,
-                acme_failures: 0,
-                last_issued: Some(1_790_000_000),
+                error: None,
             },
             sockets: 2,
         }),
@@ -1377,7 +1370,12 @@ fn api_bodies_round_trip() {
         serde_json::from_value::<HubStatus>(older).unwrap().songmap,
         vec![]
     );
-    assert_eq!(json["remote"]["https"]["days_left"], 60);
+    // The certificate's fields stand beside the port's.
+    assert_eq!(
+        json["remote"]["https"],
+        json!({"port": 443, "bound": true, "bind_error": null, "serving": true,
+               "not_after": 1_800_000_000, "days_left": 60, "error": "no Cloudflare API token"})
+    );
     assert_eq!(json["remote"]["tunnel"]["ready_connections"], 4);
     assert_eq!(json["remote"]["access"], json!(true));
     assert_eq!(

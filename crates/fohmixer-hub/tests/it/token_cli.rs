@@ -1,5 +1,5 @@
 //! `fohmixer-hub cloudflare set-token` end to end (#17): the token is read
-//! from stdin, stored sealed in the data folder's `secrets/`, and never
+//! from stdin, stored sealed beside the certificates it is for, and never
 //! printed.
 
 use std::io::Write;
@@ -44,9 +44,8 @@ fn set_token_stores_the_token_sealed_and_never_prints_it() {
         !stderr.contains(&token()) && out.stdout.is_empty(),
         "never printed"
     );
-    let secrets = dir.path().join("secrets");
-    let loaded = fohmixer_hub::cf_token::load(&secrets).unwrap().unwrap();
-    assert_eq!(loaded.expose(), token());
+    let store = wstack_https::Store::new(&dir.path().join("tls"));
+    assert_eq!(store.token().unwrap().unwrap().secret(), token());
 }
 
 #[test]
@@ -54,8 +53,8 @@ fn a_bad_token_is_rejected_with_exit_2() {
     let dir = tempfile::tempdir().unwrap();
     let out = run_token(dir.path(), "not a token\n");
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("a Cloudflare API token is one line"));
-    assert!(!dir.path().join("secrets").exists());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("a token is one line"));
+    assert!(!dir.path().join("tls").exists());
 }
 
 #[test]

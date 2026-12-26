@@ -89,7 +89,7 @@ use crate::events::EventLog;
 use crate::ration::Ration;
 pub use crate::ration::{CLIENT_TEXT, clip};
 use crate::ws::Opener;
-use crate::{Hub, login, routes, tls::Slot};
+use crate::{Hub, login, routes};
 
 pub mod link;
 pub mod proxy;
@@ -1451,18 +1451,15 @@ pub fn refusal(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Failur
 /// The plain-HTTP listener's redirect of AbleSet's name to HTTPS (307),
 /// under `[tls] redirect_http`, once its certificate serves.
 async fn https_redirect(State(hub): State<Hub>, request: Request, next: Next) -> Response {
-    let serving = hub
-        .https
-        .get()
-        .filter(|https| https.serves(Slot::AbleSet))
-        .map(|https| https.addr().port());
     let name = hub
         .config
         .ableset
         .as_ref()
+        .map(|ableset| &ableset.name)
         .filter(|_| hub.config.tls.as_ref().is_some_and(|tls| tls.redirect_http));
     let (host, proxied, path) = routes::redirect_inputs(&request);
-    let target = name.and_then(|cfg| routes::redirect_to(host, proxied, &cfg.name, serving, path));
+    let target =
+        name.and_then(|name| routes::redirect_to(host, proxied, name, hub.https_port(name), path));
     match target {
         Some(location) => axum::response::Redirect::temporary(&location).into_response(),
         None => next.run(request).await,

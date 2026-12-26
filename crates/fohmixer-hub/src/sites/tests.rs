@@ -15,7 +15,6 @@ use super::*;
 use crate::ableset::tests::{
     ends, get_from, headers, listen, plain, refused, request, round_trip, socket, text_of,
 };
-use crate::tls::test_certs::TestCa;
 
 const TLS_NAME: &str = "foh.example.org";
 const NAME: &str = "mixer.example.org";
@@ -159,24 +158,16 @@ async fn only_the_local_network_reaches_a_site() {
 async fn the_plain_listener_sends_a_site_to_https_once_its_own_certificate_serves() {
     let dir = tempfile::tempdir().unwrap();
     let hub = hub_with(dir.path(), &app().await);
-    let at = "127.0.0.1:0".parse().unwrap();
-    let https = Arc::new(crate::https::Https::bind(at, Router::new()).unwrap());
-    let _ = hub.https.set(Arc::clone(&https));
-    let ca = TestCa::new();
-    let now = crate::events::now_secs() as i64;
-    let serve = |slot: Slot, name: &str| {
-        let (chain, key) = ca.leaf(&[name], now - 3600, now + 86_400);
-        let pem = crate::tls::checked(chain, key, name).unwrap();
-        https.set_cert(slot, name, &pem).unwrap();
-    };
+    let port = crate::test_certs::bare(&hub);
+    let serve = |name: &str| hub.remote.told(crate::test_certs::good(name));
     let ask = || async { plain(&hub, get_from(NAME, "/x?y=1", LAN, &[])).await };
-    serve(Slot::Primary, TLS_NAME);
-    serve(Slot::Site(1), "notes.example.org");
+    serve(TLS_NAME);
+    serve("notes.example.org");
     assert_eq!(text_of(ask().await).await, "app /x?y=1");
-    serve(Slot::Site(0), NAME);
+    serve(NAME);
     let moved = ask().await;
     assert_eq!(moved.status(), StatusCode::TEMPORARY_REDIRECT);
-    let to = format!("https://{NAME}:{}/x?y=1", https.addr().port());
+    let to = format!("https://{NAME}:{port}/x?y=1");
     assert_eq!(moved.headers()[header::LOCATION], to.as_str());
     let over_https = crate::https_router(hub.clone())
         .oneshot(get_from(NAME, "/x?y=1", LAN, &[]))

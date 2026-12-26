@@ -1,5 +1,5 @@
 //! Remote access through the real listeners (#17): the HTTPS listener of
-//! the public name serves the stored certificate next to the plain-HTTP
+//! the public name serves the certificate it keeps next to the plain-HTTP
 //! one (the client WebSocket over TLS too), the plain-HTTP listener
 //! redirects the name and stays the emergency path by IP, `/api/status`
 //! reports it, and the Access check is live on the real listener (the peer
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crate::support::{TestHub, upgrade};
 use fohmixer_hub::ableset::{CLOSE_BOUND, STOPPED};
 use fohmixer_hub::config::{AbleSetCfg, Config, PresenterCfg, TlsCfg};
-use fohmixer_proto::client::ServerMsg;
+use fohmixer_proto::client::{HubStatus, ServerMsg};
 use futures_util::{SinkExt, StreamExt};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use rustls::pki_types::{CertificateDer, ServerName};
@@ -48,9 +48,31 @@ fn certificate() -> (CertificateDer<'static>, String, String) {
     certificate_for(NAME)
 }
 
+/// Keeps a certificate (chain, key) in `folder` as a hub does.
+fn keep(folder: &std::path::Path, (chain, key): (&str, &str)) {
+    let file = folder.join("certificate.sealed");
+    wstack_https::sealed::write(&file, format!("{chain}{key}").as_bytes()).unwrap();
+}
+
+/// The status of `hub` once each of its first `names` names has shown its
+/// certificate: the `[tls]` one, then AbleSet's.
+async fn shown(hub: &TestHub, names: usize) -> HubStatus {
+    let all = |status: &HubStatus| {
+        let tls = status.remote.https.iter().map(|https| &https.cert);
+        let certs = tls.chain(status.ableset.iter().map(|ableset| &ableset.cert));
+        certs.filter(|cert| cert.serving).count() >= names
+    };
+    hub.status_until(Duration::from_secs(5), all).await
+}
+
+/// The HTTPS port of `hub`, once its `[tls]` name's certificate is shown.
+async fn https_port(hub: &TestHub) -> u16 {
+    shown(hub, 1).await.remote.https.unwrap().port
+}
+
 /// A hub with `[tls]` NAME on an ephemeral port, and the certificate
-/// `stored` (chain, key) in its store when given; with `ableset`, also
-/// `[ableset]` ABLESET and that certificate in its store (#90).
+/// `stored` (chain, key) kept by it when given; with `ableset`, also
+/// `[ableset]` ABLESET and that certificate (#90).
 async fn hub(
     dir: &std::path::Path,
     stored: Option<(&str, &str)>,
@@ -68,11 +90,9 @@ async fn hub_to(
     upstream: &str,
 ) -> TestHub {
     let tls_dir = dir.join("tls");
-    for (folder, pair) in [(tls_dir.join("ableset"), ableset), (tls_dir, stored)] {
-        if let Some((chain, key)) = pair {
-            std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join("cert.pem"), chain).unwrap();
-            std::fs::write(folder.join("key.pem"), key).unwrap();
+    for (folder, pair) in [(tls_dir.join(ABLESET), ableset), (tls_dir, stored)] {
+        if let Some(pair) = pair {
+            keep(&folder, pair);
         }
     }
     let mut config = Config::defaults(dir);
@@ -169,12 +189,10 @@ async fn the_public_name_is_served_over_https_next_to_plain_http() {
     let dir = tempfile::tempdir().unwrap();
     let (ca, chain, key) = certificate();
     let hub = hub(dir.path(), Some((&chain, &key)), None).await;
-    let status = hub.status().await;
+    let status = shown(&hub, 1).await;
     let https = status.remote.https.clone().expect("the HTTPS listener");
-    assert!(https.serving, "{status:?}");
     assert_ne!(https.port, 0);
     assert_ne!(https.port, hub.addr.port());
-    assert_eq!(https.cert_names, vec![NAME.to_string()]);
     assert_eq!(status.remote.name.as_deref(), Some(NAME));
     assert!(!status.remote.access);
     assert_eq!(status.ableset, None, "no [ableset]: nothing about AbleSet");
@@ -235,10 +253,7 @@ async fn presenters_stage_page_is_served_over_https_and_its_name_redirected_on_p
     let fake = crate::support::presenter::FakePresenter::start().await;
     let dir = tempfile::tempdir().unwrap();
     let (ca, chain, key) = certificate();
-    let tls_dir = dir.path().join("tls");
-    std::fs::create_dir_all(&tls_dir).unwrap();
-    std::fs::write(tls_dir.join("cert.pem"), &chain).unwrap();
-    std::fs::write(tls_dir.join("key.pem"), &key).unwrap();
+    keep(&dir.path().join("tls"), (&chain, &key));
     let mut config = Config::defaults(dir.path());
     config.instances.clear();
     config.tls = Some(TlsCfg {
@@ -248,7 +263,7 @@ async fn presenters_stage_page_is_served_over_https_and_its_name_redirected_on_p
     });
     config.presenter = Some(PresenterCfg { url: fake.url() });
     let hub = TestHub::start_config(config).await;
-    let port = hub.status().await.remote.https.unwrap().port;
+    let port = https_port(&hub).await;
     let (code, head, _) = get(tls(port, &ca).await, NAME, "/stage?preview=1", &[]).await;
     assert_eq!(code, 200, "{head}");
     assert!(head.contains("x-frame-options: sameorigin"), "{head}");
@@ -275,10 +290,7 @@ async fn the_stop_waits_for_a_presenter_stage_socket_to_close_and_record_it() {
     let fake = crate::support::presenter::FakePresenter::start().await;
     let dir = tempfile::tempdir().unwrap();
     let (ca, chain, key) = certificate();
-    let tls_dir = dir.path().join("tls");
-    std::fs::create_dir_all(&tls_dir).unwrap();
-    std::fs::write(tls_dir.join("cert.pem"), &chain).unwrap();
-    std::fs::write(tls_dir.join("key.pem"), &key).unwrap();
+    keep(&dir.path().join("tls"), (&chain, &key));
     let mut config = Config::defaults(dir.path());
     config.instances.clear();
     config.tls = Some(TlsCfg {
@@ -288,7 +300,7 @@ async fn the_stop_waits_for_a_presenter_stage_socket_to_close_and_record_it() {
     });
     config.presenter = Some(PresenterCfg { url: fake.url() });
     let hub = TestHub::start_config(config).await;
-    let port = hub.status().await.remote.https.unwrap().port;
+    let port = https_port(&hub).await;
     // A page that never reads, on a 4 KiB receive buffer.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.set_recv_buffer_size(4096).unwrap();
@@ -348,7 +360,7 @@ async fn the_access_check_is_live_on_the_real_listeners() {
     let dir = tempfile::tempdir().unwrap();
     let (ca, chain, key) = certificate();
     let hub = hub(dir.path(), Some((&chain, &key)), None).await;
-    let port = hub.status().await.remote.https.unwrap().port;
+    let port = https_port(&hub).await;
     let tunnel = [("cf-connecting-ip", "203.0.113.7")];
     // The tunnel's request comes from 127.0.0.1: the header makes it an
     // internet request, and without [access] it is refused.
@@ -376,13 +388,10 @@ async fn ablesets_name_gets_its_own_certificate_on_the_same_listener() {
     let (ableset_ca, ableset_chain, ableset_key) = certificate_for(ABLESET);
     let ableset = Some((ableset_chain.as_str(), ableset_key.as_str()));
     let hub = hub(dir.path(), Some((&chain, &key)), ableset).await;
-    let status = hub.status().await;
+    let status = shown(&hub, 2).await;
     let https = status.remote.https.clone().unwrap();
-    assert_eq!(https.cert_names, vec![NAME.to_string()]);
     let ableset = status.ableset.clone().expect("AbleSet's status");
     assert_eq!(ableset.name, ABLESET);
-    assert!(ableset.cert.serving, "{status:?}");
-    assert_eq!(ableset.cert.cert_names, vec![ABLESET.to_string()]);
     // Each handshake trusts only its own name's CA, so it passes only with
     // that name's certificate: AbleSet's by its SNI, and the [tls] name's
     // still serves fohmixer.
@@ -476,17 +485,57 @@ async fn a_served_hub_without_ableset_tells_no_page_of_it() {
 }
 
 #[tokio::test]
+async fn a_hub_over_the_folder_of_one_before_it_shows_that_ones_certificates() {
+    // #321: nobody asks for a new certificate because of the update. One
+    // that cannot be used costs only its own name, and the hub starts.
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("tls");
+    std::fs::create_dir_all(old.join("ableset")).unwrap();
+    std::fs::write(old.join("cert.pem"), "damaged").unwrap();
+    std::fs::write(old.join("key.pem"), "damaged").unwrap();
+    let (ca, chain, key) = certificate_for(ABLESET);
+    std::fs::write(old.join("ableset/cert.pem"), chain).unwrap();
+    std::fs::write(old.join("ableset/key.pem"), key).unwrap();
+    let mut config = Config::defaults(dir.path());
+    config.instances.clear();
+    config.tls = Some(TlsCfg {
+        name: NAME.into(),
+        port: 0,
+        redirect_http: true,
+    });
+    config.ableset = Some(AbleSetCfg {
+        name: ABLESET.into(),
+        upstream: indexed_ableset().await,
+        access_aud: Vec::new(),
+        title: fohmixer_hub::config::DEFAULT_ABLESET_TITLE.into(),
+    });
+    let hub = TestHub::start_config(config).await;
+    let settled = |status: &HubStatus| {
+        let ableset = &status.ableset.as_ref().unwrap().cert;
+        let https = &status.remote.https.as_ref().unwrap().cert;
+        ableset.serving && https.error.is_some()
+    };
+    let status = hub.status_until(Duration::from_secs(5), settled).await;
+    let https = status.remote.https.unwrap();
+    assert!(!https.cert.serving, "{https:?}");
+    assert_eq!(status.ableset.unwrap().cert.error, None);
+    let (code, _, _) = get(tls_for(https.port, &ca, ABLESET).await, ABLESET, "/", &[]).await;
+    assert_eq!(code, 200);
+    hub.stop().await;
+}
+
+#[tokio::test]
 async fn without_a_certificate_https_waits_and_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let hub = hub(dir.path(), None, None).await;
-    let https = hub.status().await.remote.https.unwrap();
-    assert!(!https.serving);
-    assert!(!https.acme);
-    let why = https.cert_error.unwrap();
-    assert!(
-        why.starts_with("no certificate for foh.example.org yet"),
-        "{why}"
-    );
+    let says_why = |status: &HubStatus| {
+        let https = status.remote.https.as_ref().unwrap();
+        https.cert.error.is_some()
+    };
+    let status = hub.status_until(Duration::from_secs(5), says_why).await;
+    let cert = status.remote.https.unwrap().cert;
+    assert!(!cert.serving);
+    assert_eq!(cert.error.as_deref(), Some(fohmixer_hub::https::NO_TOKEN));
     // Plain HTTP serves meanwhile, by IP and by the name (no redirect to an
     // HTTPS listener that cannot answer yet).
     for host in [hub.addr.to_string(), format!("{NAME}:{}", hub.addr.port())] {
@@ -518,7 +567,7 @@ async fn a_taken_https_port_leaves_plain_http_serving_and_says_why() {
     });
     let hub = TestHub::start_config(config).await;
     let https = hub.status().await.remote.https.unwrap();
-    assert!(!https.bound && !https.serving, "{https:?}");
+    assert!(!https.bound && !https.cert.serving, "{https:?}");
     assert_eq!(https.port, port);
     let why = https.bind_error.unwrap();
     assert!(
@@ -577,7 +626,7 @@ async fn the_stop_waits_for_an_ableset_tunnel_to_close_and_record_it() {
     let (upstream, pushed) = pushing_ableset().await;
     let ableset = Some((ableset_chain.as_str(), ableset_key.as_str()));
     let hub = hub_to(dir.path(), Some((&chain, &key)), ableset, &upstream).await;
-    let port = hub.status().await.remote.https.unwrap().port;
+    let port = shown(&hub, 2).await.remote.https.unwrap().port;
     // A page that never reads, on a 4 KiB receive buffer.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.set_recv_buffer_size(4096).unwrap();
@@ -647,15 +696,8 @@ async fn the_stop_waits_for_a_sites_tunnel_to_close_and_record_it() {
     let (_, chain, key) = certificate();
     let (site_ca, site_chain, site_key) = certificate_for(SITE);
     let store = dir.path().join("tls");
-    let site_store = store.join("sites").join(format!("site-{SITE}"));
-    std::fs::create_dir_all(&site_store).unwrap();
-    for (folder, chain, key) in [
-        (&store, &chain, &key),
-        (&site_store, &site_chain, &site_key),
-    ] {
-        std::fs::write(folder.join("cert.pem"), chain).unwrap();
-        std::fs::write(folder.join("key.pem"), key).unwrap();
-    }
+    keep(&store, (&chain, &key));
+    keep(&store.join(SITE), (&site_chain, &site_key));
     let mut config = Config::defaults(dir.path());
     config.instances.clear();
     config.tls = Some(TlsCfg {
@@ -665,7 +707,9 @@ async fn the_stop_waits_for_a_sites_tunnel_to_close_and_record_it() {
     });
     config.sites.insert(SITE.into(), upstream);
     let hub = TestHub::start_config(config).await;
-    let port = hub.status().await.remote.https.unwrap().port;
+    let shows = |status: &HubStatus| status.sites[0].cert.serving;
+    let status = hub.status_until(Duration::from_secs(5), shows).await;
+    let port = status.remote.https.unwrap().port;
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.set_recv_buffer_size(4096).unwrap();
     let tcp = socket

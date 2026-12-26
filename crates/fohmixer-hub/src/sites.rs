@@ -14,7 +14,7 @@
 //!   they are, hop-by-hop headers aside; the hub's own login stays out of
 //!   both (`login::is_cookie`). A WebSocket is a byte tunnel, as
 //!   AbleSet's (`ableset::pipe`, its bounds included).
-//! - Its certificate is its own (`tls::Slot::Site`); once it serves, the
+//! - Its certificate is its own (`https.rs`); once it is there, the
 //!   plain listener sends the name to HTTPS (`[tls] redirect_http`).
 //! - An app that does not answer is told on its name only ([`Site::failed`]),
 //!   with a `site_proxy` record at the outage's start and at its end; the
@@ -48,7 +48,7 @@ use crate::config::Config;
 use crate::events::EventLog;
 use crate::ration::Ration;
 use crate::ws::Opener;
-use crate::{Hub, login, routes, tls::Slot};
+use crate::{Hub, login, routes};
 
 /// At most this many `site_proxy` records (and warn lines) of one kind per
 /// `ration::GAP`, an outage's start and end aside (`ableset::EDGE_RECORDS`): an app that is down is asked again by every open page.
@@ -59,8 +59,7 @@ pub const PROXY_RECORDS: u32 = 1;
 pub struct Sites(Vec<Arc<Site>>);
 
 impl Sites {
-    /// The sites of `config`, in the table's order (a site's place is its
-    /// `Slot::Site`).
+    /// The sites of `config`, in the table's order.
     pub fn new(config: &Config, events: &EventLog) -> Self {
         let site = |(name, upstream): (&String, &String)| {
             let proxy = Proxy::new(name, upstream, proxy::HEAD_TIMEOUT, proxy::MAX_BODY);
@@ -103,11 +102,11 @@ impl Sites {
     /// Each name with its application, for [`dispatch`]; `redirect`: the
     /// plain-HTTP listener's hub.
     pub fn routers(&self, redirect: Option<&Hub>) -> Dispatch {
-        let one = |(n, site): (usize, &Arc<Site>)| {
-            let to_https = redirect.map(|hub| (hub.clone(), n));
-            (site.name.clone(), router(Arc::clone(site), to_https))
+        let one = |site: &Arc<Site>| {
+            let app = router(Arc::clone(site), redirect.cloned());
+            (site.name.clone(), app)
         };
-        Dispatch(self.0.iter().enumerate().map(one).collect())
+        Dispatch(self.0.iter().map(one).collect())
     }
 }
 
@@ -327,9 +326,8 @@ impl Ask {
 }
 
 /// A site's application: the proxy behind the local network's check, and
-/// with `to_https` (the plain listener's hub and the site's place) the
-/// redirect.
-fn router(site: Arc<Site>, to_https: Option<(Hub, usize)>) -> Router {
+/// with `to_https` (the plain listener's hub) the redirect.
+fn router(site: Arc<Site>, to_https: Option<Hub>) -> Router {
     let guard = Guard {
         gate: None,
         lines: site.deny_lines.clone(),
@@ -338,8 +336,8 @@ fn router(site: Arc<Site>, to_https: Option<(Hub, usize)>) -> Router {
         .fallback(forward)
         .layer(from_fn_with_state(guard, crate::access::middleware));
     let app = match to_https {
-        Some((hub, n)) => {
-            let state = (hub, n, site.name.clone());
+        Some(hub) => {
+            let state = (hub, site.name.clone());
             app.layer(from_fn_with_state(state, https_redirect))
         }
         None => app,
@@ -350,13 +348,12 @@ fn router(site: Arc<Site>, to_https: Option<(Hub, usize)>) -> Router {
 /// The plain listener's redirect of a site's name to HTTPS, once its
 /// certificate serves.
 async fn https_redirect(
-    State((hub, n, name)): State<(Hub, usize, String)>,
+    State((hub, name)): State<(Hub, String)>,
     request: Request,
     next: Next,
 ) -> Response {
     let on = hub.config.tls.as_ref().is_some_and(|tls| tls.redirect_http);
-    let https = hub.https.get().filter(|h| on && h.serves(Slot::Site(n)));
-    let port = https.map(|https| https.addr().port());
+    let port = hub.https_port(&name).filter(|_| on);
     let (host, proxied, path) = routes::redirect_inputs(&request);
     match routes::redirect_to(host, proxied, &name, port, path) {
         Some(location) => Redirect::temporary(&location).into_response(),

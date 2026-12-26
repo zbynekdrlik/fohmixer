@@ -1,9 +1,9 @@
 //! The PIN pepper (copied from iemmixer's `iem-server/src/pepper.rs` @
 //! 22372bc): 32 random bytes created once per data directory, in its
 //! `secrets/`, apart from the hashes made with it (`login.rs`).
-//! Windows: DPAPI-protected for the current user (`pepper.dpapi`, sealed by
-//! `sealed.rs`). Other platforms are test-only: an owner-only plain file
-//! (`pepper.test`).
+//! Windows: DPAPI-protected for the current user (`pepper.dpapi`,
+//! `wstack_https::sealed`). Other platforms are test-only: an owner-only plain
+//! file (`pepper.test`).
 //! A pepper file that exists but cannot be read is an error — never replaced,
 //! because a new pepper would silently invalidate every PIN hash. For the same
 //! reason a missing pepper is created only while no PIN hash exists (first
@@ -17,8 +17,7 @@ use rand_core::{OsRng, RngCore};
 use wstack_login::{PEPPER as PEPPER_LEN, Pins};
 
 use crate::login::{LOGIN_DIR, PINS_FILE};
-use crate::sealed::{seal, unseal};
-use crate::secrets::SECRETS_DIR;
+use crate::secrets::{SECRETS_DIR, create_sealed};
 
 /// File name of the stored pepper.
 #[cfg(windows)]
@@ -30,22 +29,18 @@ pub const PEPPER_FILE: &str = "pepper.test";
 /// Load the pepper of `data_dir`, creating it on first use (no PIN is set
 /// yet).
 pub fn load_or_create(data_dir: &Path) -> io::Result<[u8; PEPPER_LEN]> {
-    let dir = data_dir.join(SECRETS_DIR);
-    let path = dir.join(PEPPER_FILE);
-    match std::fs::read(&path) {
-        Ok(stored) => {
-            let raw = unseal(&stored)?;
-            <[u8; PEPPER_LEN]>::try_from(raw.as_slice()).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "{} does not hold a {PEPPER_LEN}-byte pepper",
-                        path.display()
-                    ),
-                )
-            })
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+    let path = data_dir.join(SECRETS_DIR).join(PEPPER_FILE);
+    match wstack_https::sealed::read(&path)? {
+        Some(raw) => <[u8; PEPPER_LEN]>::try_from(raw.as_slice()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{} does not hold a {PEPPER_LEN}-byte pepper",
+                    path.display()
+                ),
+            )
+        }),
+        None => {
             // A hash made with a lost pepper can never verify again: a new
             // pepper would lock the engineer out without a sign. A corrupt or
             // unreadable PIN store is its own error here (never guessed empty).
@@ -66,12 +61,10 @@ pub fn load_or_create(data_dir: &Path) -> io::Result<[u8; PEPPER_LEN]> {
             }
             let mut pepper = [0u8; PEPPER_LEN];
             OsRng.fill_bytes(&mut pepper);
-            std::fs::create_dir_all(&dir)?;
-            crate::secrets::write_new_private(&path, &seal(&pepper)?)?;
+            create_sealed(&path, &pepper)?;
             tracing::info!(path = %path.display(), "created a new PIN pepper");
             Ok(pepper)
         }
-        Err(e) => Err(e),
     }
 }
 

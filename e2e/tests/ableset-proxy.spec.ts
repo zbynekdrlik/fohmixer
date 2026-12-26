@@ -106,8 +106,8 @@ test.describe("AbleSet's name over HTTPS (the LAN path)", () => {
       online: true,
       last_error: null,
     });
-    expect(open.cert.serving).toBe(true);
-    expect(open.cert.cert_names).toEqual([ABLESET.hostname]);
+    expect(open.cert).toMatchObject({ serving: true, error: null });
+    expect(open.cert.days_left).toBeGreaterThan(30);
     await page.goto("about:blank");
     await until(() => ablesetStatus(cookie), (s) => s.sockets === 0, "AbleSet's socket closed");
   });

@@ -1520,38 +1520,22 @@ pub struct HttpsStatus {
     pub bound: bool,
     #[serde(default)]
     pub bind_error: Option<String>,
-    /// Whether it serves (it has a certificate).
-    pub serving: bool,
-    /// The served certificate's names and its end (Unix seconds).
-    pub cert_names: Vec<String>,
-    pub not_after: Option<i64>,
-    /// Whole days the certificate has left.
-    pub days_left: Option<i64>,
-    /// Why the stored certificate is not served, when it is not.
-    pub cert_error: Option<String>,
-    /// Whether the ACME client keeps the certificate (`[acme]`).
-    pub acme: bool,
-    /// The last ACME attempt's error, until one succeeds, and how many
-    /// attempts in a row failed.
-    pub acme_error: Option<String>,
-    pub acme_failures: u32,
-    /// When the ACME client last got a certificate (Unix seconds).
-    pub last_issued: Option<i64>,
+    /// The certificate of the `[tls]` name, beside the port.
+    #[serde(flatten)]
+    pub cert: CertStatus,
 }
 
-/// One name's certificate in `GET /api/status` (#90): the per-certificate
-/// fields of [`HttpsStatus`], with the same meaning.
+/// One name's certificate in `GET /api/status` (#90): the `[tls]` name's,
+/// AbleSet's and each `[sites]` name's.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CertStatus {
-    /// Whether the HTTPS listener serves it.
+    /// Whether the HTTPS listener has one that is still good.
     pub serving: bool,
-    pub cert_names: Vec<String>,
+    /// Its end (Unix seconds), and the whole days until then.
     pub not_after: Option<i64>,
     pub days_left: Option<i64>,
-    pub cert_error: Option<String>,
-    pub acme_error: Option<String>,
-    pub acme_failures: u32,
-    pub last_issued: Option<i64>,
+    /// Why there is none, or no newer one.
+    pub error: Option<String>,
 }
 
 /// AbleSet's own page behind the hub (#90) in `GET /api/status`: its name

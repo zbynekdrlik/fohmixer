@@ -484,10 +484,8 @@ class HarnessTest(unittest.TestCase):
         remote = harness.Harness(args)
         try:
             tls = os.path.join(data, "hub", "tls")
-            with open(os.path.join(tls, "cert.pem"), encoding="utf-8") as f:
-                self.assertEqual(f.read(), "CERT")
-            with open(os.path.join(tls, "key.pem"), encoding="utf-8") as f:
-                self.assertEqual(f.read(), "KEY")
+            with open(os.path.join(tls, "certificate.sealed"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "CERTKEY")
             with open(os.path.join(data, "hub", "fohmixer-hub.toml"), encoding="utf-8") as f:
                 text = f.read()
             self.assertIn('[tls]\nname = "foh.e2e.test"\nport = 9443\n', text)
@@ -1099,7 +1097,7 @@ class FakeAbleSetRoutes(unittest.TestCase):
         cls.harness.stop()
         shutil.rmtree(cls.data, ignore_errors=True)
 
-    def test_the_config_names_the_fake_and_its_certificate_is_in_the_store(self):
+    def test_the_config_names_the_fake_and_its_certificate_is_kept(self):
         port = self.harness.ableset_fake.port
         with open(os.path.join(self.data, "hub", "fohmixer-hub.toml"), encoding="utf-8") as f:
             self.assertIn(
@@ -1107,10 +1105,9 @@ class FakeAbleSetRoutes(unittest.TestCase):
                 'access_aud = ["ableset-aud"]\n',
                 f.read(),
             )
-        store = os.path.join(self.data, "hub", "tls", "ableset")
-        for name, text in (("cert.pem", "CERT"), ("key.pem", "KEY")):
-            with open(os.path.join(store, name), encoding="utf-8") as f:
-                self.assertEqual(f.read(), text)
+        kept = os.path.join(self.data, "hub", "tls", "ableset.e2e.test", "certificate.sealed")
+        with open(kept, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "CERTKEY")
 
     def test_the_routes_drive_the_fake(self):
         handle = self.harness.handle

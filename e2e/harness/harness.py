@@ -140,7 +140,7 @@ what only the harness can do:
     GET  /cdn-cgi/access/certs           the test Access key set (``--access-key``)
 
 Remote access (#17): with ``--public-name`` the hub serves that name over HTTPS
-on ``--https-port`` with the test certificate (copied into its store
+on ``--https-port`` with the test certificate (put where the hub keeps it,
 ``tls/``); with ``--access-team`` internet requests need an Access JWT signed by
 ``--access-key`` (an RSA key made by ``openssl genrsa``), whose public half this
 harness serves as the team's key set.
@@ -154,8 +154,8 @@ AbleSet's name (#90): with ``--fake-ableset-port`` the harness starts
 ``fake_ableset.py`` there (0: any free port); with ``--ableset-name`` and a
 public name the hub's config gets ``[ableset]`` (that name, the fake as its
 upstream, ``--ableset-aud`` as its Access audience) and the name's own
-certificate (``--ableset-cert``, ``--ableset-key``) goes into its store
-``tls/ableset/``.
+certificate (``--ableset-cert``, ``--ableset-key``) goes where the hub keeps
+it, ``tls/<name>/``.
 
 Presenter's stage (#90): with ``--fake-presenter-port`` the harness starts
 ``fake_presenter.py`` there (0: any free port) and the hub's config gets
@@ -687,11 +687,14 @@ def ableset_of(args, fake):
     }
 
 
-def copy_cert(cert, key, folder):
-    """A certificate and its key into a store folder of the hub."""
+def keep_cert(cert, key, folder):
+    """A certificate and its key into ``folder``, as the hub keeps one (#321:
+    one file, sealed on Windows only)."""
     os.makedirs(folder, exist_ok=True)
-    shutil.copyfile(cert, os.path.join(folder, "cert.pem"))
-    shutil.copyfile(key, os.path.join(folder, "key.pem"))
+    with open(os.path.join(folder, "certificate.sealed"), "wb") as kept:
+        for part in (cert, key):
+            with open(part, "rb") as pem:
+                kept.write(pem.read())
 
 
 class Host:
@@ -902,7 +905,7 @@ class Harness:
             "jwks_url": f"http://127.0.0.1:{args.control_port}{CERTS_PATH}",
         }
         if args.public_name:
-            copy_cert(args.tls_cert, args.tls_key, os.path.join(self.data, "tls"))
+            keep_cert(args.tls_cert, args.tls_key, os.path.join(self.data, "tls"))
         self.remote = remote
         self.ableset_fake = None
         if args.fake_ableset_port is not None:
@@ -921,8 +924,8 @@ class Harness:
             self.presenter_fake = fake_presenter.Child(args.fake_presenter_port)
             self.presenter_fake.start()
         if self.ableset and args.ableset_cert:
-            tls = os.path.join(self.data, "tls", "ableset")
-            copy_cert(args.ableset_cert, args.ableset_key, tls)
+            folder = os.path.join(self.data, "tls", args.ableset_name)
+            keep_cert(args.ableset_cert, args.ableset_key, folder)
         self.http_port = args.http_port
         self.fake = None
         if args.fake_companion_port is not None:

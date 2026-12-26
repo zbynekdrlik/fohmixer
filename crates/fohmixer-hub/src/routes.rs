@@ -355,13 +355,10 @@ pub(crate) fn redirect_inputs(request: &Request) -> (Option<&str>, bool, &str) {
 
 /// The redirect of the public name to HTTPS (the plain-HTTP listener only).
 pub async fn https_redirect(State(hub): State<Hub>, request: Request, next: Next) -> Response {
-    let serving = hub
-        .https
-        .get()
-        .filter(|https| https.serving())
-        .map(|https| https.addr().port());
+    let tls = hub.config.tls.as_ref();
+    let port = tls.and_then(|tls| hub.https_port(&tls.name));
     let (host, proxied, path) = redirect_inputs(&request);
-    match redirect_target(host, proxied, hub.config.tls.as_ref(), serving, path) {
+    match redirect_target(host, proxied, tls, port, path) {
         Some(location) => axum::response::Redirect::temporary(&location).into_response(),
         None => next.run(request).await,
     }
@@ -1234,10 +1231,7 @@ mod tests {
         config.instances.clear();
         config.tls = Some(tls(443, true));
         let hub = crate::Hub::start(config).unwrap();
-        let https = std::sync::Arc::new(
-            crate::https::Https::bind("127.0.0.1:0".parse().unwrap(), axum::Router::new()).unwrap(),
-        );
-        let _ = hub.https.set(std::sync::Arc::clone(&https));
+        let port = crate::test_certs::bare(&hub);
         let get = |host: &str, extra: Option<(&str, &str)>| {
             let mut request = Request::get("/api/version?a=b").header(header::HOST, host);
             if let Some((name, value)) = extra {
@@ -1252,13 +1246,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(not_yet.status(), StatusCode::OK);
-        let ca = crate::tls::test_certs::TestCa::new();
-        let now = crate::events::now_secs() as i64;
-        let (chain, key) = ca.leaf(&["foh.example.org"], now - 3600, now + 86_400);
-        let pem = crate::tls::checked(chain, key, "foh.example.org").unwrap();
-        https
-            .set_cert(crate::tls::Slot::Primary, "foh.example.org", &pem)
-            .unwrap();
+        hub.remote.told(crate::test_certs::good("foh.example.org"));
         let redirected = lan(crate::app_router(hub.clone()))
             .oneshot(get("foh.example.org:8480", None))
             .await
@@ -1266,10 +1254,7 @@ mod tests {
         assert_eq!(redirected.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(
             header_of(&redirected, "location"),
-            format!(
-                "https://foh.example.org:{}/api/version?a=b",
-                https.addr().port()
-            )
+            format!("https://foh.example.org:{port}/api/version?a=b")
         );
         assert_eq!(header_of(&redirected, "x-frame-options"), "DENY");
         // The name is a trusted host; by IP it is served.
