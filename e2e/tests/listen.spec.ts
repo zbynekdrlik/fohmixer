@@ -2,7 +2,6 @@ import type { Locator, Page, WebSocket, WebSocketRoute } from "@playwright/test"
 import { test, expect } from "./support/fixtures";
 import {
   BASE,
-  HUB_SOCKET,
   MBC_MARKERS,
   fixtureLayout,
   harness,
@@ -486,25 +485,31 @@ test.describe("Listen to a fader in the browser (#210)", () => {
       const cookie = await login();
       const since = Date.now();
       const sockets = audioSockets(page);
-      // Live's answers to what the page reads, held back once `isSlow`.
-      const held: (() => void)[] = [];
-      let isSlow = false;
-      await page.routeWebSocket(HUB_SOCKET, (ws) => {
-        ws.connectToServer().onMessage((message) => {
-          const isAnswer = typeof message === "string" && message.includes('"type":"result"');
-          if (isSlow && isAnswer) held.push(() => ws.send(message));
-          else ws.send(message);
-        });
+      // Live's answers to what the page reads wait in `held` once it is there.
+      // In the page: all the hub says, taken through Playwright, is too much
+      // for WebKit on a busy machine.
+      await page.addInitScript(() => {
+        const Real = window.WebSocket as any;
+        (window as any).WebSocket = class extends Real {
+          set onmessage(then: (event: MessageEvent) => void) {
+            super.onmessage = (event: MessageEvent) => {
+              const isAnswer = typeof event.data === "string" && event.data.includes('"type":"result"');
+              const held = (window as any).held;
+              if (held && isAnswer) held.push(() => then(event));
+              else then(event);
+            };
+          }
+        };
       });
       await openMarkers(page);
       const detail = await openDetail(page, "#2");
-      isSlow = true;
+      await page.evaluate(() => void ((window as any).held = []));
       await key(detail).click();
       await expect(footLine(page)).toHaveText("listening Vox 1");
-      await until(async () => held.length, (n) => n > 0, "Live's answer");
+      await until(() => page.evaluate(() => (window as any).held.length), (n: number) => n > 0, "Live's answer");
       await key(detail).click();
       await expect(footLine(page)).toHaveCount(0);
-      for (const send of held) send();
+      await page.evaluate(() => (window as any).held.splice(0).forEach((hear: () => void) => hear()));
       await playerStopped(page, sockets);
       const steps = await until(
         async () => pageEvents(await hubEvents()).filter((e) => e.ev === "listen" && e.t >= since),
