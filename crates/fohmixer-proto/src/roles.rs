@@ -18,7 +18,7 @@ pub const EMPTY_PAGE_ID: &str = "mbc";
 /// That page's title.
 pub const EMPTY_PAGE_TITLE: &str = "MBC";
 
-/// A login's role: its token's subject.
+/// A login's role: the name its PIN is kept under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -29,26 +29,21 @@ pub enum Role {
 }
 
 impl Role {
-    /// The role a token's subject names (none for any other subject).
-    pub fn from_sub(sub: &str) -> Option<Role> {
-        match sub {
-            "engineer" => Some(Role::Engineer),
-            "mbc" => Some(Role::Mbc),
-            _ => None,
-        }
-    }
+    /// Every role, in the order a PIN is tried at the login.
+    pub const ALL: [Role; 2] = [Role::Engineer, Role::Mbc];
 
-    /// Its token's subject.
-    pub fn sub(self) -> &'static str {
+    /// Its name: of its PIN and logins, of `pin set-<name>`, in lines and
+    /// records.
+    pub fn as_str(self) -> &'static str {
         match self {
             Role::Engineer => "engineer",
             Role::Mbc => "mbc",
         }
     }
 
-    /// Its name in lines and records (the subject).
-    pub fn as_str(self) -> &'static str {
-        self.sub()
+    /// The role with this name.
+    pub fn named(name: &str) -> Option<Role> {
+        Role::ALL.into_iter().find(|role| role.as_str() == name)
     }
 
     /// Whether it reaches the Live set `instance`.

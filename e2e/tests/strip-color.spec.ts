@@ -9,7 +9,7 @@ import {
   ready,
   resetColors,
   strip,
-  token,
+  login,
   track,
   until,
 } from "./support/live";
@@ -80,8 +80,8 @@ test.describe("Strip colours chosen in SEL (#164)", () => {
     const liveColour = await live.get("band", HAND2, "color");
     await resetColors();
     const other = await context.newPage();
-    const bearer = await token();
-    const colours = async () => (await hubStatus(bearer)).colors.strips;
+    const cookie = await login();
+    const colours = async () => (await hubStatus(cookie)).colors.strips;
     try {
       await openSurface(page);
       await ready(strip(page, "Hand2 #").getByTestId("mute"));

@@ -19,7 +19,7 @@ tower = { version = "0.5", features = ["util"] }
 # Async runtime (signal: the binary's graceful stop; io-util: Companion's line reads, #52)
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync", "time", "io-util"] }
 # The WebSocket client of the FohMixer scripts (the version axum's ws uses)
-tokio-tungstenite = "0.28"
+tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 # Serialization (float_roundtrip, #43: a page's times reach the event log and
@@ -32,9 +32,15 @@ toml = { version = "1", default-features = false, features = ["std", "serde", "p
 # Layout backup names (UTC time, no clock feature: the time comes from std)
 time = { version = "0.3", default-features = false, features = ["std"] }
 
-# Auth (from iemmixer): JWT, argon2id PIN hashes, random secrets
+# The login (#321): the PINs, who is in, and the cookie, as in our other
+# programs with a page
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.5.0", features = ["serve"] }
+# The certificates of the public names (#321): Let's Encrypt by a record at
+# Cloudflare, kept sealed and renewed in time
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.5.0", features = ["serve"] }
+
+# JWT of the Access check and the instance link, random secrets
 jsonwebtoken = "9"
-argon2 = "0.5"
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
 
@@ -49,22 +55,17 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Remote access (#17): the HTTPS listener (axum-server's rustls acceptor),
-# rustls on ring (no C toolchain for the PC build, as iemmixer), certificates
-# from Let's Encrypt by DNS-01 (instant-acme; rcgen makes the key and the
-# CSR), their expiry and names read back (x509-parser), and the hub's own
-# HTTPS client (the Access JWKS, the Cloudflare DNS API, cloudflared's
-# readiness) on the hyper stack instant-acme already brings. Since #90
-# axum-server serves the plain-HTTP listener too, both with hyper-util's
-# auto builder and its HTTP/1 header-read bound.
+# rustls on ring (no C toolchain for the PC build, as iemmixer), and the
+# hub's own HTTPS client (the Access JWKS, cloudflared's readiness) on hyper.
+# Since #90 axum-server serves the plain-HTTP listener too, both with
+# hyper-util's auto builder and its HTTP/1 header-read bound.
 axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-instant-acme = { version = "0.8", default-features = false, features = ["hyper-rustls", "ring", "rcgen"] }
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "server-auto", "tokio"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "rustls-platform-verifier", "tls12", "logging"] }
 http-body-util = "0.1"
 bytes = "1"
-x509-parser = "0.18"
 
 # The Pro-Q 4 screen (#71 PR E): a plug-in editor's picture as JPEG frames
 # (pure Rust, BGRA input; `simd` picks AVX2 at run time on the PC)
@@ -78,9 +79,8 @@ opus = "0.4"
 ogg = "0.9"
 fs4 = { version = "1", default-features = false }
 
-# The PIN pepper is DPAPI-protected on the PC; the Pro-Q 4 screen's window
-# backend (#71 PR E): the windows, their capture (GDI), touch injection and
-# the worker thread's DPI awareness
+# The Pro-Q 4 screen's window backend (#71 PR E): the windows, their capture
+# (GDI), touch injection and the worker thread's DPI awareness
 [target.'cfg(windows)'.dependencies]
 # #215: Windows Graphics Capture of a Pro-Q 4 editor (`plugwin/wgc.rs`):
 # Foundation, Graphics_* and the WinRT/Direct3D11/DXGI/DWM/COM/Performance
@@ -102,7 +102,6 @@ windows = { version = "0.61", features = [
     "Win32_System_WinRT",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
-    "Win32_Security_Cryptography",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_Graphics_Gdi",
     # #264: the UDP endpoint table with each endpoint's process
@@ -115,11 +114,10 @@ windows = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-# Test doubles of #17: a test CA signs the ACME double's CSRs (rcgen); ring
-# checks the double's JWS signatures and key thumbprints and reads the
+# Test doubles of #17: a test CA signs certificates (rcgen); ring reads the
 # public half of the test RSA keys (made by `openssl genrsa`: the RSA crate
 # carries an unfixed advisory) that sign test Access JWTs
-rcgen = { version = "0.14", default-features = false, features = ["pem", "ring", "x509-parser"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 ring = "0.17"
 # The test certificates' validity (rcgen's time type) and a TLS client for
 # the HTTPS listener's tests (the name is sent as SNI; no DNS)

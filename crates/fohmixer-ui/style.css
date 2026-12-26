@@ -269,6 +269,18 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
+/* The hub has not said who is in (#321). */
+.unanswered {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: 1rem;
+    color: var(--muted);
+    text-align: center;
+}
+
 /* --- surface --- */
 
 .surface {

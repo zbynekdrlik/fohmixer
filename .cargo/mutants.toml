@@ -11,12 +11,7 @@ profile = "mutants"
 test_tool = "nextest"
 
 exclude_globs = [
-  # Windows-only DPAPI calls (copied from iemmixer): not compiled on the
-  # Linux runners; the `windows` CI job builds them and runs the `pepper::`,
-  # `sealed::` and `cf_token::` tests against them.
-  "crates/fohmixer-hub/src/dpapi.rs",
-  # The Pro-Q 4 screen's Windows window backend (#71 PR E, as dpapi.rs): not
-  # compiled on the Linux runners; the `windows` CI job lints it and runs
+  # The Pro-Q 4 screen's Windows window backend (#71 PR E): not compiled on the Linux runners; the `windows` CI job lints it and runs
   # its `plugwin::win::` tests and the eq-probe CLI test against it, and the
   # PC run of `fohmixer-hub eq-probe` against Carla's bridge drives every
   # call (.claude/rules/plugin-window.md). Its decisions (the phases' flags
@@ -34,7 +29,7 @@ exclude_globs = [
   # decisions are the tested capture/display.rs (the monitors, the frames
   # a grab uses and holds, the editor's box in a monitor's frame).
   "crates/fohmixer-hub/src/plugwin/wgc_display.rs",
-  # The UDP table's read (#264, as dpapi.rs): Windows only; the `windows`
+  # The UDP table's read (#264): Windows only; the `windows`
   # job lints it. Its decisions are the tested udp_table.rs (`rows_of`,
   # `port_of`), poll_ports.rs (`shared_by_processes`) and lufs_udp.rs
   # (`os_moves`).
@@ -97,10 +92,12 @@ exclude_re = [
   # the hub wrote into the page, handed to the tested net::on_hello;
   # ableset.spec.ts reads it against the hub's hellos across a restart).
   "fohmixer-ui/src/dom\\.rs.*(replace|in) (now|epoch_now|event_epoch|hidden|wall_now|log|error|set_style|set_attr|remove_attr|viewport|current_element|child|storage|storage_get|storage_set|storage_remove|prevent_on|event_element|computed|meta_content)( |$)",
-  # net.rs: the fetch wrapper and the handshake reload (location.reload);
-  # #71 PR E added fetch_blob (a Pro-Q 4 card's last picture with the
-  # token; eq.spec.ts reads the card's picture after a close).
-  "fohmixer-ui/src/net\\.rs.*(replace|in) (fetch_text|fetch_blob|last_reload|reload)( |$)",
+  # net.rs: the browser's fetch (get, and get_text and get_blob on it: a
+  # Pro-Q 4 card's last picture, #71 PR E; eq.spec.ts reads it after a
+  # close), the layout asked for once the hub says that somebody is in
+  # (fetch_layout, #321: layout_fetch is the tested decision; login.spec.ts
+  # ends a login elsewhere) and the handshake reload (location.reload).
+  "fohmixer-ui/src/net\\.rs.*(replace|in) (get|get_text|get_blob|fetch_layout|last_reload|reload)( |$)",
   # raf.rs: requestAnimationFrame scheduling around the tested Registry, and
   # a component's registration of its frame function. #51 PR 2c: set_idle
   # (an idle page's pace on or off: a pending timer cleared and a frame
@@ -133,9 +130,14 @@ exclude_re = [
   # message's) and added on_binary (a Pro-Q 4 frame: heard, then on_frame);
   # eq.spec.ts draws the frames.
   # #184 added log_out (LOG OUT) beside logout, both through end_session
-  # (the store stopped, the token forgotten, the login shown); roles.spec.ts
-  # logs out and finds the login with no token kept.
-  "fohmixer-ui/src/store/live\\.rs.*(replace|in) LiveStore::(new|start|stop|stopped|token|logout|log_out|end_session|connect|retry|show_layout|open_socket|watch|drop_socket|on_close|heard|on_text|on_binary|on_hello|on_instance|on_layout|apply|mark_pending|slots_of|mark_stale|forget_unwanted|send|send_text|send_sub|slot|slot_signal|set_wanted|cmd|finish|set_hub|range|fetch_ranges|fetch_range)( |$)",
+  # (the store stopped, the login shown); roles.spec.ts logs out and finds
+  # the login, and that the cookie of before opens nothing (#321).
+  # #329 added read_layout (a layout's fetch and its next attempt, on the
+  # tested Conn::lacks and Conn::takes), places_known (what the tested
+  # Places::known gives back, into take_instance and apply) and placed (a
+  # value through the tested Places::keep); mbc-link.spec.ts moves the MBC's
+  # tracks and watches every frame for a neighbour's value.
+  "fohmixer-ui/src/store/live\\.rs.*(replace|in) LiveStore::(new|start|stop|stopped|logout|log_out|end_session|connect|retry|show_layout|open_socket|watch|drop_socket|on_close|heard|on_text|on_binary|on_hello|on_instance|on_layout|read_layout|places_known|placed|apply|mark_pending|slots_of|mark_stale|forget_unwanted|send|send_text|send_sub|slot|slot_signal|set_wanted|cmd|finish|set_hub|range|fetch_ranges|fetch_range)( |$)",
   # store/live/live_down.rs (#178): a Live that is down, the store's glue,
   # one function at a time: word_of and instance_of (reads of the store's
   # signals), judging_slots (the wanted slots whose target judges_set, the
@@ -202,7 +204,9 @@ exclude_re = [
   # #314 added keep_back (the tested Intents::other_mixer with the page clock,
   # on the tested conn::other_mixer); mbc-link.spec.ts holds an unconfirmed
   # write across a switch of the MBC mixer and reads no write after it.
-  "fohmixer-ui/src/store/live/writes\\.rs.*(replace|in) LiveStore::(on_ack|resend|keep_back|set|set_each|set_together|sent_set|release|touch|intent_state|intent_view|live_value|note_intents)( |$)",
+  # #329 added forget_writes (keep_back, then the tested Intents::forget);
+  # mbc-link.spec.ts holds a finger on a fader while the tracks move.
+  "fohmixer-ui/src/store/live/writes\\.rs.*(replace|in) LiveStore::(on_ack|resend|keep_back|forget_writes|set|set_each|set_together|sent_set|release|touch|intent_state|intent_view|live_value|note_intents)( |$)",
   # store/live/deck.rs (#52): the Stream Deck's glue, one function at a time:
   # on_deck, on_deck_keys and on_deck_ack (the hub's messages into the
   # signals and the tested DeckWaiting), deck_view and deck_hello (the tab's
@@ -298,9 +302,10 @@ exclude_re = [
   # Pro-Q 4 screen never does, closed it does.
   "fohmixer-ui/src/store/live/idle\\.rs.*(replace|in) LiveStore::(listen_idle|unlisten_idle|end_idle|touched|tick_idle|sync_visibility|turn_idle|meter_ms|send_idle|idle_hello|ping_now)( |$)",
   "fohmixer-ui/src/store/live\\.rs.*(replace|in) (Socket::open|Socket::buffered|Socket::close|Inner::new|Inner::ping)( |$)",
-  # auth.rs: local storage and the login request (login_outcome, login_body
-  # and LoginError::message are the tested decisions).
-  "fohmixer-ui/src/auth\\.rs.*(replace|in) (stored_token|login)( |$)",
+  # auth.rs: who is in, asked of the hub until it answers (session_of is the
+  # tested decision); login.spec.ts reloads a page that is in and one whose
+  # hub does not answer.
+  "fohmixer-ui/src/auth\\.rs.*(replace|in) ask( |$)",
   # app.rs: the address bar (history.replaceState); page_path is tested.
   "fohmixer-ui/src/app\\.rs.*(replace|in) show_path( |$)",
   # components: the failure flash (a timer) and a flag write through the
@@ -397,8 +402,11 @@ exclude_re = [
   # `get_prop name` read of a strip bound by its place, the signals. Every
   # decision is the tested behave::listen (Listen, track_name, name_of,
   # gain, volume_at, foot_text) and net::audio_url; listen.spec.ts drives
-  # the glue in Chromium and WebKit against SimLive's Listen device.
-  "fohmixer-ui/src/listen\\.rs.*(replace|in) (Listener::(new|stop|set_volume|tap|follow|resolve|answer|run|act|open|on_text)|AudioSocket::close|label_of)( |$)",
+  # the glue in Chromium and WebKit against SimLive's Listen device. #321
+  # added reopen (the hub asked who is in, then the tested
+  # Listen::reopen_due of a listener that was not stopped, and open);
+  # listen.spec.ts ends the login while the sound plays.
+  "fohmixer-ui/src/listen\\.rs.*(replace|in) (Listener::(start|reopen|reopen_due|stop|set_volume|tap|follow|resolve|answer|run|act|open|on_text)|AudioSocket::close|label_of)( |$)",
   # components/fader_link.rs (#130): link_parts, the fader link's glue:
   # signals over the hub values and the store; its decisions are
   # behave::fader_link (tested), driven end to end by fader-link.spec.ts
@@ -535,9 +543,8 @@ exclude_re = [
   "fohmixer-ui/src/components/detail_scenes\\.rs.*(replace|in) fader_now( |$)",
   "fohmixer-ui/src/components/scene_news\\.rs.*(replace|in) local_hours_minutes( |$)",
   # The LUFS history (#219): store/live/lufs_history.rs lufs_history and
-  # lufs_days (the fetch with the page's token, through net::fetch_text,
-  # into the tested behave::lufs_history::series_answer / days_answer and
-  # its URLs) and components/detail_lufs.rs offset_at (js_sys::Date's
+  # lufs_days (the fetch, through net::get_text, into the tested
+  # behave::lufs_history::series_answer / days_answer and its URLs) and components/detail_lufs.rs offset_at (js_sys::Date's
   # timezone offset) and wall_ms (Date.now): browser calls a native test
   # cannot make. Every decision they feed is behave::lufs_history, tested;
   # lufs-history.spec.ts opens the LUFS tab, waits for the hub's history
@@ -663,11 +670,12 @@ exclude_re = [
   # tested control_id, label_of, page_of and Queue::push), warn_missing (one
   # console.warn per id, its text the tested missing_text), note_live (the
   # store's Rec into a thread-local cell), arm (a setTimeout), automation
-  # (navigator.webdriver through js_sys::Reflect), flush (the stored token,
-  # then the tested Queue::take into post), post (the fetch with the token,
-  # keepalive only when the page leaves, its Response.ok) and answered (the
+  # (navigator.webdriver through js_sys::Reflect), note_login (the app's word
+  # that somebody is in, into a thread-local cell), flush (that cell, then
+  # the tested Queue::take into post), post (the fetch, keepalive only when
+  # the page leaves, its Response.ok) and answered (the
   # tested Queue::sent and Queue::next_ms into arm).
   # e2e/tests/ui-usage.spec.ts drives the glue: a tapped control reaches the
   # hub's summary under its id and label, marked as automation's.
-  "fohmixer-ui/src/usage\\.rs.*(replace|in) (install|control_of|used|warn_missing|note_live|arm|automation|flush|post|answered)( |$)",
+  "fohmixer-ui/src/usage\\.rs.*(replace|in) (install|control_of|used|warn_missing|note_live|note_login|arm|automation|flush|post|answered)( |$)",
 ]

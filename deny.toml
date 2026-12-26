@@ -36,3 +36,5 @@ wildcards = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The crates our programs share (#321): the login and the HTTPS of a page
+allow-git = ["https://github.com/zbynekdrlik/wstack"]

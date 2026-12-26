@@ -47,8 +47,8 @@ impl Throttle {
     }
 
     /// The hub's WebSocket URL through the proxy.
-    pub fn ws_url(&self, token: &str) -> String {
-        format!("ws://{}/ws?token={token}&proto=2", self.addr)
+    pub fn ws_url(&self) -> String {
+        format!("ws://{}/ws?proto=2", self.addr)
     }
 }
 

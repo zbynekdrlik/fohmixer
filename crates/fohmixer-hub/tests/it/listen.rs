@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::support::{Host, TestHub, free_port, repo, runtime, serial};
+use crate::support::{Host, TestHub, free_port, repo, runtime, serial, upgrade};
 use fohmixer_hub::config::Config;
 use fohmixer_proto::listen::frames::FRAME_SAMPLES;
 use fohmixer_proto::listen::{FRAME, SAMPLE_RATE};
@@ -55,8 +55,8 @@ async fn hub(dir: &Path, host: &mut Host, port: u16) -> TestHub {
 
 /// A page's audio socket.
 pub(crate) async fn audio(hub: &TestHub) -> Socket {
-    let url = format!("ws://{}/ws/audio?token={}", hub.addr, hub.token);
-    tokio_tungstenite::connect_async(url)
+    let url = format!("ws://{}/ws/audio", hub.addr);
+    tokio_tungstenite::connect_async(upgrade(&url, &hub.login))
         .await
         .expect("/ws/audio opens")
         .0

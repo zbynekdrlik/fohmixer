@@ -71,7 +71,6 @@ impl AudioSocket {
 }
 
 struct Inner {
-    token: String,
     machine: Listen,
     socket: Option<AudioSocket>,
     /// Each socket's number: a late event of an older one does nothing.
@@ -92,11 +91,10 @@ pub struct Listener {
 }
 
 impl Listener {
-    pub fn new(token: String) -> Self {
+    pub fn start() -> Self {
         set_gain(gain(VOLUME_DEFAULT));
         let me = Self {
             inner: StoredValue::new_local(Inner {
-                token,
                 machine: Listen::new(),
                 socket: None,
                 number: 0,
@@ -240,12 +238,8 @@ impl Listener {
             Act::Reopen(turn) => {
                 set_timeout(
                     move || {
-                        let due = self
-                            .inner
-                            .try_with_value(|i| !i.stopped && i.machine.reopen_due(turn))
-                            .unwrap_or(false);
-                        if due {
-                            self.open();
+                        if self.reopen_due(turn) {
+                            self.reopen(turn);
                         }
                     },
                     Duration::from_millis(RECONNECT_MS),
@@ -273,22 +267,35 @@ impl Listener {
         }
     }
 
+    fn reopen_due(self, turn: u64) -> bool {
+        self.inner
+            .try_with_value(|i| !i.stopped && i.machine.reopen_due(turn))
+            .unwrap_or(false)
+    }
+
+    /// Opens the lost socket again, unless the login is over (#321): the
+    /// hub would refuse it, an error on the console, and the surface goes
+    /// as soon as the hub's own socket has asked too.
+    fn reopen(self, turn: u64) {
+        leptos::task::spawn_local(async move {
+            let who = wstack_login::page::who().await;
+            if !matches!(who, Ok(None)) && self.reopen_due(turn) {
+                self.open();
+            }
+        });
+    }
+
     fn open(self) {
         let Some(window) = web_sys::window() else {
             return;
         };
         let location = window.location();
-        let Some((token, stopped)) = self.inner.try_with_value(|i| (i.token.clone(), i.stopped))
-        else {
-            return;
-        };
-        if stopped {
+        if self.inner.try_with_value(|i| i.stopped) != Some(false) {
             return;
         }
         let url = net::audio_url(
             &location.protocol().unwrap_or_default(),
             &location.host().unwrap_or_default(),
-            &token,
         );
         let ws = match web_sys::WebSocket::new(&url) {
             Ok(ws) => ws,

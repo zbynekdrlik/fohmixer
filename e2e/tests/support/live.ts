@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
+import { expect, type BrowserContext, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 // The E2E world: the hub (E2E_BASE_URL) with two SimLive hosts (band, master)
 // started by e2e/harness/harness.py, whose control API (E2E_HARNESS_URL) can
@@ -15,8 +15,10 @@ export const HARNESS = process.env.E2E_HARNESS_URL || "http://127.0.0.1:39190";
 // use BASE, the hub itself, so they never lose their link.
 export const PIN = process.env.E2E_PIN || "";
 // The MBC hub (#184): a second hub on the MBC set (SimLive `mbc`), whose
-// instance link the harness's FOH hub dials; the same engineer PIN.
-export const MBC_BASE = process.env.E2E_MBC_URL || "http://127.0.0.1:8490";
+// instance link the harness's FOH hub dials; the same engineer PIN. Another
+// host than BASE's: cookies have no port, so under one name the two hubs'
+// pages would take each other's login (the real ones are two PCs).
+export const MBC_BASE = process.env.E2E_MBC_URL || "http://localhost:8490";
 // The Tuner markers of the MBC set (`sim/fixtures/mbc-site.json`, one per
 // strip): the FOH hub finds them through its link, so its `markers.found`
 // counts them beside a test's own band and master Tuners.
@@ -206,7 +208,7 @@ export function pageEvents(records: any[]): any[] {
 
 /** The layout the hub serves now (`GET /api/layout`). */
 export async function servedLayout(): Promise<any> {
-  const response = await fetch(`${BASE}/api/layout`, { headers: { authorization: `Bearer ${await token()}` } });
+  const response = await fetch(`${BASE}/api/layout`, { headers: { cookie: await login() } });
   if (!response.ok) throw new Error(`layout: ${response.status}`);
   return (await response.json()).layout;
 }
@@ -326,12 +328,12 @@ function layoutCount(doc: SectorsDoc): number {
  * The spec puts the empty document back with `resetSectors` after each test.
  */
 export async function setSectors(doc: SectorsDoc) {
-  const bearer = await token();
-  const before = (await hubStatus(bearer)).sectors;
+  const cookie = await login();
+  const before = (await hubStatus(cookie)).sectors;
   await harness("/hub/sectors", { doc });
   const layouts = layoutCount(doc);
   await until(
-    async () => (await hubStatus(bearer)).sectors,
+    async () => (await hubStatus(cookie)).sectors,
     (s: any) => s.rev > before.rev && s.layouts === layouts && !s.error,
     "the hub serving the sectors document",
   );
@@ -342,11 +344,11 @@ export async function setSectors(doc: SectorsDoc) {
  * as before), served by the hub when this returns.
  */
 export async function resetSectors() {
-  const bearer = await token();
-  const before = (await hubStatus(bearer)).sectors;
+  const cookie = await login();
+  const before = (await hubStatus(cookie)).sectors;
   await harness("/hub/sectors/reset");
   await until(
-    async () => (await hubStatus(bearer)).sectors,
+    async () => (await hubStatus(cookie)).sectors,
     (s: any) => s.layouts === 0 && !s.error && (before.layouts === 0 || s.rev > before.rev),
     "the hub serving the empty sectors document",
   );
@@ -358,8 +360,8 @@ export async function resetSectors() {
  * that calls it puts the seeded document back with `restoreMbcSectors`.
  */
 export async function setMbcSectors(doc: SectorsDoc) {
-  const bearer = await token(MBC_BASE);
-  const status = async () => (await hubStatus(bearer, MBC_BASE)).sectors;
+  const cookie = await login(MBC_BASE);
+  const status = async () => (await hubStatus(cookie, MBC_BASE)).sectors;
   const seeded = await until(status, (s: any) => s.layouts > 0 && !s.error, "the MBC hub seeding its sectors");
   await harness("/mbc-hub/sectors", { doc });
   const layouts = layoutCount(doc);
@@ -372,8 +374,8 @@ export async function setMbcSectors(doc: SectorsDoc) {
 
 /** The MBC hub's seeded sectors back (#184), served by it when this returns. */
 export async function restoreMbcSectors() {
-  const bearer = await token(MBC_BASE);
-  const status = async () => (await hubStatus(bearer, MBC_BASE)).sectors;
+  const cookie = await login(MBC_BASE);
+  const status = async () => (await hubStatus(cookie, MBC_BASE)).sectors;
   const before = await status();
   await harness("/mbc-hub/sectors/restore");
   await until(
@@ -393,11 +395,11 @@ export type ColorsDoc = { colors: Record<string, Record<string, string>> };
  * sets colours puts the empty document back with `resetColors`.
  */
 export async function setColors(doc: ColorsDoc) {
-  const bearer = await token();
+  const cookie = await login();
   await harness("/hub/colors", { doc });
   const n = Object.values(doc.colors).reduce((sum, labels) => sum + Object.keys(labels).length, 0);
   await until(
-    async () => (await hubStatus(bearer)).colors,
+    async () => (await hubStatus(cookie)).colors,
     (c: any) => c !== undefined && c.strips === n && !c.error,
     "the hub serving the colours",
   );
@@ -418,11 +420,11 @@ export type MuteAlarmsDoc = { mute_alarms: Record<string, string[]> };
  * document back with `resetMuteAlarms`.
  */
 export async function setMuteAlarms(doc: MuteAlarmsDoc) {
-  const bearer = await token();
+  const cookie = await login();
   await harness("/hub/mute_alarms", { doc });
   const n = Object.values(doc.mute_alarms).reduce((sum, labels) => sum + labels.length, 0);
   await until(
-    async () => (await hubStatus(bearer)).mute_alarms,
+    async () => (await hubStatus(cookie)).mute_alarms,
     (c: any) => c !== undefined && c.strips === n && !c.error,
     "the hub serving the mute alarm's marks",
   );
@@ -443,11 +445,11 @@ export type MuteGuardsDoc = { mute_guards: Record<string, string[]> };
  * document back with `resetMuteGuards`.
  */
 export async function setMuteGuards(doc: MuteGuardsDoc) {
-  const bearer = await token();
+  const cookie = await login();
   await harness("/hub/mute_guards", { doc });
   const n = Object.values(doc.mute_guards).reduce((sum, labels) => sum + labels.length, 0);
   await until(
-    async () => (await hubStatus(bearer)).mute_guards,
+    async () => (await hubStatus(cookie)).mute_guards,
     (c: any) => c !== undefined && c.strips === n && !c.error,
     "the hub serving the mute guard's marks",
   );
@@ -463,20 +465,42 @@ export async function hostLine(instance: string, line: string): Promise<string |
   return (await harness(`/host/${instance}/line`, { line })).answer;
 }
 
-/** A fresh engineer token from the hub (`base`: another hub, #184). */
-export async function token(base = BASE): Promise<string> {
-  const response = await fetch(`${base}/api/auth`, {
+/** A fresh login of the engineer at the hub (`base`: another hub, #184): the `Cookie` header it gives. */
+export async function login(base = BASE): Promise<string> {
+  const response = await fetch(`${base}/api/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ pin: PIN }),
   });
   if (!response.ok) throw new Error(`login with the E2E PIN failed: ${response.status}`);
-  return (await response.json()).token;
+  return response.headers.get("set-cookie")!.split(";")[0];
 }
 
-/** `GET /api/status` (with `bearer`, a token taken once: every login hashes the PIN). */
-export async function hubStatus(bearer?: string, base = BASE): Promise<any> {
-  const response = await fetch(`${base}/api/status`, { headers: { authorization: `Bearer ${bearer ?? (await token(base))}` } });
+/**
+ * Gives the browser of `context` the login `cookie` (`login`), as if its page
+ * had typed the PIN: at `base`, or at the hub's own address (a cookie has no
+ * port, so the impair proxy's pages have it too) and at its public name.
+ */
+export async function seed(context: BrowserContext, cookie: string, base?: string) {
+  const value = cookie.slice(cookie.indexOf("=") + 1);
+  const urls = base ? [base] : [BASE, process.env.E2E_HTTPS_URL].filter((url) => url !== undefined);
+  await context.addCookies(
+    urls.map((url) => ({ name: cookieName(url), value, url, httpOnly: true, sameSite: "Strict" as const })),
+  );
+}
+
+/** The login's cookie under `url` (over HTTPS one that only its own host can set). */
+export const cookieName = (url: string) => (url.startsWith("https:") ? "__Host-fohmixer" : "fohmixer");
+
+/** The `Cookie` header of the login that the page's browser holds; none: "". */
+export async function loginOf(page: Page): Promise<string> {
+  const its = (await page.context().cookies(page.url())).find((c) => c.name === cookieName(page.url()));
+  return its ? `${its.name}=${its.value}` : "";
+}
+
+/** `GET /api/status` (with `cookie`, a login taken once: every one hashes the PIN). */
+export async function hubStatus(cookie?: string, base = BASE): Promise<any> {
+  const response = await fetch(`${base}/api/status`, { headers: { cookie: cookie ?? (await login(base)) } });
   if (!response.ok) throw new Error(`status: ${response.status}`);
   return response.json();
 }
@@ -531,7 +555,10 @@ export class LiveClient {
   }
 
   static async open(): Promise<LiveClient> {
-    const ws = new WebSocket(`${BASE.replace(/^http/, "ws")}/ws?token=${await token()}&proto=2`);
+    const ws = new WebSocket(`${BASE.replace(/^http/, "ws")}/ws?proto=2`, {
+      // Node's own option (a browser's socket takes protocols only).
+      headers: { cookie: await login() },
+    } as any);
     const client = new LiveClient(ws);
     await new Promise<void>((resolve, reject) => {
       ws.addEventListener("message", () => resolve(), { once: true });
@@ -611,21 +638,11 @@ export async function until<T>(read: () => Promise<T>, ok: (v: T) => boolean, wh
 }
 
 /**
- * Opens the surface logged in (the token seeded once per tab), connected to
- * the hub; `base` opens another hub's (#184: `MBC_BASE`) by its own address.
+ * Opens the surface logged in, connected to the hub; `base` opens another
+ * hub's (#184: `MBC_BASE`) by its own address.
  */
 export async function openSurface(page: Page, { base }: { base?: string } = {}) {
-  const seeded = await token(base);
-  await page.addInitScript((t) => {
-    try {
-      if (!sessionStorage.getItem("e2e-seeded")) {
-        localStorage.setItem("fohmixer_token", t);
-        sessionStorage.setItem("e2e-seeded", "1");
-      }
-    } catch {
-      // storage blocked: the test then fails on the login page
-    }
-  }, seeded);
+  await seed(page.context(), await login(base), base);
   await page.goto(base ? `${base}/` : "/");
   await expect(page.getByTestId("stage")).toBeVisible();
   await expect(page.getByTestId("surface")).toHaveAttribute("data-connected", "true");

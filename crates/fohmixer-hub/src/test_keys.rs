@@ -63,7 +63,7 @@ pub fn other_key() -> &'static TestKey {
 
 /// The Unix time now.
 pub fn now() -> i64 {
-    crate::auth::now_secs() as i64
+    crate::events::now_secs() as i64
 }
 
 /// Access-shaped claims for the test application, valid for an hour.

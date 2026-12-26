@@ -1,6 +1,6 @@
 //! `fohmixer-hub pin set-engineer` end to end (from iemmixer's
 //! `tests/pin_cli.rs` @ 22372bc): the PIN is read from stdin and only an
-//! argon2id hash is stored in the data folder's `secrets/`.
+//! argon2id hash is stored in the data folder's `login/`.
 
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
@@ -33,7 +33,7 @@ fn stored(dir: &std::path::Path) -> Option<String> {
 }
 
 fn stored_as(dir: &std::path::Path, role: &str) -> Option<String> {
-    let text = std::fs::read_to_string(dir.join("secrets").join("pin_hashes.json")).ok()?;
+    let text = std::fs::read_to_string(dir.join("login").join("pins.json")).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
     json[role].as_str().map(str::to_string)
 }
@@ -54,7 +54,7 @@ fn set_engineer_stores_only_a_hash() {
     );
     let hash = stored(dir.path()).expect("a hash");
     assert!(hash.starts_with("$argon2id$"), "{hash}");
-    let text = std::fs::read_to_string(dir.path().join("secrets").join("pin_hashes.json")).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("login").join("pins.json")).unwrap();
     assert!(!text.contains("\"2468\""));
 }
 
@@ -83,11 +83,49 @@ fn a_lost_pepper_next_to_a_hash_is_an_error_with_exit_1() {
     }
     let out = run_pin(dir.path(), "1357\n");
     assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("I/O error"), "{stderr}");
+    // The way out it names.
+    assert!(stderr.contains("move"), "{stderr}");
+    let login = dir.path().join("login");
+    std::fs::rename(login.join("pins.json"), login.join("aside")).unwrap();
+    assert!(run_pin(dir.path(), "1357\n").status.success());
+}
+
+#[test]
+fn the_way_out_of_a_lost_pepper_works_after_an_update_too() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(run_pin(dir.path(), "2468\n").status.success());
+    let (secrets, login) = (dir.path().join("secrets"), dir.path().join("login"));
+    // The PINs are where a hub before #321 kept them; one start takes them over.
+    std::fs::rename(login.join("pins.json"), secrets.join("pin_hashes.json")).unwrap();
+    assert!(run_pin_as(dir.path(), "set-mbc", "1357\n").status.success());
+    for entry in std::fs::read_dir(&secrets).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with("pepper") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    std::fs::rename(login.join("pins.json"), login.join("aside")).unwrap();
+    let out = run_pin(dir.path(), "8642\n");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("I/O error"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+        stored_as(dir.path(), "mbc").is_none(),
+        "none of before is back"
     );
+}
+
+#[test]
+fn the_usage_names_a_command_for_every_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_pin_as(dir.path(), "set-nobody", "");
+    let usage = String::from_utf8_lossy(&out.stderr);
+    for role in fohmixer_proto::roles::Role::ALL {
+        let command = format!("pin set-{}", role.as_str());
+        assert!(usage.contains(&command), "{command}: {usage}");
+    }
 }
 
 #[test]
@@ -97,11 +135,11 @@ fn pin_set_mbc_stores_a_hash_and_exits_0() {
     let out = run_pin_as(dir.path(), "set-mbc", "1357\n");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
-    assert!(stderr.contains("stored the MBC PIN hash"), "{stderr}");
+    assert!(stderr.contains("stored the mbc PIN hash"), "{stderr}");
     let hash = stored_as(dir.path(), "mbc").expect("an MBC hash");
     assert!(hash.starts_with("$argon2id$"), "{hash}");
     assert_ne!(Some(hash), stored(dir.path()));
-    let text = std::fs::read_to_string(dir.path().join("secrets").join("pin_hashes.json")).unwrap();
+    let text = std::fs::read_to_string(dir.path().join("login").join("pins.json")).unwrap();
     assert!(!text.contains("\"1357\""));
 }
 
@@ -113,7 +151,7 @@ fn pin_set_mbc_with_the_engineer_pin_exits_2() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.contains("the engineer and MBC PINs must differ"),
+        stderr.contains("the mbc and engineer PINs must differ"),
         "{stderr}"
     );
     assert!(stored_as(dir.path(), "mbc").is_none());

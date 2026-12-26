@@ -14,7 +14,7 @@ import {
   ready,
   selectPage,
   toggleDoubleTap,
-  token,
+  login,
   track,
   until,
   value2db,
@@ -67,7 +67,7 @@ function reproTarget(layout: any): any {
 
 /** The layout the hub serves now. */
 async function served(): Promise<any> {
-  const response = await fetch(`${BASE}/api/layout`, { headers: { authorization: `Bearer ${await token()}` } });
+  const response = await fetch(`${BASE}/api/layout`, { headers: { cookie: await login() } });
   if (!response.ok) throw new Error(`layout: ${response.status}`);
   return (await response.json()).layout;
 }

@@ -10,8 +10,9 @@ import {
   hubEvents,
   openSurface,
   pageEvents,
+  login,
   ready,
-  token,
+  seed,
   track,
   until,
   withoutHubValuesAfterTheFirst,
@@ -27,21 +28,17 @@ import {
  * `reloadedAt`, the browser remembers a handshake reload at that time.
  */
 async function openLoggedIn(page: Page, reloadedAt?: number) {
-  const seeded = await token();
-  await page.addInitScript(
-    ([t, key, at]) => {
-      try {
-        if (!sessionStorage.getItem("e2e-seeded")) {
-          localStorage.setItem("fohmixer_token", t as string);
-          if (at !== null) localStorage.setItem(key as string, String(at));
-          sessionStorage.setItem("e2e-seeded", "1");
-        }
-      } catch {
-        // storage blocked: the test then fails on the login page
-      }
-    },
-    [seeded, RELOAD_KEY, reloadedAt ?? null],
-  );
+  await seed(page.context(), await login());
+  if (reloadedAt !== undefined) {
+    await page.addInitScript(
+      ([key, at]) => {
+        if (sessionStorage.getItem("e2e-seeded")) return;
+        localStorage.setItem(key, at);
+        sessionStorage.setItem("e2e-seeded", "1");
+      },
+      [RELOAD_KEY, String(reloadedAt)],
+    );
+  }
   await page.goto("/");
   await expect(page.getByTestId("stage")).toBeVisible();
 }

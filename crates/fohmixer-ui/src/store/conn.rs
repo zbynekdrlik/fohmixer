@@ -167,12 +167,15 @@ impl Conn {
         self.heard = now;
     }
 
-    /// The hub's hello (a protocol this page speaks), at `now`.
+    /// The hub's hello (a protocol this page speaks), at `now`. The layout
+    /// on screen has no revision until the hub's is there again: another hub
+    /// process counts its own from 1 (#329).
     pub fn hello(&mut self, now: f64) -> Hello {
         self.ready = true;
         self.hello_seen = true;
         self.attempt = 0;
         self.heard = now;
+        self.rev = 0;
         Hello {
             specs: self.wanted.specs(),
         }
@@ -310,9 +313,34 @@ impl Conn {
         format!("c{}", self.last_id)
     }
 
-    /// Whether layout revision `rev` is the one on screen.
-    pub fn shows(&self, rev: u64) -> bool {
-        self.rev == rev
+    /// Whether the layout on screen is older than revision `rev`. A newer
+    /// one is not: the hub serves a layout a moment before it speaks of it.
+    pub fn behind(&self, rev: u64) -> bool {
+        self.rev < rev
+    }
+
+    /// The current socket's number.
+    pub fn socket(&self) -> u64 {
+        self.socket
+    }
+
+    /// Whether layout `rev`, heard of on socket `socket`, is still to be
+    /// read: that connection lives and the screen is behind.
+    pub fn lacks(&self, socket: u64, rev: u64) -> bool {
+        self.ready && self.socket == socket && self.behind(rev)
+    }
+
+    /// Whether layout `rev`, asked for on socket `socket`, goes on screen:
+    /// never one an earlier connection asked for (another hub process counts
+    /// its own revisions), nor an older one whose answer took longer.
+    pub fn takes(&self, socket: u64, rev: u64) -> bool {
+        self.socket == socket && self.rev <= rev
+    }
+
+    /// Whether the layout on screen is one this hub served since its hello:
+    /// only then do its track numbers name the hub's strips (#329).
+    pub fn placed(&self) -> bool {
+        self.rev > 0
     }
 
     /// Layout revision `rev` is on screen.

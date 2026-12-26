@@ -22,18 +22,18 @@ fn lan(router: axum::Router) -> axum::Router {
     router.layer(axum::Extension(ConnectInfo(SocketAddr::from(LAN_PEER))))
 }
 
-/// `POST /api/ui-usage` with an engineer's token.
+/// `POST /api/ui-usage` of an engineer's login.
 async fn post(hub: &Hub, body: String) -> StatusCode {
     post_as(hub, Some(Role::Engineer), body).await
 }
 
-/// `POST /api/ui-usage` with a token of `role` (none: no token).
+/// `POST /api/ui-usage` of a login of `role` (none: no login).
 async fn post_as(hub: &Hub, role: Option<Role>, body: String) -> StatusCode {
     let mut request =
         Request::post("/api/ui-usage").header(header::CONTENT_TYPE, "application/json");
     if let Some(role) = role {
-        let token = hub.auth.issue(role).unwrap();
-        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        let cookie = crate::login::tests::cookie(hub, role).await;
+        request = request.header(header::COOKIE, cookie);
     }
     lan(crate::app_router(hub.clone()))
         .oneshot(request.body(Body::from(body)).unwrap())
@@ -42,13 +42,13 @@ async fn post_as(hub: &Hub, role: Option<Role>, body: String) -> StatusCode {
         .status()
 }
 
-/// `GET <path>` with a token of `role` (none: no token): the status and
+/// `GET <path>` of a login of `role` (none: no login): the status and
 /// the body as JSON (null when it is none).
 async fn get(hub: &Hub, path: &str, role: Option<Role>) -> (StatusCode, Value) {
     let mut request = Request::get(path);
     if let Some(role) = role {
-        let token = hub.auth.issue(role).unwrap();
-        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        let cookie = crate::login::tests::cookie(hub, role).await;
+        request = request.header(header::COOKIE, cookie);
     }
     let response = lan(crate::app_router(hub.clone()))
         .oneshot(request.body(Body::empty()).unwrap())

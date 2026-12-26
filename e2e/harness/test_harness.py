@@ -167,8 +167,8 @@ class HarnessTest(unittest.TestCase):
         test, wrote = self, []
 
         class StoppedHub:
-            def restart(self, rotate_secret, between=None):
-                test.assertFalse(rotate_secret)
+            def restart(self, forget_logins, between=None):
+                test.assertFalse(forget_logins)
                 with open(os.path.join(folder, "today.json"), "w", encoding="utf-8") as f:
                     f.write("the stopping hub's")
                 between()
@@ -290,6 +290,15 @@ class HarnessTest(unittest.TestCase):
             self.post("/host/master/line", {"line": "listeners mute live_set tracks 0"})[1],
             {"answer": "LISTENERS 0"},
         )
+
+    def test_the_swapped_mbc_set_has_its_first_two_tracks_the_other_way_round(self):
+        with open(harness.MBC_SITE, encoding="utf-8") as f:
+            own = json.load(f)
+        with open(harness.swapped_site(self.data), encoding="utf-8") as f:
+            other = json.load(f)
+        said = [(t["name"], t["volume"]) for t in other["tracks"][:2]]
+        self.assertEqual(said, [(own["tracks"][1]["name"], 0.3), (own["tracks"][0]["name"], 0.6)])
+        self.assertEqual(other["tracks"][2:], own["tracks"][2:])
 
     def test_the_layout_file_is_replaced_and_reset(self):
         path = os.path.join(self.data, "layout.json")
@@ -484,10 +493,8 @@ class HarnessTest(unittest.TestCase):
         remote = harness.Harness(args)
         try:
             tls = os.path.join(data, "hub", "tls")
-            with open(os.path.join(tls, "cert.pem"), encoding="utf-8") as f:
-                self.assertEqual(f.read(), "CERT")
-            with open(os.path.join(tls, "key.pem"), encoding="utf-8") as f:
-                self.assertEqual(f.read(), "KEY")
+            with open(os.path.join(tls, "certificate.sealed"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "CERTKEY")
             with open(os.path.join(data, "hub", "fohmixer-hub.toml"), encoding="utf-8") as f:
                 text = f.read()
             self.assertIn('[tls]\nname = "foh.e2e.test"\nport = 9443\n', text)
@@ -855,13 +862,16 @@ class MbcConfig(unittest.TestCase):
 
     def test_the_pins_are_copied_and_nothing_else(self):
         src = tempfile.mkdtemp(prefix="fohmixer-harness-test-")
-        dst = os.path.join(tempfile.mkdtemp(prefix="fohmixer-harness-test-"), "secrets")
+        dst = tempfile.mkdtemp(prefix="fohmixer-harness-test-")
         self.addCleanup(shutil.rmtree, src, ignore_errors=True)
-        for name in ("pin_hashes.json", "pepper.test", "jwt_secret"):
+        for folder in ("login", "secrets"):
+            os.mkdir(os.path.join(src, folder))
+        for name in ("login/pins.json", "login/logins.json", "secrets/pepper.test"):
             with open(os.path.join(src, name), "w", encoding="utf-8") as f:
                 f.write(name)
         harness.copy_pins(src, dst)
-        self.assertEqual(sorted(os.listdir(dst)), ["pepper.test", "pin_hashes.json"])
+        self.assertEqual(os.listdir(os.path.join(dst, "login")), ["pins.json"])
+        self.assertEqual(os.listdir(os.path.join(dst, "secrets")), ["pepper.test"])
 
 
 class Stop(unittest.TestCase):
@@ -1096,7 +1106,7 @@ class FakeAbleSetRoutes(unittest.TestCase):
         cls.harness.stop()
         shutil.rmtree(cls.data, ignore_errors=True)
 
-    def test_the_config_names_the_fake_and_its_certificate_is_in_the_store(self):
+    def test_the_config_names_the_fake_and_its_certificate_is_kept(self):
         port = self.harness.ableset_fake.port
         with open(os.path.join(self.data, "hub", "fohmixer-hub.toml"), encoding="utf-8") as f:
             self.assertIn(
@@ -1104,10 +1114,9 @@ class FakeAbleSetRoutes(unittest.TestCase):
                 'access_aud = ["ableset-aud"]\n',
                 f.read(),
             )
-        store = os.path.join(self.data, "hub", "tls", "ableset")
-        for name, text in (("cert.pem", "CERT"), ("key.pem", "KEY")):
-            with open(os.path.join(store, name), encoding="utf-8") as f:
-                self.assertEqual(f.read(), text)
+        kept = os.path.join(self.data, "hub", "tls", "ableset.e2e.test", "certificate.sealed")
+        with open(kept, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "CERTKEY")
 
     def test_the_routes_drive_the_fake(self):
         handle = self.harness.handle

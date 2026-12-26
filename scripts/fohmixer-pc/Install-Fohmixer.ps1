@@ -47,9 +47,9 @@ to make in Live (it never edits Live's preferences). Then, in order:
      to 20 s) and prints it, then starts fohmixer-tray and waits for the tray
      to run (its icon: the hub's state, Open fohmixer, Copy URL).
 Remote access (#17, FohmixerRemote.ps1), only with -PublicName: the toml gets
-[tls] (HTTPS on -HttpsPort), [acme] (Let's Encrypt by DNS-01; set the
-Cloudflare API token afterwards AS THE BAND USER: fohmixer-hub cloudflare
-set-token, token on stdin), [access] with -AccessTeam/-AccessAud, and [tunnel]
+[tls] (HTTPS on -HttpsPort; the hub gets the Let's Encrypt certificate itself
+once it has the Cloudflare API token: set it AS THE BAND USER with fohmixer-hub
+cloudflare set-token, token on stdin), [access] with -AccessTeam/-AccessAud, and [tunnel]
 when the tunnel is set up; the hosts file maps the name to 127.0.0.1 (a marked
 block); the band user's desktop gets a shortcut to https://<name>/; the
 firewall rule fohmixer-hub-https opens -HttpsPort. -SetTunnelToken reads the
@@ -167,9 +167,6 @@ param(
     [string]$PublicName = '',
     # Default 443 (the defaults of these live in Resolve-FohRemote; only given ones are passed).
     [int]$HttpsPort,
-    # The ACME account's contact, and another ACME directory (e.g. Let's Encrypt's staging).
-    [string]$AcmeEmail = '',
-    [string]$AcmeDirectory = '',
     # The Cloudflare Access application of the name: its team domain and AUD tag(s), comma separated.
     [string]$AccessTeam = '',
     [string]$AccessAud = '',
@@ -205,7 +202,7 @@ try {
     $given = @($PSBoundParameters.Keys)
     $mbcOnly = @('MbcUser', 'LinkListen', 'MbcPort', 'ScriptFolder', 'AppProfile', 'AppBrowser', 'StartupFolder')
     $fohOnly = @('BandUser', 'MasterUser', 'BandPort', 'MasterPort', 'BandUserLibrary', 'MasterUserLibrary', 'BandAbletonPrefs',
-        'MasterAbletonPrefs', 'MbcLink', 'PublicName', 'HttpsPort', 'AcmeEmail', 'AcmeDirectory', 'AccessTeam', 'AccessAud',
+        'MasterAbletonPrefs', 'MbcLink', 'PublicName', 'HttpsPort', 'AccessTeam', 'AccessAud',
         'SetTunnelToken', 'CloudflaredExe', 'TunnelMetricsPort', 'TunnelDir', 'HostsFile', 'BandDesktop', 'AbleSetName',
         'AbleSetAccessAud', 'AbleSetTitle', 'IemUrl', 'IemTitle', 'CompanionHost', 'PresenterUrl')
     if ($Site -eq 'Mbc') {
@@ -225,7 +222,7 @@ try {
     }
     # Remote access (#17): checked, the tunnel token read, before any change.
     $remoteArgs = @{}
-    foreach ($k in @('PublicName', 'HttpsPort', 'AcmeEmail', 'AcmeDirectory', 'AccessTeam', 'AccessAud', 'SetTunnelToken',
+    foreach ($k in @('PublicName', 'HttpsPort', 'AccessTeam', 'AccessAud', 'SetTunnelToken',
             'CloudflaredExe', 'TunnelMetricsPort', 'TunnelDir', 'HostsFile', 'BandDesktop', 'AbleSetName', 'AbleSetAccessAud',
             'AbleSetTitle', 'IemUrl', 'IemTitle')) {
         if ($PSBoundParameters.ContainsKey($k)) { $remoteArgs[$k] = $PSBoundParameters[$k] }

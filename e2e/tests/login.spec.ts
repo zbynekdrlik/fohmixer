@@ -1,8 +1,10 @@
 import { test, expect, type Page } from "./support/fixtures";
-import { PIN, harness, openSurface } from "./support/live";
+import type { Route } from "@playwright/test";
+import { BASE, PIN, countLoads, harness, loginOf, openSurface } from "./support/live";
 
-// The engineer login (S4 design note §6, spec X8): a PIN pad, the token kept on
-// the device, and a refused token back to the login once.
+// The engineer login (S4 design note §6, spec X8; #321): a PIN pad, a cookie
+// that keeps the device logged in and that no program of the page can read,
+// and the PIN again, once and with a clean console, when the login is over.
 
 async function typePin(page: Page, pin: string) {
   for (const digit of pin) {
@@ -10,15 +12,27 @@ async function typePin(page: Page, pin: string) {
   }
 }
 
+/** The page, loaded once, shows the login within `timeout` ms and stays on it. */
+async function expectLoginOnce(page: Page, loads: () => number, timeout: number) {
+  await expect(page.getByTestId("login")).toBeVisible({ timeout });
+  await expect(page).toHaveURL(/\/login$/);
+  await page.waitForTimeout(3000);
+  await expect(page.getByTestId("login")).toBeVisible();
+  expect(loads(), "no reload").toBe(1);
+}
+
 test.describe("The engineer login", () => {
-  test("the right PIN opens the surface and the device keeps the token", async ({ page }) => {
+  test("the right PIN opens the surface and the device stays logged in", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("login")).toBeVisible();
     await expect(page).toHaveURL(/\/login$/);
     await typePin(page, PIN);
     await expect(page.getByTestId("stage")).toBeVisible();
     await expect(page).toHaveURL(/:\d+\/$/);
-    expect(await page.evaluate(() => localStorage.getItem("fohmixer_token"))).toBeTruthy();
+    await expect(page.getByTestId("surface")).toHaveAttribute("data-connected", "true");
+    // What logs it in is nothing that a program of the page could give away.
+    expect(await loginOf(page)).not.toBe("");
+    expect(await page.evaluate(() => document.cookie)).toBe("");
     // A reload keeps the device logged in: no login during a service.
     await page.reload();
     await expect(page.getByTestId("stage")).toBeVisible();
@@ -35,6 +49,13 @@ test.describe("The engineer login", () => {
     await expect(page.locator(".pin-dot.filled")).toHaveCount(0);
     await expect(page.getByTestId("login-error")).toHaveCount(0);
   });
+
+  test("the token of an older version leaves the device", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("fohmixer_token", "an.old.token"));
+    await page.goto("/");
+    await expect(page.getByTestId("login")).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("fohmixer_token"))).toBeNull();
+  });
 });
 
 test.describe("A wrong PIN", () => {
@@ -49,33 +70,63 @@ test.describe("A wrong PIN", () => {
     await expect(page.getByTestId("login-error")).toHaveText("Wrong PIN");
     await expect(page.locator(".pin-dot.filled")).toHaveCount(0);
     await expect(page.getByTestId("stage")).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem("fohmixer_token"))).toBeNull();
+    expect(await loginOf(page)).toBe("");
   });
 });
 
-test.describe("A token the hub no longer accepts", () => {
-  // The hub restarts with a new signing secret. While it is down the page's
-  // reconnect requests fail, and its token check then gets 401: the browser
-  // reports both as failed resource loads (and a socket that could not
-  // connect, should one attempt land in the gap).
+test.describe("A login that is over", () => {
+  test("ended elsewhere, it brings the PIN back on the open surface", async ({ page }) => {
+    const loads = countLoads(page);
+    // A page that has just connected still reads the layout: a login that ends
+    // in that moment is a refused request on its console, and rightly so.
+    const read = page.waitForEvent("console", (message) => message.text().startsWith("layout revision "));
+    await openSurface(page);
+    await read;
+    // Logged out in another tab, which has the same cookie. Nothing of it is
+    // an error on this page's console.
+    const cookie = await loginOf(page);
+    expect((await fetch(`${BASE}/api/logout`, { method: "POST", headers: { cookie } })).status).toBe(204);
+    await expectLoginOnce(page, loads, 10_000);
+    await typePin(page, PIN);
+    await expect(page.getByTestId("surface")).toHaveAttribute("data-connected", "true");
+  });
+});
+
+test.describe("A restarted hub that knows no login any more", () => {
+  // While it is down the page's reconnect requests fail: the browser reports
+  // them as failed resource loads (and a socket that could not connect,
+  // should one attempt land in the gap).
   test.use({
     allowedConsole: [[/^Failed to load resource: /, /^WebSocket connection to '.*' failed/], { scope: "test" }],
   });
 
-  test("sends the app back to the login once, with no reload", async ({ page }) => {
+  test("brings the PIN back once, with no reload", async ({ page }) => {
+    const loads = countLoads(page);
     await openSurface(page);
-    let loads = 0;
-    page.on("load", () => (loads += 1));
-    await harness("/hub/restart", { rotate_secret: true });
-    await expect(page.getByTestId("login")).toBeVisible({ timeout: 15_000 });
-    await expect(page).toHaveURL(/\/login$/);
-    expect(await page.evaluate(() => localStorage.getItem("fohmixer_token"))).toBeNull();
-    // It stays on the login: no reload loop.
-    await page.waitForTimeout(3000);
-    await expect(page.getByTestId("login")).toBeVisible();
-    expect(loads).toBe(0);
+    await harness("/hub/restart", { forget_logins: true });
+    await expectLoginOnce(page, loads, 15_000);
     // A new login works against the restarted hub.
     await typePin(page, PIN);
     await expect(page.getByTestId("stage")).toBeVisible();
   });
+});
+
+test.describe("A hub that does not say who is in", () => {
+  // Its refusals are failed resource loads.
+  test.use({ allowedConsole: [{ text: /^Failed to load resource: /, url: /\/api\/session$/ }] });
+
+  for (const [why, refuse] of [
+    ["it is not there", (route: Route) => route.abort("connectionrefused")],
+    ["its login is shut", (route: Route) => route.fulfill({ status: 503, json: { code: "LOGIN_SHUT", message: "…" } })],
+  ] as const) {
+    test(`because ${why} is asked until it does, and the surface opens by itself`, async ({ page }) => {
+      let answers = false;
+      await page.route("**/api/session", (route) => (answers ? route.continue() : refuse(route)));
+      const opened = openSurface(page);
+      await expect(page.getByTestId("unanswered")).toHaveText("Waiting for the hub (if it takes long, its log says why)");
+      await expect(page.getByTestId("login"), "nobody has to log in again").toHaveCount(0);
+      answers = true;
+      await opened;
+    });
+  }
 });

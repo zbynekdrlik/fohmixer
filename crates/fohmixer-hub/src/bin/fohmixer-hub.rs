@@ -5,7 +5,7 @@
 //!   fohmixer-hub pin set-mbc            the same for the MBC operator's PIN (#184); the two
 //!                                       PINs must differ (exit 2)
 //!   fohmixer-hub cloudflare set-token   read a Cloudflare API token from stdin, store it sealed
-//!                                       (the ACME client's DNS-01 records, #17)
+//!                                       (its records at Cloudflare prove the names, #17)
 //!   fohmixer-hub link set-secret        read the instance link's secret (32 bytes in base64)
 //!   fohmixer-hub automation set-token   read the automation token of POST /api/scene (#207)
 //!                                       from stdin, store it sealed (#184): exit 0, 2 for a bad one
@@ -40,8 +40,8 @@
 //! The data folder is `$FOHMIXER_DATA` (default: the working folder): the
 //! config `fohmixer-hub.toml`, `secrets/`, the layout, its backups and
 //! `hub-state.json`. Logging: `RUST_LOG` when set (e.g.
-//! `fohmixer_hub=debug`), else `fohmixer_hub=info`; an invalid `RUST_LOG`
-//! stops the start. SIGTERM or SIGINT (Windows: Ctrl-Break or Ctrl-C) stop
+//! `fohmixer_hub=debug`), else `fohmixer_hub::DEFAULT_LOG_FILTER`; an invalid
+//! `RUST_LOG` stops the start. SIGTERM or SIGINT (Windows: Ctrl-Break or Ctrl-C) stop
 //! it gracefully: open requests get up to 5 s, then it exits 0. Nothing is
 //! force-killed (spec I7).
 
@@ -65,6 +65,11 @@ fn data_dir() -> PathBuf {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["pin", command] = args.as_slice()
+        && let Some(role) = pin_role(command)
+    {
+        return pin_command(role);
+    }
     match args.as_slice() {
         [] => match run() {
             Ok(()) => ExitCode::SUCCESS,
@@ -74,8 +79,6 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        ["pin", "set-engineer"] => pin_command(Role::Engineer),
-        ["pin", "set-mbc"] => pin_command(Role::Mbc),
         ["cloudflare", "set-token"] => token_command(),
         ["link", "set-secret"] => link_secret_command(),
         ["automation", "set-token"] => automation_command(fohmixer_hub::automation::AUTOMATION),
@@ -94,13 +97,18 @@ fn main() -> ExitCode {
     }
 }
 
-/// `pin set-engineer` / `pin set-mbc`: exit 0 when stored, 2 for a bad PIN
-/// (or one equal to the other role's), 1 on an error.
+/// The role of `pin set-<role>`.
+fn pin_role(command: &str) -> Option<Role> {
+    Role::named(command.strip_prefix("set-")?)
+}
+
+/// `pin set-<role>`: exit 0 when stored, 2 for a bad PIN (or one that is
+/// another role's), 1 on an error.
 fn pin_command(role: Role) -> ExitCode {
     let stdin = std::io::stdin();
-    match provision::run_role(&data_dir(), stdin.lock(), role) {
+    match provision::run(&data_dir(), stdin.lock(), role) {
         Ok(()) => {
-            eprintln!("fohmixer-hub: stored the {} PIN hash", pin_name(role));
+            eprintln!("fohmixer-hub: stored the {} PIN hash", role.as_str());
             ExitCode::SUCCESS
         }
         Err(e @ ProvisionError::Invalid(_)) => {
@@ -114,19 +122,11 @@ fn pin_command(role: Role) -> ExitCode {
     }
 }
 
-/// A role's PIN as the CLI names it.
-fn pin_name(role: Role) -> &'static str {
-    match role {
-        Role::Engineer => "engineer",
-        Role::Mbc => "MBC",
-    }
-}
-
 /// `cloudflare set-token`: exit 0 when stored, 2 for a bad token, 1 on an
 /// error. The token is never printed.
 fn token_command() -> ExitCode {
     let stdin = std::io::stdin();
-    match fohmixer_hub::cf_token::run(&data_dir(), stdin.lock()) {
+    match fohmixer_hub::https::set_token(&data_dir(), stdin.lock()) {
         Ok(()) => {
             eprintln!("fohmixer-hub: stored the Cloudflare API token (sealed)");
             ExitCode::SUCCESS

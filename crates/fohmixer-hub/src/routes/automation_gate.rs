@@ -4,8 +4,8 @@
 //!
 //! [`gate`] (pure): an internet request is 403 (`LAN_ONLY`) before anything
 //! else; a hub without a token 503 (`NO_AUTOMATION`, naming the command
-//! that sets one); a missing or wrong token 401 (`UNAUTHORIZED`; the PIN's
-//! session token is no automation token). [`note`] writes a refusal's
+//! that sets one); a missing or wrong token 401 (`UNAUTHORIZED`; a login's
+//! cookie is no automation token). [`note`] writes a refusal's
 //! record and warn line, at most `per_gap` per `ration::GAP` from the
 //! route's own ration, with the count left out before it.
 
@@ -17,9 +17,9 @@ use axum::response::Response;
 use serde_json::json;
 
 use crate::access::Origin;
-use crate::auth::error_response;
 use crate::events::EventLog;
 use crate::ration::Ration;
+use crate::routes::error_response;
 
 /// Why the gate refuses a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -2,7 +2,7 @@
 //! `eq_locks` and `eq` into the signals (`store/eq.rs`, tested), the page's
 //! `eq_list`, `eq_open` (with its picture area, PR G), `eq_area`,
 //! `eq_input` and `eq_close`, a card's last picture
-//! fetched with the token, and the binary frames: the session and the
+//! fetched over HTTP, and the binary frames: the session and the
 //! frame's number in their header (`fohmixer_proto::eq::frame_parts`), the
 //! session checked against the page's
 //! open editor (`behave::eq::shows_frame`) and the JPEG handed as a blob to
@@ -254,7 +254,7 @@ impl LiveStore {
     /// A card's last picture (none before a first open, or when it did not
     /// load).
     pub async fn eq_picture(self, instance: &str, path: &str) -> Option<web_sys::Blob> {
-        match net::fetch_blob(&picture_url(instance, path), &self.token()).await {
+        match net::get_blob(&picture_url(instance, path)).await {
             Ok((200, blob)) => blob,
             Ok((status, _)) => {
                 dom::log(&format!("a Pro-Q picture answered HTTP {status}"));

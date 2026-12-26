@@ -714,7 +714,7 @@ async fn the_middleware_gates_every_route_the_spa_included() {
     )
     .await;
     assert_eq!(allowed.status(), StatusCode::OK);
-    // The PIN stays: an allowed internet request still needs its token.
+    // The PIN stays: an allowed internet request still needs its login.
     let status = through_router(
         &hub,
         request(

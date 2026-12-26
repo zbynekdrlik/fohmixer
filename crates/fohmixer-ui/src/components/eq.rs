@@ -5,7 +5,7 @@
 //!   Pro-Q 4 instances as the hub reads them (`eq_list`, asked when the
 //!   detail opens, after every reconnect, whenever the strip's instance
 //!   comes back online, and once the screen closed), one
-//!   card each: its last picture (fetched with the token into a blob URL;
+//!   card each: its last picture (fetched into a blob URL;
 //!   a plain field before a first open), where it sits, and `OPEN EQ FULL
 //!   SCREEN`, or `LOCKED` while another page holds an editor (one
 //!   Pro-Q 4 on the PC's screen at a time): this one's holder since when,

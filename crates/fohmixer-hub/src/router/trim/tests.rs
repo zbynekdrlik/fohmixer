@@ -684,7 +684,15 @@ async fn a_change_that_cannot_be_is_refused_before_anything_reaches_live() {
     ] {
         assert_eq!(refused(&mut rig, msg), why);
     }
+    // A page whose layout is from before the band came back (#329).
+    rig.router.places.came_back("band", 2);
+    rig.router.places.shows(1, 1);
+    let old = refused(&mut rig, set(TRACK, "Trim IN 1", 0));
+    assert_eq!(old, "the track or its devices changed and are being read");
     assert!(rig.script.try_call().is_none());
+    rig.router.places.shows(1, 2);
+    rig.router.trim_msg(set(TRACK, "Trim IN 1", 0));
+    assert!(rig.script.try_call().is_some());
 }
 
 #[tokio::test]

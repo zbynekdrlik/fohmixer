@@ -10,7 +10,7 @@ import {
   resetMuteAlarms,
   setMuteAlarms,
   strip,
-  token,
+  login,
   track,
   until,
 } from "./support/live";
@@ -145,8 +145,8 @@ test.describe("The mute alarm (#188)", () => {
     await live.set("band", HAND2, "mute", false);
     await resetMuteAlarms();
     const other = await context.newPage();
-    const bearer = await token();
-    const marks = async () => (await hubStatus(bearer)).mute_alarms.strips;
+    const cookie = await login();
+    const marks = async () => (await hubStatus(cookie)).mute_alarms.strips;
     try {
       await openSurface(page);
       await ready(strip(page, "Hand2 #").getByTestId("mute"));

@@ -30,7 +30,7 @@
 //!    required. Without `[access]` in the config every internet request is
 //!    refused.
 //!
-//! The engineer PIN stays required behind it everywhere (`auth.rs`).
+//! The engineer PIN stays required behind it everywhere (`login.rs`).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -504,7 +504,7 @@ pub async fn decide(
 
 /// The 403 of a refused request.
 pub fn forbidden(reason: &str) -> Response {
-    crate::auth::error_response(
+    crate::routes::error_response(
         StatusCode::FORBIDDEN,
         "ACCESS_DENIED",
         &format!(

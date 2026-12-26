@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { TUNNEL, accessJwt } from "./support/access";
 import { test, expect } from "./support/fixtures";
-import { BASE, centre, frames, openSurface, token } from "./support/live";
+import { BASE, PIN, centre, frames, openSurface, login } from "./support/live";
 import {
   HTTPS,
   recordWakeLockWrites,
@@ -31,13 +31,14 @@ function upgrade(headers: Record<string, string>): Promise<number> {
     const request = http.request({
       host: url.hostname,
       port: url.port,
-      path: `/ws?token=${await token()}&proto=2`,
+      path: "/ws?proto=2",
       headers: {
         Connection: "Upgrade",
         Upgrade: "websocket",
         "Sec-WebSocket-Version": "13",
         "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
         ...headers,
+        Cookie: [await login(), headers.Cookie].filter(Boolean).join("; "),
       },
     });
     request.on("upgrade", (_response, socket) => {
@@ -76,6 +77,28 @@ test.describe("The public name over HTTPS (the LAN path)", () => {
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(root).toHaveAttribute("data-wake-lock", "held");
     expect(await wakeLockRequests(page)).toEqual(["screen", "screen"]);
+  });
+
+  test("the PIN logs in with a cookie that only this name can set, and a reload stays logged in", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("login")).toBeVisible();
+    for (const digit of PIN) await page.locator(`[data-testid="pin-key"][data-key="${digit}"]`).click();
+    const surface = page.getByTestId("surface");
+    await expect(surface).toHaveAttribute("data-connected", "true");
+    const cookies = (await page.context().cookies(HTTPS)).filter((c) => c.name.endsWith("fohmixer"));
+    expect(cookies).toEqual([
+      expect.objectContaining({
+        name: "__Host-fohmixer",
+        domain: PUBLIC.hostname,
+        path: "/",
+        secure: true,
+        httpOnly: true,
+        sameSite: "Strict",
+      }),
+    ]);
+    await page.reload();
+    await expect(surface).toHaveAttribute("data-connected", "true");
+    await expect(page.getByTestId("login")).toHaveCount(0);
   });
 
   test("a device that grants the wake lock only on a touch gets it at the end of the first touch", async ({
@@ -179,7 +202,7 @@ test.describe("Requests from the internet (through the tunnel)", () => {
     ]) {
       expect(await status({ ...TUNNEL, "cf-access-jwt-assertion": bad })).toBe(403);
     }
-    // The PIN stays: an internet request with Access still needs the engineer's token.
+    // The PIN stays: an internet request with Access still needs the engineer's login.
     const statusApi = await request.get(`${BASE}/api/status`, {
       headers: { ...TUNNEL, "cf-access-jwt-assertion": accessJwt() },
     });

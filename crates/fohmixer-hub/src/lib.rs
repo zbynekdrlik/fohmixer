@@ -5,8 +5,8 @@
 //! listener per key, the latest value cached and fanned out, coalesced per
 //! client), resubscribes by the original path after every Live `connect`,
 //! reports busy instances, serves and validates the layout (the last good
-//! one stays), runs the one STAGE AUT rule and authenticates the engineer
-//! (PIN → JWT, from iemmixer). It also serves the embedded UI,
+//! one stays), runs the one STAGE AUT rule and lets in who has a PIN
+//! (`login.rs`). It also serves the embedded UI,
 //! `/api/version` and `/api/client-error`, behind the security headers, and
 //! stops gracefully (S0, trimmed from iemmixer's `iem-server` @ 22372bc).
 //! The pages' diagnostic reports (#26, `client_report.rs`) go to the log
@@ -17,9 +17,9 @@
 //! hop of a move in the dated event log (`events.rs`, `<data>/logs/`).
 //!
 //! Remote access (#17): one public name for the LAN and the Cloudflare
-//! tunnel. The HTTPS listener of that name (`https.rs`, `tls.rs`) with its
-//! Let's Encrypt certificate (`acme.rs` by DNS-01 on Cloudflare,
-//! `cloudflare.rs`, `cf_token.rs`), the Access check of every internet
+//! tunnel. The HTTPS listener of that name (`https.rs`), whose Let's Encrypt
+//! certificate the shared crate `wstack-https` keeps good (#321), the Access
+//! check of every internet
 //! request (`access.rs`), cloudflared's readiness (`tunnel.rs`), all in
 //! `/api/status` (`remote.rs`). The plain-HTTP listener always stays: it is
 //! the emergency path by IP and the tunnel's origin.
@@ -50,7 +50,6 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use axum::Router;
-use axum::extract::FromRef;
 use axum::http::{HeaderName, HeaderValue};
 use fohmixer_proto::client::{HubStatus, InstanceStatus, LayoutStatus};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
@@ -62,22 +61,17 @@ use tower_http::set_header::SetResponseHeaderLayer;
 pub mod ableset;
 pub mod accept;
 pub mod access;
-pub mod acme;
-pub mod auth;
 pub mod automation;
-pub mod cf_token;
+pub mod carry;
 pub mod claps_udp;
 pub mod client_report;
 pub mod clock;
-pub mod cloudflare;
 pub mod colors;
 pub mod companion;
 pub mod config;
 pub mod day_files;
 pub mod deck;
 pub mod doc_store;
-#[cfg(windows)]
-mod dpapi;
 pub mod eq;
 pub mod events;
 pub mod http_client;
@@ -86,7 +80,7 @@ pub mod layout;
 pub mod link;
 pub mod listen;
 pub mod live;
-pub mod login_guard;
+pub mod login;
 pub mod lufs_history;
 pub mod lufs_udp;
 pub mod mute_alarms;
@@ -94,8 +88,6 @@ pub mod mute_guards;
 pub mod outbox;
 pub mod peer_budget;
 pub mod pepper;
-pub mod pin_hash;
-pub mod pin_store;
 pub mod plugwin;
 pub mod poll_ports;
 pub mod presenter;
@@ -108,7 +100,6 @@ pub mod routes;
 pub mod rules;
 pub mod scenes;
 pub mod script_watch;
-pub mod sealed;
 pub mod secrets;
 pub mod sectors;
 pub mod setter;
@@ -116,10 +107,11 @@ pub mod sites;
 pub mod smixer;
 pub mod stream_proof;
 #[cfg(test)]
+pub(crate) mod test_certs;
+#[cfg(test)]
 pub(crate) mod test_keys;
 #[cfg(test)]
 pub(crate) mod test_ports;
-pub mod tls;
 pub mod trims;
 pub mod tunnel;
 pub mod udp_table;
@@ -127,16 +119,15 @@ pub mod usage;
 pub mod ws;
 
 use access::AccessGate;
-use auth::Auth;
 use companion::CompanionHandle;
 use config::Config;
 use events::EventLog;
 use https::Https;
 use layout::LayoutStore;
 use live::client::{Events, LiveEvent, LiveHandle};
+use login::HubLogin;
 use remote::RemoteState;
 use router::RouterMsg;
-use tls::Slot;
 
 /// The HTTP port when neither `PORT` nor the config sets one.
 pub const DEFAULT_PORT: u16 = config::DEFAULT_HTTP_PORT;
@@ -197,7 +188,8 @@ pub struct Hub(Arc<HubInner>);
 /// What a [`Hub`] holds.
 pub struct HubInner {
     pub config: Config,
-    pub auth: Arc<Auth>,
+    /// Who may use the page (#321).
+    pub login: Arc<HubLogin>,
     pub layout: Arc<LayoutStore>,
     /// The Access check of internet requests (`[access]`); none: they are
     /// refused.
@@ -281,12 +273,6 @@ impl std::ops::Deref for Hub {
 
     fn deref(&self) -> &HubInner {
         &self.0
-    }
-}
-
-impl FromRef<Hub> for Arc<Auth> {
-    fn from_ref(hub: &Hub) -> Self {
-        Arc::clone(&hub.auth)
     }
 }
 
@@ -475,18 +461,26 @@ impl HubInner {
         answer.await.unwrap_or(Err(router::SongMapMissing::NotRead))
     }
 
+    /// The HTTPS listener's port once `name` has a certificate that is still
+    /// good: where the plain listener sends that name's pages.
+    pub fn https_port(&self, name: &str) -> Option<u16> {
+        let https = self.https.get()?;
+        let serves = self.remote.serves(name, events::now_secs() as i64);
+        serves.then(|| https.addr().port())
+    }
+
     /// `GET /api/status`.
     pub async fn status(&self) -> HubStatus {
-        let now = auth::now_secs() as i64;
+        let now = events::now_secs() as i64;
         let https = self.https.get().map(Arc::as_ref);
         let (reply, answer) = oneshot::channel();
         self.route(RouterMsg::Status { reply });
         let router = answer.await.unwrap_or_default();
-        let mut ableset = self.remote.ableset(&self.config, https, now);
+        let mut ableset = self.remote.ableset(&self.config, now);
         if let (Some(status), Some(site)) = (ableset.as_mut(), self.ableset.as_ref()) {
             site.fill(status);
         }
-        let mut sites = self.remote.sites(&self.config, https, now);
+        let mut sites = self.remote.sites(&self.config, now);
         self.sites.fill(&mut sites);
         let instances = self
             .config
@@ -568,21 +562,22 @@ impl HubInner {
                 automation: self.automation.is_some(),
                 read_only: self.stream_proof_token.is_some(),
             },
+            login: self.login.status(),
         }
     }
 }
 
 impl Hub {
-    /// Starts the hub of `config` (inside a tokio runtime): loads the
-    /// secrets (created on first use), starts one client per instance, the
-    /// router and the layout check. A corrupt secret, pepper or PIN store
-    /// is an error, never replaced.
+    /// Starts the hub of `config` (inside a tokio runtime): opens the login
+    /// (`login.rs`: one that cannot be opened does not stop the hub), starts
+    /// one client per instance, the router and the layout check. A corrupt
+    /// secret is an error, never replaced.
     pub fn start(config: Config) -> anyhow::Result<Self> {
         std::fs::create_dir_all(&config.data_dir)
             .with_context(|| format!("creating the data folder {}", config.data_dir.display()))?;
-        let auth = Arc::new(Auth::load(&config.data_dir).context("loading the secrets")?);
         let events =
             EventLog::start(config.data_dir.join("logs")).context("starting the event log")?;
+        let login = HubLogin::open(&config.data_dir, &events);
         let lufs_history = lufs_history::LufsHistory::start(&config.data_dir, events.clone())
             .context("starting the LUFS history")?;
         let trims =
@@ -590,7 +585,7 @@ impl Hub {
         let usage =
             usage::UsageLog::start(&config.data_dir).context("starting the UI usage log")?;
         let (router_tx, router_rx) = mpsc::unbounded_channel();
-        let mut tasks = Vec::new();
+        let mut tasks = vec![tokio::spawn(Arc::clone(&login).keep_opening())];
         let remote = Arc::new(RemoteState::default());
         let access = access_gate(config.access.as_ref(), &mut tasks)?;
         // AbleSet's name (#90): its own gate, the AbleSet application's
@@ -910,7 +905,7 @@ impl Hub {
         let (companion, companion_task) = companion.unzip();
         Ok(Self(Arc::new(HubInner {
             config,
-            auth,
+            login,
             layout,
             access,
             page_policy: policy,
@@ -1029,8 +1024,8 @@ fn access_gate(
 
 /// The HTTP client of the remote-access tasks, on rustls with ring.
 fn remote_http() -> anyhow::Result<http_client::HttpClient> {
-    // The crypto provider for the clients that take the process default
-    // (instant-acme's, the platform verifier); ignored when already set.
+    // The crypto provider for a client that takes the process default (the
+    // platform verifier's); ignored when already set.
     let _ = rustls::crypto::ring::default_provider().install_default();
     http_client::HttpClient::new()
 }
@@ -1156,8 +1151,8 @@ pub fn policy_rev(policy: &str) -> String {
 /// fohmixer's own Content-Security-Policy: WASM + inline scripts (Trunk's
 /// loader) and inline styles (Leptos); connections to this server only (the
 /// client WebSocket is same-origin, which 'self' covers); images may also be
-/// the page's own blobs (a Pro-Q 4 card's last picture, fetched with the
-/// token, #71). With `[ableset]` (#90; `framed`: its name and the `[tls]`
+/// the page's own blobs (a Pro-Q 4 card's last picture, which only the
+/// engineer's login is given, #71). With `[ableset]` (#90; `framed`: its name and the `[tls]`
 /// port) AbleSet's origins may be framed and probed as an image. With
 /// `[iem]` (#166; `iem`: its page's origin) that origin may be framed: it is
 /// fohmixer's own page saying what it frames, nothing of iemmixer's answers.
@@ -1279,8 +1274,9 @@ pub fn https_router(hub: Hub) -> Router {
     router(hub, false)
 }
 
-/// The log filter when `RUST_LOG` is not set (or empty).
-pub const DEFAULT_LOG_FILTER: &str = "fohmixer_hub=info";
+/// The log filter when `RUST_LOG` is not set (or empty): the hub's lines and
+/// those of the shared crates it logs in and keeps its certificates with.
+pub const DEFAULT_LOG_FILTER: &str = "wstack_login=info,wstack_https=info,fohmixer_hub=info";
 
 /// The log filter from the `RUST_LOG` environment value: exactly what it
 /// says when set (so `fohmixer_hub=debug` raises the hub's own level),
@@ -1316,8 +1312,8 @@ pub fn port_from(value: Option<&str>, default: u16) -> anyhow::Result<u16> {
 /// to close and record it (#90), and it returns `Ok`.
 ///
 /// With `[tls]` the HTTPS listener binds `addr`'s IP on its port next to
-/// it, serves the stored certificate or waits for the ACME client's first
-/// one (`[acme]`), and stops with the HTTP listener. A port it cannot bind
+/// it, shows the certificate it keeps or gets the first one (`https.rs`), and
+/// stops with the HTTP listener. A port it cannot bind
 /// never stops plain HTTP (the emergency path): the error is in
 /// `/api/status` and the bind is tried again every [`HTTPS_BIND_RETRY`].
 pub async fn serve_until<F>(
@@ -1351,10 +1347,11 @@ where
     let https_at = config
         .tls
         .as_ref()
-        .map(|tls| (SocketAddr::new(addr.ip(), tls.port), tls.name.clone()));
+        .map(|tls| SocketAddr::new(addr.ip(), tls.port));
     let hub = Hub::start(config).context("starting the hub")?;
-    if let Some((at, name)) = https_at {
-        start_https(&hub, at, &name, HTTPS_BIND_RETRY);
+    if let Some(at) = https_at {
+        carry::https(&hub.config);
+        start_https(&hub, at, HTTPS_BIND_RETRY);
     }
     start_link(&hub, ableset::link::PERIOD);
     start_presenter(&hub);
@@ -1488,8 +1485,8 @@ fn https_drain_warning(ended: bool) -> Option<&'static str> {
 
 /// AbleSet's link (#90 B3): with `[ableset]`, the served hub reads AbleSet's
 /// index every `period` (`ableset::link::watch`), each change going to every
-/// page through the router. It starts with the listeners, as the ACME
-/// keepers do: a hub only built (`Hub::start`, the router tests) never
+/// page through the router. It starts with the listeners, as the
+/// certificates do: a hub only built (`Hub::start`, the router tests) never
 /// reads AbleSet by itself.
 fn start_link(hub: &Hub, period: Duration) {
     let (Some(site), Some(cfg)) = (&hub.ableset, &hub.config.ableset) else {
@@ -1511,23 +1508,21 @@ fn start_link(hub: &Hub, period: Duration) {
 /// How often an HTTPS port that could not be bound is tried again.
 pub const HTTPS_BIND_RETRY: Duration = Duration::from_secs(60);
 
-/// The HTTPS listener of `name` on `at`: bound now when the port is free,
-/// else the bind error is recorded for `/api/status` and the bind is tried
-/// again every `retry` in the background, until it works or the hub stops.
-fn start_https(hub: &Hub, at: SocketAddr, name: &str, retry: Duration) {
-    if let Err(why) = bind_https(hub, at, name) {
+/// The HTTPS listener on `at`: bound now when the port is free, else the bind
+/// error is recorded for `/api/status` and the bind is tried again every
+/// `retry` in the background, until it works or the hub stops.
+fn start_https(hub: &Hub, at: SocketAddr, retry: Duration) {
+    if let Err(why) = bind_https(hub, at) {
         tracing::error!(
-            name,
             "{why}: plain HTTP serves; the bind is tried again every {} s",
             retry.as_secs()
         );
         hub.remote.set_bind_error(Some(why));
         let hub_again = hub.clone();
-        let name = name.to_string();
         hub.add_task(tokio::spawn(async move {
             loop {
                 tokio::time::sleep(retry).await;
-                match bind_https(&hub_again, at, &name) {
+                match bind_https(&hub_again, at) {
                     Ok(()) => return,
                     Err(why) => hub_again.remote.set_bind_error(Some(why)),
                 }
@@ -1536,51 +1531,18 @@ fn start_https(hub: &Hub, at: SocketAddr, name: &str, retry: Duration) {
     }
 }
 
-/// Binds the HTTPS listener on `at` and starts it: the stored certificates
-/// served when there are (the `[tls]` name's first, then AbleSet's, #90, and
-/// the `[sites]` names', #317),
-/// an ACME keeper per name started with `[acme]`, one turn between them.
-fn bind_https(hub: &Hub, at: SocketAddr, name: &str) -> Result<(), String> {
-    // The ACME client's HTTP client first: its failure leaves nothing bound.
-    let acme_http = hub
-        .config
-        .acme
-        .as_ref()
-        .map(|_| remote_http())
-        .transpose()
-        .map_err(|e| format!("the ACME client's HTTP client: {e:#}"))?;
-    let socket = Https::listen(at).map_err(|e| format!("binding HTTPS {at}: {e}"))?;
-    let https = Arc::new(
-        Https::new(socket, https_router(hub.clone()))
-            .map_err(|e| format!("the HTTPS listener: {e}"))?,
-    );
-    let _ = hub.https.set(Arc::clone(&https));
+/// Binds the HTTPS listener on `at` and serves the hub's names on it. Their
+/// certificates are kept good only from then on: without the port they help
+/// nobody.
+fn bind_https(hub: &Hub, at: SocketAddr) -> Result<(), String> {
+    let listener = Https::listen(at).map_err(|e| format!("binding HTTPS {at}: {e}"))?;
+    let certificates = https::certificates(&hub.config, &hub.remote);
+    let app = https_router(hub.clone());
+    let https = Https::serve(listener, app, certificates, HEADER_READ)
+        .map_err(|e| format!("the HTTPS listener: {e}"))?;
+    tracing::info!(addr = %https.addr(), "HTTPS listener bound");
+    let _ = hub.https.set(Arc::new(https));
     hub.remote.set_bind_error(None);
-    tracing::info!(addr = %https.addr(), name, "HTTPS listener bound");
-    let ableset = hub
-        .config
-        .ableset
-        .iter()
-        .map(|a| (Slot::AbleSet, a.name.as_str()));
-    let sites = hub.config.sites.keys().enumerate();
-    let sites = sites.map(|(n, name)| (Slot::Site(n), name.as_str()));
-    let names: Vec<(Slot, &str)> = std::iter::once((Slot::Primary, name))
-        .chain(ableset)
-        .chain(sites)
-        .collect();
-    let data_dir = &hub.config.data_dir;
-    for &(slot, name) in &names {
-        remote::serve_stored(&https, &hub.remote, data_dir, slot, name);
-    }
-    if let (Some(cfg), Some(http)) = (&hub.config.acme, acme_http) {
-        let turn: Arc<tokio::sync::Mutex<()>> = Arc::default();
-        for (slot, name) in names {
-            let mut acme = acme::Acme::new(slot, name, cfg, data_dir, http.clone());
-            acme.turn = Arc::clone(&turn);
-            let keeper = acme::keep(acme, Arc::clone(&https), Arc::clone(&hub.remote));
-            hub.add_task(tokio::spawn(keeper));
-        }
-    }
     Ok(())
 }
 
@@ -1667,14 +1629,15 @@ mod tests {
 
     #[test]
     fn the_log_filter_defaults_to_the_hub_at_info() {
-        assert_eq!(log_filter(None).unwrap().to_string(), "fohmixer_hub=info");
+        assert_eq!(log_filter(None).unwrap().to_string(), DEFAULT_LOG_FILTER);
+        assert!(DEFAULT_LOG_FILTER.contains("fohmixer_hub=info"));
         assert_eq!(
             log_filter(Some("")).unwrap().to_string(),
-            "fohmixer_hub=info"
+            DEFAULT_LOG_FILTER
         );
         assert_eq!(
             log_filter(Some("  ")).unwrap().to_string(),
-            "fohmixer_hub=info"
+            DEFAULT_LOG_FILTER
         );
     }
 
@@ -1730,7 +1693,7 @@ mod tests {
         let hub = Hub::start(config.clone()).unwrap();
         let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = taken.local_addr().unwrap();
-        start_https(&hub, at, "foh.example.org", Duration::from_millis(50));
+        start_https(&hub, at, Duration::from_millis(50));
         assert!(hub.https.get().is_none());
         let status = hub.remote.snapshot(&config, None, 0).https.unwrap();
         let why = status.bind_error.unwrap();
@@ -1751,92 +1714,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn with_acme_each_configured_name_gets_its_own_keeper() {
-        let ableset_cfg = config::AbleSetCfg {
-            name: "ableset.example.org".into(),
-            upstream: config::DEFAULT_ABLESET_UPSTREAM.into(),
-            access_aud: Vec::new(),
-            title: config::DEFAULT_ABLESET_TITLE.into(),
-        };
-        for ableset in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let mut config = Config::defaults(dir.path());
-            config.instances.clear();
-            config.tls = Some(config::TlsCfg {
-                name: "foh.example.org".into(),
-                port: 0,
-                redirect_http: true,
-            });
-            // No Cloudflare token: each keeper's attempt fails at once,
-            // asking nothing of anyone, and shows in its own name's status.
-            config.acme = Some(config::AcmeCfg {
-                email: None,
-                directory: config::LETS_ENCRYPT.into(),
-                propagation_s: 0,
-            });
-            config.ableset = if ableset {
-                Some(ableset_cfg.clone())
-            } else {
-                None
-            };
-            let hub = Hub::start(config.clone()).unwrap();
-            let at = "127.0.0.1:0".parse().unwrap();
-            start_https(&hub, at, "foh.example.org", Duration::from_millis(50));
-            // Read as if [ableset] were set, so a keeper of AbleSet's name
-            // that should not run would show.
-            let mut read = config.clone();
-            read.ableset = Some(ableset_cfg.clone());
-            let attempts = || {
-                let tls = hub.remote.snapshot(&read, None, 0).https.unwrap();
-                let cert = hub.remote.ableset(&read, None, 0).unwrap().cert;
-                (
-                    (tls.acme_error, tls.acme_failures),
-                    (cert.acme_error, cert.acme_failures),
-                )
-            };
-            let failed = (Some(acme::NO_TOKEN.to_string()), 1);
-            for _ in 0..200 {
-                if attempts().0 == failed && (!ableset || attempts().1 == failed) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            // A keeper of AbleSet's name would have had its turn by now.
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            let none = (None, 0);
-            let expected = (failed.clone(), if ableset { failed } else { none });
-            assert_eq!(attempts(), expected, "[ableset]: {ableset}");
-            hub.stop();
-        }
-    }
-
-    #[tokio::test]
-    async fn each_sites_name_has_an_acme_keeper_of_its_own() {
+    async fn the_listener_keeps_a_certificate_for_each_name_and_the_status_says_how_it_stands() {
         let dir = tempfile::tempdir().unwrap();
-        // No Cloudflare token: each keeper's attempt fails at once.
-        let text = "http_port = 1\n[tls]\nname = \"foh.example.org\"\nport = 2\n[acme]\n[sites]\n\
-                    \"mixer.example.org\" = \"http://127.0.0.1:8490\"\n\
-                    \"notes.example.org\" = \"http://127.0.0.1:8491\"\n";
+        let text = "http_port = 1\n[tls]\nname = \"foh.example.org\"\nport = 2\n\
+                    [ableset]\nname = \"ableset.example.org\"\n[sites]\n\
+                    \"mixer.example.org\" = \"http://127.0.0.1:8490\"\n";
         let mut config = Config::parse(text, dir.path()).unwrap();
         config.instances.clear();
+        // Without a token nobody is asked for anything, and each name says so.
+        let end = test_certs::TestCa::new().keep(&config, "ableset.example.org") as i64;
         let hub = Hub::start(config).unwrap();
-        let at = "127.0.0.1:0".parse().unwrap();
-        start_https(&hub, at, "foh.example.org", Duration::from_millis(50));
-        let failed = || async {
-            let sites = hub.status().await.sites;
-            sites
-                .into_iter()
-                .filter(|site| site.cert.acme_error.as_deref() == Some(acme::NO_TOKEN))
-                .map(|site| site.name)
-                .collect::<Vec<_>>()
+        start_https(&hub, "127.0.0.1:0".parse().unwrap(), HTTPS_BIND_RETRY);
+        let status = || async {
+            let status = hub.status().await;
+            let (tls, ableset) = (status.remote.https.unwrap(), status.ableset.unwrap());
+            assert!(tls.bound);
+            [tls.cert, ableset.cert, status.sites[0].cert.clone()]
         };
+        let expected =
+            |cert: &fohmixer_proto::client::CertStatus| (cert.serving, cert.error.clone());
+        let no_token = (false, Some(https::NO_TOKEN.to_string()));
+        let wanted = [no_token.clone(), (true, None), no_token];
         for _ in 0..200 {
-            if failed().await.len() == 2 {
+            if status().await.each_ref().map(expected) == wanted {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        assert_eq!(failed().await, ["mixer.example.org", "notes.example.org"]);
+        let told = status().await;
+        assert_eq!(told.each_ref().map(expected), wanted);
+        assert_eq!((told[0].not_after, told[1].not_after), (None, Some(end)));
+        // Only the name whose certificate is there is worth sending anybody to.
+        let port = hub.https.get().map(|https| https.addr().port());
+        assert!(port.is_some());
+        let names = [
+            "foh.example.org",
+            "ableset.example.org",
+            "mixer.example.org",
+        ];
+        assert_eq!(names.map(|name| hub.https_port(name)), [None, port, None]);
         hub.stop();
     }
 

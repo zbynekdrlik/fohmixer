@@ -1,10 +1,10 @@
 //! The UI usage log's API (#291, the fleet rule of airuleset#1450):
 //!
 //! - `POST /api/ui-usage`: a page's batch of control uses
-//!   (`fohmixer_proto::usage::UsageBatch`), with any login's token (#291's
+//!   (`fohmixer_proto::usage::UsageBatch`), of any login (#291's
 //!   review: open, any device on the LAN could fill the files and pollute
 //!   the summary; the login page's uses wait in the page until its login
-//!   and go with its token, so no open route is needed); 401 without one.
+//!   and go with it, so no open route is needed); 401 without one.
 //!   Its body capped at 64 KiB; a peer's uses on their budget
 //!   (`usage::USES_MAX`, counted in uses); the answer is 204 also over the
 //!   budget and for a body that does not read, counted `unreadable` (the
@@ -26,7 +26,7 @@ use fohmixer_proto::usage::{UsageBatch, UsageSummary};
 use serde::Deserialize;
 
 use crate::Hub;
-use crate::auth::{Rejection, error_response};
+use crate::routes::{Rejection, error_response};
 use crate::usage::{days_of, lines_of, report_of, wants_automation};
 
 /// The query of `GET /api/ui-usage/summary`.
@@ -43,7 +43,7 @@ pub async fn post_usage(
     headers: HeaderMap,
     body: Result<Json<UsageBatch>, JsonRejection>,
 ) -> Result<StatusCode, Rejection> {
-    hub.auth.require(&headers)?;
+    hub.login.require(&headers)?;
     // A body that does not read is answered 204 too (nothing in it can be
     // sent again); its words go to the log, quoted.
     let batch = match body {
@@ -61,7 +61,7 @@ pub async fn post_usage(
     };
     let report = report_of(&batch);
     let (sent, automation) = (batch.uses.len(), batch.automation);
-    let key = crate::login_guard::client_key(peer.ip());
+    let key = crate::peer_budget::client_key(peer.ip());
     let lines = hub.usage.admit(
         key,
         Instant::now(),
@@ -86,7 +86,7 @@ pub async fn get_summary(
     headers: HeaderMap,
     Query(query): Query<SummaryQuery>,
 ) -> Result<Json<UsageSummary>, Rejection> {
-    hub.auth.require(&headers)?;
+    hub.login.require(&headers)?;
     let Some(days) = days_of(query.days) else {
         return Err(Rejection::from(error_response(
             StatusCode::BAD_REQUEST,

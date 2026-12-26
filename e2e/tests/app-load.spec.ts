@@ -5,7 +5,7 @@ test.describe("The app loads", () => {
     await page.goto("/");
     await expect(page.getByTestId("app")).toBeVisible();
     await expect(page).toHaveTitle("fohmixer");
-    // A device without a token gets the engineer login.
+    // A device that is not logged in gets the engineer login.
     await expect(page.getByTestId("login")).toBeVisible();
     // The loading shell is gone once the app has mounted.
     await expect(page.locator("#app-shell")).toHaveCount(0);

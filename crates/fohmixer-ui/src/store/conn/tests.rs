@@ -232,16 +232,70 @@ fn command_ids_count_up() {
 #[test]
 fn the_layout_on_screen_is_replaced_only_by_another_one() {
     let mut c = Conn::default();
-    assert!(!c.shows(1));
+    assert!(c.behind(1));
     c.showing(1);
-    assert!(c.shows(1));
-    assert!(!c.shows(2));
+    assert!(!c.behind(1), "it shows that one");
+    assert!(c.behind(2));
+    c.showing(3);
+    assert!(!c.behind(2), "a newer one");
     let served = layout();
     assert!(replaces(None, &served));
     assert!(!replaces(Some(&served), &served.clone()));
     let mut edited = served.clone();
     edited.pages.truncate(1);
     assert!(replaces(Some(&served), &edited));
+}
+
+#[test]
+fn a_layout_is_the_hubs_only_since_its_hello() {
+    // #329: another hub process counts its layouts from 1 again.
+    let mut c = Conn::default();
+    assert!(!c.placed());
+    c.showing(1);
+    assert!(c.placed() && !c.behind(1));
+    c.opened(0.0);
+    c.hello(0.0);
+    assert!(!c.placed() && c.behind(1));
+    c.showing(1);
+    assert!(c.placed());
+}
+
+#[test]
+fn a_layout_is_read_until_it_is_on_screen_or_its_connection_ends() {
+    let mut c = Conn::default();
+    let first = c.opened(0.0);
+    assert_eq!(c.socket(), first);
+    assert!(!c.lacks(first, 7), "no hello yet");
+    c.hello(0.0);
+    assert!(c.lacks(first, 7));
+    c.showing(6);
+    assert!(c.lacks(first, 7), "an older one");
+    c.showing(7);
+    assert!(!c.lacks(first, 7));
+    assert!(c.lacks(first, 8));
+    c.closed();
+    assert!(!c.lacks(first, 8), "its connection ended");
+    let second = c.opened(1.0);
+    assert_eq!(c.socket(), second);
+    assert_ne!(first, second);
+    c.hello(1.0);
+    assert!(!c.lacks(first, 8), "another connection's number");
+    assert!(c.lacks(second, 1));
+}
+
+#[test]
+fn an_older_layout_that_comes_late_stays_off_the_screen() {
+    let mut c = Conn::default();
+    let first = c.opened(0.0);
+    c.hello(0.0);
+    assert!(c.takes(first, 7));
+    c.showing(8);
+    assert!(!c.takes(first, 7), "asked for before, answered after");
+    assert!(c.takes(first, 8) && c.takes(first, 9));
+    let second = c.opened(1.0);
+    c.hello(1.0);
+    assert!(!c.takes(first, 9), "another hub's revision, perhaps");
+    assert!(c.takes(second, 1), "a hub that restarted counts from 1");
 }
 
 #[test]

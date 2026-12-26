@@ -1,5 +1,5 @@
 import { test, expect } from "./support/fixtures";
-import { BASE, fakeAbleSet, harness, hubEvents, openSurface, pageHits, token, until } from "./support/live";
+import { BASE, fakeAbleSet, harness, hubEvents, openSurface, pageHits, login, until } from "./support/live";
 import { HTTPS } from "./support/pwa";
 
 // AbleSet's own page under its own name behind the hub (#90 B3b).
@@ -19,9 +19,9 @@ const PARENT = new URL(HTTPS);
 // none of them on the way to AbleSet.
 const PROXY_HEADER = /^(cf-|x-forwarded-|forwarded$|x-real-ip$|true-client-ip$|cdn-loop$|via$)/;
 
-/** `/api/status` `ableset` with a token taken once (a login hashes the PIN). */
-async function ablesetStatus(bearer: string): Promise<any> {
-  const response = await fetch(`${BASE}/api/status`, { headers: { authorization: `Bearer ${bearer}` } });
+/** `/api/status` `ableset` with a login taken once (each hashes the PIN). */
+async function ablesetStatus(cookie: string): Promise<any> {
+  const response = await fetch(`${BASE}/api/status`, { headers: { cookie } });
   if (!response.ok) throw new Error(`status: ${response.status}`);
   return (await response.json()).ableset;
 }
@@ -98,18 +98,18 @@ test.describe("AbleSet's name over HTTPS (the LAN path)", () => {
     });
     await page.goto(`${ABLESET.origin}/`);
     await expect(page.locator("body")).toHaveAttribute("data-ws", "echo");
-    const bearer = await token();
-    const open = await until(() => ablesetStatus(bearer), (s) => s.sockets === 1, "AbleSet's socket counted");
+    const cookie = await login();
+    const open = await until(() => ablesetStatus(cookie), (s) => s.sockets === 1, "AbleSet's socket counted");
     expect(open).toMatchObject({
       name: ABLESET.hostname,
       upstream: `http://127.0.0.1:${port}`,
       online: true,
       last_error: null,
     });
-    expect(open.cert.serving).toBe(true);
-    expect(open.cert.cert_names).toEqual([ABLESET.hostname]);
+    expect(open.cert).toMatchObject({ serving: true, error: null });
+    expect(open.cert.days_left).toBeGreaterThan(30);
     await page.goto("about:blank");
-    await until(() => ablesetStatus(bearer), (s) => s.sockets === 0, "AbleSet's socket closed");
+    await until(() => ablesetStatus(cookie), (s) => s.sockets === 0, "AbleSet's socket closed");
   });
 });
 
@@ -124,7 +124,7 @@ test.describe("Another site's request on AbleSet's name", () => {
     // of a client's fault of one kind per 10 s (`ableset::FAULT_RECORDS`), and
     // a cross-site 403 within 10 s before this one would leave none (the
     // #90 B3b review). No page is open across the restart.
-    await harness("/hub/restart", { rotate_secret: false });
+    await harness("/hub/restart");
     await fakeAbleSet.clear();
     const since = Date.now();
     const load = (src: string) =>
@@ -170,20 +170,20 @@ test.describe("AbleSet down", () => {
   }) => {
     // The link reads AbleSet's index every 5 s: down after two failed reads
     // (up to ~10 s), up at the next good one; the hub's page tries again every 5 s.
-    const bearer = await token();
+    const cookie = await login();
     const since = Date.now();
     await fakeAbleSet.down();
     try {
       const answer = await page.goto(`${ABLESET.origin}/`);
       expect(answer?.status()).toBe(502);
       await expect(page.locator("body")).toHaveText("AbleSet on the PC is not answering. Retrying in 5 s.");
-      const down = await until(() => ablesetStatus(bearer), (s) => s.online === false, "AbleSet's link down", 15_000);
+      const down = await until(() => ablesetStatus(cookie), (s) => s.online === false, "AbleSet's link down", 15_000);
       expect(down.last_error).toContain("AbleSet does not answer");
     } finally {
       await fakeAbleSet.up();
       // The link is up again before the next spec, also after a failure
       // above (the #90 B3b review).
-      await until(() => ablesetStatus(bearer), (s) => s.online === true, "AbleSet's link up", 10_000);
+      await until(() => ablesetStatus(cookie), (s) => s.online === true, "AbleSet's link up", 10_000);
     }
     const body = page.locator("body");
     await expect(body).toHaveAttribute("data-app", "loaded", { timeout: 10_000 });

@@ -178,7 +178,7 @@ pub async fn watch<F>(
     loop {
         tick.tick().await;
         let read = read(&http, &url).await;
-        if let Some(up) = site.polled(read, crate::auth::now_secs() as i64) {
+        if let Some(up) = site.polled(read, crate::events::now_secs() as i64) {
             changed(up);
         }
     }

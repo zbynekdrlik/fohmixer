@@ -1,19 +1,19 @@
 //! The engineer's PIN login (S4 design note §6; the iemmixer engineer
-//! login @ 22372bc): four digits submit at once; the token is kept on the
-//! device (spec X8).
+//! login @ 22372bc): four digits submit at once, and the device stays
+//! logged in (spec X8).
 
 use leptos::html;
 use leptos::prelude::*;
 
 use crate::app::version_text;
-use crate::auth::{self, PIN_LEN};
+use crate::auth::{PIN_LEN, Session, refusal};
 
 /// The keypad's keys, in order.
 const KEYS: [&str; 12] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "⌫"];
 
 /// The login page; a successful login sets `session`.
 #[component]
-pub fn Login(session: RwSignal<Option<String>>) -> impl IntoView {
+pub fn Login(session: RwSignal<Session>) -> impl IntoView {
     let pin = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
@@ -50,12 +50,12 @@ pub fn Login(session: RwSignal<Option<String>>) -> impl IntoView {
         }
         let _ = busy.try_set(true);
         leptos::task::spawn_local(async move {
-            match auth::login(&current).await {
-                Ok(token) => {
-                    let _ = session.try_set(Some(token));
+            match refusal(&wstack_login::page::enter(None, &current).await) {
+                None => {
+                    let _ = session.try_set(Session::In);
                 }
-                Err(e) => {
-                    let _ = error.try_set(Some(e.message()));
+                Some(why) => {
+                    let _ = error.try_set(Some(why));
                     let _ = pin.try_set(String::new());
                     let _ = busy.try_set(false);
                 }

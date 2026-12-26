@@ -2,10 +2,10 @@
 # fohmixer remote access on the Ableton PC (#17), dot-sourced by
 # FohmixerPc.psm1 and shipped in the bundle next to it. One public name for
 # the LAN and the Cloudflare tunnel:
-# - the hub's toml gets [tls] (the HTTPS listener of the name), [acme] (its
-#   Let's Encrypt certificate by DNS-01; the Cloudflare API token is set by
-#   `fohmixer-hub cloudflare set-token` as the band user, never here),
-#   [access] (the Access application's team and AUD tag) and [tunnel]
+# - the hub's toml gets [tls] (the HTTPS listener of the name, whose Let's
+#   Encrypt certificate the hub gets by itself; the Cloudflare API token for
+#   it is set by `fohmixer-hub cloudflare set-token` as the band user, never
+#   here), [access] (the Access application's team and AUD tag) and [tunnel]
 #   (cloudflared's readiness);
 # - this PC resolves the name itself: a marked block in the hosts file maps
 #   it to 127.0.0.1, so the mixer opens here with the router or the internet
@@ -61,10 +61,15 @@ function Get-FohInstalledRemoteToml {
     # The remote-access tables of an installed fohmixer-hub.toml's text: from
     # the line end before [tls] to the end (New-FohHubToml writes them last),
     # exactly as Get-FohRemoteToml wrote them; '' when there is no [tls].
+    # The [acme] table an install before #321 wrote is left out (a hub since
+    # then has no such settings and refuses the table), with the notes over
+    # its settings, nothing else.
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
     $m = [regex]::Match($Text, '(?s)\r?\n\[tls\]\r?\n.*\z')
-    if ($m.Success) { return $m.Value }
-    return ''
+    if (-not $m.Success) { return '' }
+    $setting = '(\r?\n)+[ \t]*(#[^\r\n]*(\r?\n)+[ \t]*)*(email|directory|propagation_s)[ \t]*=[^\r\n]*'
+    $acme = '\r?\n\[acme\][^\r\n]*(' + $setting + ')*(\r?\n(?=\r?\n|\z))?'
+    return [regex]::Replace($m.Value, $acme, '')
 }
 
 function Get-FohPublicUrl {
@@ -83,21 +88,17 @@ function ConvertTo-FohTomlString {
 
 function Get-FohRemoteToml {
     # The remote-access tables of fohmixer-hub.toml (CRLF lines, '' without a
-    # public name). [acme] always goes with [tls]; [access] with a team;
-    # [tunnel] with the tunnel service; [ableset] (#90) with AbleSet's name,
+    # public name). [access] goes with a team; [tunnel] with the tunnel service; [ableset] (#90) with AbleSet's name,
     # its access_aud only when given (none: the LAN only), its title only
     # when it is not the hub's default; [iem] (#166) with iemmixer's address,
     # last, its title likewise.
-    param([AllowEmptyString()][string]$Name = '', [int]$HttpsPort = 443, [AllowEmptyString()][string]$AcmeEmail = '',
-          [AllowEmptyString()][string]$AcmeDirectory = '', [AllowEmptyString()][string]$AccessTeam = '',
+    param([AllowEmptyString()][string]$Name = '', [int]$HttpsPort = 443, [AllowEmptyString()][string]$AccessTeam = '',
           [string[]]$AccessAud = @(), [switch]$Tunnel, [int]$TunnelMetricsPort = 20241,
           [AllowEmptyString()][string]$AbleSetName = '', [string[]]$AbleSetAccessAud = @(),
           [AllowEmptyString()][string]$AbleSetTitle = '', [AllowEmptyString()][string]$IemUrl = '',
           [AllowEmptyString()][string]$IemTitle = '')
     if (-not $Name) { return '' }
-    $lines = @('', '[tls]', ('name = "{0}"' -f $Name), ('port = {0}' -f $HttpsPort), '', '[acme]')
-    if ($AcmeEmail) { $lines += ('email = ' + (ConvertTo-FohTomlString $AcmeEmail)) }
-    if ($AcmeDirectory) { $lines += ('directory = ' + (ConvertTo-FohTomlString $AcmeDirectory)) }
+    $lines = @('', '[tls]', ('name = "{0}"' -f $Name), ('port = {0}' -f $HttpsPort))
     if ($AccessTeam) {
         $auds = ($AccessAud | ForEach-Object { ConvertTo-FohTomlString $_ }) -join ', '
         $lines += @('', '[access]', ('team_domain = ' + (ConvertTo-FohTomlString $AccessTeam)), ('aud = [{0}]' -f $auds))
@@ -345,7 +346,6 @@ function Resolve-FohRemote {
     param([Parameter(Mandatory)][string]$DataDir, [Parameter(Mandatory)][string]$BandUser,
           [Parameter(Mandatory)][int]$HttpPort, [Parameter(Mandatory)][int]$BandPort, [Parameter(Mandatory)][int]$MasterPort,
           [AllowEmptyString()][string]$PublicName = '', [int]$HttpsPort = 443,
-          [AllowEmptyString()][string]$AcmeEmail = '', [AllowEmptyString()][string]$AcmeDirectory = '',
           [AllowEmptyString()][string]$AccessTeam = '', [AllowEmptyString()][string]$AccessAud = '', [switch]$SetTunnelToken,
           [AllowEmptyString()][string]$CloudflaredExe = '', [int]$TunnelMetricsPort = 20241,
           [AllowEmptyString()][string]$TunnelDir = '', [AllowEmptyString()][string]$HostsFile = '',
@@ -356,7 +356,7 @@ function Resolve-FohRemote {
     if (-not $PublicName) {
         $bound = $PSBoundParameters
         $given = @()
-        foreach ($k in @('HttpsPort', 'AcmeEmail', 'AcmeDirectory', 'AccessTeam', 'AccessAud', 'SetTunnelToken', 'CloudflaredExe',
+        foreach ($k in @('HttpsPort', 'AccessTeam', 'AccessAud', 'SetTunnelToken', 'CloudflaredExe',
                 'TunnelMetricsPort', 'TunnelDir', 'HostsFile', 'BandDesktop', 'AbleSetName', 'AbleSetAccessAud', 'AbleSetTitle',
                 'IemUrl', 'IemTitle')) {
             if ($bound.ContainsKey($k)) { $given += ('-' + $k) }
@@ -401,7 +401,7 @@ function Resolve-FohRemote {
     if ($SetTunnelToken) { $token = Read-FohTunnelToken }
     return [pscustomobject]@{
         mode = 'set'; name = $PublicName; url = (Get-FohPublicUrl -Name $PublicName -HttpsPort $HttpsPort); https_port = $HttpsPort
-        toml = (Get-FohRemoteToml -Name $PublicName -HttpsPort $HttpsPort -AcmeEmail $AcmeEmail -AcmeDirectory $AcmeDirectory `
+        toml = (Get-FohRemoteToml -Name $PublicName -HttpsPort $HttpsPort `
             -AccessTeam $AccessTeam -AccessAud $auds -Tunnel:$tunnel -TunnelMetricsPort $TunnelMetricsPort `
             -AbleSetName $AbleSetName -AbleSetAccessAud $ablesetAuds -AbleSetTitle $AbleSetTitle `
             -IemUrl $IemUrl -IemTitle $IemTitle)

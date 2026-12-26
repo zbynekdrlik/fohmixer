@@ -4,7 +4,7 @@
 //! #26 on a hub of another build, and since #90 on a hub that sends its
 //! pages another policy than this page's), the
 //! WebSocket URL, and what an HTTP answer of the hub means. The browser
-//! calls (`fetch_text`, `reload`, `last_reload`) are thin wrappers.
+//! calls (`get_text`, `reload`, `last_reload`) are thin wrappers.
 
 use fohmixer_proto::client::UI_PROTO;
 use fohmixer_proto::layout::LayoutResponse;
@@ -25,17 +25,17 @@ pub fn reconnect_delay(attempt: u32) -> f64 {
 }
 
 /// The client WebSocket URL of a page served from `host` over `scheme`
-/// (`http:`/`https:`), with the engineer's token.
-pub fn ws_url(page_scheme: &str, host: &str, token: &str) -> String {
+/// (`http:`/`https:`); the browser sends the login's cookie with it.
+pub fn ws_url(page_scheme: &str, host: &str) -> String {
     let scheme = if page_scheme == "https:" { "wss" } else { "ws" };
-    format!("{scheme}://{host}/ws?token={token}&proto={UI_PROTO}")
+    format!("{scheme}://{host}/ws?proto={UI_PROTO}")
 }
 
 /// The audio socket's URL (#210, the hub's `/ws/audio`): the page's own
-/// host and scheme, the same token as the hub socket's.
-pub fn audio_url(page_scheme: &str, host: &str, token: &str) -> String {
+/// host and scheme, as the hub socket's.
+pub fn audio_url(page_scheme: &str, host: &str) -> String {
     let scheme = if page_scheme == "https:" { "wss" } else { "ws" };
-    format!("{scheme}://{host}/ws/audio?token={token}")
+    format!("{scheme}://{host}/ws/audio")
 }
 
 /// What the page does about the handshake.
@@ -104,7 +104,7 @@ pub fn on_missing_hello(now: f64, last: Option<f64>) -> Decision {
 pub enum LayoutFetch {
     /// The served layout.
     Layout(Box<LayoutResponse>),
-    /// The token is not (or no longer) valid: back to the login.
+    /// Nobody is logged in here (any more): back to the login.
     Unauthorized,
     /// The hub serves no layout yet (it says why).
     NoLayout(String),
@@ -131,36 +131,34 @@ pub fn api_message(body: &str) -> String {
         .map_or_else(|_| body.trim().to_string(), |e| e.message)
 }
 
-/// Runs an HTTP request against the hub: `(status, body)`, or the error
-/// of a request that never got an answer.
-pub async fn fetch_text(
-    method: &str,
-    url: &str,
-    token: Option<&str>,
-    body: Option<&str>,
-) -> Result<(u16, String), String> {
+/// `GET /api/layout`, once the hub has said that somebody is still in: a
+/// refused request would be an error on the console.
+pub async fn fetch_layout() -> LayoutFetch {
+    match wstack_login::page::who().await {
+        Ok(Some(_)) => {}
+        Ok(None) => return LayoutFetch::Unauthorized,
+        Err(e) => return LayoutFetch::Failed(e.to_string()),
+    }
+    match get_text("/api/layout").await {
+        Ok((status, body)) => layout_fetch(status, &body),
+        Err(why) => LayoutFetch::Failed(why),
+    }
+}
+
+/// The hub's answer to a GET (the browser sends the login's cookie with
+/// it), or the error of a request that never got one.
+async fn get(url: &str) -> Result<web_sys::Response, String> {
     let window = web_sys::window().ok_or("no window")?;
-    let opts = web_sys::RequestInit::new();
-    opts.set_method(method);
-    let headers = web_sys::Headers::new().map_err(|e| format!("{e:?}"))?;
-    if let Some(body) = body {
-        opts.set_body(&wasm_bindgen::JsValue::from_str(body));
-        headers
-            .set("content-type", "application/json")
-            .map_err(|e| format!("{e:?}"))?;
-    }
-    if let Some(token) = token {
-        headers
-            .set("authorization", &format!("Bearer {token}"))
-            .map_err(|e| format!("{e:?}"))?;
-    }
-    opts.set_headers(&headers);
-    let request =
-        web_sys::Request::new_with_str_and_init(url, &opts).map_err(|e| format!("{e:?}"))?;
-    let answer = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request))
+    wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url))
         .await
-        .map_err(|e| format!("{e:?}"))?;
-    let response: web_sys::Response = answer.dyn_into().map_err(|e| format!("{e:?}"))?;
+        .and_then(JsCast::dyn_into)
+        .map_err(|e| format!("{e:?}"))
+}
+
+/// A GET of the hub: `(status, body)`, or the error of a request that never
+/// got an answer.
+pub async fn get_text(url: &str) -> Result<(u16, String), String> {
+    let response = get(url).await?;
     let status = response.status();
     let text = response.text().map_err(|e| format!("{e:?}"))?;
     let text = wasm_bindgen_futures::JsFuture::from(text)
@@ -169,24 +167,11 @@ pub async fn fetch_text(
     Ok((status, text.as_string().unwrap_or_default()))
 }
 
-/// A GET of a binary answer with the token (a Pro-Q 4 card's last picture,
-/// #71 PR E): its status and, for a 200, its body as a blob; the error of a
-/// request that never got an answer.
-pub async fn fetch_blob(url: &str, token: &str) -> Result<(u16, Option<web_sys::Blob>), String> {
-    let window = web_sys::window().ok_or("no window")?;
-    let opts = web_sys::RequestInit::new();
-    opts.set_method("GET");
-    let headers = web_sys::Headers::new().map_err(|e| format!("{e:?}"))?;
-    headers
-        .set("authorization", &format!("Bearer {token}"))
-        .map_err(|e| format!("{e:?}"))?;
-    opts.set_headers(&headers);
-    let request =
-        web_sys::Request::new_with_str_and_init(url, &opts).map_err(|e| format!("{e:?}"))?;
-    let answer = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request))
-        .await
-        .map_err(|e| format!("{e:?}"))?;
-    let response: web_sys::Response = answer.dyn_into().map_err(|e| format!("{e:?}"))?;
+/// A GET of a binary answer (a Pro-Q 4 card's last picture, #71 PR E): its
+/// status and, for a 200, its body as a blob; the error of a request that
+/// never got an answer.
+pub async fn get_blob(url: &str) -> Result<(u16, Option<web_sys::Blob>), String> {
+    let response = get(url).await?;
     let status = response.status();
     if status != 200 {
         return Ok((status, None));
@@ -228,23 +213,12 @@ mod tests {
     }
 
     #[test]
-    fn the_socket_url_carries_the_token_and_the_protocol() {
-        assert_eq!(
-            audio_url("http:", "10.0.0.5:8480", "t.k.n"),
-            "ws://10.0.0.5:8480/ws/audio?token=t.k.n"
-        );
-        assert_eq!(
-            audio_url("https:", "foh.local", "x"),
-            "wss://foh.local/ws/audio?token=x"
-        );
-        assert_eq!(
-            ws_url("http:", "10.0.0.5:8480", "t.k.n"),
-            "ws://10.0.0.5:8480/ws?token=t.k.n&proto=2"
-        );
-        assert_eq!(
-            ws_url("https:", "foh.local", "x"),
-            "wss://foh.local/ws?token=x&proto=2"
-        );
+    fn the_sockets_are_on_the_pages_own_host() {
+        let host = "10.0.0.5:8480";
+        assert_eq!(audio_url("http:", host), "ws://10.0.0.5:8480/ws/audio");
+        assert_eq!(audio_url("https:", "foh.local"), "wss://foh.local/ws/audio");
+        assert_eq!(ws_url("http:", host), "ws://10.0.0.5:8480/ws?proto=2");
+        assert_eq!(ws_url("https:", "foh.local"), "wss://foh.local/ws?proto=2");
     }
 
     /// This page's own build, as the hub names its build in the hello.

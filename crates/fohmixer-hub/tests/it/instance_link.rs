@@ -224,7 +224,7 @@ fn a_link_secret_the_foh_hub_cannot_read_keeps_band_and_leaves_mbc_offline() {
         // A sealed file that holds no secret (31 bytes).
         let secrets = foh_dir.path().join("secrets");
         std::fs::create_dir_all(&secrets).unwrap();
-        fohmixer_hub::sealed::write(&fohmixer_hub::link::secret_path(&secrets), &[1; 31]).unwrap();
+        wstack_https::sealed::write(&fohmixer_hub::link::secret_path(&secrets), &[1; 31]).unwrap();
         let mut config = Config::defaults(foh_dir.path());
         config.instances = vec![
             band.cfg(),

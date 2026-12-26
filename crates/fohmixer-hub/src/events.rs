@@ -107,6 +107,13 @@ impl EventLog {
     }
 }
 
+/// The Unix time now (seconds).
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 /// The hub's UTC clock in ms (0 if the clock is before 1970).
 pub fn now_ms() -> i64 {
     crate::live::wall_ms().map_or(0, |ms| ms as i64)

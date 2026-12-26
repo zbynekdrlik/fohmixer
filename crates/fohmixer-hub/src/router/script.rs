@@ -67,6 +67,7 @@ mod tests {
             linked: false,
             script_missing,
             smixer: false,
+            layout: None,
         }
     }
 
@@ -138,6 +139,7 @@ mod tests {
                 linked: false,
                 script_missing: false,
                 smixer: true,
+                layout: None,
             }]
         );
         let written = records(&events);
