@@ -77,7 +77,11 @@ test.describe("A wrong PIN", () => {
 test.describe("A login that is over", () => {
   test("ended elsewhere, it brings the PIN back on the open surface", async ({ page }) => {
     const loads = countLoads(page);
+    // A page that has just connected still reads the layout: a login that ends
+    // in that moment is a refused request on its console, and rightly so.
+    const read = page.waitForEvent("console", (message) => message.text().startsWith("layout revision "));
     await openSurface(page);
+    await read;
     // Logged out in another tab, which has the same cookie. Nothing of it is
     // an error on this page's console.
     const cookie = await loginOf(page);
