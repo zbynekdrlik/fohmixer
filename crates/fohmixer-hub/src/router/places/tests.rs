@@ -314,7 +314,7 @@ fn a_page_behind_the_layout_an_instance_came_back_with_is_refused() {
     let mut places = Places::default();
     places.shows(1, 3);
     assert!(!places.refuses(1, "band"), "never held");
-    places.back_with.insert("band".into(), 4);
+    places.came_back("band", 4);
     assert!(places.refuses(1, "band"));
     assert!(!places.refuses(1, "mbc"));
     assert!(!places.refuses(2, "band"), "it never said");
@@ -344,4 +344,65 @@ fn a_hold_is_known_by_its_number() {
     assert_eq!(places.end("band"), Some(now));
     assert_eq!(places.end("band"), None);
     assert!(!places.runs("band", second));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_live_that_is_still_loading_keeps_the_pages_waiting() {
+    let (mut router, mut own, events, page, _dir) = served().await;
+    let rev = router.layout_rev;
+    router.handle(live(LiveEvent::Disconnected));
+    router.handle(connected());
+    answered(&mut router, 0.7);
+    router.states.get_mut("band").unwrap().busy = true;
+    let _ = page.take();
+    let started = tokio::time::Instant::now();
+    let mut ends = 0;
+    while router.places.held("band") {
+        let msg = tokio::time::timeout(Duration::from_secs(20), own.recv())
+            .await
+            .expect("the hold is looked at again")
+            .expect("the channel is open");
+        if !matches!(msg, RouterMsg::PlacesLate { .. }) {
+            continue;
+        }
+        router.handle(msg);
+        ends += 1;
+        // The first look is the first connect's, long over.
+        if ends == 2 {
+            assert!(router.places.held("band"), "busy: it goes on");
+            router.states.get_mut("band").unwrap().busy = false;
+        }
+    }
+    assert_eq!(ends, 3);
+    assert_eq!(started.elapsed().as_millis() / 100, 100);
+    assert_eq!(told(&page), (vec![(true, Some(rev))], vec![json!(0.7)]));
+    assert_eq!(places(&events)[0]["late"], true);
+}
+
+#[tokio::test]
+async fn a_write_while_the_instance_is_away_never_waits_for_it() {
+    // The live client connects a moment before the router hears of it: a
+    // write taken then would reach another set's track.
+    let (mut router, _own, events, page, _dir) = served().await;
+    router.handle(live(LiveEvent::Disconnected));
+    let _ = (page.take(), records(&events));
+    router.handle(set_msg(1, "band", 1, 0.9));
+    router.handle(connected());
+    let written = records(&events);
+    assert!(written.iter().all(|r| r["ev"] != "batch"), "{written:?}");
+    let set = written.iter().find(|r| r["ev"] == "set").unwrap();
+    assert_eq!(set["refused"], "instance offline");
+    assert_eq!(set["unknown"], false);
+    let acks: Vec<_> = page
+        .take()
+        .unwrap()
+        .into_iter()
+        .filter_map(|m| match m {
+            ServerMsg::Ack { items } => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .map(|a| (a.seq, a.error))
+        .collect();
+    assert_eq!(acks, [(1, Some("instance offline".to_string()))]);
 }

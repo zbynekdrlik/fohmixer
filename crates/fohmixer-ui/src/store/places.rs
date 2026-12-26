@@ -12,10 +12,30 @@ use fohmixer_proto::client::{ClientMsg, ValueItem};
 
 use super::InstanceView;
 
-/// A layout that could not be read is read again after this long while the
-/// hub is there: writing by the old numbers would reach a
-/// neighbour, and never asking again would lock the faders.
-pub const LAYOUT_RETRY_MS: u64 = 1_000;
+/// A layout that is not on screen this long after it was asked for (the
+/// request failed or hangs) is asked for again while the hub is there:
+/// writing by the old numbers would reach a neighbour, and never asking
+/// again would lock the faders.
+pub const LAYOUT_RETRY_MS: u64 = 2_000;
+
+/// The instances the page has as offline (one that waits is among them):
+/// when the layout on screen becomes another one, their open writes name
+/// strips of the layout before.
+pub fn offline(all: &BTreeMap<String, InstanceView>) -> Vec<String> {
+    named(all, false)
+}
+
+/// The instances the page has as online.
+pub fn online(all: &BTreeMap<String, InstanceView>) -> Vec<String> {
+    named(all, true)
+}
+
+fn named(all: &BTreeMap<String, InstanceView>, online: bool) -> Vec<String> {
+    all.iter()
+        .filter(|(_, view)| view.online == online)
+        .map(|(name, _)| name.clone())
+        .collect()
+}
 
 /// An instance whose layout the page does not show yet.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,8 +63,8 @@ pub struct Places {
 
 impl Places {
     /// `name`'s new state `view`: whether it waits. `missing` is the layout
-    /// its places are in when it comes back online and the page does not
-    /// show that one; any other state is taken at once and ends the wait.
+    /// its places are in when it comes back online and the page still shows
+    /// an older one; any other state is taken at once and ends the wait.
     pub fn waits(&mut self, name: &str, view: &InstanceView, missing: Option<u64>) -> bool {
         let before = self.waiting.iter().position(|w| w.name == name);
         let before = before.map(|at| self.waiting.remove(at));

@@ -30,7 +30,7 @@ use super::deck::{DeckInfo, DeckWaiting};
 use super::eq::inputs::Inputs;
 use super::eq::{EqListView, EqView};
 use super::intent::Intents;
-use super::places::{LAYOUT_RETRY_MS, Places};
+use super::places::{self, Places};
 use super::{
     HubAutotune, HubColors, HubLufs, HubMuteAlarms, HubMuteGuards, HubRec, HubReverb, HubScenes,
     HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot, next_range,
@@ -421,33 +421,46 @@ impl LiveStore {
     /// screen (`conn::replaces`): the controls under the engineer's fingers
     /// survive a reconnect (I4).
     fn show_layout(self, rev: u64, layout: Layout) {
-        let _ = self.inner.try_update_value(|i| i.conn.showing(rev));
+        let first = self.inner.try_update_value(|i| {
+            let first = !i.conn.placed();
+            i.conn.showing(rev);
+            first
+        });
         if self.layout_note.try_with_untracked(Option::is_some) == Some(true) {
             let _ = self.layout_note.try_set(None);
         }
         let current = self.layout.try_get_untracked().flatten();
         let moved = conn::replaces(current.as_deref(), &layout);
+        let named = |which: fn(&BTreeMap<String, InstanceView>) -> Vec<String>| {
+            self.instances.try_with_untracked(which).unwrap_or_default()
+        };
         if moved {
+            // A write from before to an instance that is not back yet
+            // carries a number that may be a neighbour's now (#329).
+            for name in named(places::offline) {
+                self.forget_writes(&name);
+            }
             let _ = self.layout.try_set(Some(Arc::new(layout)));
         }
         self.send(&ClientMsg::Shows { rev });
-        self.places_known(rev, moved);
+        if first == Some(true) {
+            // What an instance that is back already kept for want of a
+            // layout.
+            for name in named(places::online) {
+                self.resend(&name);
+            }
+        }
+        self.places_known(rev);
     }
 
-    /// Layout `rev` is on screen (`moved`: another one than before): the
-    /// instances that waited for it are back (#329), with what came for
-    /// them meanwhile.
-    fn places_known(self, rev: u64, moved: bool) {
+    /// Layout `rev` is on screen: the instances that waited for it are back
+    /// (#329), with what came for them meanwhile.
+    fn places_known(self, rev: u64) {
         let known = self
             .inner
             .try_update_value(|i| i.places.known(rev))
             .unwrap_or_default();
         for back in known {
-            // A write from before carries a number that may be a
-            // neighbour's now.
-            if moved {
-                self.forget_writes(&back.name);
-            }
             self.take_instance(back.name.clone(), back.view.clone());
             for item in back.into_items() {
                 self.apply(&item.sub, item.value, item.display, item.error);
@@ -975,7 +988,7 @@ impl LiveStore {
             .flatten();
         let back = conn::back_online(old.as_ref(), &view);
         let waits = self.inner.try_update_value(|i| {
-            let missing = layout.filter(|rev| back && !i.conn.shows(*rev));
+            let missing = layout.filter(|rev| back && i.conn.behind(*rev));
             i.places.waits(&name, &view, missing)
         });
         if waits != Some(true) {
@@ -1023,24 +1036,33 @@ impl LiveStore {
     }
 
     fn on_layout(self, rev: u64) {
-        if self.inner.try_with_value(|i| i.conn.shows(rev)) != Some(false) {
+        if let Some(socket) = self.inner.try_with_value(|i| i.conn.socket()) {
+            self.read_layout(socket, rev);
+        }
+    }
+
+    /// Reads layout `rev`, heard of on socket `socket`, until the screen
+    /// shows it (or a newer one) or that socket is gone.
+    fn read_layout(self, socket: u64, rev: u64) {
+        if self.inner.try_with_value(|i| i.conn.lacks(socket, rev)) != Some(true) {
             return;
         }
+        set_timeout(
+            move || self.read_layout(socket, rev),
+            Duration::from_millis(places::LAYOUT_RETRY_MS),
+        );
         leptos::task::spawn_local(async move {
             match net::fetch_layout().await {
                 LayoutFetch::Layout(served) => {
-                    dom::log(&format!("layout revision {}", served.rev));
-                    self.show_layout(served.rev, served.layout);
+                    let takes = |i: &Inner| i.conn.takes(socket, served.rev);
+                    if self.inner.try_with_value(takes) == Some(true) {
+                        dom::log(&format!("layout revision {}", served.rev));
+                        self.show_layout(served.rev, served.layout);
+                    }
                 }
                 LayoutFetch::Unauthorized => self.logout(),
                 LayoutFetch::NoLayout(why) | LayoutFetch::Failed(why) => {
                     dom::log(&format!("cannot load layout revision {rev}: {why}"));
-                    if self.inner.try_with_value(|i| i.conn.ready()) == Some(true) {
-                        set_timeout(
-                            move || self.on_layout(rev),
-                            Duration::from_millis(LAYOUT_RETRY_MS),
-                        );
-                    }
                 }
             }
         });

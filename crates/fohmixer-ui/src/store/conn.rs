@@ -313,9 +313,28 @@ impl Conn {
         format!("c{}", self.last_id)
     }
 
-    /// Whether layout revision `rev` is the one on screen.
-    pub fn shows(&self, rev: u64) -> bool {
-        self.rev == rev
+    /// Whether the layout on screen is older than revision `rev`. A newer
+    /// one is not: the hub serves a layout a moment before it speaks of it.
+    pub fn behind(&self, rev: u64) -> bool {
+        self.rev < rev
+    }
+
+    /// The current socket's number.
+    pub fn socket(&self) -> u64 {
+        self.socket
+    }
+
+    /// Whether layout `rev`, heard of on socket `socket`, is still to be
+    /// read: that connection lives and the screen is behind.
+    pub fn lacks(&self, socket: u64, rev: u64) -> bool {
+        self.ready && self.socket == socket && self.behind(rev)
+    }
+
+    /// Whether layout `rev`, asked for on socket `socket`, goes on screen:
+    /// never one an earlier connection asked for (another hub process counts
+    /// its own revisions), nor an older one whose answer took longer.
+    pub fn takes(&self, socket: u64, rev: u64) -> bool {
+        self.socket == socket && self.rev <= rev
     }
 
     /// Whether the layout on screen is one this hub served since its hello:

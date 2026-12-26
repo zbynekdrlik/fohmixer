@@ -5,12 +5,15 @@
 //! the layout follows, about a second later; until then the pages are told
 //! that the instance is offline, get none of its values, and their writes to
 //! it are refused, and after it until the page says it shows that layout
-//! (`shows`): a write on its way crosses the news. The hub's own clients (the rules, the keepers, the
-//! recordings) know the state from the keeper itself and are not touched.
+//! (`shows`): a write on its way crosses the news. The hub's own clients
+//! (the rules, the keepers, the recordings) know the state from the keeper
+//! itself and are not touched.
 //!
 //! The hold ends with the read (REVERB's track-list window closes at the
 //! same two places) or, when no read comes, after [`PLACES_MAX_MS`]: a read
-//! that fails must never lock the faders.
+//! that fails must never lock the faders. A Live that is busy then (it is
+//! still loading its set) takes no write anyway and the keeper waits for
+//! it, so the hold goes on for as long again.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -18,6 +21,7 @@ use std::time::{Duration, Instant};
 use fohmixer_proto::client::ValueItem;
 use serde_json::{Value, json};
 
+use super::retries::Due;
 use super::{Router, RouterMsg};
 use crate::live::subs::ClientId;
 
@@ -54,6 +58,11 @@ impl Places {
     /// Whether hold `number` of `instance` is still the one that runs.
     fn runs(&self, instance: &str, number: u64) -> bool {
         self.open.get(instance).is_some_and(|(n, _)| *n == number)
+    }
+
+    /// `instance` is back for the pages, its places in layout `rev`.
+    pub(super) fn came_back(&mut self, instance: &str, rev: u64) {
+        self.back_with.insert(instance.to_string(), rev);
     }
 
     /// `client` has layout `rev` on screen.
@@ -109,6 +118,12 @@ impl Router {
             return;
         }
         let number = self.places.hold(instance, Instant::now());
+        self.places_wait(instance, number);
+    }
+
+    /// Hold `number` of `instance` is looked at again after
+    /// [`PLACES_MAX_MS`].
+    fn places_wait(&self, instance: &str, number: u64) {
         let tx = self.io.tx.clone();
         let instance = instance.to_string();
         tokio::spawn(async move {
@@ -125,13 +140,18 @@ impl Router {
 
     /// Hold `number` of `instance` ran out.
     pub(super) fn places_late(&mut self, instance: &str, number: u64) {
-        if self.places.runs(instance, number) {
-            tracing::warn!(
-                instance,
-                "its tracks were not read in time: the pages get it back with the layout as it is"
-            );
-            self.places_end(instance, true);
+        if !self.places.runs(instance, number) {
+            return;
         }
+        if self.retry_due(instance) == Due::Wait {
+            self.places_wait(instance, number);
+            return;
+        }
+        tracing::warn!(
+            instance,
+            "its tracks were not read in time: the pages get it back with the layout as it is"
+        );
+        self.places_end(instance, true);
     }
 
     fn places_end(&mut self, instance: &str, late: bool) {
@@ -139,9 +159,7 @@ impl Router {
             return;
         };
         let ms = since.elapsed().as_millis();
-        self.places
-            .back_with
-            .insert(instance.to_string(), self.layout_rev);
+        self.places.came_back(instance, self.layout_rev);
         self.io
             .events
             .record("places", places_fields(instance, ms, late));

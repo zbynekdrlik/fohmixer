@@ -38,6 +38,7 @@ use super::review::author;
 use super::scenes::SCENES_CLIENT;
 use super::{Router, RouterMsg};
 use crate::clock::one_way_delay;
+use crate::live::client::LiveError;
 use crate::live::subs::ClientId;
 use crate::setter::{SetOutcome, Want, batch_problem};
 
@@ -138,8 +139,8 @@ impl Router {
     /// in flight.
     pub(super) fn on_set(&mut self, set: SetMsg) {
         let instance = set.instance.clone();
-        if self.places.refuses(set.client, &instance) {
-            self.refuse_held(&set);
+        if let Some(why) = self.refused(&set) {
+            self.refuse(&set, &why);
             return;
         }
         self.take_set(set);
@@ -159,10 +160,9 @@ impl Router {
         }
         let instances: BTreeSet<String> = sets.iter().map(|s| s.instance.clone()).collect();
         for set in sets {
-            if self.places.refuses(set.client, &set.instance) {
-                self.refuse_held(&set);
-            } else {
-                self.take_set(set);
+            match self.refused(&set) {
+                Some(why) => self.refuse(&set, &why),
+                None => self.take_set(set),
             }
         }
         for instance in &instances {
@@ -170,13 +170,28 @@ impl Router {
         }
     }
 
-    /// A page's write to an instance whose tracks are being read (#329):
-    /// its number may be a neighbour's now, so it is recorded and acked
-    /// failed, never kept for later.
-    fn refuse_held(&mut self, set: &SetMsg) {
+    /// Why a page's write goes no further (#329): its track number may be a
+    /// neighbour's. With a layout an offline instance's goes no further
+    /// either: the live client may be connected again already, a moment
+    /// before the router hears of it.
+    fn refused(&self, set: &SetMsg) -> Option<String> {
+        let away = self.states.get(&set.instance).is_some_and(|s| !s.online);
+        if away && self.layout_store.is_some() {
+            return Some(LiveError::Offline.to_string());
+        }
+        self.places
+            .refuses(set.client, &set.instance)
+            .then(|| held_message(&set.instance))
+    }
+
+    /// A page's write that goes no further: recorded and acked failed,
+    /// never kept for later.
+    fn refuse(&mut self, set: &SetMsg, why: &str) {
         let key = set_key(&set.instance, &set.target, &set.prop);
-        let ack = AckItem::failed(&key, set.seq, &held_message(&set.instance));
-        let fields = set_fields(set, &key, self.peer(set.client), None, None);
+        let ack = AckItem::failed(&key, set.seq, why);
+        let mut fields = set_fields(set, &key, self.peer(set.client), None, None);
+        fields["unknown"] = json!(false);
+        fields["refused"] = json!(why);
         self.io.events.record("set", fields);
         self.send_ack(&set.instance, set.client, ack, None);
     }

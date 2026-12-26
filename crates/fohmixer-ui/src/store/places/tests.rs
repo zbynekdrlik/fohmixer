@@ -124,5 +124,22 @@ fn an_instance_that_goes_away_or_a_closed_socket_ends_the_wait() {
     assert!(places.holds(&set("band")));
     places.closed();
     assert!(!places.any());
-    assert_eq!(LAYOUT_RETRY_MS, 1_000);
+    assert_eq!(LAYOUT_RETRY_MS, 2_000);
+}
+
+#[test]
+fn the_page_knows_which_instances_are_there() {
+    // #329: a new layout ends the open writes of the ones that are not,
+    // also when their own word comes after the layout.
+    let away = InstanceView {
+        online: false,
+        ..online("")
+    };
+    let all = BTreeMap::from([
+        ("band".to_string(), online("a")),
+        ("master".to_string(), away.clone()),
+        ("mbc".to_string(), away),
+    ]);
+    assert_eq!(super::online(&all), ["band"]);
+    assert_eq!(super::offline(&all), ["master", "mbc"]);
 }
