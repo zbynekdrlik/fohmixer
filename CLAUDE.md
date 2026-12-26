@@ -26,6 +26,7 @@ Two branches: `master` (production) and `dev`. Work on `dev`; open a PR `dev` �
 - Listen (#210: the silent `FohMixer Listen` device, `jit.catch~` → `jit.net.send` to the hub, the selects, Opus on `/ws/audio`, the page's 🎧 key and WebCodecs player, the PC checks) → `.claude/rules/listen.md` (auto-loads on its files)
 - Claps from the surface (#220: the `+CLAPS` track, the `FohMixer Claps` MIDI effect and its UDP words, the hub's rule, the strip's TAP column, `[claps]`) → `.claude/rules/claps.md` (auto-loads on its files)
 - Vocal takes in Session slots (#299: the hub's rule, `[takes]`, a take's name; `tools/place-takes` that puts them into the arrangement after an event) → `.claude/rules/takes.md` (auto-loads on its files)
+- The recording of the band's mix with its faders (#320: `[review]`, a file a song in Ogg Opus, the history of every fader and mute with who moved it and of the band set's place, the files' format, Listen's second slot) → `.claude/rules/review.md` (auto-loads on its files)
 - The mics' input trims (#319: the verdict against the target, the change through a warning, the kept services, `trim-day` for past ones) → `.claude/rules/trim.md` (auto-loads on its files)
 - smixer in the MBC Live's place (#314: the switch, its command, both hubs' versions) → `.claude/rules/smixer.md` (auto-loads on its files)
 - The per-control UI usage log (#291: the generic capture by `data-testid`, automation's uses marked, `/api/ui-usage` and its summary, the day files) → `.claude/rules/ui-usage.md` (auto-loads on its files)

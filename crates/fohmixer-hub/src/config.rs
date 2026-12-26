@@ -81,6 +81,23 @@
 //! [eq]
 //! backend = "windows"
 //! capture = "wgc"
+//!
+//! # The recording of the band's mix (#320), optional, needs [listen]:
+//! # written by hand on the PC, nothing is recorded without it. A track is
+//! # named as in Live, be it a track, a return track or the main track.
+//! [review]
+//! instance = "master"    # the Live set of the track recorded
+//! track = "Band In"      # that track, with a FohMixer Listen device in it
+//! path = [               # the mix's way to the hall, in its order, with
+//!   { instance = "band", track = "To Hall" },    # the track recorded in
+//!   { instance = "master", track = "Band In" },  # it; a song starts a
+//!   { instance = "master", track = "PA" },       # file with none muted
+//! ]
+//! songs = "band"         # the Live set with the transport and the songs
+//! folder = 'D:\review'   # a whole path, nothing else in it
+//! keep_days = 365        # the defaults: the oldest day goes first,
+//! max_gb = 60            # at either limit
+//! min_free_gb = 20       # with less free on the disk nothing is recorded
 //! ```
 //!
 //! Every key is optional; a missing file is the defaults. `allowed_hosts`
@@ -539,6 +556,111 @@ impl TakesCfg {
     }
 }
 
+/// `[review]` (#320): the recording of the band's mix with its faders.
+/// Written by hand on the PC (it holds the site's track names and folder;
+/// the installer keeps it); without the table nothing is recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewCfg {
+    /// The Live instance of the track recorded.
+    pub instance: String,
+    /// That track by its name (a track, a return track or the main track):
+    /// its `FohMixer Listen` device is recorded, before its own fader and
+    /// mute.
+    pub track: String,
+    /// The mix's way to the hall, in its order, the track recorded in it: a
+    /// song starts a file only with none of them muted; their faders and
+    /// mutes are kept beside it.
+    pub path: Vec<ReviewWayCfg>,
+    /// The Live instance whose transport and song map say when a song plays.
+    pub songs: String,
+    /// The recordings' folder, a whole path; nothing else belongs in it.
+    pub folder: PathBuf,
+    /// How long a recording is kept.
+    #[serde(default = "default_review_days")]
+    pub keep_days: u32,
+    /// The most all of them take (GB = 10^9 bytes); the oldest day goes
+    /// first.
+    #[serde(default = "default_review_gb")]
+    pub max_gb: u32,
+    /// With less than this free on the disk nothing is recorded.
+    #[serde(default = "default_review_free_gb")]
+    pub min_free_gb: u32,
+}
+
+/// A track of `[review]` `path`: its Live instance and its name.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewWayCfg {
+    pub instance: String,
+    pub track: String,
+}
+
+fn default_review_days() -> u32 {
+    365
+}
+
+fn default_review_gb() -> u32 {
+    60
+}
+
+fn default_review_free_gb() -> u32 {
+    20
+}
+
+impl ReviewCfg {
+    /// The place in `path` of the track recorded; none: it is not in it.
+    pub fn tap(&self) -> Option<usize> {
+        self.path
+            .iter()
+            .position(|way| way.instance == self.instance && way.track == self.track)
+    }
+
+    /// What is kept, as the writer takes it.
+    pub fn limits(&self) -> crate::review::writer::Limits {
+        use crate::review::writer::{GB, Limits};
+        Limits {
+            keep_days: i64::from(self.keep_days),
+            max_bytes: u64::from(self.max_gb) * GB,
+            min_free_bytes: u64::from(self.min_free_gb) * GB,
+        }
+    }
+
+    fn validate(&self, instances: &[InstanceCfg], listen: &ListenCfg) -> anyhow::Result<()> {
+        let ways = self.path.iter().map(|way| ("path instance", &way.instance));
+        let named = [("instance", &self.instance), ("songs", &self.songs)];
+        for (key, name) in named.into_iter().chain(ways) {
+            if !instances.iter().any(|i| i.name == *name) {
+                bail!("[review] {key} {name:?} is none of the instances");
+            }
+        }
+        if self.track.trim().is_empty() {
+            bail!("[review] track: a track's name is needed");
+        }
+        if self.tap().is_none() {
+            bail!("[review] path: the track recorded must be in it");
+        }
+        for (at, way) in self.path.iter().enumerate() {
+            if self.path[..at].contains(way) {
+                bail!("[review] path: {:?} is in it twice", way.track);
+            }
+        }
+        if !self.folder.is_absolute() {
+            bail!(
+                "[review] folder {}: a whole path is needed",
+                self.folder.display()
+            );
+        }
+        if self.keep_days == 0 || self.max_gb == 0 {
+            bail!("[review] keep_days and max_gb: at least 1");
+        }
+        if listen.port == 0 {
+            bail!("[review] needs Listen: [listen] port is 0");
+        }
+        Ok(())
+    }
+}
+
 /// `[claps]` (#220): the port on 127.0.0.1 where the `FohMixer Claps`
 /// device's hello comes (`port`), the one the device takes the hub's words
 /// on (`device_port`; both fixed in the device's patch: another means the
@@ -863,6 +985,9 @@ pub struct Config {
     /// The vocal takes in Session slots (#299); none: no rule.
     #[serde(default)]
     pub takes: Option<TakesCfg>,
+    /// The recording of the band's mix (#320); none: nothing is recorded.
+    #[serde(default)]
+    pub review: Option<ReviewCfg>,
     /// AUTOTUNE's wait at a play start (#190); none without the table.
     #[serde(default)]
     pub autotune: AutotuneCfg,
@@ -901,6 +1026,7 @@ impl Config {
             listen: ListenCfg::default(),
             claps: ClapsCfg::default(),
             takes: None,
+            review: None,
             autotune: AutotuneCfg::default(),
             link: None,
             tray: None,
@@ -987,6 +1113,9 @@ impl Config {
         self.claps.validate()?;
         if let Some(takes) = &self.takes {
             takes.validate(&self.instances)?;
+        }
+        if let Some(review) = &self.review {
+            review.validate(&self.instances, &self.listen)?;
         }
         if self.autotune.engage_delay_ms > MAX_ENGAGE_DELAY_MS {
             bail!(
@@ -2314,6 +2443,127 @@ pairs = [
         let none = format!("[takes]\nswitch = \"S\"\n{one}\n");
         let error = format!("{:#}", Config::parse(&none, &data()).unwrap_err());
         assert!(error.contains("missing field `instance`"), "{error}");
+    }
+
+    /// A `[review]` table with `rest` after its needed keys, its folder in
+    /// the test's data folder (a whole path on every system).
+    fn review_text(rest: &str) -> String {
+        let folder = std::env::temp_dir().join("review");
+        format!(
+            r#"[review]
+instance = "master"
+track = "Band In"
+path = [
+  {{ instance = "band", track = "To Hall" }},
+  {{ instance = "master", track = "Band In" }},
+]
+songs = "band"
+folder = '{}'
+{rest}
+"#,
+            folder.display()
+        )
+    }
+
+    #[test]
+    fn a_review_names_its_track_and_songs_and_has_the_decided_limits() {
+        assert_eq!(Config::parse("", &data()).unwrap().review, None);
+        assert_eq!(Config::defaults(&data()).review, None);
+        let review = |rest: &str| Config::parse(&review_text(rest), &data()).unwrap().review;
+        let way = |instance: &str, track: &str| ReviewWayCfg {
+            instance: instance.into(),
+            track: track.into(),
+        };
+        let plain = ReviewCfg {
+            instance: "master".into(),
+            track: "Band In".into(),
+            path: vec![way("band", "To Hall"), way("master", "Band In")],
+            songs: "band".into(),
+            folder: std::env::temp_dir().join("review"),
+            keep_days: 365,
+            max_gb: 60,
+            min_free_gb: 20,
+        };
+        assert_eq!(review(""), Some(plain.clone()));
+        assert_eq!(plain.tap(), Some(1));
+        let limits = plain.limits();
+        assert_eq!(
+            (limits.keep_days, limits.max_bytes, limits.min_free_bytes),
+            (365, 60_000_000_000, 20_000_000_000)
+        );
+        let other = review("keep_days = 30\nmax_gb = 5\nmin_free_gb = 0").unwrap();
+        assert_eq!(
+            (other.keep_days, other.max_gb, other.min_free_gb),
+            (30, 5, 0)
+        );
+    }
+
+    #[test]
+    fn a_review_refuses_a_missing_an_unknown_and_a_wrong_key_by_name() {
+        let whole = review_text("");
+        for (text, says) in [
+            (
+                whole.replace("track = \"Band In\"\npath", "path"),
+                "missing field `track`",
+            ),
+            (whole.replace("path = [", "way = ["), "unknown field `way`"),
+            (
+                whole.replace(", track = \"To Hall\"", ""),
+                "missing field `track`",
+            ),
+            (
+                whole.replace("track = \"To Hall\"", "track = \"To Hall\", kind = 1"),
+                "unknown field `kind`",
+            ),
+            (
+                whole.replace("songs = \"band\"\n", ""),
+                "missing field `songs`",
+            ),
+            (review_text("bitrate = 1"), "unknown field `bitrate`"),
+            (whole.replace("\"Band In\"", "\" \""), "[review] track"),
+            (
+                whole.replace("\"master\"", "\"stage\""),
+                "[review] instance \"stage\"",
+            ),
+            (
+                whole.replace("songs = \"band\"", "songs = \"stage\""),
+                "[review] songs \"stage\"",
+            ),
+            (
+                whole.replace("{ instance = \"band\"", "{ instance = \"stage\""),
+                "[review] path instance \"stage\"",
+            ),
+            (
+                whole.replace("track = \"Band In\" }", "track = \"PA\" }"),
+                "[review] path: the track recorded",
+            ),
+            (
+                whole.replace(
+                    "{ instance = \"band\", track = \"To Hall\" }",
+                    "{ instance = \"master\", track = \"Band In\" }",
+                ),
+                "[review] path: \"Band In\" is in it twice",
+            ),
+            (
+                whole
+                    .lines()
+                    .map(|line| match line.starts_with("folder") {
+                        true => "folder = \"rec\"\n".to_string(),
+                        false => format!("{line}\n"),
+                    })
+                    .collect(),
+                "[review] folder rec: a whole path",
+            ),
+            (
+                review_text("keep_days = 0"),
+                "[review] keep_days and max_gb",
+            ),
+            (review_text("max_gb = 0"), "[review] keep_days and max_gb"),
+            (review_text("[listen]\nport = 0"), "[review] needs Listen"),
+        ] {
+            let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());
+            assert!(error.contains(says), "{text}: {error}");
+        }
     }
 
     #[test]

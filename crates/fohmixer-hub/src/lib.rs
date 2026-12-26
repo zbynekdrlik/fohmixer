@@ -251,6 +251,10 @@ pub struct HubInner {
     pub link: Option<Arc<link::server::LinkState>>,
     /// Listen (#210, `[listen]`); none with `port = 0`.
     pub listen: Option<Arc<listen::Listen>>,
+    /// The recording of the band's mix (#320, `[review]`) and its task, which ends
+    /// after the router and closes the last file.
+    pub review: Option<Arc<review::Review>>,
+    review_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The automation token of `POST /api/scene` (#207); none: the hub
     /// takes no scene.
     pub automation: Option<automation::AutomationToken>,
@@ -375,6 +379,25 @@ impl HubInner {
                 "the Companion task did not end within the stop's wait: ending it"
             );
             task.abort();
+        }
+    }
+
+    /// Waits up to [`review::STOP_WAIT`] for the recording's last file to
+    /// be closed after a stop (#320); one not closed by then is added to the
+    /// index at the next start.
+    pub async fn review_stopped(&self) {
+        let task = self
+            .review_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(task) = task
+            && tokio::time::timeout(review::STOP_WAIT, task).await.is_err()
+        {
+            tracing::warn!(
+                wait_ms = review::STOP_WAIT.as_millis() as u64,
+                "the recording's last file was not closed within the stop's wait"
+            );
         }
     }
 
@@ -540,6 +563,7 @@ impl HubInner {
                 .unwrap_or_default(),
             claps: router.claps,
             takes: router.takes,
+            review: self.review.as_ref().map(|r| r.status()),
             stream_proof: fohmixer_proto::client::StreamProofStatus {
                 automation: self.automation.is_some(),
                 read_only: self.stream_proof_token.is_some(),
@@ -762,6 +786,14 @@ impl Hub {
             router = router.with_presenter(tx);
             presenter_switches = Some(rx);
         }
+        // The recording of the band's mix (#320): the router tells it the faders and
+        // the song; it starts with Listen.
+        let mut review_heard = None;
+        if let Some(cfg) = &config.review {
+            let (tx, rx) = mpsc::unbounded_channel();
+            router = router.with_review(cfg.clone(), tx);
+            review_heard = Some((cfg.clone(), rx));
+        }
         tokio::spawn(router.run(router_rx));
         // The instance link (#184, `[link]`): its LUFS tap and its server,
         // which binds its LAN address again until it can (the address may
@@ -802,10 +834,11 @@ impl Hub {
         }
         // Listen (#210): 127.0.0.1 only; a port taken is recorded and
         // shown, and the hub runs on without it.
+        let sets_of = live.clone();
+        let sets: listen::SetNames =
+            Arc::new(move |instance: &str| set_name_of(&sets_of, instance));
         let listen = (config.listen.port != 0).then(|| {
-            let sets_of = live.clone();
-            let sets: listen::SetNames =
-                Arc::new(move |instance: &str| set_name_of(&sets_of, instance));
+            let sets = Arc::clone(&sets);
             // The rack switches (#238) go through each Live's own handle,
             // as the hub's other LOM writes.
             let lom_of = live.clone();
@@ -823,6 +856,20 @@ impl Hub {
             tasks.extend(listen_tasks);
             listen
         });
+        // The recording of the band's mix (#320): its thread, its task and the
+        // router's tick for it.
+        let mut review = None;
+        let mut review_task = None;
+        if let (Some((cfg, heard)), Some(listen)) = (review_heard, &listen) {
+            let (state, task) =
+                review::spawn(cfg, Arc::clone(listen), sets, events.clone(), heard)?;
+            tasks.push(tokio::spawn(router::review_ticks(
+                router_tx.clone(),
+                review::TICK,
+            )));
+            review = Some(state);
+            review_task = Some(task);
+        }
         // Claps from the surface (#220): the device's hello on 127.0.0.1
         // (a port taken is recorded and the hub runs on), and the tick that
         // sends it its words again.
@@ -888,6 +935,8 @@ impl Hub {
             lufs,
             link,
             listen,
+            review,
+            review_task: Mutex::new(review_task),
             plugwin,
             live,
             router: router_tx,
@@ -1356,6 +1405,7 @@ where
     hub.stop();
     tracing::info!("HTTP server stopped");
     hub.companion_stopped().await;
+    hub.review_stopped().await;
     hub.plugwin_stopped().await;
     hub.ableset_closed().await;
     hub.sites_closed().await;
