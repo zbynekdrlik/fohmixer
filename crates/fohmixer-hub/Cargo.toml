@@ -74,9 +74,10 @@ bytes = "1"
 # (pure Rust, BGRA input; `simd` picks AVX2 at run time on the PC)
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 
-# Listen (#210): the tracks' audio to the pages as Opus (libopus 1.6 built
-# from source with CMake by opusic-sys; iemmixer's server uses the same crate)
-opus = "0.4"
+# Listen (#210): the tracks' audio to the pages as Opus (libopus 1.6 built from
+# source with CMake by opusic-sys) and what a page is sent so that it hears
+# nothing late, both from the crate our programs share (#325)
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.9.2", features = ["encode", "send"] }
 # The recording of the band's mix (#320): the same packets in an Ogg file (pure Rust),
 # and the free space of the disk they go to
 ogg = "0.9"
@@ -117,6 +118,8 @@ windows = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# What a page or a player hears of the hub's packets (#210, #320)
+opus = "0.4"
 # Test doubles of #17: a test CA signs certificates (rcgen); ring reads the
 # public half of the test RSA keys (made by `openssl genrsa`: the RSA crate
 # carries an unfixed advisory) that sign test Access JWTs

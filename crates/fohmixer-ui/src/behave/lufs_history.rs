@@ -35,10 +35,9 @@
 
 use fohmixer_proto::layout::LufsSpec;
 use fohmixer_proto::lufs::{HistoryDay, HistoryDays, HistorySeries, text};
+use wstack_look::finger::{Down, Pointer};
 
-use super::Down;
 use super::eq::encode_component;
-use crate::diag::perf::Pointer;
 use crate::net::api_message;
 
 /// A second, a minute, an hour and a day in ms.

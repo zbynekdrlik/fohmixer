@@ -2,6 +2,7 @@
 //! fields.
 
 use super::*;
+use wstack_look::finger::Pointer;
 
 const ALL: [Kind; 9] = [
     Kind::Load,
@@ -462,7 +463,7 @@ fn a_perf_report_is_a_report_of_the_page_with_its_numbers() {
             long_ms: 16.0,
         }),
         touches_max: 4,
-        pointer: Some(perf::Pointer::Touch),
+        pointer: Some(Pointer::Touch),
     }
     .fill(&mut report);
     assert_eq!(report.fps.as_deref(), Some("120.0"));

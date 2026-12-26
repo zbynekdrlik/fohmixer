@@ -68,8 +68,15 @@ pub(crate) async fn send(ws: &mut Socket, msg: Value) {
         .unwrap();
 }
 
-/// The next status message (packets passed over).
+/// The next status message (packets passed over, and what only says that the
+/// hub is there).
 pub(crate) async fn told(ws: &mut Socket) -> Value {
+    told_after(ws, &Value::Null).await
+}
+
+/// The next status message that is another one than `before`: why there is no
+/// sound is said every second (#325).
+async fn told_after(ws: &mut Socket, before: &Value) -> Value {
     let deadline = Instant::now() + SECS_10;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -78,8 +85,13 @@ pub(crate) async fn told(ws: &mut Socket) -> Value {
             .expect("a status within 10 s")
             .expect("the socket is open")
             .unwrap();
-        if let Message::Text(text) = msg {
-            return serde_json::from_str(&text).unwrap();
+        if let Message::Text(text) = msg
+            && !text.is_empty()
+        {
+            let told: Value = serde_json::from_str(&text).unwrap();
+            if told != *before {
+                return told;
+            }
         }
     }
 }
@@ -315,9 +327,8 @@ fn a_device_at_another_rate_is_refused() {
             })
             .await;
         assert_eq!(status.listen.frames, 0);
-        // Its rack was switched on, yet nothing comes: told once after two
-        // seconds of silence (#238's review: the 2 s silence end to end), at
-        // the first 1 s tick past them.
+        // Its rack was switched on, yet nothing comes: told after two seconds
+        // of silence (#238's review: the 2 s silence end to end).
         let silent = told(&mut a).await;
         assert_eq!(
             silent,
@@ -328,12 +339,14 @@ fn a_device_at_another_rate_is_refused() {
             after >= Duration::from_millis(1900) && after < Duration::from_millis(3600),
             "2 to 3 s after the start: {after:?}"
         );
-        assert!(
-            next_within(&mut a, Duration::from_millis(2500))
-                .await
-                .is_none(),
-            "told once, and no packet"
-        );
+        // And again every second (#325), and no packet.
+        for _ in 0..2 {
+            let again = next_within(&mut a, Duration::from_millis(2500)).await;
+            let Some(Message::Text(again)) = again else {
+                panic!("{again:?}");
+            };
+            assert_eq!(serde_json::from_str::<Value>(&again).unwrap(), silent);
+        }
         assert_eq!(host.listendev("listenrack track 1"), 1);
         drop(a);
         hub.stop().await;
@@ -355,11 +368,13 @@ fn a_track_without_a_listen_rack_or_an_unknown_instance_is_no_source() {
             json!({"type": "listen_start", "instance": "nope", "track": VOX}),
         )
         .await;
-        assert_eq!(told(&mut a).await["status"], "no_source");
+        let unknown = told(&mut a).await;
+        assert_eq!(unknown["status"], "no_source");
         // The track has no `Listen` rack (#238): told at once, no wait.
         send(&mut a, start(VOX)).await;
+        let silent = told_after(&mut a, &unknown).await;
         assert_eq!(
-            told(&mut a).await,
+            silent,
             json!({"type": "audio_status", "status": "no_source", "instance": "band", "track": VOX})
         );
         let target = hub.status().await.listen.target.unwrap();
@@ -384,7 +399,12 @@ fn a_track_without_a_listen_rack_or_an_unknown_instance_is_no_source() {
                 .expect("the socket is open")
                 .unwrap();
             match msg {
-                Message::Text(text) => break serde_json::from_str::<Value>(&text).unwrap(),
+                Message::Text(text) if !text.is_empty() => {
+                    let told = serde_json::from_str::<Value>(&text).unwrap();
+                    if told != silent {
+                        break told;
+                    }
+                }
                 Message::Binary(_) => panic!("a packet before the listening status"),
                 _ => {}
             }
@@ -576,14 +596,15 @@ fn with_two_pages_on_a_track_its_rack_goes_off_only_after_both_leave() {
     });
 }
 
-/// The next message within `limit` that is no ping or pong; none when
-/// nothing came.
+/// The next message within `limit` that says more than that somebody is
+/// there; none when nothing came.
 async fn next_within(ws: &mut Socket, limit: Duration) -> Option<Message> {
     let deadline = Instant::now() + limit;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         match tokio::time::timeout(left, ws.next()).await {
             Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
+            Ok(Some(Ok(Message::Text(text)))) if text.is_empty() => continue,
             Ok(Some(Ok(msg))) => return Some(msg),
             _ => return None,
         }

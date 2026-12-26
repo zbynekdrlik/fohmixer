@@ -28,9 +28,7 @@
 //! and the note of its answer, [`undo_text`]).
 
 use fohmixer_proto::eq::{EqLock, PRODUCT, Touch, UNDO_APART_MS, UNDO_DONE, UNDO_NOTHING, reason};
-
-use super::Down;
-use crate::diag::perf::Pointer;
+use wstack_look::finger::{Down, Pointer};
 
 /// Where a picture sits fitted into an area: its scale (CSS px a picture
 /// pixel) and its top-left corner in the area (CSS px).
@@ -1204,7 +1202,7 @@ pub fn undo_text(result: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diag::perf::Pointer;
+    use wstack_look::finger::Pointer;
 
     #[test]
     fn a_picture_fits_whole_and_centred() {

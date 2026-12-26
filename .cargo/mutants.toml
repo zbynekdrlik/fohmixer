@@ -415,16 +415,18 @@ exclude_re = [
   # level (level and lr), resilience.spec.ts and idle.spec.ts the meter's.
   "fohmixer-ui/src/components/meter\\.rs.*(replace|in) (animate_bars|bar_view)( |$)",
   # listen.rs (#210 phase 2): Listen's glue, one browser call each: the
-  # audio socket (open, its handlers, close, send), the player's JS calls
-  # (listen_player.js: WebCodecs, Web Audio), the timer of a reopen, the
-  # `get_prop name` read of a strip bound by its place, the signals. Every
-  # decision is the tested behave::listen (Listen, track_name, name_of,
-  # gain, volume_at, foot_text) and net::audio_url; listen.spec.ts drives
-  # the glue in Chromium and WebKit against SimLive's Listen device. #321
-  # added reopen (the hub asked who is in, then the tested
-  # Listen::reopen_due of a listener that was not stopped, and open);
+  # audio socket (open, its handlers, close, send), the shared player's
+  # calls (wstack_listen::play, #325: WebCodecs, Web Audio), the timers of a
+  # reopen, of a hub that says nothing (watch: the tested patience) and of
+  # the report (the tested trace::listen_stats), the `get_prop name` read of
+  # a strip bound by its place, the signals. Every decision is the tested
+  # behave::listen (Listen, track_name, name_of, patience, volume_at,
+  # state_name, foot_text), wstack_listen::rules and net::audio_url;
+  # listen.spec.ts drives the glue in Chromium and WebKit against SimLive's
+  # Listen device. #321 added reopen (the hub asked who is in, then the tested
+  # Listen::is_due of a listener that was not stopped, and open);
   # listen.spec.ts ends the login while the sound plays.
-  "fohmixer-ui/src/listen\\.rs.*(replace|in) (Listener::(start|reopen|reopen_due|stop|set_volume|tap|follow|resolve|answer|run|act|open|on_text)|AudioSocket::close|label_of)( |$)",
+  "fohmixer-ui/src/listen\\.rs.*(replace|in) (Listener::(start|reopen|is_due|is_mine|stop|set_volume|tap|follow|resolve|answer|run|hear|record|show|report|act|open|lost|watch|on_text)|AudioSocket::close|label_of|view_of)( |$)",
   # components/fader_link.rs (#130): link_parts, the fader link's glue:
   # signals over the hub values and the store; its decisions are
   # behave::fader_link (tested), driven end to end by fader-link.spec.ts

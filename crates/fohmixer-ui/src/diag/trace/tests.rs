@@ -1019,3 +1019,32 @@ fn a_listen_step_is_an_essential_event_with_its_track() {
     assert_eq!(drop_rank("listen"), None);
     assert!(is_essential("listen"));
 }
+
+#[test]
+fn how_a_listening_goes_is_in_whole_milliseconds() {
+    let stats = Stats {
+        packets: 500,
+        played: 498,
+        dropouts: 2,
+        store: 80.4,
+        ahead: 61.6,
+        since: Some(19.5),
+        level: -12.0,
+        gain: 1.0,
+        error: Some("no sound".to_string()),
+    };
+    let event = json!({"ev": "listen", "t": 5.0, "what": "stats", "phase": "listening",
+                       "instance": "band", "track": "Vox 1", "packets": 500, "played": 498,
+                       "dropouts": 2, "store": 80.0, "ahead": 62.0, "since": 20.0,
+                       "error": "no sound"});
+    let of = Some(("band", "Vox 1"));
+    assert_eq!(listen_stats(5.0, "listening", of, &stats), event);
+    // Before the first packet, and nothing wrong.
+    let stats = Stats {
+        since: None,
+        error: None,
+        ..stats
+    };
+    let event = listen_stats(5.0, "opening", None, &stats);
+    assert_eq!((event.get("since"), event.get("error")), (None, None));
+}
