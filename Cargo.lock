@@ -2570,7 +2570,9 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.18",
+ "time",
  "tokio",
+ "x509-parser",
 ]
 
 [[package]]
@@ -7267,8 +7269,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-https"
-version = "0.5.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.5.0#89efb4af5784ff6385b1ca0a59fc97656d9c18f6"
+version = "0.9.2"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.9.2#5ef9690e79b98326bb3d6e26bbed13ba1ff22650"
 dependencies = [
  "axum",
  "axum-server",
@@ -7289,8 +7291,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.5.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.5.0#89efb4af5784ff6385b1ca0a59fc97656d9c18f6"
+version = "0.9.2"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.9.2#5ef9690e79b98326bb3d6e26bbed13ba1ff22650"
 dependencies = [
  "argon2",
  "axum",

@@ -53,9 +53,6 @@ pub const REFUSALS: u32 = 8;
 /// How often a shut login is tried again.
 const AGAIN: Duration = Duration::from_secs(2);
 
-/// How often a socket's login is looked at.
-const LOOK: Duration = Duration::from_secs(1);
-
 /// What is wrong while the engineer has no PIN.
 const NO_ENGINEER: &str =
     "no engineer PIN is set: set one on the PC with `fohmixer-hub pin set-engineer`";
@@ -194,14 +191,11 @@ impl HubLogin {
         })
     }
 
-    /// Waits until the login that made the request `role`'s is over.
-    ///
-    /// `Door::over` would wait for the last login of the browser. It can have
-    /// two, one from plain HTTP and one from HTTPS, of different roles, and
-    /// what was opened as the one must not go on with the other.
+    /// Waits until the login that made the request `role`'s is over: another
+    /// one that the browser has, of another role, does not count.
     pub async fn over(&self, headers: &HeaderMap, role: Role) {
-        while self.role(headers) == Some(role) {
-            tokio::time::sleep(LOOK).await;
+        if let Some(open) = self.open.get() {
+            open.door.over(headers, role.as_str()).await;
         }
     }
 }
