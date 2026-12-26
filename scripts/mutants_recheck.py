@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Mutation gate post-check (copied from iemmixer @ 22372bc): a caught mutant must be caught by a test.
+"""Mutation gate post-check (copied from iemmixer @ 22372bc): a caught mutant must be caught by a test,
+and one that was not built must be refused by the compiler.
 
 The `mutants` nextest profile (.config/nextest.toml) ends a test at its
 slow-timeout and counts it as failed, so a mutant that hangs is caught
@@ -14,13 +15,20 @@ generous per-test bound) and the options given after `--`:
 
     python3 scripts/mutants_recheck.py [--out mutants.out] -- <cargo mutants options>
 
+An "unviable" mutant is no survivor to cargo-mutants, so a build that fails
+for any other reason (a library's build script, the linker, a full disk)
+would pass the gate without a verdict (#326: every hub mutant for six weeks).
+Its log must show a compiler error in the mutated crate; without one the
+script prints the build's errors and ends with 1.
+
 The options are the main run's without --in-diff, --shard and --output: the
 script selects the mutants by name (--re) and writes to <out>/recheck. Pass
---jobs 1 so no second mutant loads the runner. Exit status, as cargo-mutants:
+--in-place (or --jobs 1) so no second mutant loads the runner. Exit status, as cargo-mutants:
 0 every catch holds (caught again, also by a timeout at the generous bound: a
 hang), 2 a mutant survived its recheck (its first catch was false), 3 a
 recheck timed out; 1 the recheck did not run, did not test every selected
-mutant, or cannot show what caught one.
+mutant, or cannot show what caught one, or a mutant was not built for a reason
+of its own.
 """
 from __future__ import annotations
 
@@ -43,6 +51,9 @@ RESULT = re.compile(r"^\s*(?P<status>[A-Z][A-Z0-9 +/-]*?)\s+\[\s*\d+\.\d+s\]\s+(
 FAILED = re.compile(r"^(?:TRY \d+ )?(?:FAIL|FAIL \+ LEAK|FL\+LK|LEAK-FAIL|LKFAIL|ABORT|SIG(?:SEGV|ABRT|BUS|ILL|FPE|TRAP|SYS))$")
 # nextest ended the test: its slow-timeout, or fail-fast's SIGTERM (SIGKILL after the grace period).
 ENDED = re.compile(r"^(?:TRY \d+ )?(?:TIMEOUT|TMT|SIG(?:TERM|KILL|HUP|INT|QUIT))$")
+# rustc's error and the place it points at; cargo's own errors have no place.
+COMPILER_ERROR = re.compile(r"^error(?:\[E\d+\])?: ")
+PLACE = re.compile(r"^\s*--> (?P<file>\S+?):\d+:\d+")
 # regex::escape's meta characters (`<` and `>` stay: `\<` is a word boundary there).
 REGEX_META = set("\\.+*?()|[]{}^$#&-~")
 # Options that would make the recheck select other mutants or write over the main output.
@@ -80,6 +91,30 @@ def first_failure(log: str) -> Failure | None:
         if ENDED.match(m["status"]):
             return Failure(m["status"], test, False)
     return None
+
+
+def refused_by_compiler(log: str, file: str) -> bool:
+    """The build failed on a compiler error in the crate of the mutated `file`."""
+    crate = file[:file.find("src/")] if "src/" in file else file
+    in_error = False
+    for line in ANSI.sub("", log).splitlines():
+        if line.startswith(("error", "warning")):
+            in_error = COMPILER_ERROR.match(line) is not None
+        elif in_error and (m := PLACE.match(line)):
+            if m["file"].startswith(crate):
+                return True
+            in_error = False
+    return False
+
+
+def build_errors(log: str, after: int = 12, most: int = 60) -> list[str]:
+    """What a failed build said: each error line and the lines after it."""
+    lines, out, left = ANSI.sub("", log).splitlines(), [], 0
+    for line in lines:
+        left = after if line.startswith("error") else left - 1
+        if left >= 0:
+            out.append(line)
+    return out[:most]
 
 
 def needs_recheck(failure: Failure | None) -> bool:
@@ -123,6 +158,24 @@ def failure_of(out_dir: Path, outcome: dict) -> Failure | None:
     return first_failure(path.read_text(encoding="utf-8", errors="replace")) if path.is_file() else None
 
 
+def not_built(out_dir: Path, tested: dict[str, dict]) -> int:
+    """Says why each mutant was not built; the number that the compiler did not refuse."""
+    broken = 0
+    for name, outcome in tested.items():
+        if outcome.get("summary") != "Unviable":
+            continue
+        path = out_dir / outcome["log_path"]
+        log = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        if refused_by_compiler(log, outcome["scenario"]["Mutant"]["file"]):
+            print(f"not built, refused by the compiler: {name}")
+            continue
+        broken += 1
+        print(f"::error::not built, and not because of the mutant: {name}")
+        for line in build_errors(log) or ["its log holds no error"]:
+            print(f"    {line}")
+    return broken
+
+
 def refused(cargo_args: list[str]) -> list[str]:
     own = cargo_args[:cargo_args.index("--")] if "--" in cargo_args else cargo_args
     return [a for a in own if a in REFUSED or a.startswith(tuple(f"{r}=" for r in REFUSED))]
@@ -144,7 +197,9 @@ def main(argv: list[str] | None = None,
     if outcomes is None:
         print(f"{args.out}/outcomes.json does not exist: no mutants were tested, nothing to recheck")
         return 0
-    caught = {n: o for n, o in mutants(outcomes).items() if o.get("summary") == "CaughtMutant"}
+    tested = mutants(outcomes)
+    broken = not_built(args.out, tested)
+    caught = {n: o for n, o in tested.items() if o.get("summary") == "CaughtMutant"}
     retest = []
     for name, outcome in caught.items():
         failure = failure_of(args.out, outcome)
@@ -155,7 +210,7 @@ def main(argv: list[str] | None = None,
             print(f"caught by {describe(failure)}: {name}")
     if not retest:
         print(f"timeout recheck: {len(caught)} caught mutant(s), each by a failing test")
-        return 0
+        return 1 if broken else 0
 
     output = args.out / "recheck"
     print(f"timeout recheck: {len(retest)} of {len(caught)} caught mutant(s) not caught by a failing test; "
@@ -194,7 +249,7 @@ def main(argv: list[str] | None = None,
         else:
             print(f"::error::recheck: {summary}: {name}")
             errors += 1
-    if errors:
+    if errors or broken:
         return 1
     if timeouts:
         return 3

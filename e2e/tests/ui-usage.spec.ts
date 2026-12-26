@@ -65,7 +65,8 @@ test.describe("The UI usage log", () => {
     const all = await summary(cookie, "?automation=1&days=2");
     expect(all.automation).toBe(true);
     const used = all.controls.find((c: any) => c.page === where.page && c.control === "detail-key" && c.label === where.label);
-    expect(used.days).toBe(1);
+    // Two when an earlier spec of the run pressed it before midnight.
+    expect([1, 2]).toContain(used.days);
     expect(used.actions.press).toBeGreaterThanOrEqual(1);
     expect(Date.now() - used.last_ms).toBeLessThan(60_000);
     // The plain summary leaves out automation's uses: this test's tap is

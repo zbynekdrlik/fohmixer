@@ -296,9 +296,10 @@ fn a_port_0_pair_takes_another_pick_when_its_udp_number_is_taken() {
     let mut picks = 0;
     let (tcp, udp) = bind_with(0, || {
         picks += 1;
-        first
-            .take()
-            .map_or_else(|| std::net::TcpListener::bind("127.0.0.1:0"), Ok)
+        Ok(first.take().unwrap_or_else(|| {
+            let (tcp, _freed) = pick_with_its_udp_number_taken();
+            tcp
+        }))
     })
     .expect("the second pick is a free pair");
     let port = tcp.local_addr().unwrap().port();
@@ -359,14 +360,21 @@ async fn a_port_taken_is_recorded_and_shown() {
     assert_eq!(record["what"], "listening");
     assert!(record["error"].is_string());
     let (events, records) = EventLog::channel(16);
-    let (listen, tasks) = spawn(&cfg(0), events, no_sets(), no_lom());
+    // A number free for both protocols: 16 picks of Windows in a row can lie
+    // in a block it keeps from UDP.
+    let free = pick_with_its_udp_number_taken()
+        .0
+        .local_addr()
+        .unwrap()
+        .port();
+    let (listen, tasks) = spawn(&cfg(free), events, no_sets(), no_lom());
     assert_eq!(
         tasks.len(),
         4,
         "the stream, the announces, the polls (#264) and the racks"
     );
     let addr = listen.status(Instant::now()).addr.unwrap();
-    assert!(addr.starts_with("127.0.0.1:"), "{addr}");
+    assert_eq!(addr, format!("127.0.0.1:{free}"));
     assert_eq!(records.try_recv().unwrap()["addr"], addr.as_str());
     for task in tasks {
         task.abort();

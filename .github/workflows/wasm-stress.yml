@@ -106,6 +106,8 @@ jobs:
     timeout-minutes: 300
     strategy:
       fail-fast: false
+      # The account's machines are shared by all its projects (#326).
+      max-parallel: 10
       matrix:
         include: ${{ fromJSON(needs.legs.outputs.legs) }}
     steps:

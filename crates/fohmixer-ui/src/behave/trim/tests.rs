@@ -183,6 +183,10 @@ fn without_a_running_service_the_last_one_or_the_chosen_one_shows() {
     );
     let newer = verdict(Some(&item), &days, None, TODAY);
     assert_eq!(newer.note, last.note, "the change came before that service");
+    // At its last sung second: still that service's.
+    days.changes = vec![change(days.lines[1].last, -40, 0)];
+    let at_its_end = verdict(Some(&item), &days, Some(TODAY - 8), TODAY);
+    assert_eq!(at_its_end.note, picked.note);
     // Too high reads as such.
     days.lines = vec![sung(TODAY - 5, -210, Some(-40))];
     assert_eq!(
@@ -441,6 +445,9 @@ fn the_chips_are_the_services_and_all_shows_every_day() {
     assert_eq!((five.len(), more), (5, false));
     let (five, more) = service_chips(&kept[..5], &history[..1], false, NOW);
     assert_eq!((five.len(), more), (5, true), "today has readings only");
+    // One service more than chips, and no other day.
+    let (five, more) = service_chips(&kept, &history[1..2], false, NOW);
+    assert_eq!((five.len(), more), (5, true));
     // No service yet: every day, as an output point shows them.
     let (plain, more) = service_chips(&[], &history, false, NOW);
     assert_eq!((plain.len(), more), (3, false));
