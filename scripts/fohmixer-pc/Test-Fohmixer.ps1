@@ -528,6 +528,7 @@ try {
             @{ what = 'at-the-end'; text = "`r`n[acme]`r`nemail = `"owner@example.org`"`r`n"; left = '' },
             @{ what = 'empty'; text = "`r`n[acme]`r`n`r`n[access]`r`n"; left = "`r`n[access]`r`n" },
             @{ what = 'with-every-setting'; text = "`r`n[acme]`r`nemail = `"a@example.org`"`r`n`r`ndirectory = `"https://ca.example.org/dir`"`r`npropagation_s = 5`r`n`r`n[sites]`r`n"; left = "`r`n[sites]`r`n" },
+            @{ what = 'with-a-note-inside'; text = "`r`n[acme]`r`n# Who is told`r`nemail = `"a@example.org`"`r`n`r`n[access]`r`n"; left = "`r`n[access]`r`n" },
             @{ what = 'before-a-hand-written-note'; text = "`r`n[acme]`r`n`r`n# The mixer`r`n[sites]`r`n"; left = "`r`n# The mixer`r`n[sites]`r`n" })) {
         $tlsOnly = "`r`n[tls]`r`nname = `"foh.example.org`"`r`nport = 443`r`n"
         Assert ((Get-FohInstalledRemoteToml -Text ("http_port = 1`r`n" + $tlsOnly + $c.text)) -ceq ($tlsOnly + $c.left)) "installed-acme-table-taken-out-$($c.what)"

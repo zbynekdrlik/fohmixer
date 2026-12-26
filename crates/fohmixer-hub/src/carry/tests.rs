@@ -41,6 +41,16 @@ fn both_pins_are_taken_over_once_and_the_old_file_stays() {
     std::fs::write(&new, "{}").unwrap();
     pins(dir.path(), &to).unwrap();
     assert_eq!(std::fs::read_to_string(&new).unwrap(), "{}");
+    // Nor is a start over: with the file of now put aside, the PINs of
+    // before, which may have been changed since, stay away.
+    std::fs::rename(&new, to.join("aside")).unwrap();
+    pins(dir.path(), &to).unwrap();
+    assert!(!new.exists());
+    // A PIN of now, and nothing taken over yet: it counts.
+    std::fs::remove_file(to.join(TAKEN)).unwrap();
+    std::fs::write(&new, "{}").unwrap();
+    pins(dir.path(), &to).unwrap();
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "{}");
 }
 
 #[test]

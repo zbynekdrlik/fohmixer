@@ -62,11 +62,13 @@ function Get-FohInstalledRemoteToml {
     # the line end before [tls] to the end (New-FohHubToml writes them last),
     # exactly as Get-FohRemoteToml wrote them; '' when there is no [tls].
     # The [acme] table an install before #321 wrote is left out (a hub since
-    # then has no such settings and refuses the table), nothing else.
+    # then has no such settings and refuses the table), with the notes over
+    # its settings, nothing else.
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
     $m = [regex]::Match($Text, '(?s)\r?\n\[tls\]\r?\n.*\z')
     if (-not $m.Success) { return '' }
-    $acme = '\r?\n\[acme\][^\r\n]*((\r?\n)+[ \t]*(email|directory|propagation_s)[ \t]*=[^\r\n]*)*(\r?\n(?=\r?\n|\z))?'
+    $setting = '(\r?\n)+[ \t]*(#[^\r\n]*(\r?\n)+[ \t]*)*(email|directory|propagation_s)[ \t]*=[^\r\n]*'
+    $acme = '\r?\n\[acme\][^\r\n]*(' + $setting + ')*(\r?\n(?=\r?\n|\z))?'
     return [regex]::Replace($m.Value, $acme, '')
 }
 

@@ -62,7 +62,7 @@ pub fn refusal(tried: &Tried) -> Option<String> {
         Tried::Wrong | Tried::Nobody => "Wrong PIN",
         Tried::NoPin => "No PIN is set on this PC yet",
         Tried::Wait(secs) => return Some(format!("Too many attempts, wait {secs} s")),
-        Tried::NoServer => "The hub cannot log anybody in now, its log says why",
+        Tried::NoServer => "The hub did not answer, or cannot log anybody in (see its log)",
     };
     Some(why.to_string())
 }
@@ -86,7 +86,7 @@ mod tests {
             (Tried::Wait(7), "Too many attempts, wait 7 s"),
             (
                 Tried::NoServer,
-                "The hub cannot log anybody in now, its log says why",
+                "The hub did not answer, or cannot log anybody in (see its log)",
             ),
         ] {
             assert_eq!(refusal(&tried).as_deref(), Some(says));

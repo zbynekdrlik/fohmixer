@@ -18,7 +18,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -48,6 +48,9 @@ pub const PINS_FILE: &str = "pins.json";
 
 /// At most this many refusals in a [`crate::ration::GAP`] are recorded.
 pub const REFUSALS: u32 = 8;
+
+/// How often a socket's login is looked at.
+const LOOK: Duration = Duration::from_secs(1);
 
 /// What is wrong while the engineer has no PIN.
 const NO_ENGINEER: &str =
@@ -168,10 +171,14 @@ impl HubLogin {
         })
     }
 
-    /// Waits until the login in `headers` is over.
-    pub async fn over(&self, headers: &HeaderMap) {
-        if let Some(open) = self.open.get() {
-            open.door.over(headers).await;
+    /// Waits until the login that made the request `role`'s is over.
+    ///
+    /// `Door::over` would wait for the last login of the browser. It can have
+    /// two, one from plain HTTP and one from HTTPS, of different roles, and
+    /// what was opened as the one must not go on with the other.
+    pub async fn over(&self, headers: &HeaderMap, role: Role) {
+        while self.role(headers) == Some(role) {
+            tokio::time::sleep(LOOK).await;
         }
     }
 }
@@ -250,8 +257,15 @@ pub fn routes<S: Clone + Send + Sync + 'static>(login: Arc<HubLogin>) -> Router<
 }
 
 async fn answer(State(login): State<Arc<HubLogin>>, request: Request) -> Response {
-    let Some(open) = login.opened() else {
-        if request.uri().path() == SESSION {
+    // Asking who is in does not try to open it: that writes files.
+    let asks = request.uri().path() == SESSION;
+    let open = if asks {
+        login.open.get()
+    } else {
+        login.opened()
+    };
+    let Some(open) = open else {
+        if asks {
             return axum::Json(Value::Null).into_response();
         }
         let why = login.shut().clone();

@@ -68,7 +68,8 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
         // The login of before #321 (`routes::before`): it lets nobody in.
         "/api/auth" => Some(RouteAccess::Open),
         // The LUFS history (#219) and the input trims' days (#319): the
-        // handler serves a role its own Live set's. The pages' uses (#291): a logged-in page's only.
+        // handler serves a role its own Live set's. The pages' uses (#291): a
+        // logged-in page's only.
         "/api/layout" | "/api/status" | "/api/lufs/history" | "/api/lufs/days"
         | "/api/trim/days" | "/ws" | "/ws/audio" | "/api/ui-usage" => Some(RouteAccess::AnyRole),
         // The UI usage's summary (#291): every page's uses.
@@ -86,7 +87,7 @@ pub fn refused(access: Option<RouteAccess>, role: Option<Role>) -> bool {
     match access {
         None => true,
         Some(RouteAccess::Open | RouteAccess::AnyRole | RouteAccess::Automation) => false,
-        Some(RouteAccess::EngineerOnly) => role == Some(Role::Mbc),
+        Some(RouteAccess::EngineerOnly) => role.is_some_and(|role| role != Role::Engineer),
     }
 }
 

@@ -51,7 +51,8 @@ pub fn stores(config: &Config) -> Vec<(String, Store)> {
 }
 
 /// `cloudflare set-token`: keeps the Cloudflare API token of `input`'s first
-/// line, sealed, in `data_dir`. A running hub uses it within minutes.
+/// line, sealed, in `data_dir`. A running hub that had none uses it within
+/// minutes; one whose last attempts failed waits up to 6 h, or for a restart.
 pub fn set_token(data_dir: &Path, input: impl BufRead) -> Result<(), ProvisionError> {
     let token = Token::read(input).map_err(ProvisionError::Invalid)?;
     let store = Store::new(&data_dir.join(TLS_DIR));

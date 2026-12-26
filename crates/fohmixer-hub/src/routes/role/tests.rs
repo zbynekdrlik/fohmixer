@@ -45,18 +45,17 @@ fn every_api_route_has_a_role_decision() {
 }
 
 #[test]
-fn only_an_mbc_login_on_an_engineer_route_or_a_route_without_a_decision_is_refused() {
-    for role in [None, Some(Role::Engineer), Some(Role::Mbc)] {
+fn an_engineers_route_takes_no_other_role_and_one_without_a_decision_nobody() {
+    for role in [None].into_iter().chain(Role::ALL.map(Some)) {
         assert!(!refused(Some(RouteAccess::Open), role), "{role:?}");
         assert!(!refused(Some(RouteAccess::AnyRole), role), "{role:?}");
         assert!(!refused(Some(RouteAccess::Automation), role), "{role:?}");
         assert!(refused(None, role), "{role:?}");
     }
-    assert!(refused(Some(RouteAccess::EngineerOnly), Some(Role::Mbc)));
-    assert!(!refused(
-        Some(RouteAccess::EngineerOnly),
-        Some(Role::Engineer)
-    ));
+    for role in Role::ALL {
+        let other = role != Role::Engineer;
+        assert_eq!(refused(Some(RouteAccess::EngineerOnly), Some(role)), other);
+    }
     // No login: the handler's own 401.
     assert!(!refused(Some(RouteAccess::EngineerOnly), None));
 }

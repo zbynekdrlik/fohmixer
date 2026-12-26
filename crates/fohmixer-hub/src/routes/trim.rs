@@ -1,6 +1,6 @@
 //! `GET /api/trim/days?days=<n>` (#319): the mics' kept lines of the newest
 //! `n` days that have some ([`DAYS`] without it, at most [`MOST_DAYS`]) and
-//! the trims' changes since (`TrimDays`). Read only and a token's; an MBC
+//! the trims' changes since (`TrimDays`). Read only and for a login; an MBC
 //! login gets its own Live set's (`Role::reaches`). The files are read on
 //! the blocking pool.
 

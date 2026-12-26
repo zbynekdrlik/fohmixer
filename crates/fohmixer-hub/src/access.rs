@@ -30,7 +30,7 @@
 //!    required. Without `[access]` in the config every internet request is
 //!    refused.
 //!
-//! The engineer PIN stays required behind it everywhere (`auth.rs`).
+//! The engineer PIN stays required behind it everywhere (`login.rs`).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};

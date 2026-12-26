@@ -1,10 +1,10 @@
 //! The UI usage log's API (#291, the fleet rule of airuleset#1450):
 //!
 //! - `POST /api/ui-usage`: a page's batch of control uses
-//!   (`fohmixer_proto::usage::UsageBatch`), with any login's token (#291's
+//!   (`fohmixer_proto::usage::UsageBatch`), of any login (#291's
 //!   review: open, any device on the LAN could fill the files and pollute
 //!   the summary; the login page's uses wait in the page until its login
-//!   and go with its token, so no open route is needed); 401 without one.
+//!   and go with it, so no open route is needed); 401 without one.
 //!   Its body capped at 64 KiB; a peer's uses on their budget
 //!   (`usage::USES_MAX`, counted in uses); the answer is 204 also over the
 //!   budget and for a body that does not read, counted `unreadable` (the

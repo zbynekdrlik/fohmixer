@@ -1,5 +1,5 @@
 //! The client protocol, hub ⇄ UI (S3 design note §3): JSON text frames on
-//! `/ws?token=<jwt>&proto=2`, plus the JSON bodies of the hub's API.
+//! `/ws?proto=2`, plus the JSON bodies of the hub's API.
 //!
 //! The hub never reinterprets Live's values: a `cmd` is the FohMixer script's
 //! own envelope (S2 design note §3.10) with the instance added, and values

@@ -59,7 +59,7 @@ pub async fn ws_audio(
     ws.on_upgrade(async move |mut socket| {
         tokio::select! {
             () = session(&mut socket, &hub, listen, role, &who) => {}
-            () = hub.login.over(&headers) => crate::ws::end(&mut socket).await,
+            () = hub.login.over(&headers, role) => crate::ws::end(&mut socket).await,
         }
         tracing::info!(peer = %who.peer, "listen: a page's audio socket closed");
     })

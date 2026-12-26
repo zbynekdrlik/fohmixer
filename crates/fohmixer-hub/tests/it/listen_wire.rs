@@ -1,7 +1,7 @@
 //! Listen's device side without SimLive (#210): bound to 127.0.0.1 only,
 //! an announce kept, junk and every stream a device may not send counted by
 //! reason, at most 64 audio connections, `/ws/audio` refused without a
-//! token and when Listen is off; the hub's polls of a device it heard and
+//! login and when Listen is off; the hub's polls of a device it heard and
 //! its start sweep (#264). Host-free: it also runs in the `windows`
 //! job (the hub's platform, its libopus build).
 

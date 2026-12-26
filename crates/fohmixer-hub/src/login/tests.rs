@@ -268,11 +268,15 @@ async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body, json!({"code": "UNAUTHORIZED", "message": why}));
     // No login, so whatever waits for its end has nothing to wait for.
-    hub.login.over(&HeaderMap::new()).await;
+    hub.login.over(&HeaderMap::new(), Role::Engineer).await;
 
-    // Once the file is away it opens without a restart, and has no PIN.
+    // Once the file is away it opens without a restart, when somebody logs
+    // in and not when a page only asks, and has no PIN.
     std::fs::rename(&old, dir.path().join("aside")).unwrap();
     assert_eq!(session(&hub, "fohmixer=x").await, json!(null));
+    assert_eq!(hub.login.status(), shut);
+    let (status, ..) = enter(&hub, json!({"pin": "2468"})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "no PIN is set");
     let status = hub.login.status();
     assert_eq!(status.pins, Vec::<String>::new());
     assert!(
@@ -281,8 +285,6 @@ async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
             .unwrap()
             .contains("fohmixer-hub pin set-engineer")
     );
-    let (status, ..) = enter(&hub, json!({"pin": "2468"})).await;
-    assert_eq!(status, StatusCode::CONFLICT, "no PIN is set");
     set(&hub, Role::Mbc);
     assert!(
         hub.login.status().error.is_some(),
@@ -314,11 +316,48 @@ async fn a_socket_waits_for_the_end_of_its_login() {
     let mut headers = HeaderMap::new();
     let cookie = cookie(&hub, Role::Engineer).await;
     headers.insert(header::COOKIE, HeaderValue::from_str(&cookie).unwrap());
-    let soon = tokio::time::timeout(Duration::from_millis(50), hub.login.over(&headers));
+    let over = || hub.login.over(&headers, Role::Engineer);
+    let soon = tokio::time::timeout(Duration::from_millis(50), over());
     assert!(soon.await.is_err(), "it is in");
     set(&hub, Role::Engineer);
-    let over = tokio::time::timeout(Duration::from_secs(10), hub.login.over(&headers));
+    let over = tokio::time::timeout(Duration::from_secs(10), over());
     over.await.expect("the same PIN set again ends its logins");
+    hub.stop();
+}
+
+#[tokio::test]
+async fn a_socket_ends_with_the_login_of_its_role_whatever_else_the_browser_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = crate::test_hub(dir.path());
+    // Over plain HTTP as the MBC operator, over HTTPS as the engineer.
+    let mbc = cookie(&hub, Role::Mbc).await;
+    let engineer = cookie(&hub, Role::Engineer).await;
+    let both = format!("{mbc}; __Host-{engineer}");
+    let mut headers = HeaderMap::new();
+    headers.insert(header::COOKIE, HeaderValue::from_str(&both).unwrap());
+    assert_eq!(hub.login.role(&headers), Some(Role::Engineer));
+    set(&hub, Role::Engineer);
+    let over = hub.login.over(&headers, Role::Engineer);
+    let over = tokio::time::timeout(Duration::from_secs(10), over);
+    over.await.expect("the engineer's login is over");
+    assert_eq!(hub.login.role(&headers), Some(Role::Mbc));
+    hub.stop();
+}
+
+#[tokio::test]
+async fn after_three_mistakes_the_right_pin_has_to_wait_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = crate::test_hub(dir.path());
+    set(&hub, Role::Engineer);
+    for _ in 0..3 {
+        let (status, ..) = enter(&hub, json!({"pin": "0000"})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, headers, _) = enter(&hub, json!({"pin": "2468"})).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let wait = headers[header::RETRY_AFTER].to_str().unwrap();
+    assert!(wait.parse::<u32>().unwrap() > 0, "{wait}");
+    assert!(headers.get(header::SET_COOKIE).is_none());
     hub.stop();
 }
 

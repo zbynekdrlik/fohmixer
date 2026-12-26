@@ -194,10 +194,10 @@ jobs:
   windows:
     name: windows
     # The hub runs on the Ableton PC (Windows): build and lint it there, run
-    # the PIN pepper's tests against real DPAPI (pepper/dpapi.rs is not
-    # compiled on Linux, so the mutation gate excludes it), the Pro-Q 4
-    # screen's Windows window backend's tests (plugwin/win.rs, excluded the
-    # same way; #71 PR E), the hub's host-free integration tests (the
+    # the tests of what is sealed against real DPAPI (`wstack_https::sealed`
+    # seals nothing on Linux), the Pro-Q 4 screen's Windows window backend's
+    # tests (plugwin/win.rs is not compiled on Linux, so the mutation gate
+    # excludes it; #71 PR E), the hub's host-free integration tests (the
     # layout file handling, auth, the eq-probe CLI), and AbleSet's proxy
     # and WebSocket tunnel over real listeners (#90: the PC's own FIN, reset
     # and TLS close; a refused connect takes about 1 s there, so no test
@@ -805,12 +805,13 @@ jobs:
       - name: The hub registered with Companion (deck_link up, /api/status companion with 32 keys)
         run: |
           set -euo pipefail
-          token="$(curl -sf -X POST -H 'content-type: application/json' \
-            -d "{\"pin\": \"$E2E_PIN\"}" http://127.0.0.1:8480/api/auth | jq -r .token)"
+          jar="$RUNNER_TEMP/login"
+          curl -sf -o /dev/null -c "$jar" -X POST -H 'content-type: application/json' \
+            -d "{\"pin\": \"$E2E_PIN\"}" http://127.0.0.1:8480/api/login
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:39190/hub/events \
               | jq -e '[.events[] | select(.ev == "deck_link" and .state == "up" and .api == "1.12.0")] | length > 0' > /dev/null \
-              && curl -sf -H "authorization: Bearer $token" http://127.0.0.1:8480/api/status \
+              && curl -sf -b "$jar" http://127.0.0.1:8480/api/status \
               | jq -e '.companion.online and .companion.keys == 32 and .companion.api_version == "1.12.0"' > /dev/null; then
               echo "registered after ${i}s"
               exit 0
@@ -818,7 +819,7 @@ jobs:
             sleep 1
           done
           curl -sf http://127.0.0.1:39190/hub/events | jq -c '.events[] | select(.ev == "deck_link")'
-          curl -sf -H "authorization: Bearer $token" http://127.0.0.1:8480/api/status | jq .companion
+          curl -sf -b "$jar" http://127.0.0.1:8480/api/status | jq .companion
           exit 1
       - name: Core dumps off for the test browsers (#9)
         run: |

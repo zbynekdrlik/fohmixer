@@ -30,16 +30,8 @@ pub const PEPPER_FILE: &str = "pepper.test";
 /// yet).
 pub fn load_or_create(data_dir: &Path) -> io::Result<[u8; PEPPER_LEN]> {
     let path = data_dir.join(SECRETS_DIR).join(PEPPER_FILE);
-    match wstack_https::sealed::read(&path)? {
-        Some(raw) => <[u8; PEPPER_LEN]>::try_from(raw.as_slice()).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "{} does not hold a {PEPPER_LEN}-byte pepper",
-                    path.display()
-                ),
-            )
-        }),
+    match kept(&path)? {
+        Some(pepper) => Ok(pepper),
         None => {
             // A hash made with a lost pepper can never verify again: a new
             // pepper would lock the engineer out without a sign. A corrupt or
@@ -63,9 +55,26 @@ pub fn load_or_create(data_dir: &Path) -> io::Result<[u8; PEPPER_LEN]> {
             OsRng.fill_bytes(&mut pepper);
             create_sealed(&path, &pepper)?;
             tracing::info!(path = %path.display(), "created a new PIN pepper");
-            Ok(pepper)
+            // The hub and a `pin` command may both be making it: the one
+            // that counts is the one in the file.
+            kept(&path)?.ok_or_else(|| io::ErrorKind::NotFound.into())
         }
     }
+}
+
+/// The pepper in the file, `None` when there is no such file.
+fn kept(path: &Path) -> io::Result<Option<[u8; PEPPER_LEN]>> {
+    let Some(raw) = wstack_https::sealed::read(path)? else {
+        return Ok(None);
+    };
+    let pepper = raw.as_slice().try_into().map_err(|_| {
+        let why = format!(
+            "{} does not hold a {PEPPER_LEN}-byte pepper",
+            path.display()
+        );
+        io::Error::new(io::ErrorKind::InvalidData, why)
+    })?;
+    Ok(Some(pepper))
 }
 
 #[cfg(test)]

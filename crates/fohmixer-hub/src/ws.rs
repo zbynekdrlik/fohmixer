@@ -75,7 +75,8 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// The query of `/ws`.
 #[derive(Debug, serde::Deserialize)]
 pub struct WsQuery {
-    /// Set by a page of before #321 (`routes::before`), never read.
+    /// Only a page of before #321 has one (`routes::before`): it opens
+    /// nothing, and tells such a page apart.
     pub token: Option<String>,
     pub proto: Option<u32>,
 }
@@ -174,7 +175,7 @@ pub async fn ws_handler(
     };
     let who = opener(peer, &headers);
     ws.on_upgrade(async move |socket| {
-        let over = hub.login.over(&headers);
+        let over = hub.login.over(&headers, role);
         session(socket, &hub, query.proto, who, role, over).await;
     })
 }

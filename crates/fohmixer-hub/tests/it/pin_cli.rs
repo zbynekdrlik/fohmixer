@@ -83,11 +83,49 @@ fn a_lost_pepper_next_to_a_hash_is_an_error_with_exit_1() {
     }
     let out = run_pin(dir.path(), "1357\n");
     assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("I/O error"), "{stderr}");
+    // The way out it names.
+    assert!(stderr.contains("move"), "{stderr}");
+    let login = dir.path().join("login");
+    std::fs::rename(login.join("pins.json"), login.join("aside")).unwrap();
+    assert!(run_pin(dir.path(), "1357\n").status.success());
+}
+
+#[test]
+fn the_way_out_of_a_lost_pepper_works_after_an_update_too() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(run_pin(dir.path(), "2468\n").status.success());
+    let (secrets, login) = (dir.path().join("secrets"), dir.path().join("login"));
+    // The PINs are where a hub before #321 kept them; one start takes them over.
+    std::fs::rename(login.join("pins.json"), secrets.join("pin_hashes.json")).unwrap();
+    assert!(run_pin_as(dir.path(), "set-mbc", "1357\n").status.success());
+    for entry in std::fs::read_dir(&secrets).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.starts_with("pepper") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    std::fs::rename(login.join("pins.json"), login.join("aside")).unwrap();
+    let out = run_pin(dir.path(), "8642\n");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("I/O error"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+        stored_as(dir.path(), "mbc").is_none(),
+        "none of before is back"
     );
+}
+
+#[test]
+fn the_usage_names_a_command_for_every_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_pin_as(dir.path(), "set-nobody", "");
+    let usage = String::from_utf8_lossy(&out.stderr);
+    for role in fohmixer_proto::roles::Role::ALL {
+        let command = format!("pin set-{}", role.as_str());
+        assert!(usage.contains(&command), "{command}: {usage}");
+    }
 }
 
 #[test]

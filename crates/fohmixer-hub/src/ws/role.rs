@@ -144,9 +144,10 @@ fn mbc_values(items: Vec<ValueItem>) -> Vec<ValueItem> {
 /// its band or master requests were refused before they went anywhere), a
 /// message left with nothing dropped.
 pub fn outbound(role: Role, msg: ServerMsg) -> Option<ServerMsg> {
-    let Role::Mbc = role else {
-        return Some(msg);
-    };
+    match role {
+        Role::Engineer => return Some(msg),
+        Role::Mbc => {}
+    }
     let mbc = |instance: &str| instance == MBC_INSTANCE;
     match msg {
         ServerMsg::Hello { .. }
