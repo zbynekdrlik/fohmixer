@@ -170,7 +170,7 @@ impl LufsHistory {
     ) -> Result<HistorySeries, WindowError> {
         let (start, n) = window(from, to)?;
         // `window` checked that the end fits.
-        let end = start + n as i64 * 1000;
+        let end = end_of(start, n);
         let point: Point = (instance.to_string(), target.to_string());
         let covers = self.recorder().covers_from();
         let mut slots = vec![HOLE; n];
@@ -218,7 +218,6 @@ impl LufsHistory {
         to: i64,
     ) -> Result<Vec<Seconds>, WindowError> {
         let (start, n) = window(from, to)?;
-        let end = start + n as i64 * 1000;
         let mut all = vec![
             Seconds {
                 readings: vec![HOLE; n],
@@ -228,7 +227,7 @@ impl LufsHistory {
         ];
         let covers = self.recorder().covers_from();
         if let Some(dir) = &self.dir {
-            let files = (start, files_until(covers, end));
+            let files = (start, files_until(covers, end_of(start, n)));
             each_minute(dir, files, |line| {
                 for (point, seconds) in points.iter().zip(&mut all) {
                     seconds.take(&line, point, files);
@@ -414,6 +413,17 @@ fn read_window(dir: &Path, point: &Point, (start, end): (i64, i64), window: Wind
     });
 }
 
+/// Where a window of `n` seconds from `start` ends.
+pub fn end_of(start: i64, n: usize) -> i64 {
+    start + n as i64 * 1000
+}
+
+/// Whether the minute at `m` has a second from `start` to `end`: the others
+/// need no decoding.
+pub fn touches(m: i64, (start, end): (i64, i64)) -> bool {
+    m + MINUTE_MS > start && m < end
+}
+
 /// Hands each minute of the day files of `dir` that has a second from
 /// `start` to `end` to `each`.
 fn each_minute(dir: &Path, (start, end): (i64, i64), mut each: impl FnMut(MinuteLine)) {
@@ -429,7 +439,7 @@ fn each_minute(dir: &Path, (start, end): (i64, i64), mut each: impl FnMut(Minute
         };
         let path = dir.join(day_files::file_name(STEM, date));
         each_line(&path, |line| {
-            if line.m + MINUTE_MS > start && line.m < end {
+            if touches(line.m, (start, end)) {
                 each(line);
             }
         });

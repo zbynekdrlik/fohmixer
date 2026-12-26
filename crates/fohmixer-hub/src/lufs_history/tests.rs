@@ -573,6 +573,15 @@ fn a_window_whose_set_is_never_known_sends_no_transport_or_song() {
 }
 
 #[test]
+fn only_the_minutes_a_window_touches_are_decoded() {
+    let window = (T0, end_of(T0, 3));
+    assert_eq!(window.1, T0 + 3000);
+    let at = [T0 - 60_000, T0 - 59_999, T0 + 2999, T0 + 3000, T0 + 60_000];
+    let touched = at.map(|m| touches(m, window));
+    assert_eq!(touched, [false, true, true, false, false]);
+}
+
+#[test]
 fn several_points_seconds_come_unbucketed_from_the_files_and_the_hour() {
     let keys = "live_set tracks 7";
     let dir = tempfile::tempdir().unwrap();
