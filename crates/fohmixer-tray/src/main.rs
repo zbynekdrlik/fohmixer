@@ -6,8 +6,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
-fn main() {
-    fohmixer_tray::run();
+fn main() -> std::process::ExitCode {
+    fohmixer_tray::run()
 }
 
 #[cfg(not(windows))]

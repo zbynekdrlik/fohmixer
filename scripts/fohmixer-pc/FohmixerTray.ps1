@@ -6,8 +6,8 @@
 #   band user's session: the task fohmixer-tray starts it at that user's logon
 #   (Interactive, Limited, never ended hard), as the hub's task does.
 # - It is never ended by force (spec I7). A second start of the exe with
-#   --exit hands that argument to the running tray (Tauri's single-instance
-#   plugin, reachable only from the same session), which then exits; the task
+#   --exit asks the running tray to exit (it reaches only the one of its own
+#   session, the shared part's end, #323), which then exits; the task
 #   fohmixer-tray-stop runs that second start in the band user's session, as
 #   fohmixer-hub-stop does for the hub. The install waits for the exit and
 #   fails, never ends the tray, when it stays.
