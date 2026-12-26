@@ -1020,6 +1020,7 @@ fn api_bodies_round_trip() {
                 device: Some(9),
                 problem: None,
             }),
+            review: None,
             connections: 1,
             frames: 50,
             packets: 50,

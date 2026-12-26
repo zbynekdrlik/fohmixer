@@ -29,6 +29,13 @@ impl Encoder {
         self.0.encode_vec_float(frame, MAX_PACKET)
     }
 
+    /// How many samples the encoder is behind its input: what a player of
+    /// its packets leaves out at the start (a recording's pre-skip, #320).
+    pub fn lookahead(&mut self) -> Result<u16, opus::Error> {
+        let samples = self.0.get_lookahead()?;
+        Ok(u16::try_from(samples).unwrap_or(0))
+    }
+
     /// The bit rate libopus holds (the tests' check).
     #[cfg(test)]
     pub fn bitrate(&mut self) -> Result<Bitrate, opus::Error> {
@@ -55,6 +62,7 @@ mod tests {
     fn a_sine_comes_back_through_the_decoder() {
         let mut enc = Encoder::new().unwrap();
         assert_eq!(enc.bitrate().unwrap(), Bitrate::Bits(128_000));
+        assert_eq!(enc.lookahead().unwrap(), 120, "2.5 ms: low delay");
         let mut dec = opus::Decoder::new(SAMPLE_RATE, Channels::Stereo).unwrap();
         let input = sine(50);
         let mut out = Vec::new();

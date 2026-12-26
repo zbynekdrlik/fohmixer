@@ -168,6 +168,44 @@ C = "crates/fohmixer-hub/src/engine/wire.rs:72:12: replace > with >= in read_fra
 D = "crates/fohmixer-hub/src/view.rs:45:11: replace > with >= in ui_db"
 
 
+def unbuilt(*lines: str) -> str:
+    """The log of a mutant whose build ended with `lines`."""
+    return "\n".join([
+        "",
+        f"*** {A}",
+        "",
+        f"*** {CARGO} nextest run --no-run --cargo-profile=mutants --verbose {PKG}",
+        "   Compiling fohmixer-hub v0.1.0-dev.1",
+        *lines,
+        "",
+        "*** result: Failure(101)",
+        "",
+    ])
+
+
+# The compiler refuses the mutant itself: an honest "unviable".
+OWN = unbuilt("error[E0277]: the trait bound `Pin: Default` is not satisfied",
+              "  --> crates/fohmixer-hub/src/notify.rs:58:5",
+              "   |",
+              "error: could not compile `fohmixer-hub` (lib) due to 1 previous error")
+# #326: libopus's build script in cargo-mutants' copied folder.
+CMAKE = unbuilt("   Compiling opusic-sys v0.7.7",
+                "error: failed to run custom build command for `opusic-sys v0.7.7`",
+                "",
+                "Caused by:",
+                "  process didn't exit successfully: `/tmp/x/build-script-build` (exit status: 101)",
+                "  CMake Error: The current CMakeCache.txt directory /tmp/x is different than the directory /home/x",
+                "warning: build failed, waiting for other jobs to finish...")
+# The crate compiled, the linker did not end.
+LINKER = unbuilt("error: linking with `cc` failed: exit status: 1",
+                 "  = note: collect2: fatal error: ld terminated with signal 7 [Bus error]",
+                 "error: could not compile `fohmixer-hub` (test \"it\") due to 1 previous error")
+# Another crate's error is no verdict on this one's mutant.
+OTHER = unbuilt("error[E0425]: cannot find function `x` in this scope",
+                "  --> crates/fohmixer-proto/src/lib.rs:3:5",
+                "error: could not compile `fohmixer-proto` (lib) due to 1 previous error")
+
+
 class MainTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -200,12 +238,36 @@ class MainTests(unittest.TestCase):
 
     def test_catches_by_failing_tests_are_kept_without_a_recheck(self) -> None:
         write_out(self.out, [(A, "CaughtMutant", log(FAIL)), (B, "MissedMutant", log(PASS)),
-                             (C, "Unviable", "")])
+                             (C, "Unviable", OWN)])
         code, text = self.main()
         self.assertEqual(code, 0)
         self.assertEqual(self.calls, [])
         self.assertIn(f"caught by FAIL fohmixer-hub notify::tests::engineers_are_pushed (a failing test): {A}", text)
         self.assertNotIn(B, text)
+
+    def test_a_mutant_the_compiler_refuses_is_no_finding(self) -> None:
+        write_out(self.out, [(A, "Unviable", OWN), (B, "CaughtMutant", log(FAIL))])
+        code, text = self.main()
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"not built, refused by the compiler: {A}", text)
+
+    def test_a_mutant_that_could_not_be_built_for_another_reason_fails_the_gate(self) -> None:
+        # #326: the hub's mutants were "unviable" for six weeks because a
+        # library's build script failed, and the gate was green.
+        for name, text in (("cmake", CMAKE), ("linker", LINKER), ("other crate", OTHER), ("no log", "")):
+            with self.subTest(name):
+                write_out(self.out, [(A, "Unviable", text), (B, "CaughtMutant", log(FAIL))])
+                code, said = self.main()
+                self.assertEqual(code, 1, said)
+                self.assertIn(f"::error::not built, and not because of the mutant: {A}", said)
+        write_out(self.out, [(A, "Unviable", CMAKE)])
+        self.assertIn("failed to run custom build command for `opusic-sys v0.7.7`", self.main()[1])
+
+    def test_a_survivor_of_the_recheck_does_not_hide_a_build_that_failed(self) -> None:
+        write_out(self.out, [(A, "Unviable", CMAKE), (B, "CaughtMutant", log(TIMEOUT))])
+        code, text = self.main(self.fake_cargo([(B, "CaughtMutant", log(FAIL))]))
+        self.assertEqual(code, 1, text)
+        self.assertEqual(len(self.calls), 1)
 
     def test_a_timeout_catch_is_tested_again_with_the_recheck_profile(self) -> None:
         write_out(self.out, [(A, "CaughtMutant", log(TIMEOUT, SIGTERM)), (B, "CaughtMutant", log(PASS)),

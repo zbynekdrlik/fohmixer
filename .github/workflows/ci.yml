@@ -976,30 +976,18 @@ jobs:
       - name: Count the diff-scoped mutants (parsed, not compiled)
         id: count
         env:
-          # Mutants one shard tests within its 20-minute budget, setup included:
-          # a mutant costs ~300 s of build since the Pro-Q 4 screen (#71), two
-          # at a time, and the shard's setup ~3.5 minutes (it was ~240 s after
-          # the Stream Deck, #52, and ~150 s after #17's TLS/ACME
-          # dependencies; 12 per shard ran over then, 8 per shard ran out of
-          # the 20 minutes on 9 of 45 shards in PR #53, and 6 per shard on 9
-          # of 136 shards in PR #73: 3 rounds took 17 minutes). 4 per shard
-          # was 2 rounds plus setup, about 15 minutes, until #130 PR 4 (221
-          # hub mutants, run 39044523754): a mutated hub's build took 269 to
-          # 500 s two at a time and the setup 4.3 minutes, so the shards'
-          # median was 17.2 minutes, 21 of 56 took over 19 and 7 ran out of
-          # the 20. 2 per shard is one round (--jobs 2) plus setup, 9 to 14
-          # minutes (one mutant alone: 9.4 minutes).
-          MUTANTS_PER_SHARD: "2"
+          # Mutants one shard tests within its 20-minute budget, setup included.
+          # They are tested in the checkout itself, one after another, with
+          # incremental, unoptimised builds (#326). Measured on 26.12.2026: a
+          # hub mutant costs 17 to 27 s of build and 9 to 50 s of tests, a
+          # survivor the whole suite (180 s), the first one the whole build
+          # (~2 minutes): 10 are ~11 minutes.
+          MUTANTS_PER_SHARD: "10"
           # The proto, UI and tray mutants (the `mutation-light` matrix): a
           # mutant is tested with its own package's tests only, so one of
-          # these rebuilds no hub (#151, PR #155: 640 diff-scoped mutants, 449
-          # of them the hub's, were past one 256-job matrix at 2 per shard).
-          # 8 per shard ran out in #253's PR (run 44537986841, ~300 UI
-          # mutants): a mutated UI's round of two took ~3 to 3.5 minutes and
-          # the setup ~4.5, the shards 13 to 19 minutes and 2 of 38 cancelled
-          # at 20, every mutant caught by a failing test (no timeout). 4 per
-          # shard is 2 rounds plus setup, about 11 minutes.
-          LIGHT_PER_SHARD: "4"
+          # these rebuilds no hub. A UI mutant costs 2 to 28 s of build and 1
+          # to 2 s of tests after the first one's ~80 s: 16 are ~8 minutes.
+          LIGHT_PER_SHARD: "16"
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
@@ -1081,6 +1069,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # The account has about 40 machines for all its projects (#326): this
+      # run takes at most 20, the other group and the e2e legs included.
+      max-parallel: 8
       matrix:
         # 0-based (cargo-mutants --shard k/n); computed by mutants-list
         shard: ${{ fromJSON(needs.mutants-list.outputs.shards) }}
@@ -1100,12 +1091,13 @@ jobs:
       - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.146
-      - name: Warm target (dependencies restored; workspace crates build once, then are copied per job)
-        run: cargo nextest run --locked --cargo-profile mutants --no-run -p fohmixer-proto -p fohmixer-hub -p fohmixer-ui -p fohmixer-tray --all-features --all-targets
       - name: Diff-scoped mutants
         env:
           # .config/nextest.toml: stop at the first failing test (fail fast on hangs).
           NEXTEST_PROFILE: mutants
+          # A mutant rebuilds what it changed, not its whole crate (rust-cache
+          # switches this off for the job; a step's own value wins).
+          CARGO_INCREMENTAL: "1"
           BASE_REF: ${{ github.base_ref }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
@@ -1119,18 +1111,16 @@ jobs:
           fi
           read -r -a packages <<< "$MUTANT_PACKAGES"
           # --timeout: with --baseline=skip cargo-mutants has no measured test
-          # time and would allow 300 s per mutant. 260 s is 2x the slowest
-          # measured unmutated hub suite (78.8, 80.3 and 78.6 s in
-          # mutation-warmup, then 88.0 s with REVERB AUT's host tests, #130:
-          # 2 x 88.0 s = 176 s, past 170 s; then 90.2 s with AUTOTUNE AUT's,
-          # #104: 2 x 90.2 s = 180.4 s, past 180 s; then 95.5 s with the
-          # autotune keys' writes, #140 PR 2b: 2 x 95.5 s = 191 s, past 190
-          # s; then 100.4 s with the autotune rule's, #140 PR 3b: 2 x 100.4 s
-          # = 200.8 s, past 200 s; then 107.0 s with the AUTOTUNE button's,
-          # #140 PR 3c: 2 x 107.0 s = 214 s, past 210 s): under it a survivor
-          # reads as TIMEOUT, not MISSED (.claude/rules/ci.md).
+          # time and would allow 300 s per mutant. 360 s is 2x the unmutated
+          # hub suite under this profile (180.2 s, 2570 tests, run
+          # 51898053267): under it a survivor reads as TIMEOUT, not MISSED.
+          # Measure again when the suite grows (.claude/rules/ci.md).
+          # --in-place, never a copy of the tree: a copy's files are new, so
+          # every library is built again in it, and one with CMake (libopus)
+          # refuses its copied folder: no hub mutant was judged from 15.11. to
+          # 26.12.2026 (#326). The first mutant's build builds the rest too.
           status=0
-          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --baseline=skip --timeout 260 --jobs 2 --copy-target=true \
+          cargo mutants --in-place --in-diff "$RUNNER_TEMP/pr.diff" --baseline=skip --timeout 360 \
             --shard "${SHARD}/${SHARDS}" "${packages[@]}" --all-features -- --all-targets || status=$?
           case "$status" in
             0|2|3) ;;
@@ -1141,11 +1131,12 @@ jobs:
             cat mutants.out/missed.txt
           fi
           # A mutant caught only by a timeout (not a failing test) is tested
-          # again, one at a time, with the mutants-recheck profile (60 s per
-          # test); a survivor fails the gate (exit 2).
+          # again, with the mutants-recheck profile (60 s per test); a
+          # survivor fails the gate (exit 2), and so does a mutant that was
+          # not built for another reason than itself (exit 1).
           recheck=0
           python3 scripts/mutants_recheck.py --out mutants.out -- \
-            --baseline=skip --timeout 260 --jobs 1 --copy-target=true "${packages[@]}" --all-features -- --all-targets || recheck=$?
+            --in-place --baseline=skip --timeout 360 "${packages[@]}" --all-features -- --all-targets || recheck=$?
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           exit "$recheck"
 
@@ -1157,6 +1148,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # The account has about 40 machines for all its projects (#326): this
+      # run takes at most 20, the other group and the e2e legs included.
+      max-parallel: 8
       matrix:
         # 0-based (cargo-mutants --shard k/n); computed by mutants-list
         shard: ${{ fromJSON(needs.mutants-list.outputs.light) }}
@@ -1176,12 +1170,13 @@ jobs:
       - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.146
-      - name: Warm target (dependencies restored; workspace crates build once, then are copied per job)
-        run: cargo nextest run --locked --cargo-profile mutants --no-run -p fohmixer-proto -p fohmixer-hub -p fohmixer-ui -p fohmixer-tray --all-features --all-targets
       - name: Diff-scoped mutants
         env:
           # .config/nextest.toml: stop at the first failing test (fail fast on hangs).
           NEXTEST_PROFILE: mutants
+          # A mutant rebuilds what it changed, not its whole crate (rust-cache
+          # switches this off for the job; a step's own value wins).
+          CARGO_INCREMENTAL: "1"
           BASE_REF: ${{ github.base_ref }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
@@ -1195,18 +1190,16 @@ jobs:
           fi
           read -r -a packages <<< "$MUTANT_PACKAGES"
           # --timeout: with --baseline=skip cargo-mutants has no measured test
-          # time and would allow 300 s per mutant. 260 s is 2x the slowest
-          # measured unmutated hub suite (78.8, 80.3 and 78.6 s in
-          # mutation-warmup, then 88.0 s with REVERB AUT's host tests, #130:
-          # 2 x 88.0 s = 176 s, past 170 s; then 90.2 s with AUTOTUNE AUT's,
-          # #104: 2 x 90.2 s = 180.4 s, past 180 s; then 95.5 s with the
-          # autotune keys' writes, #140 PR 2b: 2 x 95.5 s = 191 s, past 190
-          # s; then 100.4 s with the autotune rule's, #140 PR 3b: 2 x 100.4 s
-          # = 200.8 s, past 200 s; then 107.0 s with the AUTOTUNE button's,
-          # #140 PR 3c: 2 x 107.0 s = 214 s, past 210 s): under it a survivor
-          # reads as TIMEOUT, not MISSED (.claude/rules/ci.md).
+          # time and would allow 300 s per mutant. 360 s is 2x the unmutated
+          # hub suite under this profile (180.2 s, 2570 tests, run
+          # 51898053267): under it a survivor reads as TIMEOUT, not MISSED.
+          # Measure again when the suite grows (.claude/rules/ci.md).
+          # --in-place, never a copy of the tree: a copy's files are new, so
+          # every library is built again in it, and one with CMake (libopus)
+          # refuses its copied folder: no hub mutant was judged from 15.11. to
+          # 26.12.2026 (#326). The first mutant's build builds the rest too.
           status=0
-          cargo mutants --in-diff "$RUNNER_TEMP/pr.diff" --baseline=skip --timeout 260 --jobs 2 --copy-target=true \
+          cargo mutants --in-place --in-diff "$RUNNER_TEMP/pr.diff" --baseline=skip --timeout 360 \
             --shard "${SHARD}/${SHARDS}" "${packages[@]}" --all-features -- --all-targets || status=$?
           case "$status" in
             0|2|3) ;;
@@ -1217,10 +1210,11 @@ jobs:
             cat mutants.out/missed.txt
           fi
           # A mutant caught only by a timeout (not a failing test) is tested
-          # again, one at a time, with the mutants-recheck profile (60 s per
-          # test); a survivor fails the gate (exit 2).
+          # again, with the mutants-recheck profile (60 s per test); a
+          # survivor fails the gate (exit 2), and so does a mutant that was
+          # not built for another reason than itself (exit 1).
           recheck=0
           python3 scripts/mutants_recheck.py --out mutants.out -- \
-            --baseline=skip --timeout 260 --jobs 1 --copy-target=true "${packages[@]}" --all-features -- --all-targets || recheck=$?
+            --in-place --baseline=skip --timeout 360 "${packages[@]}" --all-features -- --all-targets || recheck=$?
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           exit "$recheck"
