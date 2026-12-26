@@ -15,13 +15,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use fohmixer_proto::listen::{AudioClientMsg, AudioServerMsg, AudioState};
 use fohmixer_proto::roles::Role;
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use serde_json::json;
 use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, MissedTickBehavior};
@@ -57,8 +58,10 @@ pub async fn ws_audio(
     };
     let who = opener(peer, &headers);
     ws.on_upgrade(async move |mut socket| {
+        let client = hub.next_client();
+        tracing::info!(client, peer = %who.peer, source = who.source, "listen: a page's audio socket opened");
         tokio::select! {
-            () = session(&mut socket, &hub, listen, role, &who) => {}
+            () = session(&mut socket, listen, role, client, &who) => {}
             () = hub.login.over(&headers, role) => crate::ws::end(&mut socket).await,
         }
         tracing::info!(peer = %who.peer, "listen: a page's audio socket closed");
@@ -168,7 +171,6 @@ pub fn told_of(racked: Option<&Outcome>) -> AudioState {
 
 /// What a page's start gets: listening, or the state it is told.
 fn start(
-    hub: &Hub,
     listen: &Arc<Listen>,
     role: Role,
     who: (u64, &str),
@@ -178,7 +180,7 @@ fn start(
     if !names_ok(instance, track) || !role.reaches(instance) {
         return Err(AudioState::Refused);
     }
-    let set = hub.set_name(instance).ok_or(AudioState::NoSource)?;
+    let set = listen.set_name(instance).ok_or(AudioState::NoSource)?;
     let rx = listen.subscribe();
     let lease = listen.start(instance, &set, track, who.0, who.1);
     Ok(Listening {
@@ -191,9 +193,11 @@ fn start(
     })
 }
 
-async fn session(socket: &mut WebSocket, hub: &Hub, listen: Arc<Listen>, role: Role, who: &Opener) {
-    let client = hub.next_client();
-    tracing::info!(client, peer = %who.peer, source = who.source, "listen: a page's audio socket opened");
+/// The page at `socket`, number `client`, until it is gone.
+async fn session<S, E>(socket: &mut S, listen: Arc<Listen>, role: Role, client: u64, who: &Opener)
+where
+    S: Stream<Item = Result<Message, E>> + Sink<Message, Error = E> + Unpin,
+{
     let mut listening: Option<Listening> = None;
     // The turn now: a turn not this page's own means its track was taken.
     let mut turns: watch::Receiver<i32> = listen.turns();
@@ -202,7 +206,7 @@ async fn session(socket: &mut WebSocket, hub: &Hub, listen: Arc<Listen>, role: R
     loop {
         let has = listening.is_some();
         tokio::select! {
-            msg = socket.recv() => {
+            msg = socket.next() => {
                 let text = match msg {
                     Some(Ok(Message::Text(text))) => text,
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
@@ -212,7 +216,7 @@ async fn session(socket: &mut WebSocket, hub: &Hub, listen: Arc<Listen>, role: R
                 let out = match serde_json::from_str::<AudioClientMsg>(&text) {
                     Ok(AudioClientMsg::ListenStart { instance, track }) => {
                         listening = None;
-                        match start(hub, &listen, role, (client, &who.peer), &instance, &track) {
+                        match start(&listen, role, (client, &who.peer), &instance, &track) {
                             Ok(mut l) => {
                                 // The track's rack is switched on before the
                                 // page is told (#238); each LOM call is
@@ -304,95 +308,4 @@ async fn session(socket: &mut WebSocket, hub: &Hub, listen: Arc<Listen>, role: R
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn silence_is_told_once_after_two_seconds() {
-        let t0 = Instant::now();
-        let ms = Duration::from_millis;
-        assert!(!silent(t0, t0 + ms(1999), false));
-        assert!(silent(t0, t0 + ms(2000), false));
-        assert!(!silent(t0, t0 + ms(5000), true));
-        assert!(!silent(t0 + ms(10), t0, false), "a clock that went back");
-        assert_eq!((MAX_BEHIND, NO_SOURCE_MS, PING_MS), (4, 2000, 1000));
-    }
-
-    #[test]
-    fn a_status_names_its_track() {
-        let Message::Text(text) = status(AudioState::Taken, Some(("band", "Vox 1"))) else {
-            panic!("text");
-        };
-        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(
-            v,
-            json!({"type": "audio_status", "status": "taken", "instance": "band", "track": "Vox 1"})
-        );
-        let Message::Text(text) = status(AudioState::Stopped, None) else {
-            panic!("text");
-        };
-        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v["instance"], serde_json::Value::Null);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_write_the_page_never_takes_ends_after_five_seconds() {
-        let t0 = tokio::time::Instant::now();
-        let stuck = bounded(std::future::pending::<Result<(), ()>>()).await;
-        assert_eq!(stuck, Err(TOO_SLOW));
-        assert_eq!(t0.elapsed(), SEND_TIMEOUT);
-        assert_eq!(SEND_TIMEOUT, Duration::from_secs(5));
-        assert_eq!(bounded(async { Err::<(), _>(()) }).await, Err(WRITE_FAILED));
-        assert_eq!(bounded(async { Ok::<(), ()>(()) }).await, Ok(()));
-    }
-
-    #[test]
-    fn a_start_with_no_rack_is_told_no_source_at_once() {
-        let missing = Outcome::Missing("no Listen rack".into());
-        assert_eq!(told_of(Some(&missing)), AudioState::NoSource);
-        assert_eq!(told_of(Some(&Outcome::Done)), AudioState::Listening);
-        let failed = Outcome::Failed("offline".into());
-        assert_eq!(told_of(Some(&failed)), AudioState::Listening);
-        assert_eq!(told_of(None), AudioState::Listening);
-    }
-
-    #[test]
-    fn a_name_is_not_empty_and_at_most_256_characters() {
-        let at = "ž".repeat(MAX_NAME);
-        assert!(names_ok("band", &at));
-        assert!(!names_ok("band", &format!("{at}x")));
-        assert!(!names_ok("", "Vox 1"));
-        assert!(!names_ok("band", ""));
-        assert!(!names_ok(&format!("{at}x"), "Vox 1"));
-        assert_eq!(MAX_NAME, 256);
-    }
-
-    #[tokio::test]
-    async fn a_slow_socket_skips_to_the_newest_packet() {
-        let (tx, mut rx) = broadcast::channel(64);
-        for k in 0..10u8 {
-            tx.send((3, Bytes::from(vec![k]))).unwrap();
-        }
-        // Ten waiting: the first that leaves at most four behind it.
-        assert_eq!(next_packet(&mut rx, 3).await.unwrap()[0], 5);
-        assert_eq!(next_packet(&mut rx, 3).await.unwrap()[0], 6);
-        for k in 7..10u8 {
-            assert_eq!(next_packet(&mut rx, 3).await.unwrap()[0], k);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_page_hears_only_its_own_turns_packets() {
-        let (tx, mut rx) = broadcast::channel(64);
-        tx.send((2, Bytes::from_static(b"old"))).unwrap();
-        tx.send((3, Bytes::from_static(b"new"))).unwrap();
-        assert_eq!(
-            next_packet(&mut rx, 3).await.unwrap(),
-            Bytes::from_static(b"new")
-        );
-        assert!(passes(3, 3, MAX_BEHIND));
-        assert!(!passes(3, 3, MAX_BEHIND + 1));
-        assert!(!passes(2, 3, 0));
-        assert!(!passes(4, 3, 0));
-    }
-}
+mod tests;

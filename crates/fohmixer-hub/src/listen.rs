@@ -402,6 +402,11 @@ impl Listen {
         first
     }
 
+    /// The Live set's name of `instance` now ([`SetNames`]).
+    pub fn set_name(&self, instance: &str) -> Option<String> {
+        (self.sets)(instance)
+    }
+
     /// The state, each target's set name read again ([`SetNames`]; kept
     /// while the instance's set is unknown).
     fn state(&self) -> std::sync::MutexGuard<'_, State> {

@@ -279,13 +279,6 @@ impl std::ops::Deref for Hub {
 }
 
 impl HubInner {
-    /// The Live set's name of `instance` as its script told it (Listen,
-    /// #210: the devices name their set); none while it is unknown (no
-    /// such instance, never connected) or empty.
-    pub fn set_name(&self, instance: &str) -> Option<String> {
-        set_name_of(&self.live, instance)
-    }
-
     /// Closes every client and ends the hub's tasks (idempotent). The
     /// router first releases the Stream Deck's held keys and tells the
     /// Companion task to stop (#52); [`HubInner::companion_stopped`] waits
