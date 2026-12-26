@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{Anchor, Binding, Control, Layout, StripKind, strip_label};
+use super::{Anchor, Binding, Control, Layout, Strip, StripKind, strip_label};
 
 /// A strip's track: its instance, its anchor (the hub names the track from
 /// it), its canonical target, the strip's label and kind.
@@ -21,6 +21,14 @@ impl Layout {
     /// its first strip. A strip whose binding names no track (its marker is
     /// not found) is left out.
     pub fn review_strips(&self) -> Vec<ReviewStrip> {
+        self.strips_by_track()
+            .into_iter()
+            .map(|(track, _)| track)
+            .collect()
+    }
+
+    /// The same with the strip that shows each.
+    pub fn strips_by_track(&self) -> Vec<(ReviewStrip, &Strip)> {
         let mut seen = BTreeSet::new();
         self.controls()
             .into_iter()
@@ -40,15 +48,16 @@ impl Layout {
                     (None, Anchor::Track { name } | Anchor::Return { name }) => strip_label(name),
                     (None, _) => target.clone(),
                 };
-                Some(ReviewStrip {
+                let track = ReviewStrip {
                     instance: track.instance,
                     anchor: track.anchor,
                     target,
                     label,
                     kind: strip.strip_kind,
-                })
+                };
+                Some((track, &**strip))
             })
-            .filter(|s| seen.insert((s.instance.clone(), s.target.clone())))
+            .filter(|(s, _)| seen.insert((s.instance.clone(), s.target.clone())))
             .collect()
     }
 }

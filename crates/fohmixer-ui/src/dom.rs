@@ -150,6 +150,20 @@ pub fn child(root: &web_sys::Element, selector: &str) -> Option<web_sys::HtmlEle
     root.query_selector(selector).ok()??.dyn_into().ok()
 }
 
+/// Scrolls `list` so that `part` stands in its middle, as far as it goes;
+/// `list` is where `part` is positioned from.
+pub fn centre(list: &web_sys::Element, part: &web_sys::HtmlElement) {
+    let middle = |at: i32, size: i32, room: i32| at - (room - size) / 2;
+    let left = middle(part.offset_left(), part.offset_width(), list.client_width());
+    let top = middle(
+        part.offset_top(),
+        part.offset_height(),
+        list.client_height(),
+    );
+    list.set_scroll_left(left);
+    list.set_scroll_top(top);
+}
+
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }

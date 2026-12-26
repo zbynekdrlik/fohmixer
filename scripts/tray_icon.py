@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The tray's icon, crates/fohmixer-tray/icons/icon.ico (#39), drawn here.
 
-Tauri's build step embeds it as the exe's icon and the tray shows it (the
-app's default window icon). Three fader tracks with their caps on a dark
-rounded square, at 16, 32 and 48 px, as 32-bit BMP images (no compression, so
-the bytes are the same on every Python and zlib). Standard library only.
+The tray's build.rs embeds it as the exe's icon; the icon beside the clock is
+drawn by the same rule in crates/fohmixer-tray/src/view.rs (its test compares
+the two at 32 px). Three fader tracks with their caps on a dark rounded square,
+at 16, 32 and 48 px, as 32-bit BMP images (no compression, so the bytes are the
+same on every Python and zlib). Standard library only.
 
     python3 scripts/tray_icon.py          # writes the file
     python3 scripts/tray_icon.py --check  # exit 1 when the file differs

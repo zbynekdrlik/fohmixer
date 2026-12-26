@@ -1783,6 +1783,10 @@ pub struct HubStatus {
     /// older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<crate::review::ReviewStatus>,
+    /// The stream's source the hub follows (#314); none when it follows
+    /// nobody (and in an older hub's answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<FollowStatus>,
     /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
     /// defaults in an older hub's answer.
     #[serde(default)]
@@ -1790,6 +1794,17 @@ pub struct HubStatus {
     /// Who can log in (#321); the defaults in an older hub's answer.
     #[serde(default)]
     pub login: LoginStatus,
+}
+
+/// `/api/status` `follow` (#314).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowStatus {
+    /// The address that names the last scene.
+    pub url: String,
+    /// The last scene it named.
+    pub scene: Option<String>,
+    /// Why the last look brought none.
+    pub error: Option<String>,
 }
 
 /// `/api/status` `login` (#321).

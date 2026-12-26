@@ -4,9 +4,10 @@
 //! public name of remote access, #17), the app window's command (`[tray]
 //! app`, #280) and whether the hub serves the MBC Live alone (its
 //! `[[instances]]`, #280: the menu then says Open MBC mixer). Only those keys
-//! are read; any other key is the hub's business and is ignored here.
+//! are read; any other key is the hub's business and is ignored here. The file
+//! is read again while the tray runs ([`Follow`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fohmixer_proto::roles::MBC_INSTANCE;
 use serde::Deserialize;
@@ -61,7 +62,7 @@ fn default_https_port() -> u16 {
     DEFAULT_HTTPS_PORT
 }
 
-/// Where the tray's menu and poll go.
+/// Where the tray's menu and its question to the hub go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Links {
     /// Open fohmixer: the hub on this PC, `http://localhost:<http_port>/`.
@@ -71,8 +72,8 @@ pub struct Links {
     /// The version poll: `http://127.0.0.1:<http_port>/api/version` (an
     /// address: `localhost` may resolve to `::1` first).
     pub version: String,
-    /// Copy URL: the public URL, `None` without remote access (the item is
-    /// then disabled).
+    /// Copy URL: the public URL, `None` without remote access (the menu then
+    /// has no such line).
     pub public: Option<String>,
     /// The app window's command (`[tray] app`, #280: the program, then its
     /// arguments); `None`: Open fohmixer opens the default browser.
@@ -121,6 +122,50 @@ impl Links {
             Ok(text) => Self::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::defaults()),
             Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+}
+
+/// The links of a config that may change while the tray runs.
+#[derive(Debug)]
+pub struct Follow {
+    data_dir: PathBuf,
+    /// As they were last read.
+    links: Option<Links>,
+    /// Why they could not be read the last time.
+    error: Option<String>,
+}
+
+impl Follow {
+    pub fn new(data_dir: PathBuf) -> Self {
+        Self {
+            data_dir,
+            links: None,
+            error: None,
+        }
+    }
+
+    /// Those that count: a config that cannot be read keeps the ones before
+    /// it, and the hub's defaults when there were none.
+    pub fn links(&self) -> Links {
+        self.links.clone().unwrap_or_else(Links::defaults)
+    }
+
+    /// Reads the config again; what there is to say of it, `None` while it is
+    /// as before.
+    pub fn read(&mut self) -> Option<Result<Links, String>> {
+        match Links::load(&self.data_dir) {
+            Ok(links) => {
+                let was_unread = self.error.take().is_some();
+                let is_new = self.links.as_ref() != Some(&links);
+                self.links = Some(links.clone());
+                (was_unread || is_new).then_some(Ok(links))
+            }
+            Err(error) => {
+                let is_new = self.error.as_ref() != Some(&error);
+                self.error = Some(error.clone());
+                is_new.then_some(Err(error))
+            }
         }
     }
 }
@@ -276,6 +321,56 @@ mod tests {
         let err = Links::load(dir.path()).unwrap_err();
         assert!(err.contains(CONFIG_FILE), "{err}");
     }
+
+    /// The config with this text in a folder of its own.
+    fn follow(text: &str) -> (tempfile::TempDir, Follow) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), text).unwrap();
+        let follow = Follow::new(dir.path().to_path_buf());
+        (dir, follow)
+    }
+
+    #[test]
+    fn a_public_address_that_comes_or_goes_is_followed_and_said_once() {
+        let (dir, mut follow) = follow("http_port = 9000\n");
+        let bare = Links::new(9000, None);
+        assert_eq!(follow.read(), Some(Ok(bare.clone())));
+        assert_eq!(follow.read(), None);
+        let config = dir.path().join(CONFIG_FILE);
+        std::fs::write(
+            &config,
+            "http_port = 9000\n[tls]\nname = \"n.example.org\"\n",
+        )
+        .unwrap();
+        let public = Links::new(9000, Some(("n.example.org", 443)));
+        assert_eq!(follow.read(), Some(Ok(public.clone())));
+        assert_eq!(follow.links(), public);
+        assert_eq!(follow.read(), None);
+        std::fs::write(&config, "http_port = 9000\n").unwrap();
+        assert_eq!(follow.read(), Some(Ok(bare.clone())));
+        assert_eq!(follow.links(), bare);
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_keeps_the_links_and_is_said_once() {
+        let (dir, mut follow) = follow("http_port = [\n");
+        assert_eq!(follow.links(), Links::defaults());
+        assert!(matches!(follow.read(), Some(Err(why)) if why.contains(CONFIG_FILE)));
+        assert_eq!(follow.read(), None);
+        assert_eq!(follow.links(), Links::defaults());
+        let config = dir.path().join(CONFIG_FILE);
+        std::fs::write(&config, "http_port = 9000\n").unwrap();
+        let good = Links::new(9000, None);
+        assert_eq!(follow.read(), Some(Ok(good.clone())));
+        std::fs::write(&config, "http_port = [\n").unwrap();
+        assert!(matches!(follow.read(), Some(Err(_))));
+        assert_eq!(follow.links(), good);
+        // The same as before the error, and yet something to say.
+        std::fs::write(&config, "http_port = 9000\n").unwrap();
+        assert_eq!(follow.read(), Some(Ok(good)));
+        assert_eq!(follow.read(), None);
+    }
+
     #[test]
     fn the_tray_table_gives_the_app_windows_command() {
         let text = "http_port = 8480\r\n\r\n[tray]\r\n\

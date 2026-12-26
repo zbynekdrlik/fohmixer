@@ -8,7 +8,9 @@
 //!
 //! `fohmixer-hub smixer on [port] | off` writes the file ([`run`]). Only a
 //! hub that holds the MBC Live itself has the switch ([`switched`]): the
-//! FOH hub's linked `mbc` hears it over the instance link.
+//! FOH hub's linked `mbc` hears it over the instance link. With `smixer
+//! follow <url>` the hub writes it itself, after the stream's source
+//! ([`follow`]).
 //!
 //! [`Target`] is where a local instance is now, a `watch` its three users
 //! follow: the instance's client (`live::client`), the link server's own
@@ -22,8 +24,10 @@ use fohmixer_proto::roles::MBC_INSTANCE;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::config::{Config, InstanceCfg};
+use crate::config::{Config, InstanceCfg, url_allowed};
 use crate::doc_store::{DocStore, Document, Polled};
+
+pub mod follow;
 
 /// The switch's file in the data folder.
 pub const SMIXER_FILE: &str = "smixer.json";
@@ -43,6 +47,10 @@ pub struct Switch {
     pub on: bool,
     #[serde(default = "default_port")]
     pub port: u16,
+    /// The address that says which mixer the stream takes ([`follow`]);
+    /// none: the switch is moved by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<String>,
 }
 
 impl Document for Switch {
@@ -52,15 +60,19 @@ impl Document for Switch {
         Self {
             on: false,
             port: SMIXER_PORT,
+            follow: None,
         }
     }
 
     fn problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
         if self.port == 0 {
-            vec!["port 0".to_string()]
-        } else {
-            Vec::new()
+            problems.push("port 0".to_string());
         }
+        if let Some(url) = self.follow.as_deref().filter(|url| !url_allowed(url)) {
+            problems.push(format!("follow {url:?}: https, or http to this PC"));
+        }
+        problems
     }
 }
 
@@ -175,12 +187,14 @@ impl Switcher {
 }
 
 /// What the `smixer` command was asked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     /// Say which mixer it is.
     Show,
     On(u16),
     Off,
+    /// Follow the stream's source by this address, or no more.
+    Follow(Option<String>),
 }
 
 /// The command's words after `smixer`.
@@ -193,32 +207,58 @@ pub fn ask(words: &[&str]) -> Result<Ask, String> {
             Ok(port) if port != 0 => Ok(Ask::On(port)),
             _ => Err(format!("port {port:?} refused")),
         },
-        _ => Err("smixer [on [port] | off]".to_string()),
+        ["follow", "off"] => Ok(Ask::Follow(None)),
+        ["follow", url] => Ok(Ask::Follow(Some((*url).to_string()))),
+        _ => Err("smixer [on [port] | off | follow <url> | follow off]".to_string()),
     }
 }
 
 /// The `smixer` command on `data_dir`: writes the switch (or only reads it)
-/// and says what holds. Refused on a hub that does not hold `mbc` itself.
+/// and says what holds. Refused on a hub that does not hold `mbc` itself; a
+/// switch by hand also while the hub follows the stream, which would put it
+/// back within a second.
 pub fn run(data_dir: &Path, ask: Ask) -> anyhow::Result<String> {
     let config = Config::load(data_dir)?;
     let cfg = switched(&config.instances)
         .ok_or_else(|| anyhow::anyhow!("this hub holds no MBC mixer of its own"))?;
     let mut store = DocStore::<Switch>::open(data_dir);
+    let mut next = store.doc().clone();
     match ask {
-        Ask::Show => {
+        Ask::Show | Ask::Follow(_) => {
             if let Some(error) = store.error() {
                 anyhow::bail!("{SMIXER_FILE} refused: {error}");
             }
         }
+        Ask::On(_) | Ask::Off => anyhow::ensure!(
+            next.follow.is_none(),
+            "the hub follows the stream's source: `smixer follow off` first"
+        ),
+    }
+    match ask {
+        Ask::Show => {}
         Ask::On(port) => {
             anyhow::ensure!(port != cfg.port, "port {port} is Live's own");
-            store.commit(Switch { on: true, port })?;
+            next.on = true;
+            next.port = port;
+            store.commit(next)?;
         }
         Ask::Off => store.commit(Switch::empty())?,
+        Ask::Follow(follow) => {
+            next.follow = follow;
+            anyhow::ensure!(next.problems().is_empty(), next.problems().join("; "));
+            store.commit(next)?;
+        }
     }
     let now = Target::of(cfg, store.doc());
     let mixer = if now.smixer { "smixer" } else { "Live" };
-    Ok(format!("{MBC_INSTANCE} is {mixer}, port {}", now.port))
+    let follows = match &store.doc().follow {
+        Some(url) => format!(", follows {url}"),
+        None => String::new(),
+    };
+    Ok(format!(
+        "{MBC_INSTANCE} is {mixer}, port {}{follows}",
+        now.port
+    ))
 }
 
 #[cfg(test)]
@@ -258,12 +298,18 @@ mod tests {
         assert_eq!(ask(&["on"]), Ok(Ask::On(39121)));
         assert_eq!(ask(&["on", "4000"]), Ok(Ask::On(4000)));
         assert_eq!(ask(&["off"]), Ok(Ask::Off));
+        assert_eq!(ask(&["follow", "off"]), Ok(Ask::Follow(None)));
+        assert_eq!(
+            ask(&["follow", "https://x"]),
+            Ok(Ask::Follow(Some("https://x".into())))
+        );
         for bad in [
             &["on", "0"][..],
             &["on", "70000"],
             &["on", "x"],
             &["off", "1"],
             &["live"],
+            &["follow"],
         ] {
             assert!(ask(bad).is_err(), "{bad:?}");
         }
@@ -324,6 +370,14 @@ mod tests {
     }
 
     #[test]
+    fn a_file_without_a_port_means_smixers_own() {
+        let dir = mbc_data();
+        std::fs::write(dir.path().join(SMIXER_FILE), r#"{"on": true}"#).unwrap();
+        let said = run(dir.path(), Ask::Show).unwrap();
+        assert_eq!(said, "mbc is smixer, port 39121");
+    }
+
+    #[test]
     fn a_bad_file_leaves_the_mixer_as_it_is() {
         let dir = mbc_data();
         let mut hub = Switcher::open(dir.path(), &mbc());
@@ -334,11 +388,13 @@ mod tests {
             "{",
             r#"{"on": true, "port": 0}"#,
             r#"{"on": false, "x": 1}"#,
+            r#"{"on": false, "follow": "http://10.0.0.9/x"}"#,
         ] {
             std::fs::write(dir.path().join(SMIXER_FILE), bad).unwrap();
             hub.check();
             assert_eq!(*target.borrow(), SMIXER, "{bad}");
             assert!(run(dir.path(), Ask::Show).is_err(), "{bad}");
+            assert!(run(dir.path(), Ask::Follow(None)).is_err(), "{bad}");
         }
         // The command mends it.
         run(dir.path(), Ask::Off).unwrap();

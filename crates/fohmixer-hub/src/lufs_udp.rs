@@ -603,15 +603,20 @@ pub(crate) fn refused_sends(
 /// One poll to `port`: whether it went. A send refused for an earlier
 /// datagram's answer ([`send_again`]) is tried once more.
 fn send_poll(poller: &std::net::UdpSocket, poll: &[u8], port: u16) -> bool {
-    let first = poller.send_to(poll, poll_addr(port));
-    let sent = match first {
-        Err(e) if send_again(e.kind()) => poller.send_to(poll, poll_addr(port)),
-        other => other,
-    };
+    let sent = send_twice(|| poller.send_to(poll, poll_addr(port)));
     if let Err(e) = &sent {
         tracing::debug!(port, error = %e, "a device poll could not be sent");
     }
     sent.is_ok()
+}
+
+/// What `send` says; a refusal that was not its own ([`send_again`]) is
+/// followed by one more try.
+fn send_twice(mut send: impl FnMut() -> io::Result<usize>) -> io::Result<usize> {
+    match send() {
+        Err(e) if send_again(e.kind()) => send(),
+        other => other,
+    }
 }
 
 /// Whether a send refused with `kind` is tried once more: Windows reports an

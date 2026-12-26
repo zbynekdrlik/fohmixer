@@ -705,3 +705,39 @@ fn every_step_has_its_words() {
     assert!(!words.contains("takes"));
     assert_eq!(step_words(&json!({})), "takes");
 }
+
+#[tokio::test]
+async fn what_is_followed_already_is_not_asked_for_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path());
+    rig.router.subs.connected("band");
+    rig.router.takes_connected("band");
+    rig.list(&["TAKES #", "Vox 1", "Vox 1 REC take"]);
+    let asked = rig.router.subs.drain_outgoing();
+    assert!(!asked.is_empty());
+    let keys = rig.keys();
+    rig.router.takes_follow();
+    assert_eq!(rig.router.subs.drain_outgoing().len(), 0);
+    assert_eq!(rig.keys(), keys);
+}
+
+#[tokio::test]
+async fn a_stop_live_did_is_no_failure_and_one_it_refused_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path());
+    let done = |outcome| TakesMsg::Done {
+        what: "halt",
+        outcome,
+    };
+    rig.router.takes_msg(done(Ok(vec![ok(Value::Null)])));
+    assert!(rig.steps("failed").is_empty());
+    let refused = done(Ok(vec![ok(Value::Null), no("no such song")]));
+    rig.router.takes_msg(refused);
+    rig.router.takes_msg(done(Err("timeout".into())));
+    let errors: Vec<Value> = rig
+        .steps("failed")
+        .into_iter()
+        .map(|step| step["error"].clone())
+        .collect();
+    assert_eq!(errors, ["no such song", "timeout"]);
+}

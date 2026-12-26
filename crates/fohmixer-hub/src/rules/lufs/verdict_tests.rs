@@ -112,6 +112,35 @@ fn a_verdict_takes_two_minutes_of_singing() {
 }
 
 #[test]
+fn a_mic_is_its_live_set_and_its_label() {
+    let mut judge = judge();
+    let other = Mic {
+        label: "Vox 2",
+        ..MIC
+    };
+    let elsewhere = Mic {
+        instance: "master",
+        ..MIC
+    };
+    sing(&mut judge, 0, 200, -290);
+    judge.second(&other, 200_000, -250, None);
+    judge.second(&elsewhere, 201_000, -250, None);
+    let secs: Vec<_> = judge
+        .mics
+        .iter()
+        .map(|m| (m.instance.as_str(), m.label.as_str(), m.parts.len()))
+        .collect();
+    assert_eq!(
+        secs,
+        [
+            ("band", "Vox 1", 1),
+            ("band", "Vox 2", 1),
+            ("master", "Vox 1", 1),
+        ]
+    );
+}
+
+#[test]
 fn the_verdict_is_the_gated_loudness_not_the_mean() {
     let mut judge = judge();
     sing(&mut judge, 0, 200, -280);

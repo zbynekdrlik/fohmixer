@@ -436,57 +436,59 @@ test.describe("The LUFS reading on a strip", () => {
     }
   });
 
-  test("every reading inside its box from 64 to 120 px: the caption from 78 px, under 78 px the number stacked upright", async ({ page }) => {
+  // One strip a test: 9 widths with some 20 looks each take WebKit on a CI
+  // runner half of a test's 30 s.
+  for (const label of ["Vox 1", "Vocals"])
+  test(`every reading of ${label} inside its box from 64 to 120 px: the caption from 78 px, under 78 px the number stacked upright`, async ({ page }) => {
     saved = await setUp(page, live);
     // The widest text a reading shows: five characters, one decimal.
     await shortTerm(page, -259, "−25.9");
     expect(await hostLine("band", "lufs track 2 -183 -700")).toBe("LUFS 2"); // the input's device sends too (SimLive counts every device sending)
     const out = lufsStrip(page, "Vocals");
     await expect(out.getByTestId("lufs")).toHaveText("−18.3", { timeout: 10_000 });
-    for (const s of [lufsStrip(page, "Vox 1"), out]) {
-      const kind = (await s.getAttribute("data-lufs")) === "in" ? "IN" : "OUT";
-      for (const px of [64, 72, 76, 77.99, 78, 83.16, 88, 100, 120]) {
-        await widen(s, px);
-        await frames(page);
-        const lufs = s.getByTestId("lufs");
-        const cap = s.getByTestId("lufs-cap");
-        expect(await seen(lufs), `${kind} ${px} px: the number seen`).toBe(true);
-        expect(await inside(s), `${kind} ${px} px`).toEqual([]);
-        if (px < 78) {
-          await expect(cap).toHaveCSS("display", "none");
-          await expect(lufs).toHaveCSS("writing-mode", "horizontal-tb");
-          await expect(lufs).toHaveCSS("flex-direction", "column");
-          const upright = await stacked(lufs);
-          expect(upright.text, `${kind} ${px} px: one block per character`).toBe(await lufs.textContent());
-          expect(upright.problems, `${kind} ${px} px: one under another`).toEqual([]);
-          expect(parseFloat(await lufs.evaluate((e) => getComputedStyle(e).fontSize)), `${kind} ${px} px: the size`).toBeCloseTo(sizeAt(px, true), 1);
-        } else {
-          for (const line of await cap.locator("span").all()) expect(await seen(line), `${kind} ${px} px: the caption seen`).toBe(true);
-          expect(await captionOf(s)).toEqual(["LUFS", kind]);
-          await expect(lufs).toHaveCSS("writing-mode", "horizontal-tb");
-          // Under the caption, above the group's name at 52 px.
-          const c = (await cap.boundingBox())!;
-          const l = (await lufs.boundingBox())!;
-          const col = (await s.getByTestId("strip-col").boundingBox())!;
-          expect(l.y, `${kind} ${px} px: the number under the caption`).toBeGreaterThanOrEqual(c.y + c.height - 0.5);
-          expect(l.y + l.height - col.y, `${kind} ${px} px: the row ends by 52 px`).toBeLessThanOrEqual(52.5);
-          expect(parseFloat(await lufs.evaluate((e) => getComputedStyle(e).fontSize)), `${kind} ${px} px: the size`).toBeCloseTo(sizeAt(px, false), 1);
-          // `−25.9` fits its own box: no scroll.
-          expect(await lufs.evaluate((e) => e.scrollWidth <= e.clientWidth), `${kind} ${px} px: the number fits`).toBe(true);
-        }
-        // The spring stays clear of the info column at every width.
-        if (kind === "IN") {
-          const goal = (await s.getByTestId("spring-goal").boundingBox())!;
-          const col = (await s.getByTestId("strip-col").boundingBox())!;
-          expect(goal.x, `${px} px: the target's line clear of the column`).toBeGreaterThanOrEqual(col.x + col.width);
-        }
-        // Never over the group's name (Vox 1 is its run's first strip).
-        const side = s.getByTestId("group-side");
-        if ((await side.count()) > 0) {
-          const l = (await lufs.boundingBox())!;
-          const g = (await side.boundingBox())!;
-          expect(l.y + l.height, `${kind} ${px} px: the number above the group's name`).toBeLessThanOrEqual(g.y + 0.5);
-        }
+    const s = lufsStrip(page, label);
+    const kind = (await s.getAttribute("data-lufs")) === "in" ? "IN" : "OUT";
+    for (const px of [64, 72, 76, 77.99, 78, 83.16, 88, 100, 120]) {
+      await widen(s, px);
+      await frames(page);
+      const lufs = s.getByTestId("lufs");
+      const cap = s.getByTestId("lufs-cap");
+      expect(await seen(lufs), `${kind} ${px} px: the number seen`).toBe(true);
+      expect(await inside(s), `${kind} ${px} px`).toEqual([]);
+      if (px < 78) {
+        await expect(cap).toHaveCSS("display", "none");
+        await expect(lufs).toHaveCSS("writing-mode", "horizontal-tb");
+        await expect(lufs).toHaveCSS("flex-direction", "column");
+        const upright = await stacked(lufs);
+        expect(upright.text, `${kind} ${px} px: one block per character`).toBe(await lufs.textContent());
+        expect(upright.problems, `${kind} ${px} px: one under another`).toEqual([]);
+        expect(parseFloat(await lufs.evaluate((e) => getComputedStyle(e).fontSize)), `${kind} ${px} px: the size`).toBeCloseTo(sizeAt(px, true), 1);
+      } else {
+        for (const line of await cap.locator("span").all()) expect(await seen(line), `${kind} ${px} px: the caption seen`).toBe(true);
+        expect(await captionOf(s)).toEqual(["LUFS", kind]);
+        await expect(lufs).toHaveCSS("writing-mode", "horizontal-tb");
+        // Under the caption, above the group's name at 52 px.
+        const c = (await cap.boundingBox())!;
+        const l = (await lufs.boundingBox())!;
+        const col = (await s.getByTestId("strip-col").boundingBox())!;
+        expect(l.y, `${kind} ${px} px: the number under the caption`).toBeGreaterThanOrEqual(c.y + c.height - 0.5);
+        expect(l.y + l.height - col.y, `${kind} ${px} px: the row ends by 52 px`).toBeLessThanOrEqual(52.5);
+        expect(parseFloat(await lufs.evaluate((e) => getComputedStyle(e).fontSize)), `${kind} ${px} px: the size`).toBeCloseTo(sizeAt(px, false), 1);
+        // `−25.9` fits its own box: no scroll.
+        expect(await lufs.evaluate((e) => e.scrollWidth <= e.clientWidth), `${kind} ${px} px: the number fits`).toBe(true);
+      }
+      // The spring stays clear of the info column at every width.
+      if (kind === "IN") {
+        const goal = (await s.getByTestId("spring-goal").boundingBox())!;
+        const col = (await s.getByTestId("strip-col").boundingBox())!;
+        expect(goal.x, `${px} px: the target's line clear of the column`).toBeGreaterThanOrEqual(col.x + col.width);
+      }
+      // Never over the group's name (Vox 1 is its run's first strip).
+      const side = s.getByTestId("group-side");
+      if ((await side.count()) > 0) {
+        const l = (await lufs.boundingBox())!;
+        const g = (await side.boundingBox())!;
+        expect(l.y + l.height, `${kind} ${px} px: the number above the group's name`).toBeLessThanOrEqual(g.y + 0.5);
       }
     }
   });

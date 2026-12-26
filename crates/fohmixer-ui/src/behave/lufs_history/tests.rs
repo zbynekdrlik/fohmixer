@@ -513,6 +513,15 @@ fn the_calendar_dates_are_right() {
 }
 
 #[test]
+fn a_date_is_the_day_that_has_it() {
+    // Four hundred years of days, and the day before 1970.
+    for day in -1..146_097 {
+        let (year, month, date) = civil(day);
+        assert_eq!(day_of(year, month, date), day, "{date}.{month}.{year}");
+    }
+}
+
+#[test]
 fn a_day_chip_says_today_or_its_weekday_and_date() {
     assert_eq!(day_label(20_773, 20_773), "TODAY");
     assert_eq!(day_label(20_772, 20_773), "SUN 15.11");

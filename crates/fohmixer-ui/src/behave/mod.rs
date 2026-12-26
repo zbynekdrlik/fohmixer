@@ -16,8 +16,9 @@
 //! its loudness reading (#151, `lufs`), the sectors page's reorder
 //! mode, ARRANGE (#148, `arrange_drag`), and the recording watch's looks
 //! (#172, `rec`), a fader's LUFS history in its detail (#219,
-//! `lufs_history`), the Claps strip's column (#220, `claps`), and the
-//! input trims' verdict, suggestion and warning (#319, `trim`).
+//! `lufs_history`), the Claps strip's column (#220, `claps`), the
+//! input trims' verdict, suggestion and warning (#319, `trim`), and the
+//! review's page (#320, `review`).
 
 pub mod ableset;
 pub mod arrange_drag;
@@ -54,6 +55,7 @@ pub mod presenter;
 pub mod rail;
 pub mod rec;
 pub mod reverb;
+pub mod review;
 pub mod scale;
 pub mod scenes;
 pub mod sheet;
