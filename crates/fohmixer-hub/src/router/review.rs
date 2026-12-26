@@ -364,7 +364,7 @@ impl ReviewIo {
 
 /// The router's tick for the recording; it ends with the router's channel.
 pub(crate) async fn review_ticks(router: mpsc::UnboundedSender<RouterMsg>, period: Duration) {
-    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    let mut tick = tokio::time::interval(period);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;

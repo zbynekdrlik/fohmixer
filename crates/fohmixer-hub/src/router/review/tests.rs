@@ -492,6 +492,36 @@ async fn a_way_follows_its_track_and_one_that_is_gone_is_not_known() {
 }
 
 #[tokio::test]
+async fn what_was_heard_of_the_track_before_is_not_the_new_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut router, mut heard) = ready(dir.path()).await;
+    router.review_wrote(vec![(VOX_VOLUME.to_string(), "page 3".to_string())]);
+    let vox = "live_set tracks 1 mixer_device volume";
+    push(&mut router, vox, "value", json!(0.8));
+    push(&mut router, "live_set tracks 3", "mute", json!(true));
+    // The way's track is another place now, Live has not answered yet.
+    lists(&mut router, &["Band In", "Vox 1", "Keys"]);
+    let changes = tick(&mut router, &mut heard).changes;
+    assert!(changes.iter().all(|c| c.at != Path(1)), "{changes:?}");
+    // The other tracks' stay, with their authors.
+    let page = change(Strip(0), ReviewPart::Volume, json!(0.8), "page 3");
+    assert!(changes.contains(&page), "{changes:?}");
+}
+
+#[tokio::test]
+async fn a_faders_value_is_no_new_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut router, mut heard) = ready(dir.path()).await;
+    // At 120 BPM the set is 0.8 beats on; the table still holds beat 10.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    push(&mut router, "live_set tracks 2", "mute", json!(true));
+    let tick = tick(&mut router, &mut heard);
+    assert!(tick.marks.iter().all(|m| !m.jump), "{:?}", tick.marks);
+    let (beat, _) = tick.mark.place.unwrap();
+    assert!(beat > 10.7, "{beat}");
+}
+
+#[tokio::test]
 async fn a_live_that_went_away_leaves_nothing_known() {
     let dir = tempfile::tempdir().unwrap();
     let (mut router, mut heard) = ready(dir.path()).await;
