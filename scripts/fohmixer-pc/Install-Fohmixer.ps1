@@ -26,7 +26,8 @@ to make in Live (it never edits Live's preferences). Then, in order:
      [claps] table before [tls], claps from the surface's pitches (#220),
      written by hand, is kept after [companion] and [presenter], a
      [takes] table, the vocal takes' tracks (#299), after that, and a
-     [review] table, the recording of the band's mix (#320), after that);
+     [review] table, the recording of the band's mix (#320), after that, and
+     a [happening] table, what goes on in the hall (#334), after that);
   4. copies -Layout (the import's output) to <DataDir>\layout.json;
   5. installs FohMixer into each Live user's User Library\Remote Scripts with
      that user's INSTANCE, PORT and FIRST_START in Config.py (replaced only when version.py

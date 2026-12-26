@@ -7,17 +7,19 @@ use std::net::{SocketAddr, UdpSocket};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::support::{Host, TestHub, repo, runtime, serial};
+use crate::support::{Client, Host, TestHub, repo, runtime, send, serial};
 use fohmixer_hub::automation::{self, AutomationToken};
 use fohmixer_hub::config::{Config, HappeningCfg, HappeningStripCfg};
+use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::happening::{Happening, HappeningKind};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 const SECS_5: Duration = Duration::from_secs(5);
-/// An invented token.
+/// Invented tokens.
 const TOKEN: &str = "test-happening-token-0123456789abcdef";
+const SCENES_TOKEN: &str = "test-scenes-token-0123456789abcdef";
 const PATH: &str = "/api/happening";
 
 fn with_token(dir: &Path) {
@@ -110,6 +112,15 @@ impl Reader {
     }
 }
 
+/// What an engineer's page is told next: the kind and since when.
+async fn page_told(page: &mut Client) -> (HappeningKind, i64) {
+    page.wait(SECS_5, |msg| match msg {
+        ServerMsg::Happening { kind, since_ms } => Some((*kind, *since_ms)),
+        _ => None,
+    })
+    .await
+}
+
 fn bearer() -> String {
     format!("Bearer {TOKEN}")
 }
@@ -156,6 +167,7 @@ fn a_reader_is_told_who_is_heard_until_the_hub_stops() {
         // The present state comes at once, and again although nothing is new.
         let first = reader.state().await.unwrap();
         assert_eq!(first.kind, HappeningKind::None);
+        assert!(first.since_ms > 0 && first.at_ms >= first.since_ms);
         let again = reader
             .until("the same again", |s| s.at_ms >= first.at_ms + 1000)
             .await;
@@ -173,6 +185,17 @@ fn a_reader_is_told_who_is_heard_until_the_hub_stops() {
         assert_eq!(source.open, Some(true));
         assert!(talk.since_ms > first.since_ms);
         assert!(!talk.music[0].sounds && talk.music[1].open.is_none());
+        // A page that comes now is told the same.
+        let mut page = hub.client().await;
+        let speech = (HappeningKind::Speech, talk.since_ms);
+        assert_eq!(page_told(&mut page).await, speech);
+        // The band's transport is told, and decides nothing.
+        assert_eq!(talk.band.plays, Some(false));
+        assert!(host.transport(true));
+        let plays = reader
+            .until("the transport", |s| s.band.plays == Some(true))
+            .await;
+        assert_eq!((plays.kind, plays.since_ms), speech);
 
         // The band plays and the speaker has ended: 3 s after the last word.
         host.maxdev("lufs track 2 -250 -250");
@@ -182,6 +205,9 @@ fn a_reader_is_told_who_is_heard_until_the_hub_stops() {
             .await;
         assert!(song.music[0].sounds && !song.speech[0].sounds);
         assert!(song.since_ms - talk.since_ms >= 3000, "{song:?} {talk:?}");
+        let music = (HappeningKind::Music, song.since_ms);
+        assert_eq!(page_told(&mut page).await, music);
+        page.close().await;
 
         let status = hub.status_until(SECS_5, |s| s.happening.is_some()).await;
         let told = status.happening.unwrap();
@@ -202,6 +228,7 @@ fn a_reader_is_told_who_is_heard_until_the_hub_stops() {
             (&kinds[1]["kind"], &kinds[1]["was"]),
             (&json!("music"), &json!("speech"))
         );
+        assert_eq!(kinds[1]["missing"], json!(["band Gone"]));
 
         // An open stream does not hold the hub's stop up.
         let stopped = std::time::Instant::now();
@@ -231,12 +258,23 @@ fn only_its_own_token_on_the_lan_opens_it() {
 
         let dir = tempfile::tempdir().unwrap();
         with_token(dir.path());
+        let scenes = AutomationToken::of(SCENES_TOKEN).unwrap();
+        automation::store(automation::AUTOMATION, dir.path(), &scenes).unwrap();
         let hub = TestHub::start(Vec::new(), dir.path()).await;
+        let scenes = format!("Bearer {SCENES_TOKEN}");
         let login = format!("Bearer {}", hub.login.trim_start_matches("fohmixer="));
         let proxy = ("cf-connecting-ip", "203.0.113.9");
         for (headers, want, word) in [
             (vec![], 401, "UNAUTHORIZED"),
             (vec![("Authorization", login.as_str())], 401, "UNAUTHORIZED"),
+            // The scenes' token reads nothing here.
+            (
+                vec![("Authorization", scenes.as_str())],
+                401,
+                "UNAUTHORIZED",
+            ),
+            // Shut before the token is asked (here by the Access check; the
+            // gate's own `LAN_ONLY` is in its unit tests).
             (vec![("Authorization", auth.as_str()), proxy], 403, ""),
             // The hub has no [happening].
             (vec![("Authorization", auth.as_str())], 503, "NO_HAPPENING"),
@@ -246,6 +284,15 @@ fn only_its_own_token_on_the_lan_opens_it() {
             assert_eq!(code, want, "{text}");
             assert!(text.contains(word), "{text}");
         }
+        // And this one writes no scene.
+        let body = r#"{"name":"test"}"#;
+        let write = format!(
+            "POST /api/scene HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: {auth}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            hub.addr,
+            body.len()
+        );
+        assert_eq!(send(hub.addr, &write).await.0, 401);
         hub.stop().await;
     });
 }

@@ -69,7 +69,7 @@ pub struct HappeningStatus {
     pub token: bool,
     /// How many read it now.
     pub readers: u64,
-    /// The configured strips the layout has no loudness of.
+    /// The configured strips the served layout has no loudness point for.
     pub missing: Vec<String>,
     pub last: Happening,
 }

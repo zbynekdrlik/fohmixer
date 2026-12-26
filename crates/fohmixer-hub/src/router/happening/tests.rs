@@ -54,6 +54,17 @@ fn a_strip_is_found_by_its_mixer_and_label() {
 }
 
 #[test]
+fn a_strip_without_a_loudness_point_is_missing() {
+    let cfg = HappeningCfg {
+        speech: vec![strip("mbc", "Hand"), strip("mbc", "Gone")],
+        music: vec![strip("band", "Hand"), strip("band", "CG")],
+        songs: "band".into(),
+    };
+    let points = [point("band", "CG", 1), point("mbc", "Hand", 2)];
+    assert_eq!(missing_of(&cfg, &points), ["mbc Gone", "band Hand"]);
+}
+
+#[test]
 fn a_source_is_open_and_sounds_as_its_own_strip_does() {
     let points = [
         point("band", "A", 1),
@@ -133,12 +144,23 @@ fn a_place_is_counted_from_its_songs_start() {
             cue("SONG END", 80.0),
             cue("002 Second", 100.0),
             cue("SONG END", 180.0),
+            // Its number once more.
+            cue("001 First again", 200.0),
+            cue("SONG END", 260.0),
         ],
         &[],
     );
     assert_eq!(place_in(&map, 20.0), Some((1, 4.0)));
     assert_eq!(place_in(&map, 100.0), Some((2, 0.0)));
     assert_eq!(place_in(&map, 90.0), None);
+    assert_eq!(place_in(&map, 210.0), Some((1, 10.0)));
+}
+
+#[test]
+fn a_hub_begins_with_neither_at_its_own_time() {
+    let state = beginning(5000);
+    assert_eq!(state.kind, HappeningKind::None);
+    assert_eq!((state.since_ms, state.at_ms), (5000, 5000));
 }
 
 #[test]

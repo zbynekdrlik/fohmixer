@@ -217,6 +217,13 @@
     min-height: 13px;
 }
 
+/* A phone on its side: the rail keeps every pixel (page.css). */
+@media (max-height: 520px) {
+    .column-foot .now-line {
+        display: none;
+    }
+}
+
 /* The edge's flash: once, about 1 s; reduced motion a steady outline that
    goes after 1 s. Never takes a touch. */
 .scene-flash {

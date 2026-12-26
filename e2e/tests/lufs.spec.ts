@@ -583,19 +583,24 @@ test.describe("The LUFS reading on a strip", () => {
 // where Vox 1 speaks and Vocals is the band.
 test.describe("The column's foot says speech or music (#334)", () => {
   test.use({ viewport: { width: 1194, height: 834 } });
-  let live: LiveClient;
+  let live: LiveClient | undefined;
   let saved: Saved = [];
   test.beforeEach(async () => {
+    live = undefined;
     await harness("/hub/happening", { on: true });
     live = await LiveClient.open();
   });
   test.afterEach(async ({ page }) => {
-    await cleanUp(live, saved);
-    saved = [];
-    live.close();
-    // The page goes before its hub does.
-    await page.goto("about:blank");
-    await harness("/hub/happening", { on: false });
+    try {
+      // Maybe none: a `beforeEach` can fail before it opens one.
+      if (live) await cleanUp(live, saved);
+    } finally {
+      saved = [];
+      live?.close();
+      // The page goes before its hub does; the next file's hub says nothing.
+      await page.goto("about:blank");
+      await harness("/hub/happening", { on: false });
+    }
   });
 
   /** Both devices' readings, in tenths. */
@@ -606,7 +611,7 @@ test.describe("The column's foot says speech or music (#334)", () => {
   }
 
   test("what goes on and since when; an empty line keeps its place, so no key moves", async ({ page }) => {
-    saved = await setUp(page, live);
+    saved = await setUp(page, live!);
     await readings(-700, -700);
     const line = page.getByTestId("column-foot").getByTestId("now-line");
     const keys = page.locator('[data-testid="column"] .btn, [data-testid="column"] button');
@@ -627,6 +632,10 @@ test.describe("The column's foot says speech or music (#334)", () => {
     await readings(-700, -200);
     await expect(line).toHaveText(/^now music · \d\d:\d\d$/, { timeout: 15_000 });
     expect(await tops()).toEqual(still);
+
+    // A phone on its side has no room for it: its rail keeps every pixel.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(line).toBeHidden();
   });
 });
 

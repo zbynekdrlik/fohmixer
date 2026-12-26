@@ -1285,7 +1285,6 @@ impl Router {
                 self.reverb_layout(reverb);
                 self.autotune_layout(autotune);
                 self.lufs_layout(lufs);
-                self.happening_layout();
                 self.trim_layout();
                 self.links_layout(fader_leaders);
                 self.scenes_watch();

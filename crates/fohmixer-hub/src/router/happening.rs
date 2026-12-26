@@ -15,7 +15,7 @@ use fohmixer_proto::client::{LufsItem, ServerMsg};
 use fohmixer_proto::happening::{
     Happening, HappeningBand, HappeningScene, HappeningSource, HappeningStatus,
 };
-use fohmixer_proto::layout::LufsPoint;
+use fohmixer_proto::layout::{LufsPoint, LufsSpec};
 use fohmixer_proto::songmap::{SongMap, song_at};
 use serde_json::json;
 use tokio::sync::watch;
@@ -24,7 +24,7 @@ use super::Router;
 use crate::config::{HappeningCfg, HappeningStripCfg};
 use crate::outbox::Outbox;
 use crate::rules::happening::{Rule, sounds};
-use crate::rules::lufs::Fader;
+use crate::rules::lufs::{Fader, reading_of};
 
 /// How often readers are told although nothing is new.
 pub const EVERY_MS: u64 = 1000;
@@ -35,6 +35,15 @@ pub(super) struct HappeningIo {
     to: watch::Sender<Happening>,
     rule: Rule,
     last: Happening,
+}
+
+/// The state of a hub that starts at `utc`: nothing was heard yet.
+fn beginning(utc: i64) -> Happening {
+    Happening {
+        since_ms: utc,
+        at_ms: utc,
+        ..Happening::default()
+    }
 }
 
 /// Whether readers are told `now` after `old`.
@@ -57,6 +66,24 @@ fn point_of<'a>(strip: &HappeningStripCfg, points: &'a [LufsPoint]) -> Option<&'
         .find(|p| p.instance == strip.instance && p.label == strip.label)
 }
 
+/// The configured strips the served layout has no loudness point for.
+fn missing_of(cfg: &HappeningCfg, points: &[LufsPoint]) -> Vec<String> {
+    let strips = cfg.speech.iter().chain(&cfg.music);
+    strips
+        .filter(|strip| point_of(strip, points).is_none())
+        .map(|strip| format!("{} {}", strip.instance, strip.label))
+        .collect()
+}
+
+/// A strip's reading as the hall hears it, after its fader and mute: a point
+/// with a target shows the one before them.
+fn heard(spec: LufsSpec, shown: i16, fader: Option<&Fader>) -> Option<i16> {
+    if spec.target.is_none() {
+        return Some(shown);
+    }
+    reading_of(LufsSpec { target: None }, shown, *fader?)
+}
+
 /// The configured `strips` as they sound now.
 fn sources_of(
     strips: &[HappeningStripCfg],
@@ -66,16 +93,16 @@ fn sources_of(
 ) -> Vec<HappeningSource> {
     let source = |strip: &HappeningStripCfg| {
         let point = point_of(strip, points);
-        let item = point.and_then(|p| {
-            let is = |i: &&LufsItem| i.instance == p.instance && i.target == p.target;
-            items.iter().find(is)
-        });
         let fader = point.and_then(|p| faders.get(&(p.instance.clone(), p.target.clone())));
+        let reading = point.and_then(|p| {
+            let is = |i: &&LufsItem| i.instance == p.instance && i.target == p.target;
+            heard(p.spec, items.iter().find(is)?.tenths?, fader)
+        });
         HappeningSource {
             instance: strip.instance.clone(),
             label: strip.label.clone(),
             open: fader.and_then(|f| f.mute).map(|mute| !mute),
-            sounds: sounds(item.and_then(|i| i.tenths)),
+            sounds: sounds(reading),
         }
     };
     strips.iter().map(source).collect()
@@ -92,10 +119,8 @@ fn place_in(map: &SongMap, beat: f64) -> Option<(u16, f64)> {
 impl Router {
     /// The hub says what goes on (`[happening]`).
     pub fn with_happening(mut self, cfg: HappeningCfg, to: watch::Sender<Happening>) -> Self {
-        let last = Happening {
-            since_ms: crate::events::now_ms(),
-            ..Happening::default()
-        };
+        let last = beginning(crate::events::now_ms());
+        to.send_replace(last.clone());
         self.happening = Some(HappeningIo {
             cfg,
             to,
@@ -103,26 +128,6 @@ impl Router {
             last,
         });
         self
-    }
-
-    /// The configured strips the served layout has no loudness of.
-    fn happening_missing(&self) -> Vec<String> {
-        let Some(io) = &self.happening else {
-            return Vec::new();
-        };
-        let strips = io.cfg.speech.iter().chain(&io.cfg.music);
-        strips
-            .filter(|strip| point_of(strip, &self.lufs.points).is_none())
-            .map(|strip| format!("{} {}", strip.instance, strip.label))
-            .collect()
-    }
-
-    /// A new layout's points are known.
-    pub(super) fn happening_layout(&self) {
-        let missing = self.happening_missing();
-        if !missing.is_empty() {
-            tracing::warn!(?missing, "[happening] names strips without a loudness");
-        }
     }
 
     /// A page attached.
@@ -182,7 +187,8 @@ impl Router {
             self.io.events.record(
                 "happening",
                 json!({"kind": kind, "was": was.0, "was_ms": utc - was.1,
-                       "band": state.band, "scene": state.scene.as_ref().map(|s| &s.name)}),
+                       "band": state.band, "scene": state.scene.as_ref().map(|s| &s.name),
+                       "missing": missing_of(&io.cfg, &self.lufs.points)}),
             );
             tracing::info!(?kind, was = ?was.0, "what goes on in the hall");
             for outbox in self.clients.values() {
@@ -200,7 +206,7 @@ impl Router {
             token: false,
             // The hub itself holds one, for the readers to come.
             readers: (io.to.receiver_count() as u64).saturating_sub(1),
-            missing: self.happening_missing(),
+            missing: missing_of(&io.cfg, &self.lufs.points),
             last: io.last.clone(),
         })
     }

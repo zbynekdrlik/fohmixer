@@ -3,7 +3,7 @@
 //! `fohmixer_proto::happening::Happening` as JSON; the state as it is at
 //! once, then every change and the state again each second
 //! (`router/happening.rs`). A reader that hears nothing for five seconds
-//! takes it that nobody knows. The hub's stop ends every stream.
+//! takes it as neither. The hub's stop ends every stream.
 //!
 //! On the LAN only, with its own token (`fohmixer-hub happening set-token`)
 //! as `Authorization: Bearer <token>`, by the automation gate's checks in
@@ -85,4 +85,19 @@ pub async fn get_happening(
     };
     tracing::info!(peer = %peer_ip, source, "a reader of what goes on");
     Sse::new(told(from.clone())).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_line_names_why_and_the_peer() {
+        assert_eq!(
+            refused_line(Gate::Token, "10.0.0.5", 2),
+            "a reader of what goes on is refused (token) from 10.0.0.5; 2 left out before"
+        );
+        assert_eq!(REFUSED_LINES, 8);
+        assert_eq!(PATH, "/api/happening");
+    }
 }
