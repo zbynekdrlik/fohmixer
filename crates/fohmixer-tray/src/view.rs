@@ -1,57 +1,99 @@
 //! What the tray shows (decided here, carried out by the Windows glue): the
-//! tooltip and the menu's version line from the hub's state, the Copy URL
-//! item from the links, which menu item was chosen, when a new state is
-//! worth a log line, and how Open finds or starts the app window (#280).
+//! picture, the text over the icon and the menu from the hub's state and its
+//! links, when a new state is worth a log line, and how Open finds or starts
+//! the app window (#280).
 
-use crate::poll::HubState;
+use fohmixer_proto::VersionInfo;
 
-/// The menu items' ids.
-pub const OPEN: &str = "open";
-pub const MANUAL: &str = "manual";
-pub const COPY: &str = "copy";
-pub const EXIT: &str = "exit";
-/// The disabled line with the hub's version.
-pub const VERSION: &str = "version";
+use crate::links::Links;
 
-/// The longest tooltip, in UTF-16 units: Windows keeps 128 including the
-/// closing NUL (`NOTIFYICONDATAW::szTip`).
-pub const TOOLTIP_MAX: usize = 127;
+/// The hub's state as the tray sees it: `GET /api/version` on the hub's local
+/// address, the one endpoint it answers without a login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HubState {
+    /// The tray just started.
+    Unknown,
+    /// The hub answered with its version.
+    Up(VersionInfo),
+    /// It did not, or something else answered: the whole error, for the log.
+    Down(String),
+}
 
-/// A menu choice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MenuAction {
-    /// Open fohmixer: the hub's local URL in the default browser.
+/// What a line of the menu, or a click on the icon, does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Do {
+    /// The hub's page: the app window, or its local URL in the browser.
     Open,
     /// The tag manual (#68): the hub's `/znacky.html` in the browser.
     Manual,
-    /// Copy URL: the public URL to the clipboard.
-    Copy,
-    /// Exit: the tray only; the hub keeps running.
-    Exit,
+    /// This public URL to the clipboard.
+    Copy(String),
+    /// Ends the tray only; the hub keeps running.
+    End,
 }
 
-/// The action of a menu item's id; `None` for the version line (disabled)
-/// and anything else.
-pub fn action(id: &str) -> Option<MenuAction> {
-    match id {
-        OPEN => Some(MenuAction::Open),
-        MANUAL => Some(MenuAction::Manual),
-        COPY => Some(MenuAction::Copy),
-        EXIT => Some(MenuAction::Exit),
-        _ => None,
+/// A line of the menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    Text(String),
+    Gap,
+    Does(String, Do),
+}
+
+/// The menu: the hub's version, Open, the tag manual, Copy URL while there is
+/// a public one (remote access set up), Quit.
+pub fn menu(state: &HubState, links: &Links) -> Vec<Item> {
+    let does = |text: &str, what| Item::Does(text.to_string(), what);
+    let mut menu = vec![
+        Item::Text(version_line(state)),
+        Item::Gap,
+        does(open_label(links.mbc_only), Do::Open),
+        does("Tag manual", Do::Manual),
+    ];
+    if let Some(url) = &links.public {
+        menu.push(does(&format!("Copy URL ({url})"), Do::Copy(url.clone())));
+    }
+    menu.extend([Item::Gap, does("Quit tray (hub keeps running)", Do::End)]);
+    menu
+}
+
+/// The picture's side in pixels, as Windows shows it at 200 %; it makes a
+/// smaller one of it elsewhere.
+pub const SIDE: u32 = 32;
+
+const BACKGROUND: [u8; 3] = [0x1F, 0x25, 0x33];
+const TRACK: [u8; 3] = [0x8A, 0x93, 0xA6];
+const CAP: [u8; 3] = [0xFF, 0xA0, 0x28];
+
+/// The middle of each fader's cap.
+const CAPS: [(u32, u32); 3] = [(8, 19), (16, 12), (24, 16)];
+
+/// The colour of a pixel of the picture, `None` where it is clear: three
+/// faders on a dark square with round corners, as `scripts/tray_icon.py`
+/// draws the exe's icon.
+pub fn pixel(x: u32, y: u32) -> Option<[u8; 3]> {
+    let near = |at: u32, middle: u32, half: u32| (middle - half..middle + half).contains(&at);
+    if CAPS
+        .iter()
+        .any(|&(cx, cy)| near(x, cx, 4) && near(y, cy, 2))
+    {
+        Some(CAP)
+    } else if CAPS.iter().any(|&(cx, _)| near(x, cx, 1)) && (6..26).contains(&y) {
+        Some(TRACK)
+    } else {
+        is_in_square(x, y).then_some(BACKGROUND)
     }
 }
 
-/// How long after a left click opens fohmixer another one opens nothing:
-/// a double click is two clicks, and one tab is enough (Windows' default
-/// double-click time is 500 ms).
-pub const OPEN_GAP_MS: u64 = 800;
-
-/// Whether a click on the icon opens fohmixer (#68): the left button's
-/// release (the right button shows the menu), unless a click opened it
-/// `since_open_ms` ago, under [`OPEN_GAP_MS`].
-pub fn click_opens(left: bool, released: bool, since_open_ms: Option<u64>) -> bool {
-    left && released && since_open_ms.is_none_or(|ms| ms >= OPEN_GAP_MS)
+/// Whether the middle of a pixel is inside the square, whose corners have a
+/// fifth of its side as radius. In tenths of a pixel.
+fn is_in_square(x: u32, y: u32) -> bool {
+    let (side, radius) = (SIDE * 10, SIDE * 2);
+    let past = |at: u32| {
+        let at = at * 10 + 5;
+        at.abs_diff(at.clamp(radius, side - radius))
+    };
+    past(x).pow(2) + past(y).pow(2) <= radius.pow(2)
 }
 
 /// The menu's Open item on a hub that serves the MBC Live alone (#280).
@@ -147,73 +189,59 @@ pub fn open_step(found: bool, since_start_ms: Option<u64>) -> OpenStep {
     }
 }
 
-/// `text` cut to at most `max` UTF-16 units, never inside a character.
-pub fn clip(text: &str, max: usize) -> String {
-    let mut used = 0;
-    text.chars()
-        .take_while(|c| {
-            used += c.len_utf16();
-            used <= max
-        })
-        .collect()
-}
-
-/// The tooltip for the hub's state; `tray_version` is this tray's version,
-/// named when the hub runs another one (a tray left from before an update).
-pub fn tooltip(state: &HubState, tray_version: &str) -> String {
-    let text = match state {
+/// The text over the icon for the hub's state; `tray_version` is this tray's
+/// version, named when the hub runs another one (a tray left from before an
+/// update).
+pub fn over(state: &HubState, tray_version: &str) -> String {
+    match state {
         HubState::Unknown => "fohmixer: checking the hub".to_string(),
-        HubState::Up(info) if info.version == tray_version => {
+        HubState::Up(info) => {
+            let other = if info.version == tray_version {
+                String::new()
+            } else {
+                format!(" (this tray is v{tray_version})")
+            };
             format!(
-                "fohmixer v{} ({}): hub running",
+                "fohmixer v{} ({}): hub running{other}",
                 info.version, info.git_hash
             )
         }
-        HubState::Up(info) => format!(
-            "fohmixer v{} ({}): hub running (this tray is v{tray_version})",
-            info.version, info.git_hash
-        ),
-        HubState::Down { reason, .. } => {
-            format!("fohmixer: hub not answering ({reason})")
-        }
-    };
-    clip(&text, TOOLTIP_MAX)
+        HubState::Down(_) => "fohmixer: hub not answering".to_string(),
+    }
 }
 
-/// The menu's disabled version line.
+/// The menu's first line.
 pub fn version_line(state: &HubState) -> String {
     match state {
         HubState::Unknown => "Hub: checking".to_string(),
         HubState::Up(info) => format!("Hub v{} ({})", info.version, info.git_hash),
-        HubState::Down { .. } => "Hub: not answering".to_string(),
+        HubState::Down(_) => "Hub: not answering".to_string(),
     }
 }
 
-/// The Copy URL item: its label and whether it is enabled (only with a
-/// public URL, i.e. remote access set up).
-pub fn copy_item(public: Option<&str>) -> (String, bool) {
-    match public {
-        Some(url) => (format!("Copy URL ({url})"), true),
-        None => ("Copy URL (no public address set up)".to_string(), false),
-    }
-}
+/// What the log has of the hub: the version that answers, or the reasons of
+/// this outage. So a state is told once and not at each look, also when a
+/// closed port is refused at one look and out of time at the next.
+#[derive(Debug, Default)]
+pub struct Told(Vec<HubState>);
 
-/// Whether `next` differs from `prev` enough for a log line and a new
-/// tooltip: another kind of state, another hub build, or another reason it
-/// does not answer (a changing error detail alone is the same outage).
-pub fn changed(prev: &HubState, next: &HubState) -> bool {
-    match (prev, next) {
-        (HubState::Unknown, HubState::Unknown) => false,
-        (HubState::Up(a), HubState::Up(b)) => a != b,
-        (HubState::Down { reason: a, .. }, HubState::Down { reason: b, .. }) => a != b,
-        _ => true,
+impl Told {
+    /// Whether the log has to say `state`, as told from now on: the hub went
+    /// up or down, it is another build, or it is down for another reason.
+    pub fn is_news(&mut self, state: &HubState) -> bool {
+        if self.0.contains(state) {
+            return false;
+        }
+        let is_down = |state: &HubState| matches!(state, HubState::Down(_));
+        self.0.retain(|told| is_down(told) && is_down(state));
+        self.0.push(state.clone());
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fohmixer_proto::VersionInfo;
 
     fn up(version: &str, hash: &str) -> HubState {
         HubState::Up(VersionInfo {
@@ -224,91 +252,91 @@ mod tests {
         })
     }
 
-    fn down(reason: &str, detail: &str) -> HubState {
-        HubState::Down {
-            reason: reason.to_string(),
-            detail: detail.to_string(),
+    fn down(why: &str) -> HubState {
+        HubState::Down(why.to_string())
+    }
+
+    /// The picture is one the exe has too: both are drawn by one rule.
+    #[test]
+    fn the_picture_is_the_32_px_one_of_the_exes_icon() {
+        let icon = include_bytes!("../icons/icon.ico");
+        let word = |at: usize| u32::from_le_bytes(icon[at..at + 4].try_into().unwrap()) as usize;
+        // Its list has 16 bytes a picture: the side first, where it is last.
+        let entry = (0..usize::from(icon[4]))
+            .map(|i| 6 + 16 * i)
+            .find(|&entry| icon[entry] == 32)
+            .unwrap();
+        // After a head of 40 bytes: blue, green, red and alpha, from the bottom up.
+        let pixels = word(entry + 12) + 40;
+        for (x, y) in (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| (x, y))) {
+            let at = pixels + 4 * ((SIDE - 1 - y) * SIDE + x) as usize;
+            let [blue, green, red, alpha] = icon[at..at + 4].try_into().unwrap();
+            let drawn = (alpha != 0).then_some([red, green, blue]);
+            assert_eq!(pixel(x, y), drawn, "{x}, {y}");
         }
     }
 
-    #[test]
-    fn menu_ids_map_to_their_actions() {
-        assert_eq!(action("open"), Some(MenuAction::Open));
-        assert_eq!(action("manual"), Some(MenuAction::Manual));
-        assert_eq!(MANUAL, "manual");
-        assert_eq!(action("copy"), Some(MenuAction::Copy));
-        assert_eq!(action("exit"), Some(MenuAction::Exit));
-        assert_eq!(action("version"), None);
-        assert_eq!(action(""), None);
+    fn links() -> Links {
+        Links::new(8480, None)
     }
 
     #[test]
-    fn the_ids_are_distinct_words() {
+    fn the_menu_has_the_version_open_the_manual_and_quit() {
+        let state = up("2.4.0", "abc1234");
         assert_eq!(
-            [OPEN, COPY, EXIT, VERSION],
-            ["open", "copy", "exit", "version"]
+            menu(&state, &links()),
+            [
+                Item::Text("Hub v2.4.0 (abc1234)".into()),
+                Item::Gap,
+                Item::Does("Open fohmixer".into(), Do::Open),
+                Item::Does("Tag manual".into(), Do::Manual),
+                Item::Gap,
+                Item::Does("Quit tray (hub keeps running)".into(), Do::End),
+            ]
         );
+        let mbc = Links::parse("[[instances]]\nname = \"mbc\"\nport = 39103\n").unwrap();
+        let open = Item::Does("Open MBC mixer".into(), Do::Open);
+        assert_eq!(menu(&state, &mbc)[2], open);
     }
 
     #[test]
-    fn the_tooltip_of_a_running_hub_names_its_version() {
+    fn copy_url_comes_and_goes_with_the_public_url() {
+        let public = Links::new(8480, Some(("foh.example.org", 443)));
+        let menu = |links| menu(&HubState::Unknown, links);
+        let url = "https://foh.example.org/";
+        let mut without = menu(&public);
+        let copy = without.remove(4);
+        let text = format!("Copy URL ({url})");
+        assert_eq!(copy, Item::Does(text, Do::Copy(url.into())));
+        assert_eq!(without, menu(&links()));
+    }
+
+    #[test]
+    fn the_text_over_the_icon_names_the_version_of_a_running_hub() {
         assert_eq!(
-            tooltip(&up("0.1.0-dev.25", "abc1234"), "0.1.0-dev.25"),
+            over(&up("0.1.0-dev.25", "abc1234"), "0.1.0-dev.25"),
             "fohmixer v0.1.0-dev.25 (abc1234): hub running"
         );
     }
 
     #[test]
-    fn the_tooltip_names_a_tray_of_another_version() {
+    fn the_text_over_the_icon_names_a_tray_of_another_version() {
         assert_eq!(
-            tooltip(&up("0.1.0-dev.26", "def5678"), "0.1.0-dev.25"),
+            over(&up("0.1.0-dev.26", "def5678"), "0.1.0-dev.25"),
             "fohmixer v0.1.0-dev.26 (def5678): hub running (this tray is v0.1.0-dev.25)"
         );
     }
 
     #[test]
-    fn the_tooltip_of_a_hub_that_does_not_answer_gives_the_reason() {
+    fn the_text_over_the_icon_without_an_answer() {
         assert_eq!(
-            tooltip(&down("no answer", "connection refused"), "0.1.0"),
-            "fohmixer: hub not answering (no answer)"
+            over(&down("http status: 503"), "0.1.0"),
+            "fohmixer: hub not answering"
         );
         assert_eq!(
-            tooltip(&down("HTTP 503", "x"), "0.1.0"),
-            "fohmixer: hub not answering (HTTP 503)"
-        );
-    }
-
-    #[test]
-    fn the_tooltip_before_the_first_answer() {
-        assert_eq!(
-            tooltip(&HubState::Unknown, "0.1.0"),
+            over(&HubState::Unknown, "0.1.0"),
             "fohmixer: checking the hub"
         );
-    }
-
-    #[test]
-    fn a_long_tooltip_fits_windows_128() {
-        let long = down(&"r".repeat(300), "");
-        let tip = tooltip(&long, "0.1.0");
-        assert_eq!(tip.encode_utf16().count(), 127);
-        assert!(tip.starts_with("fohmixer: hub not answering (rrr"), "{tip}");
-    }
-
-    #[test]
-    fn clip_keeps_text_that_fits_and_cuts_at_the_limit() {
-        assert_eq!(clip("abc", 3), "abc");
-        assert_eq!(clip("abcd", 3), "abc");
-        assert_eq!(clip("ab", 3), "ab");
-        assert_eq!(clip("", 3), "");
-        assert_eq!(clip("abc", 0), "");
-    }
-
-    #[test]
-    fn clip_counts_utf16_units_and_never_splits_a_character() {
-        // U+1F3B9 (a keyboard) is two UTF-16 units.
-        assert_eq!(clip("a\u{1F3B9}b", 3), "a\u{1F3B9}");
-        assert_eq!(clip("a\u{1F3B9}b", 2), "a");
-        assert_eq!(clip("\u{e1}\u{e1}", 1), "\u{e1}");
     }
 
     #[test]
@@ -318,60 +346,47 @@ mod tests {
             version_line(&up("0.1.0-dev.25", "abc1234")),
             "Hub v0.1.0-dev.25 (abc1234)"
         );
-        assert_eq!(version_line(&down("no answer", "x")), "Hub: not answering");
+        assert_eq!(version_line(&down("x")), "Hub: not answering");
+    }
+
+    /// What the log says of these states, one after the other.
+    fn log_of<const N: usize>(states: [HubState; N]) -> [bool; N] {
+        let mut told = Told::default();
+        states.map(|state| told.is_news(&state))
     }
 
     #[test]
-    fn copy_url_is_enabled_only_with_a_public_url() {
-        assert_eq!(
-            copy_item(Some("https://foh.example.org/")),
-            ("Copy URL (https://foh.example.org/)".to_string(), true)
-        );
-        assert_eq!(
-            copy_item(None),
-            ("Copy URL (no public address set up)".to_string(), false)
-        );
+    fn the_log_says_when_the_hub_goes_up_or_down() {
+        let (hub, gone) = (up("1.0.0", "a"), down("refused"));
+        assert_eq!(log_of([gone.clone(), hub.clone()]), [true, true]);
+        // A second outage for the same reason too.
+        assert_eq!(log_of([gone.clone(), hub, gone]), [true, true, true]);
     }
 
     #[test]
-    fn a_new_kind_of_state_is_a_change() {
-        assert!(changed(&HubState::Unknown, &up("1.0.0", "a")));
-        assert!(changed(&HubState::Unknown, &down("no answer", "x")));
-        assert!(changed(&up("1.0.0", "a"), &down("no answer", "x")));
-        assert!(changed(&down("no answer", "x"), &up("1.0.0", "a")));
-        assert!(changed(&up("1.0.0", "a"), &HubState::Unknown));
+    fn a_state_that_stays_is_told_once() {
+        let (hub, gone) = (up("1.0.0", "a"), down("refused"));
+        assert_eq!(log_of([hub.clone(), hub]), [true, false]);
+        assert_eq!(log_of([gone.clone(), gone]), [true, false]);
     }
 
     #[test]
-    fn the_same_state_is_no_change() {
-        assert!(!changed(&HubState::Unknown, &HubState::Unknown));
-        assert!(!changed(&up("1.0.0", "a"), &up("1.0.0", "a")));
-        // Another detail of the same outage (an OS error text) is the same outage.
-        assert!(!changed(&down("no answer", "x"), &down("no answer", "y")));
+    fn another_build_is_told() {
+        let builds = [up("1.0.0", "a"), up("1.0.1", "a"), up("1.0.1", "b")];
+        assert_eq!(log_of(builds), [true, true, true]);
+        // The one before again: a rollback.
+        let back = [up("1.0.0", "a"), up("1.0.1", "a"), up("1.0.0", "a")];
+        assert_eq!(log_of(back), [true, true, true]);
     }
 
+    /// The text over the icon has no reason, so the log has each of them.
     #[test]
-    fn another_build_or_another_reason_is_a_change() {
-        assert!(changed(&up("1.0.0", "a"), &up("1.0.1", "a")));
-        assert!(changed(&up("1.0.0", "a"), &up("1.0.0", "b")));
-        assert!(changed(&down("no answer", "x"), &down("HTTP 503", "x")));
+    fn each_reason_of_an_outage_is_told_once() {
+        let (refused, late) = (down("refused"), down("timeout"));
+        let states = [refused.clone(), late.clone(), refused, late, down("503")];
+        assert_eq!(log_of(states), [true, true, false, false, true]);
     }
 
-    #[test]
-    fn only_the_left_buttons_release_opens_fohmixer() {
-        assert!(click_opens(true, true, None));
-        assert!(!click_opens(true, false, None));
-        assert!(!click_opens(false, true, None));
-        assert!(!click_opens(false, false, None));
-    }
-
-    #[test]
-    fn a_double_click_opens_one_tab() {
-        assert!(!click_opens(true, true, Some(0)));
-        assert!(!click_opens(true, true, Some(799)));
-        assert!(click_opens(true, true, Some(800)));
-        assert!(!click_opens(false, true, Some(800)));
-    }
     #[test]
     fn the_open_item_names_the_mbc_mixer_on_the_mbc_hub() {
         assert_eq!(open_label(true), "Open MBC mixer");

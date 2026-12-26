@@ -46,9 +46,12 @@
 # - the tray (#39, FohmixerTray.ps1, -TrayExe the job's debug build): in the
 #   bundle, its two tasks registered and read back, the installed tray started
 #   exactly as its task starts it (it reads the installed toml and polls the
-#   hub, its log says so), a stop without the stop task refused with the tray
-#   left running, and --exit (the stop task's command) ending it gracefully;
-#   --exit with no tray running exits at once;
+#   hub, its log says so and that the icon is there), a public name written
+#   into the toml and taken out again while it runs, a second start that
+#   leaves it alone, a stop without the stop task refused with the tray left
+#   running, and --exit (the stop task's command) ending it gracefully; --exit
+#   with no tray running exits at once; the exe's name, version, icon and
+#   manifest (#323);
 # - the Max for Live devices (#151): all built by build_amxd.py (python on
 #   PATH, as in the CI jobs) into the bundle's live-device\, refused when
 #   missing or not a device, installed into each user's User Library at
@@ -888,7 +891,7 @@ try {
     $trayExit = Get-FohTrayCommand -AppDir $appV1 -DataDir $data -Stop
     Assert ($trayRun.execute -eq (Join-Path $appV1 'fohmixer-tray.exe') -and $trayRun.arguments -ceq ('--data "' + $data + '"')) "tray-command-runs-the-version-folders-tray-on-the-data-folder ($($trayRun.arguments))"
     Assert ($trayExit.execute -eq $trayRun.execute -and $trayExit.arguments -ceq '--exit') 'tray-stop-command-is-a-second-start-with-exit'
-    # --exit with no tray running: it has nobody to hand over to and exits at once.
+    # --exit with no tray running: it has nobody to end and exits at once.
     $mark = (Get-TrayLogText).Length
     $lone = Start-Process -FilePath $trayExit.execute -ArgumentList $trayExit.arguments -WorkingDirectory $data -WindowStyle Hidden -PassThru
     $null = $lone.Handle
@@ -896,6 +899,15 @@ try {
     Assert ($lone.ExitCode -eq 0) "tray-exit-with-no-tray-running-exits-0 ($($lone.ExitCode))"
     Assert (Wait-TrayLog -Text 'no tray was running; nothing to end' -Since $mark) 'tray-exit-with-no-tray-running-logs-it'
     Assert (@(Get-FohTrayProcess -DataDir $data).Count -eq 0) 'tray-exit-with-no-tray-running-leaves-no-tray'
+    # What Windows reads in the exe itself (its build.rs, #323): the name and version it lists a hidden
+    # icon by, the drawn icon (a cap's colour in the 32 px one; without an icon it is Windows' own), and
+    # the manifest that knows of scaled displays.
+    $trayInfo = (Get-Item -LiteralPath $trayRun.execute).VersionInfo
+    Assert ($trayInfo.FileDescription -ceq 'fohmixer-tray' -and $trayInfo.FileVersion -ceq $v1) "tray-exe-has-its-name-and-version ($($trayInfo.FileDescription) $($trayInfo.FileVersion))"
+    Add-Type -AssemblyName System.Drawing
+    $trayIcon = [Drawing.Icon]::ExtractAssociatedIcon($trayRun.execute).ToBitmap()
+    Assert ($trayIcon.Width -eq 32 -and $trayIcon.GetPixel(16, 12).ToArgb() -eq [Drawing.Color]::FromArgb(255, 160, 40).ToArgb()) "tray-exe-has-the-drawn-icon ($($trayIcon.Width) px, $($trayIcon.GetPixel(16, 12)))"
+    Assert ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($trayRun.execute)).Contains('>PerMonitorV2, PerMonitor</dpiAwareness>')) 'tray-exe-knows-of-scaled-displays'
     # The installed tray on the installed toml (port 18481; the hub is down now).
     $mark = (Get-TrayLogText).Length
     $trayPs = Start-Process -FilePath $trayRun.execute -ArgumentList $trayRun.arguments -WorkingDirectory $data -WindowStyle Hidden -PassThru
@@ -907,10 +919,29 @@ try {
         Assert ($trays.Count -eq 1 -and $trays[0].path -eq $trayRun.execute -and $trays[0].pid -eq $trayPs.Id) 'tray-runs-from-the-version-folder'
         Assert (Wait-TrayLog -Text 'version_url=http://127.0.0.1:18481/api/version' -Since $mark) 'tray-reads-the-installed-toml'
         Assert (Wait-TrayLog -Text 'the hub does not answer' -Since $mark) 'tray-polls-the-hub-and-logs-it-down'
+        Assert (Wait-TrayLog -Text 'the icon is there' -Since $mark) 'tray-icon-is-taken-by-the-bar'
+        Assert (Wait-TrayLog -Text 'the icon says over="fohmixer: hub not answering"' -Since $mark) 'tray-icon-says-that-the-hub-does-not-answer'
+        # The toml is read again while the tray runs: a public name written in comes into the menu (its
+        # Copy URL), and goes with it.
+        $trayToml = Join-Path $data 'fohmixer-hub.toml'
+        $tomlBytes = [IO.File]::ReadAllBytes($trayToml)
+        try {
+            [IO.File]::AppendAllText($trayToml, "`r`n[tls]`r`nname = `"foh.example.org`"`r`n")
+            Assert (Wait-TrayLog -Text 'public=Some("https://foh.example.org/")' -Since $mark) 'tray-follows-a-public-name-written-into-the-toml'
+            $gone = (Get-TrayLogText).Length
+        } finally {
+            [IO.File]::WriteAllBytes($trayToml, $tomlBytes)
+        }
+        Assert (Wait-TrayLog -Text 'public=None' -Since $gone) 'tray-follows-a-public-name-taken-out-of-the-toml'
+        # A second start without --exit: this session has a tray, so it goes.
+        $twin = Start-Process -FilePath $trayRun.execute -ArgumentList $trayRun.arguments -WorkingDirectory $data -WindowStyle Hidden -PassThru
+        $null = $twin.Handle
+        Assert ($twin.WaitForExit(60000) -and $twin.ExitCode -eq 0) "tray-second-start-ends-by-itself ($($twin.ExitCode))"
+        Assert (Wait-TrayLog -Text 'a second start ignored' -Since $mark) 'tray-second-start-says-so'
         $e = ErrorOf { Stop-FohTray -DataDir $data -TaskPath $taskFolder }
         Assert ($e -like '*fohmixer-tray-stop is missing*') "tray-stop-without-the-stop-task-refuses ($e)"
         Assert (@(Get-FohTrayProcess -DataDir $data).Count -eq 1) 'tray-stop-without-the-stop-task-leaves-the-tray-running'
-        # The stop task's command: a second start with --exit hands it over.
+        # The stop task's command: a second start with --exit ends it.
         $second = Start-Process -FilePath $trayExit.execute -ArgumentList $trayExit.arguments -WorkingDirectory $data -WindowStyle Hidden -PassThru
         $null = $second.Handle
         Assert ($second.WaitForExit(60000)) 'tray-second-start-with-exit-ends'

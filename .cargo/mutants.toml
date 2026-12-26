@@ -34,10 +34,10 @@ exclude_globs = [
   # `port_of`), poll_ports.rs (`shared_by_processes`) and lufs_udp.rs
   # (`os_moves`).
   "crates/fohmixer-hub/src/udp_table/win.rs",
-  # The tray's Windows-only Tauri glue (#39, as iemmixer excludes iem-tray):
-  # not compiled on the Linux runners; the `windows` CI job builds and lints
-  # it, and Test-Fohmixer.ps1 runs the exe (start, `--exit`, the log). Its
-  # decisions are the tested args, links, poll and view modules.
+  # The tray's Windows-only glue on the shared icon (#39, #323): not compiled
+  # on the Linux runners; the `windows` CI job builds and lints it, and
+  # Test-Fohmixer.ps1 runs the exe (start, `--exit`, the log). Its decisions
+  # are the tested args, front, links and view modules.
   "crates/fohmixer-tray/src/tray.rs",
   # The tray's entry point: on Windows it calls tray::run, elsewhere it only
   # says the tray is Windows-only.
