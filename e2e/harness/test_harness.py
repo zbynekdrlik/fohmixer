@@ -24,6 +24,7 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import harness  # noqa: E402
+import review_files  # noqa: E402
 import test_fake_iem  # noqa: E402
 import timeline_read  # noqa: E402  (on sys.path through the harness)
 
@@ -191,6 +192,36 @@ class HarnessTest(unittest.TestCase):
             self.harness.hub = None
             shutil.rmtree(folder)
         self.assertEqual(self.post("/hub/trim", {"files": {}})[0], 404, "no hub in this test")
+
+    def test_the_recordings_come_and_go_while_the_hub_is_stopped(self):
+        # #320: with them the hub has [review], and without them neither.
+        test, wrote = self, []
+        config = os.path.join(self.data, "fohmixer-hub.toml")
+        with open(config, encoding="utf-8") as f:
+            whole = f.read()
+
+        class StoppedHub:
+            def restart(self, forget_logins, between=None):
+                test.assertFalse(forget_logins)
+                between()
+                wrote.append(os.path.isdir(os.path.join(test.data, "review")))
+
+        self.harness.hub = StoppedHub()
+        try:
+            status, told = self.post("/hub/review", {"on": True})
+            self.assertEqual((status, told["review"], len(told["days"])), (200, True, 2))
+            with open(config, encoding="utf-8") as f:
+                self.assertEqual(f.read(), whole + review_files.config(self.data))
+            with self.assertRaises(harness.BadRequest):
+                self.post("/hub/review", {})
+        finally:
+            told = self.post("/hub/review", {"on": False})
+            self.harness.hub = None
+        self.assertEqual(told, (200, {"review": False, "days": []}))
+        self.assertEqual(wrote, [True, False])
+        with open(config, encoding="utf-8") as f:
+            self.assertEqual(f.read(), whole)
+        self.assertEqual(self.post("/hub/review", {"on": True})[0], 404, "no hub in this test")
 
     def test_the_event_log_is_read_day_by_day(self):
         logs = os.path.join(self.data, "logs")

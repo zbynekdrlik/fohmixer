@@ -38,8 +38,7 @@ fn Moves(song: Arc<Song>, at: Memo<u64>) -> impl IntoView {
             return;
         };
         if let Some(row) = dom::child(&list, &format!("li:nth-child({})", nth + 1)) {
-            let middle = (list.client_height() - row.offset_height()) / 2;
-            list.set_scroll_top(row.offset_top() - middle);
+            dom::centre(&list, &row);
         }
     });
     let rows = song

@@ -14,6 +14,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use fohmixer_proto::VersionInfo;
 use fohmixer_proto::review::history::History;
 use fohmixer_proto::review::reads::{self, ReviewDays, ReviewLooks, ReviewSongs, ReviewTake};
 use fohmixer_proto::roles::Role;
@@ -28,7 +29,7 @@ use crate::app::version_text;
 use crate::auth::{self, Session};
 use crate::behave::review::show;
 use crate::behave::review::song::Song;
-use crate::{net, raf};
+use crate::{dom, net, raf};
 
 mod notes;
 mod player;
@@ -69,26 +70,24 @@ impl Shown {
 
     /// The body of a read; none: no answer, or not this one. A login that is
     /// over goes back to the PIN.
-    async fn read(self, url: String) -> Option<String> {
-        let answer = net::get_text(&url).await;
-        let body = match answer {
-            Ok((200, body)) => Some(body),
-            Ok((401 | 403, _)) => {
-                auth::ask(self.session);
-                return None;
-            }
+    async fn ask(self, url: &str) -> Option<String> {
+        match net::get_text(url).await {
+            Ok((200, body)) => return Some(body),
+            Ok((401 | 403, _)) => auth::ask(self.session),
             Ok((status, body)) => {
-                crate::dom::log(&format!(
+                dom::log(&format!(
                     "review: HTTP {status}: {}",
                     net::api_message(&body)
                 ));
-                None
             }
-            Err(why) => {
-                crate::dom::log(&format!("review: no answer: {why}"));
-                None
-            }
-        };
+            Err(why) => dom::log(&format!("review: no answer: {why}")),
+        }
+        None
+    }
+
+    /// A read the page waits for, which it says when it does not come.
+    async fn read(self, url: String) -> Option<String> {
+        let body = self.ask(&url).await;
         let _ = self.waiting.try_set(body.is_none());
         body
     }
@@ -170,9 +169,40 @@ impl Shown {
                 return;
             };
             let song = Song::of(&day, &take, history, &looks);
-            self.sound.gain(song.heard.at(0));
-            self.sound.open(&take.file, play);
+            self.sound.open(&take.file, song.heard.clone(), play);
             let _ = self.song.try_set(Some(Arc::new(song)));
+        });
+    }
+
+    /// The page is seen again, after a night or a week in the background: a
+    /// hub of another build reloads it, and what was recorded meanwhile is
+    /// in its lists. The day and the song that are open stay open.
+    fn come_back(self) {
+        self.sound.wake();
+        leptos::task::spawn_local(async move {
+            let version = self.ask("/api/version").await;
+            let build = version.and_then(|b| serde_json::from_str::<VersionInfo>(&b).ok());
+            let playing = self.sound.playing.try_get_untracked() != Some(false);
+            if let Some(build) = build.filter(|_| !playing)
+                && net::on_build(&build.version, dom::wall_now(), net::last_reload())
+                    == net::Decision::Reload
+            {
+                net::reload(dom::wall_now(), "the hub runs another build");
+                return;
+            }
+            let days = self.ask(reads::DAYS).await;
+            if let Some(told) = days.and_then(|b| serde_json::from_str::<ReviewDays>(&b).ok()) {
+                let _ = self.days.try_set(Some(told.days));
+            }
+            let Some(Some(day)) = self.day.try_get_untracked() else {
+                return;
+            };
+            let songs = self.ask(&format!("{}?day={day}", reads::SONGS)).await;
+            let songs = songs.and_then(|b| serde_json::from_str::<ReviewSongs>(&b).ok());
+            let here = self.day.try_get_untracked().flatten() == Some(day);
+            if let Some(songs) = songs.filter(|_| here) {
+                let _ = self.songs.try_set(Some(Arc::new(songs)));
+            }
         });
     }
 
@@ -206,15 +236,16 @@ pub fn Review(session: RwSignal<Session>, role: Role) -> impl IntoView {
             if place.try_get_untracked() != Some(now) {
                 let _ = place.try_set(now);
             }
-            let heard = shown
-                .song
-                .try_with_untracked(|song| song.as_ref().map(|song| song.heard.at(now)));
-            if let Some(Some(gain)) = heard {
-                sound.gain(gain);
-            }
+            sound.follow();
         })
     });
     shown.load_days();
+    let seen = window_event_listener_untyped("visibilitychange", move |_| {
+        if !dom::hidden() {
+            shown.come_back();
+        }
+    });
+    on_cleanup(move || seen.remove());
     let open = move || {
         let song = shown.song.try_get().flatten()?;
         let (strips, notes) = (song.clone(), song.clone());
@@ -349,7 +380,23 @@ fn Songs(shown: Shown) -> impl IntoView {
             .collect_view();
         Some(blocks)
     };
-    view! { <nav class="songs" data-testid="songs">{list}</nav> }
+    // The open song is seen in a list longer than its box: on a phone the
+    // service's first one stands behind the rehearsal's.
+    let nav = NodeRef::<html::Nav>::new();
+    Effect::new(move |_| {
+        shown.songs.track();
+        shown.file.track();
+        // Once the list is drawn.
+        request_animation_frame(move || {
+            let Some(nav) = nav.try_get_untracked().flatten() else {
+                return;
+            };
+            if let Some(key) = dom::child(&nav, ".song.on") {
+                dom::centre(&nav, &key);
+            }
+        });
+    });
+    view! { <nav class="songs" data-testid="songs" node_ref=nav>{list}</nav> }
 }
 
 fn song_key(shown: Shown, day: Arc<ReviewSongs>, take: ReviewTake) -> impl IntoView {

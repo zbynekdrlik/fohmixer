@@ -7,22 +7,29 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AudioContext, GainNode, HtmlAudioElement, MediaError};
+use web_sys::{AudioContext, GainNode, HtmlAudioElement, HtmlMediaElement, MediaError};
 
+use crate::behave::review::heard::Heard;
 use crate::behave::review::show;
 use crate::dom;
 
 /// How fast the gain follows, seconds: a mute without a click.
 const FOLLOW_S: f64 = 0.015;
 const OGG_OPUS: &str = "audio/ogg; codecs=opus";
-/// What the page hears of the player.
-const EVENTS: [&str; 5] = ["play", "pause", "ended", "error", "loadstart"];
+/// What the page hears of the player; `timeupdate` comes some four times a
+/// second while it plays, in the background too, where no frame does.
+const EVENTS: [&str; 6] = ["play", "pause", "ended", "error", "loadstart", "timeupdate"];
 
 struct Inner {
     audio: HtmlAudioElement,
     /// From the first press of play on: a browser lets a page sound only in
     /// a user's gesture.
     out: Option<(AudioContext, GainNode)>,
+    /// Where it is to begin, seconds, until the browser knows the file: a
+    /// place set before that keeps WebKit's player there for good.
+    begin: Option<f64>,
+    /// How loud the recording was in the hall, and is now.
+    heard: Option<Heard>,
     gain: f64,
 }
 
@@ -53,6 +60,8 @@ impl Sound {
             let _ = sound.inner.try_set_value(Some(Inner {
                 audio,
                 out: None,
+                begin: None,
+                heard: None,
                 gain: 1.0,
             }));
         }
@@ -62,24 +71,38 @@ impl Sound {
 
     /// Something happened to the player.
     fn hear(self) {
+        let _ = self.inner.try_update_value(|inner| {
+            if let Some(inner) = inner {
+                inner.goes_to_begin();
+            }
+        });
+        self.follow();
         let now = self.inner.try_with_value(|inner| {
             let audio = &inner.as_ref()?.audio;
             Some((!audio.paused(), trouble(audio)))
         });
         if let Some(Some((playing, trouble))) = now {
-            let _ = self.playing.try_set(playing);
-            let _ = self.trouble.try_set(trouble);
+            if self.playing.try_get_untracked() != Some(playing) {
+                let _ = self.playing.try_set(playing);
+            }
+            if self.trouble.try_get_untracked() != Some(trouble) {
+                let _ = self.trouble.try_set(trouble);
+            }
         }
     }
 
-    /// Opens a recording's sound at its beginning; `play`: and plays it.
-    pub fn open(self, file: &str, play: bool) {
+    /// Opens a recording's sound at its beginning, as loud as it was
+    /// `heard`; `play`: and plays it.
+    pub fn open(self, file: &str, heard: Heard, play: bool) {
         let url = format!("{}?file={file}", reads::SOUND);
-        let _ = self.inner.try_with_value(|inner| {
+        let _ = self.inner.try_update_value(|inner| {
             if let Some(inner) = inner {
                 inner.audio.set_src(&url);
+                inner.begin = None;
+                inner.heard = Some(heard);
             }
         });
+        self.follow();
         if play {
             self.play();
         }
@@ -102,6 +125,16 @@ impl Sound {
         }
     }
 
+    /// The page is seen again: what stopped its way out (a call, the
+    /// background) is over.
+    pub fn wake(self) {
+        let _ = self.inner.try_with_value(|inner| {
+            if let Some((context, _)) = inner.as_ref().and_then(|inner| inner.out.as_ref()) {
+                let _ = context.resume();
+            }
+        });
+    }
+
     pub fn pause(self) {
         let _ = self.inner.try_with_value(|inner| {
             if let Some(inner) = inner {
@@ -111,13 +144,14 @@ impl Sound {
     }
 
     fn play(self) {
-        let asked = self.inner.try_with_value(|inner| {
-            let audio = &inner.as_ref()?.audio;
-            // A file that failed is asked for again.
-            if audio.error().is_some() {
-                audio.load();
+        let asked = self.inner.try_update_value(|inner| {
+            let inner = inner.as_mut()?;
+            // A file that failed is asked for again, from where it stood.
+            if inner.audio.error().is_some() {
+                inner.begin = Some(inner.place());
+                inner.audio.load();
             }
-            audio.play().ok()
+            inner.audio.play().ok()
         });
         let Some(Some(asked)) = asked else { return };
         // It is refused when the file fails (the `error` event says so) and
@@ -131,29 +165,28 @@ impl Sound {
 
     /// Where the player is, ms.
     pub fn now(self) -> u64 {
-        self.inner
-            .try_with_value(|inner| {
-                let at = inner
-                    .as_ref()
-                    .map_or(0.0, |inner| inner.audio.current_time());
-                (at * 1000.0) as u64
-            })
-            .unwrap_or(0)
+        let at = self
+            .inner
+            .try_with_value(|inner| inner.as_ref().map_or(0.0, Inner::place));
+        (at.unwrap_or(0.0) * 1000.0) as u64
     }
 
     pub fn seek(self, t: u64) {
-        let _ = self.inner.try_with_value(|inner| {
+        let _ = self.inner.try_update_value(|inner| {
             if let Some(inner) = inner {
-                inner.audio.set_current_time(t as f64 / 1000.0);
+                inner.begin = Some(t as f64 / 1000.0);
+                inner.goes_to_begin();
             }
         });
     }
 
-    /// How loud it is now, 0 to 1.
-    pub fn gain(self, gain: f64) {
+    /// As loud as it was in the hall at the player's place.
+    pub fn follow(self) {
+        let now = self.now();
         let _ = self.inner.try_update_value(|inner| {
             if let Some(inner) = inner {
-                inner.follow(gain);
+                let gain = inner.heard.as_ref().map(|heard| heard.at(now));
+                inner.goes(gain.unwrap_or(1.0));
             }
         });
     }
@@ -172,6 +205,20 @@ impl Sound {
 }
 
 impl Inner {
+    /// Where the player is, seconds.
+    fn place(&self) -> f64 {
+        self.begin.unwrap_or_else(|| self.audio.current_time())
+    }
+
+    fn goes_to_begin(&mut self) {
+        if self.audio.ready_state() == HtmlMediaElement::HAVE_NOTHING {
+            return;
+        }
+        if let Some(at) = self.begin.take() {
+            self.audio.set_current_time(at);
+        }
+    }
+
     /// Makes the way out at the first press, and wakes it at every other (a
     /// phone call stops it).
     fn wake(&mut self) {
@@ -185,7 +232,7 @@ impl Inner {
         }
     }
 
-    fn follow(&mut self, gain: f64) {
+    fn goes(&mut self, gain: f64) {
         if self.gain == gain {
             return;
         }

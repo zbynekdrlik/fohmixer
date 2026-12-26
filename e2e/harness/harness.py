@@ -196,6 +196,7 @@ Every process is stopped with SIGTERM and a bounded wait (spec I7). Prints
 
 import argparse
 import base64
+import datetime
 import json
 import math
 import os
@@ -217,6 +218,7 @@ import fake_companion
 import fake_iem
 import fake_presenter
 import impair
+import review_files
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # The forensics tool's own local time text (#43): the window the harness asks
@@ -306,6 +308,7 @@ def hub_config(
     mbc_link=None,
     listen=None,
     takes=False,
+    review=None,
 ):
     """The hub's ``fohmixer-hub.toml`` for the two hosts (layout polled fast) and
     the Pro-Q 4 screen on the simulated window backend (#71 PR E), with the
@@ -321,7 +324,7 @@ def hub_config(
     (#184), and ``[listen]`` on ``listen`` (its port) when given (#210: the
     band host's SimLive Listen devices; they ask this hub's ``http_port``
     whether they are selected), and ``[takes]`` for the site ``takes`` when
-    asked (#299)."""
+    asked (#299), and ``review``, the text of ``[review]`` (#320)."""
     text = (
         f"http_port = {http_port}\n"
         'layout = "layout.json"\n'
@@ -361,6 +364,8 @@ def hub_config(
         text += f'[presenter]\nurl = "{presenter}"\n'
     if takes:
         text += TAKES_TABLE
+    if review:
+        text += review
     return text
 
 
@@ -919,6 +924,8 @@ class Harness:
         self.iem_on = self.iem is not None
         # [takes] (#299): off until a test asks for it.
         self.takes_on = False
+        # [review] (#320): off, and no recording, until a test asks for it.
+        self.review_on = False
         self.presenter_fake = None
         if args.fake_presenter_port is not None:
             self.presenter_fake = fake_presenter.Child(args.fake_presenter_port)
@@ -995,6 +1002,7 @@ class Harness:
                     f"ws://127.0.0.1:{self.mbc_link_port}" if self.mbc else None,
                     self.listen,
                     self.takes_on,
+                    review_files.config(self.data) if self.review_on else None,
                 )
             )
 
@@ -1043,6 +1051,24 @@ class Harness:
         if self.hub is not None:
             self.hub.restart(False)
         return self.takes_on
+
+    def set_review(self, on):
+        """The hub's config with ``[review]`` and the test's recordings
+        (#320), or without both, written while the hub is stopped (its own
+        day's loudness and trims are other files); what the page can open."""
+        self.review_on = bool(on)
+        self.write_config()
+        today = datetime.date.today()
+        told = {}
+
+        def files():
+            if self.review_on:
+                told.update(review_files.write(self.data, today))
+            else:
+                review_files.clear(self.data, today)
+
+        self.hub.restart(False, files)
+        return {"review": self.review_on, "days": told.get("days", [])}
 
     def write_trims(self, files):
         """The hub's kept input trims (#319, its ``trim`` folder) replaced by
@@ -1249,6 +1275,8 @@ class Harness:
             return 200, {"iem": self.set_iem(on_of(body, "/hub/iem"))}
         if parts == ["hub", "takes"] and self.hub is not None:
             return 200, {"takes": self.set_takes(on_of(body, "/hub/takes"))}
+        if parts == ["hub", "review"] and self.hub is not None:
+            return 200, self.set_review(on_of(body, "/hub/review"))
         if parts == ["hub", "trim"] and self.hub is not None:
             self.write_trims(body["files"])
             return 200, {"ok": True}
