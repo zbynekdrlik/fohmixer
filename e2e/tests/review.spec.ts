@@ -327,8 +327,14 @@ test.describe("The recordings' page", () => {
   test("is as loud as it was in the hall", async ({ page }) => {
     await openRiver(page);
     await page.getByTestId("play").click();
-    await expect.poll(async () => (await heard(page)).db).toBeGreaterThan(-40);
-    const loud = (await heard(page)).db;
+    // The first readings are of a stretch the tone has not filled yet.
+    let loud = -200;
+    const isSteady = async () => {
+      const before = loud;
+      loud = (await heard(page)).db;
+      return loud > -40 && Math.abs(loud - before) < 0.05;
+    };
+    await expect.poll(isSteady).toBe(true);
     expect((await heard(page)).gain).toBeCloseTo(1, 2);
     // The PA 6 dB down; the bus before the tap, whose fader is in the sound
     // already; the band's mix muted.
