@@ -96,6 +96,32 @@ fn a_source_is_open_and_sounds_as_its_own_strip_does() {
 }
 
 #[test]
+fn a_microphone_with_a_target_is_heard_after_its_fader_and_mute() {
+    // Its reading is taken before them (an input point).
+    let mut mic = point("band", "Mic", 1);
+    mic.spec.target = Some(-14);
+    let key = ("band".to_string(), "live_set tracks 1".to_string());
+    let heard = |fader: Option<Fader>| {
+        let faders = fader.map(|f| (key.clone(), f)).into_iter().collect();
+        let items = [item("band", 1, Some(-200))];
+        let points = std::slice::from_ref(&mic);
+        sources_of(&[strip("band", "Mic")], points, &items, &faders)[0].sounds
+    };
+    let at = |mute: bool, volume: f64| {
+        Some(Fader {
+            volume: Some(volume),
+            ..muted(Some(mute))
+        })
+    };
+    // 0 dB.
+    assert!(heard(at(false, 0.85)));
+    assert!(!heard(at(true, 0.85)));
+    // The fader down.
+    assert!(!heard(at(false, 0.0)));
+    assert!(!heard(None));
+}
+
+#[test]
 fn a_place_is_counted_from_its_songs_start() {
     let cue = |name: &str, time: f64| Cue {
         name: name.into(),
