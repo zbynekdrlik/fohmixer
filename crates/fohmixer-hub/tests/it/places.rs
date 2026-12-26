@@ -109,12 +109,14 @@ fn a_page_never_sees_a_neighbour_when_the_track_order_changes() {
         let rig = rig().await;
         let mut page = rig.hub.client().await;
         page.instance_state("mbc", true, None, LIMIT).await;
-        let key = page.sub_key("mbc", FIRST, "value", false).await;
+        assert_eq!(shown(&mut page, FIRST).await, json!(HAND_1));
+        let key = format!("mbc|{FIRST}|value|false");
         let old = rev(&rig.hub).await;
-        page.clear();
 
         run(rig.dir.path(), Ask::On(rig.other.port)).unwrap();
         page.instance_state("mbc", false, None, LIMIT).await;
+        // What came before the offline is the first mixer's own.
+        page.clear();
         // In arrival order: the new layout is out before the instance is
         // online again, and until then no value goes under the old numbers.
         let mut newest = old;
