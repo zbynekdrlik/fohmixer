@@ -1160,11 +1160,13 @@ impl Validator {
 }
 
 mod lufs;
+mod review;
 use lufs::OUTSIDE_GLOBAL;
 pub use lufs::{
     LUFS_TARGET_MAX, LUFS_TARGET_MIN, LufsKind, LufsPoint, LufsSpec, READOUT_LABEL_MAX,
     lufs_target_ok, readouts,
 };
+pub use review::ReviewStrip;
 
 #[cfg(test)]
 mod tests;

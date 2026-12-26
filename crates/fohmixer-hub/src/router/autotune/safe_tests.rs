@@ -58,6 +58,7 @@ fn layout(rev: u64, autotune: Vec<AutotuneTarget>) -> RouterMsg {
         autotune,
         lufs: Vec::new(),
         claps: None,
+        review: Vec::new(),
     }
 }
 

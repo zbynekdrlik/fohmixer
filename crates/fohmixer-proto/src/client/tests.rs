@@ -1056,6 +1056,23 @@ fn api_bodies_round_trip() {
             sent: 120,
             polls: 9,
         },
+        review: Some(crate::review::ReviewStatus {
+            recording: true,
+            why: None,
+            file: Some("song-2026-12-27-101500123".into()),
+            song: Some("012 First Song".into()),
+            seconds: 61,
+            gaps: crate::review::ReviewGaps {
+                lead_ms: 320,
+                holes: 1,
+                hole_ms: 1000,
+                dropped: 50,
+            },
+            files: 3,
+            used_bytes: 3_000_000,
+            free_bytes: Some(200_000_000_000),
+            error: None,
+        }),
         takes: Some(crate::takes::TakesStatus {
             instance: "band".into(),
             phase: crate::takes::TakesPhase::Recording,
@@ -2294,11 +2311,13 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         listen: crate::listen::ListenStatus::default(),
         claps: crate::claps::ClapsStatus::default(),
         takes: None,
+        review: None,
         stream_proof: StreamProofStatus::default(),
     };
     let mut json = serde_json::to_value(&status).unwrap();
     assert!(json.get("link").is_none(), "no [link]: no field");
     assert!(json.get("takes").is_none(), "no [takes]: no field");
+    assert!(json.get("review").is_none(), "no [review]: no field");
     assert_eq!(
         json["sectors"],
         json!({"rev": 9, "layouts": 1, "strips": 1, "unknown": 0,
