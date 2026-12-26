@@ -103,6 +103,9 @@ async function listenIn(page: Page) {
 
 const heard = (page: Page): Promise<{ gain: number; db: number }> => page.evaluate(() => (window as any).heard());
 
+/** The level of the tone in the test's recordings, once it has built up (the first 0.2 s of a file are quieter). */
+const TONE_DB = -25.3;
+
 /**
  * Waits until a day's first song is open, with nothing of it on its way any
  * more: WebKit reports a read that leaving the page ends as a page error.
@@ -327,24 +330,17 @@ test.describe("The recordings' page", () => {
   test("is as loud as it was in the hall", async ({ page }) => {
     await openRiver(page);
     await page.getByTestId("play").click();
-    // The first readings are of a stretch the tone has not filled yet.
-    let loud = -200;
-    const isSteady = async () => {
-      const before = loud;
-      loud = (await heard(page)).db;
-      return loud > -40 && Math.abs(loud - before) < 0.05;
-    };
-    await expect.poll(isSteady).toBe(true);
+    await expect.poll(async () => Math.abs((await heard(page)).db - TONE_DB)).toBeLessThan(0.5);
     expect((await heard(page)).gain).toBeCloseTo(1, 2);
     // The PA 6 dB down; the bus before the tap, whose fader is in the sound
     // already; the band's mix muted.
     await seek(page, 64);
     await expect(db(page, "PA")).toHaveText("−6.0");
     await expect.poll(async () => (await heard(page)).gain).toBeCloseTo(10 ** (-6 / 20), 2);
-    await expect.poll(async () => Math.abs((await heard(page)).db - (loud - 6))).toBeLessThan(0.5);
+    await expect.poll(async () => Math.abs((await heard(page)).db - (TONE_DB - 6))).toBeLessThan(0.5);
     await seek(page, 78);
     await expect.poll(async () => (await heard(page)).gain).toBeCloseTo(1, 2);
-    await expect.poll(async () => Math.abs((await heard(page)).db - loud)).toBeLessThan(0.5);
+    await expect.poll(async () => Math.abs((await heard(page)).db - TONE_DB)).toBeLessThan(0.5);
     await seek(page, 183);
     await expect.poll(async () => (await heard(page)).db).toBeLessThan(-90);
     await expect(page.getByTestId("time")).toHaveText(/^3:0[2-8]$/);
