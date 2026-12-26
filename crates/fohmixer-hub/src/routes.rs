@@ -9,7 +9,8 @@
 //! `role::route_role` (the table `role::API_PATHS` lists them), enforced by
 //! `role::role_gate` on every matched API route, so a route added without a decision is refused to
 //! everyone; an MBC login gets 403 `ROLE` on an engineer-only route, and
-//! its layout and status hold only the Live set `mbc`.
+//! its layout and status hold only the Live set `mbc`; a review login (#320)
+//! gets it on every route but the recordings' ([`review`]).
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -35,6 +36,7 @@ pub mod answer;
 pub mod automation_gate;
 pub mod before;
 pub mod lufs;
+pub mod review;
 pub mod role;
 pub mod scene;
 pub mod stream_proof;
@@ -394,6 +396,7 @@ pub fn api_routes(hub: Hub) -> Router<Hub> {
         .route("/api/lufs/history", get(lufs::get_history))
         .route("/api/lufs/days", get(lufs::get_days))
         .route("/api/trim/days", get(trim::get_days))
+        .merge(review::routes())
         .route(
             "/api/scene",
             // 1 KiB, a literal for cargo-mutants (a name is 64 characters).
@@ -515,6 +518,7 @@ mod tests {
     use fohmixer_proto::roles::Role;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+    use wstack_login::{LOGIN, LOGOUT, SESSION};
 
     /// The router as a LAN client reaches it: the peer address the
     /// listener inserts (`ConnectInfo`; without one the Access check takes
@@ -939,6 +943,49 @@ mod tests {
         // Without a login: 401 as before, never 403.
         let response = get_path("/api/songmap?instance=band").await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        hub.stop();
+    }
+
+    /// Every route for every login (#320): what a login does not open is 403
+    /// before its handler, whatever the method, and the rest reaches it.
+    #[tokio::test]
+    async fn each_login_opens_its_own_routes_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = crate::test_hub(dir.path());
+        for role in Role::ALL {
+            let mut opened = Vec::new();
+            // The logout is everyone's, and would end the walk's own login.
+            for path in API_PATHS.iter().filter(|path| **path != LOGOUT) {
+                for request in [Request::get(*path), Request::post(*path)] {
+                    let response = send_as(&hub, role, request).await;
+                    let status = response.status();
+                    if status == StatusCode::METHOD_NOT_ALLOWED {
+                        continue;
+                    }
+                    let body = body_bytes(response).await;
+                    let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                    let refused = status == StatusCode::FORBIDDEN && body["code"] == "ROLE";
+                    let own = !super::role::refused(route_role(path), Some(role));
+                    assert_eq!(refused, !own, "{role:?} {path}: {status}");
+                    if own && !opened.contains(path) {
+                        opened.push(*path);
+                    }
+                }
+            }
+            if role == Role::Review {
+                let recordings = [
+                    review::DAYS,
+                    review::SONGS,
+                    review::HISTORY,
+                    review::SOUND,
+                    review::LOOKS,
+                ];
+                let mut only = vec!["/api/version", "/api/client-error", "/api/client-report"];
+                only.extend([LOGIN, SESSION, "/api/auth"]);
+                only.extend(recordings);
+                assert_eq!(opened, only);
+            }
+        }
         hub.stop();
     }
 

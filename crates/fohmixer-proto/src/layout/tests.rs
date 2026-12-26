@@ -1408,6 +1408,9 @@ fn the_review_strips_are_every_strips_track_once_with_its_label_and_kind() {
             kind,
         };
     let track = |name: &str| Anchor::Track { name: name.into() };
+    let with = layout.strips_by_track();
+    let labels: Vec<_> = with.iter().map(|(_, s)| s.label.as_deref()).collect();
+    assert_eq!(labels, [Some("Vox 1"), None, None, None]);
     assert_eq!(
         layout.review_strips(),
         vec![

@@ -53,12 +53,12 @@ async fn the_history_of_earlier_runs_is_served_and_an_mbc_login_reaches_only_its
         ),
     )
     .unwrap();
-    // Past the 14 days: deleted at the start.
+    // Past the year: deleted at the start.
     let old = fohmixer_hub::day_files::file_name(
         "lufs",
-        fohmixer_hub::day_files::date_of(now - 20 * DAY),
+        fohmixer_hub::day_files::date_of(now - 370 * DAY),
     );
-    std::fs::write(lufs.join(&old), line(now - 20 * DAY, "band", -230) + "\n").unwrap();
+    std::fs::write(lufs.join(&old), line(now - 370 * DAY, "band", -230) + "\n").unwrap();
 
     let hub = TestHub::start(Vec::new(), dir.path()).await;
     let path = format!(

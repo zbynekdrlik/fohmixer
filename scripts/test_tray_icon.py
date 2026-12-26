@@ -1,5 +1,5 @@
 """Tests for scripts/tray_icon.py: the committed tray icon is the drawn one,
-and its .ico structure is what Tauri's build step and Windows read (#39)."""
+and its .ico structure is what the resource compiler and Windows read (#39)."""
 
 from __future__ import annotations
 

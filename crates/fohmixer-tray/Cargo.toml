@@ -5,48 +5,40 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "fohmixer tray on the Ableton and MBC PCs (Tauri 2): the hub's state, Open fohmixer or its app window, Copy URL; no server (#39, #280)"
+description = "fohmixer tray on the Ableton and MBC PCs: the hub's state, Open fohmixer or its app window, Copy URL; no server (#39, #280)"
 default-run = "fohmixer-tray"
 
-# The decisions (arguments, the hub's links from its config, the version
-# poll, the tooltip and the menu) build and are tested on every platform;
-# the Tauri glue is Windows-only (src/tray.rs), as iemmixer's iem-tray.
+# The decisions (arguments, the hub's links from its config, the picture, the
+# words and the menu, the app window) build and are tested on every platform;
+# the glue is Windows-only (src/tray.rs).
 [dependencies]
 # The version the tray itself runs, and the hub's /api/version answer.
 fohmixer-proto = { path = "../fohmixer-proto" }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
 # The hub's config (read only; the same toml crate and features as the hub).
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
-# GET http://127.0.0.1:<http_port>/api/version (plain HTTP on the PC: no TLS).
-ureq = { version = "3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# The icon beside the clock (#323), as in our other programs with one: its
+# menu, one in a session, the clipboard, the browser, the question to the hub.
+# Not on Linux, where it needs GTK.
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.9.2" }
 tracing = "0.1"
-tauri = { version = "2.12", features = ["tray-icon"] }
-# A second start hands its arguments to the running tray: `--exit` ends it
-# (the install's graceful stop, spec I7), anything else is ignored.
-tauri-plugin-single-instance = "2.4"
-# Open fohmixer: the hub's local URL in the default browser.
-tauri-plugin-opener = "2"
-# Copy URL: the public URL to the clipboard.
-tauri-plugin-clipboard-manager = "2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
 # %LOCALAPPDATA% for the log folder.
 dirs = "6.0"
 # Open with an app command (#280): find the open app window (its title and
-# its process's image) and bring it to the front; the icon's shown choice in
-# `HKCU\Control Panel\NotifyIconSettings` (#280, `crate::promote`).
-windows = { version = "0.61", features = [
+# its process's image) and bring it to the front.
+windows = { version = "0.62", features = [
     "Win32_Foundation",
-    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# The exe's own icon, version and manifest (build.rs).
 [target.'cfg(windows)'.build-dependencies]
-tauri-build = { version = "2.7", features = [] }
+winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

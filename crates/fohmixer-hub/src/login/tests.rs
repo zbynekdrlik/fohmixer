@@ -21,6 +21,7 @@ fn pin(role: Role) -> &'static str {
     match role {
         Role::Engineer => "2468",
         Role::Mbc => "1357",
+        Role::Review => "8642",
     }
 }
 
@@ -96,8 +97,9 @@ async fn a_pin_lets_its_role_in_until_it_logs_out() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
     // Set by the command line while the hub runs.
-    set(&hub, Role::Engineer);
-    set(&hub, Role::Mbc);
+    for role in Role::ALL {
+        set(&hub, role);
+    }
     let (status, _, _) = enter(&hub, json!({"pin": "0000"})).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     for role in Role::ALL {

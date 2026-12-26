@@ -272,6 +272,7 @@ pub fn pin(role: Role) -> &'static str {
     match role {
         Role::Engineer => "2468",
         Role::Mbc => "1357",
+        Role::Review => "8642",
     }
 }
 
@@ -361,7 +362,7 @@ pub async fn send(addr: SocketAddr, request: &str) -> (u16, String, Value) {
     (code, head.to_string(), json)
 }
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// A message of either kind, as it arrived ([`Client::next_any`]).
 #[derive(Debug)]

@@ -112,16 +112,6 @@ pub struct PollPorts<K> {
     same: fn(&K, &K) -> bool,
 }
 
-fn equal<K: PartialEq>(a: &K, b: &K) -> bool {
-    a == b
-}
-
-impl<K: Ord + Clone> Default for PollPorts<K> {
-    fn default() -> Self {
-        Self::with_same(equal::<K>)
-    }
-}
-
 /// The move window.
 fn window() -> Duration {
     Duration::from_millis(MOVE_EVERY_MS)

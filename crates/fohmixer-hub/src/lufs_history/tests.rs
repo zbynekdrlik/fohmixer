@@ -1,5 +1,5 @@
 use super::*;
-use crate::rules::lufs::history::{encode, minute_of};
+use crate::rules::lufs::history::{PointMinute, encode, minute_of};
 use fohmixer_proto::lufs::SILENT_TENTHS;
 
 /// 2026-11-15 10:00:00 UTC.
@@ -26,7 +26,7 @@ fn date(y: i32, m: u8, d: u8) -> UtcDate {
 fn line(m: i64, slots: &[i16]) -> String {
     MinuteLine {
         m,
-        points: vec![crate::rules::lufs::history::PointMinute {
+        points: vec![PointMinute {
             instance: "band".into(),
             target: VOX.into(),
             values: encode(slots),
@@ -38,8 +38,9 @@ fn line(m: i64, slots: &[i16]) -> String {
 }
 
 #[test]
-fn the_limits_are_fourteen_days_32_mb_and_a_queue_of_64() {
-    assert_eq!(KEEP_DAYS, 14);
+fn the_limits_are_a_year_two_weeks_listed_32_mb_and_a_queue_of_64() {
+    assert_eq!(KEEP_DAYS, 365);
+    assert_eq!(LISTED_DAYS, 15);
     assert_eq!(DAY_CAP, 33_554_432);
     assert_eq!(QUEUE, 64);
     assert_eq!(FOLDER, "lufs");
@@ -47,7 +48,7 @@ fn the_limits_are_fourteen_days_32_mb_and_a_queue_of_64() {
     assert_eq!(
         LIMITS,
         Limits {
-            keep_days: 14,
+            keep_days: 365,
             day_cap: 33_554_432
         }
     );
@@ -159,7 +160,7 @@ fn a_window_carries_the_fader_from_the_day_files_and_from_ram_beside_the_reading
     faders[1] = HOLE;
     let with_f = MinuteLine {
         m: T0 - 120_000,
-        points: vec![crate::rules::lufs::history::PointMinute {
+        points: vec![PointMinute {
             instance: "band".into(),
             target: VOX.into(),
             values: encode(&[-240; 60]),
@@ -322,6 +323,31 @@ fn the_days_hold_only_the_points_spans_newest_first_with_the_unwritten_minute() 
     );
     assert!(history.days("band", "live_set tracks 9").is_empty());
     assert!(LufsHistory::off().days("band", VOX).is_empty());
+}
+
+#[test]
+fn a_kept_day_past_the_list_still_answers_its_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let day_ms = 86_400_000;
+    // One day more than is listed, the oldest first.
+    let back = |days: i64| T0 - days * day_ms;
+    for days in (0..=LISTED_DAYS as i64).rev() {
+        let name = day_files::file_name(STEM, day_files::date_of(back(days)));
+        std::fs::write(dir.path().join(name), line(back(days), &[-230; 60]) + "\n").unwrap();
+    }
+    let (history, _rx) = LufsHistory::channel(Some(dir.path().to_path_buf()), 8);
+    let listed: Vec<i64> = history
+        .days("band", VOX)
+        .iter()
+        .map(|day| day.first_ms)
+        .collect();
+    let newest: Vec<i64> = (0..LISTED_DAYS as i64).map(back).collect();
+    assert_eq!(listed, newest);
+    let oldest = back(LISTED_DAYS as i64);
+    let series = history
+        .history("band", VOX, oldest, oldest + 60_000)
+        .unwrap();
+    assert_eq!(series.values[0], Some(-230));
 }
 
 #[test]
@@ -570,4 +596,67 @@ fn a_window_whose_set_is_never_known_sends_no_transport_or_song() {
     assert_eq!(series.play.len(), 7);
     assert_eq!(series.play[6], Some(false));
     assert_eq!(series.song.len(), 7);
+}
+
+#[test]
+fn a_minute_is_in_its_file_once_its_burst_is_flushed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (events, _records) = EventLog::channel(8);
+    let mut writer = LufsWriter::new(dir.path().to_path_buf(), LIMITS, events);
+    writer.take(MinuteLine::parse(&line(minute_of(T0), &[-230; 60])).unwrap());
+    let kept = || std::fs::read_to_string(dir.path().join("lufs-2026-11-15.jsonl")).unwrap();
+    assert_eq!(kept(), "", "buffered");
+    writer.flush();
+    assert_eq!(kept().lines().count(), 1);
+}
+
+#[test]
+fn only_the_minutes_a_window_touches_are_decoded() {
+    let window = (T0, end_of(T0, 3));
+    assert_eq!(window.1, T0 + 3000);
+    let at = [T0 - 60_000, T0 - 59_999, T0 + 2999, T0 + 3000, T0 + 60_000];
+    let touched = at.map(|m| touches(m, window));
+    assert_eq!(touched, [false, true, true, false, false]);
+}
+
+#[test]
+fn several_points_seconds_come_unbucketed_from_the_files_and_the_hour() {
+    let keys = "live_set tracks 7";
+    let dir = tempfile::tempdir().unwrap();
+    let point = |target: &str, reading: i16, fader: Option<i16>| PointMinute {
+        instance: "band".into(),
+        target: target.into(),
+        values: encode(&[reading; 60]),
+        faders: fader.map(|f| encode(&[f; 60])),
+    };
+    let minute = MinuteLine {
+        m: T0 - 60_000,
+        points: vec![point(VOX, -200, Some(-30)), point(keys, -310, None)],
+        sets: Vec::new(),
+    };
+    let path = dir
+        .path()
+        .join(day_files::file_name(STEM, date(2026, 11, 15)));
+    std::fs::write(path, minute.text() + "\n").unwrap();
+    let (history, _rx) = LufsHistory::channel(Some(dir.path().to_path_buf()), 4);
+    history.sample(T0, || vec![with_fader("band", VOX, Some(-190), Some(0))]);
+    let points = [("band", VOX), ("band", keys), ("band", "live_set tracks 9")];
+    let points = points.map(|(instance, target)| (instance.to_string(), target.to_string()));
+    let all = history.seconds(&points, T0 - 2000, T0 + 1000).unwrap();
+    let of = |readings: [i16; 3], faders: [i16; 3]| Seconds {
+        readings: readings.to_vec(),
+        faders: faders.to_vec(),
+    };
+    assert_eq!(
+        all,
+        [
+            of([-200, -200, -190], [-30, -30, 0]),
+            of([-310, -310, HOLE], [HOLE; 3]),
+            of([HOLE; 3], [HOLE; 3]),
+        ]
+    );
+    // A minute that only touches the window gives it nothing.
+    let after = history.seconds(&points[..1], T0 - 180_000, T0 - 60_000);
+    assert!(after.unwrap()[0].readings.iter().all(|r| *r == HOLE));
+    assert!(history.seconds(&points, T0, T0).is_err());
 }

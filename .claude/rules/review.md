@@ -4,11 +4,22 @@ paths:
   - "crates/fohmixer-hub/src/review/**"
   - "crates/fohmixer-hub/src/router/review.rs"
   - "crates/fohmixer-hub/src/router/review/**"
+  - "crates/fohmixer-hub/src/routes/review.rs"
   - "crates/fohmixer-hub/src/listen/slots.rs"
   - "crates/fohmixer-hub/src/listen/slots/**"
   - "crates/fohmixer-hub/tests/it/review.rs"
+  - "crates/fohmixer-hub/tests/it/review_reads.rs"
   - "crates/fohmixer-proto/src/review.rs"
+  - "crates/fohmixer-proto/src/review/**"
   - "crates/fohmixer-proto/src/layout/review.rs"
+  - "crates/fohmixer-ui/review.css"
+  - "crates/fohmixer-ui/src/behave/review.rs"
+  - "crates/fohmixer-ui/src/behave/review/**"
+  - "crates/fohmixer-ui/src/pages/review.rs"
+  - "crates/fohmixer-ui/src/pages/review/**"
+  - "crates/fohmixer-ui/src/store/live/review.rs"
+  - "e2e/harness/review_files.py"
+  - "e2e/tests/review.spec.ts"
 ---
 
 # The recording of the band's mix with its faders (#320)
@@ -24,6 +35,19 @@ What is recorded and when is in the ticket's ROZHODNUTÉ comments of 25.12.2026 
 - **Listening costs Live only while a file is written** (the rack is on then); the values are followed all the time the hub runs, one listener a fader and mute, shared with the pages.
 - **A mute on the way when a song starts is no recording of it until it opens**, the next song's too: the file then starts where the song is, not at its beginning.
 - **A hub stopped while it writes a file leaves the Listen rack on** (its LOM queue ends with it, as for a page that listens); the end of the next recording switches it off.
+
+## The page
+
+`/review`, the owner's approved `docs/mockups/service-review-v2.html`: the same bundle, the hub's `GET /api/review/*` and nothing else. What is not in the code:
+
+- **Two keys of `[review]` are the page's:** `services = ["sun 10:00", "thu 19:00"]` (the default; the PC's own local time) tells the rehearsal's songs from the service's: a song that starts more than five minutes before it is the rehearsal's, and a day without a service is one block. `backing = "<label>"` names the strip of the backing tracks; without it, or without a LUFS device on that track, the page says that no loudness of them is known.
+- **The PIN is set on the PC as the other two are,** by the band user: `fohmixer-hub pin set-review`. No two PINs may be equal.
+- **Nothing it shows is made up.** A recording has no strip's level, so the meters stay empty (the mockup drew them); it has no time signature, so a bar is four beats from the song's locator, and a song in 3/4 or 6/8 counts bars Live does not. A fader whose Live went away stands where it stood, dimmed. The loudness history keeps a year of days (`KEEP_DAYS`), as `[review] keep_days` by default: a recording kept longer loses the numbers beside its faders and the backing tracks' card, the mics' verdict stays. The graph's list of days looks through the newest 15 files only (`LISTED_DAYS`): each is read whole.
+- **Who set a fader is told only since the song began:** the history says nothing of who had set what it starts with.
+- **The strip is the surface's own** (`StripView` with `read_only`), fed by a `LiveStore` that is never started. A new thing on a strip that asks Live for a value shows as waiting here, or needs `read_only`.
+- **The gain is on a WebAudio node,** never the player's `volume`, which iPadOS ignores; it follows every fader and mute from the tapped track on. A way above 0 dB is played at 0 dB at its loudest place and everything else by as much lower.
+- **Ogg Opus plays on iOS and iPadOS from 18.4 on.** An older one gets a sentence that says so, no decoder of ours.
+- **Its tests** make their recordings with `e2e/harness/review_files.py` (`POST /hub/review {"on": true}`; the mockup's own service, one steady tone as the sound, so a change of what is heard is the page's gain). Locally the hub needs the third PIN too (`pin set-review`, `E2E_REVIEW_PIN`).
 
 ## The files
 

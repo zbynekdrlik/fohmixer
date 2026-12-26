@@ -94,6 +94,12 @@
 //! keep_days = 365        # the defaults: the oldest day goes first,
 //! max_gb = 60            # at either limit
 //! min_free_gb = 20       # with less free on the disk nothing is recorded
+//! services = ["sun 10:00", "thu 19:00"]  # the defaults, this machine's
+//!                        # local time: what starts more than 5 minutes
+//!                        # before one that day is the rehearsal's
+//! backing = "BACKING"    # the backing tracks' strip by its label, with a
+//!                        # LUFS device on its track; without it the review
+//!                        # does not say how loud they were
 //! ```
 //!
 //! Every key is optional; a missing file is the defaults. `allowed_hosts`
@@ -111,9 +117,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
+use jiff::civil::Weekday;
 use serde::Deserialize;
 
 pub use crate::plugwin::capture::Capture;
+pub use crate::review::times::ServiceTime;
 
 mod link;
 pub use link::{LinkCfg, is_link_url};
@@ -553,6 +561,16 @@ pub struct ReviewCfg {
     /// With less than this free on the disk nothing is recorded.
     #[serde(default = "default_review_free_gb")]
     pub min_free_gb: u32,
+    /// When a service starts, `"sun 10:00"`, in this machine's local time:
+    /// the review's page tells the rehearsal's songs from the service's by
+    /// it. None at all: a day is one block.
+    #[serde(default = "default_review_services")]
+    pub services: Vec<ServiceTime>,
+    /// The strip of the backing tracks, by the label it shows, with a LUFS
+    /// device on its track (`+LUFS`): the review's page says how loud they
+    /// were before their fader. None: it says nothing of them.
+    #[serde(default)]
+    pub backing: Option<String>,
 }
 
 /// A track of `[review]` `path`: its Live instance and its name.
@@ -573,6 +591,14 @@ fn default_review_gb() -> u32 {
 
 fn default_review_free_gb() -> u32 {
     20
+}
+
+/// The Sunday service and the Thursday one.
+fn default_review_services() -> Vec<ServiceTime> {
+    vec![
+        ServiceTime::new(Weekday::Sunday, 10, 0),
+        ServiceTime::new(Weekday::Thursday, 19, 0),
+    ]
 }
 
 impl ReviewCfg {
@@ -617,6 +643,9 @@ impl ReviewCfg {
                 "[review] folder {}: a whole path is needed",
                 self.folder.display()
             );
+        }
+        if self.backing.as_ref().is_some_and(|b| b.trim().is_empty()) {
+            bail!("[review] backing: a strip's label is needed");
         }
         if self.keep_days == 0 || self.max_gb == 0 {
             bail!("[review] keep_days and max_gb: at least 1");
@@ -2214,6 +2243,12 @@ mod tests {
             }
         );
         assert!(Config::parse("[claps]\nport = 0\ndevice_port = 0\n", &data()).is_ok());
+        // As many pitches as there may be, up to the highest one.
+        let most = "[claps]\nnotes = [1, 2, 3, 4, 5, 6, 7, 127]\n";
+        assert_eq!(
+            Config::parse(most, &data()).unwrap().claps.notes,
+            [1, 2, 3, 4, 5, 6, 7, 127]
+        );
     }
 
     #[test]
@@ -2359,6 +2394,11 @@ folder = '{}'
             keep_days: 365,
             max_gb: 60,
             min_free_gb: 20,
+            services: vec![
+                ServiceTime::new(Weekday::Sunday, 10, 0),
+                ServiceTime::new(Weekday::Thursday, 19, 0),
+            ],
+            backing: None,
         };
         assert_eq!(review(""), Some(plain.clone()));
         assert_eq!(plain.tap(), Some(1));
@@ -2372,6 +2412,11 @@ folder = '{}'
             (other.keep_days, other.max_gb, other.min_free_gb),
             (30, 5, 0)
         );
+        let named = review("services = [\"sat 18:30\"]\nbacking = \"BACKING\"").unwrap();
+        let saturday = ServiceTime::new(Weekday::Saturday, 18, 30);
+        assert_eq!(named.services, [saturday]);
+        assert_eq!(named.backing.as_deref(), Some("BACKING"));
+        assert_eq!(review("services = []").unwrap().services, []);
     }
 
     #[test]
@@ -2435,6 +2480,9 @@ folder = '{}'
                 "[review] keep_days and max_gb",
             ),
             (review_text("max_gb = 0"), "[review] keep_days and max_gb"),
+            (review_text("backing = \" \""), "[review] backing"),
+            (review_text("services = [\"sun\"]"), "a service time is"),
+            (review_text("services = \"sun 10:00\""), "invalid type"),
             (review_text("[listen]\nport = 0"), "[review] needs Listen"),
         ] {
             let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());

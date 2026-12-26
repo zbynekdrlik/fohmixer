@@ -62,17 +62,26 @@ async fn get(hub: &Hub, path: &str, role: Option<Role>) -> (StatusCode, Value) {
 /// The summary at `path` once it counts `n` controls (the writer thread
 /// may still be writing).
 async fn summary_with(hub: &Hub, path: &str, n: usize) -> Value {
+    summary_once(hub, path, |body| {
+        body["controls"].as_array().map(Vec::len) == Some(n)
+    })
+    .await
+}
+
+/// The summary once it is `there`: the uses are written behind the answer to
+/// their batch.
+async fn summary_once(hub: &Hub, path: &str, there: impl Fn(&Value) -> bool) -> Value {
     let mut last = Value::Null;
     for _ in 0..200 {
         let (status, body) = get(hub, path, Some(Role::Engineer)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        if body["controls"].as_array().map(Vec::len) == Some(n) {
+        if there(&body) {
             return body;
         }
         last = body;
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("the summary never counted {n} controls: {last}");
+    panic!("the summary never got there: {last}");
 }
 
 fn batch(automation: bool, control: &str) -> String {
@@ -226,13 +235,17 @@ async fn a_looping_page_is_answered_204_and_kept_within_its_budget_of_uses() {
             StatusCode::NO_CONTENT
         );
     }
-    let summary = summary_with(&hub, "/api/ui-usage/summary", 3).await;
-    let counts: Vec<u64> = summary["controls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| c["count"].as_u64().unwrap())
-        .collect();
+    let counts_in = |summary: &Value| -> Vec<u64> {
+        let controls = summary["controls"].as_array().unwrap();
+        let count = |c: &Value| c["count"].as_u64().unwrap();
+        controls.iter().map(count).collect()
+    };
+    // The third batch is seen while it is still being written.
+    let summary = summary_once(&hub, "/api/ui-usage/summary", |body| {
+        counts_in(body).iter().sum::<u64>() >= 600
+    })
+    .await;
+    let counts = counts_in(&summary);
     // 600 uses a minute: three batches whole, the fourth refused.
     assert_eq!(counts, vec![200, 200, 200]);
     assert_eq!(summary["over_budget"], 200);

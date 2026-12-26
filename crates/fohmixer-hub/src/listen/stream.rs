@@ -195,7 +195,7 @@ async fn connection(mut socket: TcpStream, listen: &Listen) -> &'static str {
     loop {
         // Only an unfinished chunk needs the stall check's timer; an idle
         // connection (no bytes waiting) just waits.
-        let unfinished = conn.reader.buffered() > 0;
+        let unfinished = conn.reader.buffered() != 0;
         let read = if unfinished {
             tokio::time::timeout(STALL_CHECK, socket.read(&mut buf))
                 .await

@@ -18,7 +18,7 @@ use anyhow::{Context, bail, ensure};
 use fohmixer_proto::trim::{KeptLine, MicLine, text};
 use serde_json::Value;
 
-use super::{FOLDER, day_path, kept_lines, put};
+use super::{FOLDER, day_path, kept_lines, kept_text, put};
 use crate::day_files::{self, UtcDate};
 use crate::rules::lufs::history::{HOLE, MINUTE_MS, MinuteLine, SetSlots, playing_of, song_number};
 use crate::rules::lufs::verdict::{Judge, Mic, counts};
@@ -192,11 +192,8 @@ fn told(line: &MicLine) -> String {
 pub fn run(data: &Path, ask: &Ask) -> anyhow::Result<String> {
     let dir = data.join(FOLDER);
     let day = day_files::ymd(ask.day);
-    let kept = match std::fs::read_to_string(day_path(&dir, ask.day)) {
-        Ok(text) => kept_lines(&text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(error).context("the day's kept file cannot be read"),
-    };
+    let kept = kept_text(&day_path(&dir, ask.day)).context("the day's kept file cannot be read")?;
+    let kept = kept_lines(&kept);
     ensure!(
         !kept.iter().any(|line| matches!(line, KeptLine::Mic(_))),
         "{day} has its lines already; nothing is written"

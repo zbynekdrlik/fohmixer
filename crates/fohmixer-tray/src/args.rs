@@ -1,8 +1,7 @@
 //! The tray's command line: `fohmixer-tray.exe [--data <folder>]` runs the
-//! tray; `fohmixer-tray.exe --exit` asks a running tray to exit (the
+//! tray; `fohmixer-tray.exe --exit` ends the running tray of its session (the
 //! installer's `\fohmixer\fohmixer-tray-stop` task runs it in the band user's
-//! session; the single-instance plugin hands the arguments to the running
-//! tray, [`is_exit_request`]).
+//! session).
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -46,12 +45,6 @@ where
         (true, Some(_)) => Err(format!("{EXIT_FLAG} takes no other argument")),
         (false, data_dir) => Ok(Command::Run { data_dir }),
     }
-}
-
-/// Whether a second start's whole command line (the program name first, as
-/// the single-instance plugin passes it) asks the running tray to exit.
-pub fn is_exit_request(argv: &[String]) -> bool {
-    parse(argv.iter().skip(1).cloned()) == Ok(Command::Exit)
 }
 
 /// The hub's data folder, found as the hub finds it: `--data`, else
@@ -136,32 +129,6 @@ mod tests {
             parse(args(&["x"])),
             Err("argument refused: \"x\"".to_string())
         );
-    }
-
-    #[test]
-    fn a_second_start_with_exit_is_an_exit_request() {
-        assert!(is_exit_request(&args(&[
-            r"C:\app\fohmixer-tray.exe",
-            "--exit"
-        ])));
-    }
-
-    #[test]
-    fn a_second_start_without_exit_is_not_an_exit_request() {
-        assert!(!is_exit_request(&args(&[r"C:\app\fohmixer-tray.exe"])));
-        assert!(!is_exit_request(&args(&[
-            r"C:\app\fohmixer-tray.exe",
-            "--data",
-            "x"
-        ])));
-        assert!(!is_exit_request(&args(&[
-            r"C:\app\fohmixer-tray.exe",
-            "--exit",
-            "x"
-        ])));
-        // The program name itself is never read as a flag.
-        assert!(!is_exit_request(&args(&["--exit"])));
-        assert!(!is_exit_request(&[]));
     }
 
     #[test]

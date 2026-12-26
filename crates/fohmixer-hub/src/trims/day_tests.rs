@@ -194,6 +194,18 @@ fn the_day_is_written_once_and_never_over_a_kept_one() {
 }
 
 #[test]
+fn a_kept_day_that_cannot_be_read_stops_the_build() {
+    let dir = data();
+    let ask = asked(&["2026-12-20", "09:00", "09:04"]);
+    let path = day_path(&dir.path().join(FOLDER), ask.day);
+    std::fs::create_dir(dir.path().join(FOLDER)).unwrap();
+    std::fs::write(&path, b"\xff\n").unwrap();
+    let why = run(dir.path(), &ask).unwrap_err().to_string();
+    assert!(why.contains("kept file cannot be read"), "{why}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"\xff\n");
+}
+
+#[test]
 fn a_day_that_cannot_be_built_says_why_and_writes_nothing() {
     let dir = data();
     let short = asked(&["2026-12-20", "09:00", "09:01"]);

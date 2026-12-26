@@ -324,3 +324,26 @@ fn a_refused_write_is_answered_by_a_failed_ack_and_anything_else_by_an_error() {
         server(json!({"type": "error", "message": "role"}))
     );
 }
+
+/// A review login has no socket (#320, `role_gate`): were one ever its, it
+/// would read and write nothing.
+#[test]
+fn a_review_login_sends_and_hears_nothing() {
+    for wire in [
+        json!({"type": "ping", "n": 1, "t": 1.0}),
+        json!({"type": "sub", "instance": "mbc", "target": "live_set", "prop": "tempo",
+            "display": true}),
+    ] {
+        assert_eq!(inbound(Role::Review, &client(wire)), Err(REFUSED));
+    }
+    for instance in ["band", "master", "mbc"] {
+        assert_eq!(inbound(Role::Review, &set_to(instance)), Err(REFUSED));
+    }
+    for wire in [
+        json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "S"}),
+        json!({"type": "sectors", "doc": {"rev": 1, "sectors": {}}}),
+        json!({"type": "values", "items": [{"sub": "mbc|live_set|tempo|false", "value": 1}]}),
+    ] {
+        assert_eq!(outbound(Role::Review, server(wire.clone())), None, "{wire}");
+    }
+}

@@ -1782,6 +1782,14 @@ test.describe("The Pro-Q 4 screen on a slow link", () => {
    */
   const LAT_MEDIAN_MAX = 200;
   const LAT_P95_MAX = 300;
+  /**
+   * A second in which one picture's decode alone took this long (ms; 4-8 is
+   * usual) measures the runner: its browser stood still, its pings too
+   * (master run 51961145702: 381 ms, and the three inputs behind it 420-506).
+   * With a dozen samples the p95 is the worst one. Were every decode as
+   * slow, no sample would be left and the test fails.
+   */
+  const HELD_DECODE = 100;
 
   test("a drag at 3× is numbered and measured, no pong waits behind frames, and a finger on a picture behind its last input is refused", async ({ page }) => {
     const sent: any[] = [];
@@ -1877,7 +1885,7 @@ test.describe("The Pro-Q 4 screen on a slow link", () => {
       // The picture's latency, from the page's eq_lat records: every input a
       // picture was the first to show, from its send to the draw.
       const lat = await until(
-        async () => pageEvents(await hubEvents()).filter((e: any) => e.ev === "eq_lat" && e.t >= since),
+        async () => pageEvents(await hubEvents()).filter((e: any) => e.ev === "eq_lat" && e.t >= since && e.dec < HELD_DECODE),
         (all) => all.flatMap((e: any) => e.ms).length >= 5,
         "the latency samples",
         20_000,

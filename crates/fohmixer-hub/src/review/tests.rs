@@ -44,6 +44,8 @@ fn rig() -> Rig {
         keep_days: 365,
         max_gb: 60,
         min_free_gb: 20,
+        services: Vec::new(),
+        backing: None,
     };
     let recorder = Recorder::new(
         cfg,

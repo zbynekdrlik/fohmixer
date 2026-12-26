@@ -108,6 +108,22 @@ fn the_newest_days_with_a_line_are_read_and_the_changes_since() {
 }
 
 #[test]
+fn a_days_mics_are_its_lines_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = TrimStore::start(dir.path()).unwrap();
+    let sunday = "2026-12-20";
+    let line = |label: &str| mic_line(sunday, label, -290);
+    store.write(Job::Change(change(SUNDAY, 0)));
+    store.write(Job::Lines {
+        day: date(sunday),
+        lines: vec![line("Vox 1"), line("Vox 2")],
+    });
+    // The writes asked before are in it.
+    assert_eq!(store.of_day(date(sunday)), [line("Vox 1"), line("Vox 2")]);
+    assert_eq!(store.of_day(date("2026-12-19")), []);
+}
+
+#[test]
 fn the_thread_writes_in_order_and_the_files_read_back() {
     let dir = tempfile::tempdir().unwrap();
     let store = TrimStore::start(dir.path()).unwrap();
@@ -157,4 +173,22 @@ fn a_file_that_does_not_parse_begins_anew() {
     let off = TrimStore::default();
     off.write(Job::Change(change(1, 0)));
     assert_eq!(off.days(3), TrimDays::default());
+}
+
+#[test]
+fn a_day_that_cannot_be_read_is_never_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let day = date("2026-12-20");
+    let lines = || vec![KeptLine::Change(change(1, 0))];
+    put(dir.path(), day, lines()).unwrap();
+    let path = day_path(dir.path(), day);
+    assert_eq!(
+        kept_lines(&std::fs::read_to_string(&path).unwrap()),
+        lines()
+    );
+    // Not a text: what it held stays for a person to look at.
+    std::fs::write(&path, [0xff, 0xfe]).unwrap();
+    let error = put(dir.path(), day, lines()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe]);
 }

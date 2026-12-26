@@ -1101,6 +1101,11 @@ fn api_bodies_round_trip() {
             free_bytes: Some(200_000_000_000),
             error: None,
         }),
+        follow: Some(FollowStatus {
+            url: "https://desk.example.org/last".into(),
+            scene: Some("stream mix smixer".into()),
+            error: None,
+        }),
         takes: Some(crate::takes::TakesStatus {
             instance: "band".into(),
             phase: crate::takes::TakesPhase::Recording,
@@ -1125,6 +1130,11 @@ fn api_bodies_round_trip() {
     };
     let json = serde_json::to_value(&status).unwrap();
     assert_eq!(json["link"]["listen"], "10.0.0.5:39201");
+    // #314: the stream's source the hub follows.
+    assert_eq!(
+        json["follow"],
+        json!({"url": "https://desk.example.org/last", "scene": "stream mix smixer", "error": null})
+    );
     // #274: which tokens the stream proof takes, the defaults for an older hub.
     assert_eq!(
         json["stream_proof"],
@@ -2334,6 +2344,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         claps: crate::claps::ClapsStatus::default(),
         takes: None,
         review: None,
+        follow: None,
         stream_proof: StreamProofStatus::default(),
         login: LoginStatus::default(),
     };
@@ -2341,6 +2352,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
     assert!(json.get("link").is_none(), "no [link]: no field");
     assert!(json.get("takes").is_none(), "no [takes]: no field");
     assert!(json.get("review").is_none(), "no [review]: no field");
+    assert!(json.get("follow").is_none(), "follows nobody: no field");
     assert_eq!(
         json["sectors"],
         json!({"rev": 9, "layouts": 1, "strips": 1, "unknown": 0,

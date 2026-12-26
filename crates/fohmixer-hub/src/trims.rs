@@ -26,6 +26,7 @@ use serde::de::DeserializeOwned;
 use crate::day_files::{self, UtcDate};
 use crate::rules::lufs::known::KnownTrims;
 use crate::rules::lufs::verdict::Judge;
+use crate::secrets::stored;
 
 pub mod day;
 
@@ -106,9 +107,9 @@ impl TrimStore {
         let Some(dir) = &self.dir else {
             return T::default();
         };
-        let text = match std::fs::read(dir.join(name)) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        let text = match stored(&dir.join(name)) {
+            Ok(Some(text)) => text,
+            Ok(None) => return T::default(),
             Err(error) => {
                 tracing::warn!(file = name, error = %error, "input trims: a file cannot be read");
                 return T::default();
@@ -139,6 +140,22 @@ impl TrimStore {
         self.dir
             .as_deref()
             .map_or_else(TrimDays::default, |dir| read_days(dir, days))
+    }
+
+    /// The mics' lines of one day, none for a day without any (#320). Waits
+    /// and reads a file: call it off the async runtime.
+    pub fn of_day(&self, day: UtcDate) -> Vec<MicLine> {
+        self.written();
+        let path = self.dir.as_deref().map(|dir| day_path(dir, day));
+        path.filter(|path| path.exists())
+            .map(|path| lines_in(&path))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|line| match line {
+                KeptLine::Mic(line) => Some(line),
+                KeptLine::Change(_) => None,
+            })
+            .collect()
     }
 }
 
@@ -185,12 +202,15 @@ pub fn merged(text: &str, lines: Vec<KeptLine>) -> String {
 pub fn put(dir: &Path, day: UtcDate, lines: Vec<KeptLine>) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = day_path(dir, day);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error),
-    };
+    let text = kept_text(&path)?;
     crate::atomic_write(&path, &merged(&text, lines))
+}
+
+/// A day's file as it is kept, empty before there is one; one that cannot be
+/// read is an error, so nobody writes over it.
+fn kept_text(path: &Path) -> std::io::Result<String> {
+    String::from_utf8(stored(path)?.unwrap_or_default())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 fn carry_out(dir: &Path, job: Job) -> std::io::Result<()> {
@@ -236,6 +256,15 @@ fn day_files_in(dir: &Path) -> Vec<PathBuf> {
     files.into_iter().map(|(_, path)| path).collect()
 }
 
+/// A day file's lines; none, with a warn line, when it cannot be read.
+fn lines_in(path: &Path) -> Vec<KeptLine> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|error| {
+        tracing::warn!(file = %path.display(), error = %error, "input trims: a day cannot be read");
+        String::new()
+    });
+    kept_lines(&text)
+}
+
 /// The newest `days` days of `dir` with a mic's line, and the changes since
 /// the oldest of them.
 pub fn read_days(dir: &Path, days: usize) -> TrimDays {
@@ -245,12 +274,8 @@ pub fn read_days(dir: &Path, days: usize) -> TrimDays {
         if left == 0 {
             break;
         }
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            tracing::warn!(file = %path.display(), error = %error, "input trims: a day cannot be read");
-            String::new()
-        });
         let before = out.lines.len();
-        for line in kept_lines(&text) {
+        for line in lines_in(&path) {
             match line {
                 KeptLine::Mic(line) => out.lines.push(line),
                 KeptLine::Change(change) => out.changes.push(change),
