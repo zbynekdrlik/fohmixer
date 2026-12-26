@@ -47,7 +47,6 @@
 //! ([`choose`], [`start_of`], [`rack::start_switches`],
 //! [`rack::leave_switch`], [`rack::kept_on`]) with their own tests.
 
-pub mod encoder;
 pub mod poll;
 pub mod rack;
 pub mod session;

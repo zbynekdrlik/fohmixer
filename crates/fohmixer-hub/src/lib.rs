@@ -1280,8 +1280,10 @@ pub fn https_router(hub: Hub) -> Router {
 }
 
 /// The log filter when `RUST_LOG` is not set (or empty): the hub's lines and
-/// those of the shared crates it logs in and keeps its certificates with.
-pub const DEFAULT_LOG_FILTER: &str = "wstack_login=info,wstack_https=info,fohmixer_hub=info";
+/// those of the shared crates it logs in, keeps its certificates and sends
+/// what a page listens to with.
+pub const DEFAULT_LOG_FILTER: &str =
+    "wstack_listen=info,wstack_login=info,wstack_https=info,fohmixer_hub=info";
 
 /// The log filter from the `RUST_LOG` environment value: exactly what it
 /// says when set (so `fohmixer_hub=debug` raises the hub's own level),
@@ -1635,7 +1637,9 @@ mod tests {
     #[test]
     fn the_log_filter_defaults_to_the_hub_at_info() {
         assert_eq!(log_filter(None).unwrap().to_string(), DEFAULT_LOG_FILTER);
-        assert!(DEFAULT_LOG_FILTER.contains("fohmixer_hub=info"));
+        for of in ["fohmixer_hub", "wstack_listen"] {
+            assert!(DEFAULT_LOG_FILTER.contains(&format!("{of}=info")), "{of}");
+        }
         assert_eq!(
             log_filter(Some("")).unwrap().to_string(),
             DEFAULT_LOG_FILTER

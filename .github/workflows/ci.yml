@@ -226,7 +226,7 @@ jobs:
         run: cargo test --locked -p fohmixer-hub --lib -- "pepper::" "secrets::" "carry::" "https::" "automation::" "link::tests::the_secret_survives" "link::tests::a_bad_secret_stores" "plugwin::win::" "plugwin::wgc::" "plugwin::wgc_display::" "config::tests::eq_backend" "udp_table::"
       - name: AbleSet's proxy and WebSocket tunnel tests, and the listeners' logged socket, on Windows (#90; real listeners, plain and TLS)
         run: cargo test --locked -p fohmixer-hub --lib -- "ableset::" "accept::"
-      - name: Listen's Opus encoder and listeners on Windows (#210; libopus built from source by CMake, MSVC)
+      - name: Listen's listeners and its pages' loop on Windows (#210; the shared crate's encoder, its libopus built from source by CMake, MSVC, #325)
         run: cargo test --locked -p fohmixer-hub --lib -- "listen::"
       - name: Hub API tests on Windows (the layout, auth, the installer's config check, the Stream Deck's Companion link, the eq-probe CLI, the sectors, the strips' colours, the mute alarm, Listen's device side and its libopus build (#210); no Live host needed)
         run: cargo test --locked -p fohmixer-hub --test it -- "layout::" "auth::" "config_cli::" "companion_client::" "deck::" "eq_probe_cli::" "lufs_listener::" "sectors::" "colors::" "mute_alarms::" "mute_guards::" "listen_wire::"
