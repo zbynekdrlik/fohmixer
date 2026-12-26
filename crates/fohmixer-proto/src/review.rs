@@ -473,6 +473,7 @@ mod tests {
             serde_json::to_value(&line).unwrap(),
             json!({"t": 2000, "rms": -18.3, "hole_ms": 1000})
         );
+        assert_eq!(REVIEW_SILENT_DB, -100.0, "silence in every file kept");
         assert_eq!(
             serde_json::to_value(ReviewEnd::NextSong).unwrap(),
             json!("next_song")
