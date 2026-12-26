@@ -1127,9 +1127,13 @@ jobs:
           # every library is built again in it, and one with CMake (libopus)
           # refuses its copied folder: no hub mutant was judged from 15.11. to
           # 26.12.2026 (#326). The first mutant's build builds the rest too.
+          # --sharding round-robin: the mutants of a file of glue are caught by
+          # one test over a real hub, which comes near the suite's end, 2 to
+          # 3 minutes each. By the default (slices of the list) one shard got
+          # ten of them and ran past its 20 minutes (#334, run 52021206550).
           status=0
           cargo mutants --in-place --in-diff "$RUNNER_TEMP/pr.diff" --baseline=skip --timeout 360 \
-            --shard "${SHARD}/${SHARDS}" "${packages[@]}" --all-features -- --all-targets || status=$?
+            --shard "${SHARD}/${SHARDS}" --sharding round-robin "${packages[@]}" --all-features -- --all-targets || status=$?
           case "$status" in
             0|2|3) ;;
             *) echo "::error::cargo-mutants failed to run (exit $status)"; exit "$status" ;;
