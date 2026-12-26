@@ -1737,6 +1737,7 @@ impl Router {
                     smixer,
                 ),
                 smixer,
+                layout: None,
             },
         );
     }
@@ -3254,6 +3255,7 @@ mod tests {
             linked: false,
             script_missing: false,
             smixer: false,
+            layout: None,
         };
         for outbox in [&a, &b] {
             assert_eq!(outbox.take().unwrap(), vec![state.clone(), link(301.0)]);

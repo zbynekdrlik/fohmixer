@@ -504,6 +504,12 @@ pub enum ServerMsg {
         /// start Live for it; absent (false) from an older hub.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         smixer: bool,
+        /// The layout revision whose strips stand where this instance has
+        /// them (#329): a page shows the instance online only once it shows
+        /// that revision; absent while it is offline, without a layout and
+        /// from an older hub.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layout: Option<u64>,
     },
     /// A hub value (STAGE AUT).
     Hub { key: String, value: Value },
