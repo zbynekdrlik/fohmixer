@@ -179,6 +179,24 @@ fn a_turned_trim_starts_the_verdict_anew_and_the_day_keeps_both_parts() {
 }
 
 #[test]
+fn a_kept_day_says_what_its_level_misses_not_the_number_shown_last() {
+    // The shown number stands still within 0.75 dB; beside a kept level of
+    // -29.4 a "5" would read as a mistake.
+    let mut judge = judge();
+    sing(&mut judge, 0, 200, -296);
+    assert_eq!(verdict(&judge).off, Some(5));
+    let mut s = 200;
+    while verdict(&judge).level != Some(-294) {
+        judge.second(&MIC, s * 1000, -290, None);
+        s += 1;
+    }
+    assert_eq!(verdict(&judge).off, Some(5), "4.4 is within 0.75 of 5");
+    let line = &judge.lines()[0];
+    assert_eq!((line.level, line.off), (Some(-294), Some(4)));
+    assert_eq!(line.parts[0].off, Some(4));
+}
+
+#[test]
 fn a_part_of_a_few_seconds_is_let_go() {
     let mut judge = judge();
     judge.trim(&MIC, Some(-40));

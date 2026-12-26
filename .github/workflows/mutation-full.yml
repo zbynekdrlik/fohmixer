@@ -1,55 +1,127 @@
 name: mutation-full
 
-# The full-tree mutation sweep (copied from iemmixer @ 22372bc and adapted):
-# on demand only (`workflow_dispatch`, fired with /mutation-sweep when there
-# is capacity), never on a schedule. The PR gate in ci.yml is diff-scoped;
-# this catches what the diff-scoped gates skipped. Survivors are reported in
-# the log and the uploaded mutants.out, and filed as test-quality issues.
+# Mutants on demand (copied from iemmixer @ 22372bc and adapted), never on a
+# schedule: the whole tree (/mutation-sweep), or what changed since a commit
+# (`since`; #326: the hub's changes no gate judged from 15.11. to
+# 26.12.2026). Survivors are reported in the `survivors` job and in the
+# uploaded mutants.out, and filed as test-quality issues; they do not fail
+# the run, a mutant that was not built for another reason than itself does.
 
 on:
   workflow_dispatch:
+    inputs:
+      since:
+        description: Only what changed since this commit (empty = the whole tree)
+        default: ""
+      packages:
+        description: The crates
+        default: fohmixer-proto fohmixer-hub fohmixer-ui fohmixer-tray
+      first_shard:
+        description: One run tests at most 256 shards; the next one starts here
+        default: "0"
 
 permissions:
   contents: read
 
+env:
+  SINCE: ${{ inputs.since }}
+  PACKAGES: ${{ inputs.packages }}
+
 jobs:
-  mutants:
-    name: mutation full shard ${{ matrix.shard }}
+  list:
+    name: mutation full list
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        # 0-based (cargo-mutants --shard k/n)
-        shard: [0, 1, 2, 3]
+    timeout-minutes: 10
+    outputs:
+      shards: ${{ steps.count.outputs.shards }}
+      total: ${{ steps.count.outputs.total }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Count the mutants (parsed, not compiled)
+        id: count
+        env:
+          # As ci.yml's gate for the hub, whose mutants cost the most.
+          PER_SHARD: "10"
+          FIRST: ${{ inputs.first_shard }}
+        run: |
+          set -euo pipefail
+          read -r -a crates <<< "$PACKAGES"
+          options=()
+          for c in "${crates[@]}"; do options+=(--package "$c"); done
+          if [ -n "$SINCE" ]; then
+            git diff "${SINCE}...HEAD" -- '*.rs' > "$RUNNER_TEMP/since.diff"
+            options+=(--in-diff "$RUNNER_TEMP/since.diff")
+          fi
+          cargo mutants --list "${options[@]}" > "$RUNNER_TEMP/mutants.txt"
+          count="$(wc -l < "$RUNNER_TEMP/mutants.txt")"
+          python3 - "$count" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, sys
+          count, per, first = int(sys.argv[1]), int(os.environ["PER_SHARD"]), int(os.environ["FIRST"])
+          total = -(-count // per)
+          shards = list(range(total))[first:first + 256]
+          if not shards:
+              sys.exit(f"::error::{count} mutants are {total} shards: none from shard {first} on")
+          print(f"{count} mutants, {total} shards; this run tests {shards[0]} to {shards[-1]}", file=sys.stderr)
+          print(f"total={total}")
+          print(f"shards={json.dumps(shards)}")
+          PY
+
+  mutants:
+    name: mutation full shard ${{ matrix.shard }}
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # The account's machines are shared by all its projects (#326).
+      max-parallel: 8
+      matrix:
+        # 0-based (cargo-mutants --shard k/n)
+        shard: ${{ fromJSON(needs.list.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: mutation-full
       - name: Placeholder UI dist (rust-embed needs the folder)
         run: mkdir -p crates/fohmixer-ui/dist && echo placeholder > crates/fohmixer-ui/dist/index.html
       - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.146
-      - name: Warm target (copied into each cargo-mutants build directory)
-        run: cargo nextest run --locked --cargo-profile mutants --no-run -p fohmixer-proto -p fohmixer-hub -p fohmixer-ui -p fohmixer-tray --all-features --all-targets
-      - name: Full-tree mutants (survivors are reported, then filed as test-quality issues)
+      - name: Mutants (survivors are reported, then filed as test-quality issues)
         env:
           # .config/nextest.toml: stop at the first failing test (fail fast on hangs).
           NEXTEST_PROFILE: mutants
+          CARGO_INCREMENTAL: "1"
           SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ strategy.job-total }}
+          SHARDS: ${{ needs.list.outputs.total }}
         run: |
           set -uo pipefail
-          packages=(--package fohmixer-proto --package fohmixer-hub --package fohmixer-ui --package fohmixer-tray)
-          # --timeout 260: 2x the slowest measured unmutated hub suite, as ci.yml's gate.
-          cargo mutants --baseline=skip --timeout 260 --jobs 2 --copy-target=true --shard "${SHARD}/${SHARDS}" \
+          read -r -a crates <<< "$PACKAGES"
+          packages=()
+          for c in "${crates[@]}"; do packages+=(--package "$c"); done
+          options=()
+          if [ -n "$SINCE" ]; then
+            git diff "${SINCE}...HEAD" -- '*.rs' > "$RUNNER_TEMP/since.diff" || exit 1
+            options+=(--in-diff "$RUNNER_TEMP/since.diff")
+          fi
+          # In the checkout itself, --timeout 360: as ci.yml's gate.
+          cargo mutants --in-place --baseline=skip --timeout 360 --shard "${SHARD}/${SHARDS}" "${options[@]}" \
             "${packages[@]}" --all-features -- --all-targets
           code=$?
-          if [ -f mutants.out/missed.txt ]; then echo "--- missed mutants ---"; cat mutants.out/missed.txt; fi
           case "$code" in
             0|2|3) echo "cargo-mutants finished (exit $code)" ;;
             *) echo "::error::cargo-mutants failed to run (exit $code)"; exit "$code" ;;
@@ -57,15 +129,45 @@ jobs:
           # Catches by a timeout are tested again (mutants.out/recheck); its
           # MISSED lines are survivors too.
           python3 scripts/mutants_recheck.py --out mutants.out -- \
-            --baseline=skip --timeout 260 --jobs 1 --copy-target=true "${packages[@]}" --all-features -- --all-targets
+            --in-place --baseline=skip --timeout 360 "${packages[@]}" --all-features -- --all-targets
           code=$?
           case "$code" in
             0|2|3) echo "timeout recheck finished (exit $code)"; exit 0 ;;
-            *) echo "::error::the timeout recheck failed to run (exit $code)"; exit "$code" ;;
+            *) echo "::error::a mutant was not built, or the timeout recheck failed to run (exit $code)"; exit "$code" ;;
           esac
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
         with:
           name: mutants-shard-${{ matrix.shard }}
           path: mutants.out/
           retention-days: 14
           if-no-files-found: error
+
+  survivors:
+    name: mutation full survivors
+    needs: mutants
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: mutants-shard-*
+          path: shards
+      - name: What no test caught, over all shards
+        run: |
+          python3 - <<'PY'
+          import collections, json, pathlib
+          # A recheck's result replaces the first one: its catch was a timeout.
+          last = {}
+          for part in ("", "recheck/mutants.out/"):
+              for shard in sorted(pathlib.Path("shards").iterdir()):
+                  path = shard / f"{part}outcomes.json"
+                  if path.is_file():
+                      for o in json.loads(path.read_text(encoding="utf-8"))["outcomes"]:
+                          last[o["scenario"]["Mutant"]["name"]] = o["summary"]
+          print(dict(collections.Counter(last.values())))
+          for name, summary in sorted(last.items()):
+              if summary in ("MissedMutant", "Timeout"):
+                  print(f"{summary}: {name}")
+          PY
