@@ -102,7 +102,10 @@ fn the_upstream_request_keeps_the_browsers_headers_only() {
         ("x-forwarded-port", "443"),
         ("x-forwarded-server", "proxy"),
         ("cookie", "CF_Authorization=t; theme=dark"),
-        ("cookie", "browserId=b"),
+        (
+            "cookie",
+            "fohmixer=login; browserId=b; __Host-fohmixer=login",
+        ),
         ("origin", "https://ableset.example.org:8443"),
         ("user-agent", "ua"),
         ("accept", "*/*"),
@@ -228,6 +231,16 @@ fn ablesets_cookies_stay_on_its_name_and_none_is_cloudflares() {
         ("CF_Authorization=t; Path=/", None),
         ("cf_clearance=c", None),
         ("Cf_AppSession=x", None),
+        // Nor the login's (#321), under either of its names: a page behind the
+        // hub neither logs anybody out nor in. One without a name comes back
+        // to the hub as its value says.
+        ("fohmixer=x; Path=/", None),
+        (" fohmixer = x", None),
+        ("__Host-fohmixer=x; Secure; Path=/", None),
+        ("__host-Fohmixer=x; Secure; Path=/", None),
+        ("fohmixer", None),
+        ("=fohmixer=x", None),
+        ("fohmixer_theme=x", Some("fohmixer_theme=x")),
     ] {
         assert_eq!(host_only_cookie(set).as_deref(), kept, "{set}");
     }
@@ -622,6 +635,8 @@ async fn fake() -> String {
                 "session=s; Domain=example.org; Path=/; HttpOnly",
             ),
             ("set-cookie", "theme=dark"),
+            ("set-cookie", "fohmixer=x; Domain=example.org; Path=/"),
+            ("set-cookie", "__Host-fohmixer=x; Secure; Path=/"),
         ];
         (axum::response::AppendHeaders(set), "cookies")
     };
@@ -979,7 +994,8 @@ async fn ablesets_answers_serve_its_own_pages_only() {
     let referrer = "strict-origin-when-cross-origin";
     assert_eq!(cors.headers()["referrer-policy"], referrer);
     // No Cloudflare cookie from AbleSet (it would shadow fohmixer's Access
-    // cookie), and the others host-only (#90 review 6).
+    // cookie) and none with a name of the login's (#321), and the others
+    // host-only (#90 review 6).
     let cookies = plain(&hub, get_from(NAME, "/cookies", "10.0.0.5", &[])).await;
     let set: Vec<&str> = cookies
         .headers()
@@ -2095,7 +2111,9 @@ async fn an_internet_tunnel_opens_with_ablesets_assertion_and_ableset_sees_none_
     let at = listen(crate::app_router(hub.clone())).await;
     let url = format!("ws://{NAME}:{}/socket.io/?EIO=4", at.port());
     let from_cf = ("cf-connecting-ip", "203.0.113.7");
-    let in_cookie = |token: &str| format!("CF_Authorization={token}; theme=dark");
+    let in_cookie = |token: &str| {
+        format!("CF_Authorization={token}; fohmixer=l; __Host-fohmixer=l; theme=dark")
+    };
     let (ablesets_cookie, fohmixers_cookie) = (in_cookie(&ablesets), in_cookie(&fohmixers));
     // Through the tunnel (cloudflared on the PC): AbleSet's assertion, in
     // the header or in Access's cookie, opens the tunnel; fohmixer's never.
@@ -2116,7 +2134,8 @@ async fn an_internet_tunnel_opens_with_ablesets_assertion_and_ableset_sees_none_
         assert_eq!(refused(socket(page, &url, &pairs).await), 403);
     }
     // AbleSet's handshake carries none of it: no Cloudflare header, no
-    // assertion, no Access cookie; the pair and the rest go on.
+    // assertion, no Access cookie, no login (#321); the pair and the rest go
+    // on.
     let pairs = [
         ("connection", "Upgrade"),
         ("upgrade", "websocket"),

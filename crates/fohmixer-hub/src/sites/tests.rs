@@ -34,8 +34,10 @@ async fn app() -> String {
             ("content-security-policy", "default-src 'self'"),
             ("set-cookie", "s=1; Path=/"),
             ("location", "http://mixer.example.org/next"),
+            ("set-cookie", "fohmixer=x; Domain=example.org"),
+            ("set-cookie", "__Host-fohmixer=x; Secure; Path=/"),
         ];
-        (own, "own")
+        (axum::response::AppendHeaders(own), "own")
     };
     let ws = |headers: HeaderMap, ws: WebSocketUpgrade| async move {
         use axum::extract::ws::Message as M;
@@ -104,14 +106,15 @@ async fn a_sites_name_reaches_its_app_on_both_listeners_and_every_other_name_wha
     let host = "Mixer.example.org:8443";
     let pairs = [
         ("origin", "https://mixer.example.org:8443"),
-        ("cookie", "pin=1"),
+        ("cookie", "fohmixer=login; pin=1; __Host-fohmixer=login"),
     ];
     let post = || request(Method::POST, host, "/seen", LAN, &pairs, Body::empty());
     let same = "Mixer.example.org:8443 https://mixer.example.org:8443 pin=1";
     assert_eq!(text_of(plain(&hub, post()).await).await, same);
     let https = crate::https_router(hub.clone());
     assert_eq!(text_of(https.oneshot(post()).await.unwrap()).await, same);
-    // Its answers as they are: no header of the hub's, none taken out.
+    // Its answers as they are: no header of the hub's, none taken out but a
+    // cookie with a name of the hub's login (#321).
     let own = plain(&hub, get_from(NAME, "/own", LAN, &[])).await;
     let want = headers(&[
         ("x-frame-options", "DENY"),

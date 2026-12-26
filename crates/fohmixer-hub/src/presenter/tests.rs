@@ -351,7 +351,12 @@ fn every_answer_is_framed_by_fohmixers_own_page_only() {
         for name in ORIGIN_WIDE {
             headers.insert(name, HeaderValue::from_static("x"));
         }
+        for cookie in ["fohmixer=x", "stage=2; Path=/", "__Host-fohmixer=x; Secure"] {
+            headers.append(header::SET_COOKIE, HeaderValue::from_static(cookie));
+        }
         frame_headers(path, &mut headers);
+        let set: Vec<_> = headers.get_all(header::SET_COOKIE).iter().collect();
+        assert_eq!(set, ["stage=2; Path=/"], "{path}: the login is the hub's");
         assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN", "{path}");
         let policies: Vec<&str> = headers
             .get_all(header::CONTENT_SECURITY_POLICY)
@@ -494,9 +499,16 @@ async fn a_request_goes_to_presenter_with_its_own_host_and_no_proxy_header() {
         .header("cf-connecting-ip", "198.51.100.7")
         .header("x-forwarded-for", "198.51.100.7")
         .header(header::CONNECTION, "keep-alive")
+        .header(
+            header::COOKIE,
+            "fohmixer=login; stage=2; __Host-fohmixer=login",
+        )
         .body(Body::empty())
         .unwrap();
     let sent = site.upstream(request).unwrap();
+    // Its pages are on fohmixer's own name, so the browser sends the login's
+    // cookie with every request of theirs (#321): it ends at the hub.
+    assert_eq!(sent.headers()[header::COOKIE], "stage=2");
     assert_eq!(sent.uri(), "http://10.0.0.9:8080/stage?preview=1");
     assert_eq!(sent.headers()[header::HOST], "10.0.0.9:8080");
     assert!(!sent.headers().contains_key("cf-connecting-ip"));
