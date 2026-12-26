@@ -3,7 +3,7 @@ members = ["crates/fohmixer-proto", "crates/fohmixer-hub", "crates/fohmixer-ui",
 resolver = "2"
 
 [workspace.package]
-version = "2.2.0"
+version = "2.2.1"
 edition = "2024"
 authors = ["fohmixer contributors"]
 license = "MIT OR Apache-2.0"
@@ -18,6 +18,13 @@ strip = true
 [profile.dev]
 opt-level = 1
 
+# Our crates unoptimised, the libraries as in every test: a mutated hub builds
+# in ~20 s instead of ~80 s, its whole suite takes 180 s instead of 130 s
+# (#326, .claude/rules/ci.md).
 [profile.mutants]
 inherits = "test"
 debug = "none"
+opt-level = 0
+
+[profile.mutants.package."*"]
+opt-level = 1

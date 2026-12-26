@@ -110,7 +110,7 @@ pub fn needs_newline(last: Option<u8>) -> bool {
 }
 
 /// The last byte of `file` (none when it is empty).
-fn last_byte(file: &mut File, size: u64) -> std::io::Result<Option<u8>> {
+pub fn last_byte(file: &mut File, size: u64) -> std::io::Result<Option<u8>> {
     if size == 0 {
         return Ok(None);
     }

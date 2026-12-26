@@ -30,6 +30,7 @@ pub mod meter;
 pub mod mute_alarms;
 pub mod mute_guards;
 pub mod path;
+pub mod review;
 pub mod roles;
 pub mod scenes;
 pub mod sectors;

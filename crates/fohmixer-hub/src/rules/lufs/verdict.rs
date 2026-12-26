@@ -166,13 +166,16 @@ impl RunPart {
         }
     }
 
-    fn kept(&self) -> Option<Part> {
+    /// The part as the day's line keeps it: the verdict is its level's own,
+    /// not the number that stood still beside it while it ran.
+    fn kept(&self, goal: i8) -> Option<Part> {
+        let level = self.tally.level()?;
         Some(Part {
             first: self.first,
             last: self.last,
             secs: self.tally.secs(),
-            level: self.tally.level()?,
-            off: self.off,
+            level,
+            off: self.off.map(|_| whole_db(missing(goal, level))),
             trim: self.trim,
             songs: self
                 .songs
@@ -269,7 +272,11 @@ impl MicDay {
     }
 
     fn line(&self, day: &str) -> Option<MicLine> {
-        let parts: Vec<Part> = self.parts.iter().filter_map(RunPart::kept).collect();
+        let parts: Vec<Part> = self
+            .parts
+            .iter()
+            .filter_map(|p| p.kept(self.goal))
+            .collect();
         let secs: u32 = parts.iter().map(|p| p.secs).sum();
         if secs < VERDICT_SECS {
             return None;

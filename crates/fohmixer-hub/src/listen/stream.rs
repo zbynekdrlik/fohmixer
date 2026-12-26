@@ -5,16 +5,16 @@
 //! hello; its matrices are answered with a latency chunk (never waiting on
 //! the device: a full socket drops the answer, counted) and, while the hub
 //! selects that device ([`Listen::accepts`]) at 48 or 96 kHz (decimated
-//! 2:1, `resample`), cut into 20 ms
-//! frames, encoded and sent to the listening sockets. Anything refused is
-//! counted by reason (`/api/status` `listen.refused`); a chunk that breaks
-//! the stream's framing ends the connection.
+//! 2:1, `resample`), cut into 20 ms frames, encoded once and handed to each
+//! slot that listens to it ([`Listen::send_packets`]: the pages' sockets, the
+//! recording, #320). Anything refused is counted by reason (`/api/status`
+//! `listen.refused`); a chunk that breaks the stream's framing ends the
+//! connection.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
 use fohmixer_proto::listen::frames::Framer;
 use fohmixer_proto::listen::jitnet::{Chunk, LATENCY_LEN, Matrix, Reader, latency};
 use fohmixer_proto::listen::resample::decimation;
@@ -22,10 +22,10 @@ use fohmixer_proto::listen::wire::{Hello, parse_hello};
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 
-use super::Listen;
 use super::encoder::Encoder;
+use super::{Listen, Packet};
 
 /// The most audio connections at once. One device streams at a time, but
 /// `jit.net.send` may connect at load and stay connected while idle (probe
@@ -129,8 +129,12 @@ pub fn spawn(
     Ok(tokio::spawn(accept(listener, listen)))
 }
 
+/// The connections are the loop's own: they end with it at the hub's stop,
+/// so a device's next stream reaches the hub that runs then.
 async fn accept(listener: TcpListener, listen: Arc<Listen>) {
+    let mut connections = JoinSet::new();
     loop {
+        while connections.try_join_next().is_some() {}
         let (socket, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
             Err(e) => {
@@ -147,7 +151,7 @@ async fn accept(listener: TcpListener, listen: Arc<Listen>) {
         }
         listen.counters.connections.fetch_add(1, Ordering::Relaxed);
         let listen = Arc::clone(&listen);
-        tokio::spawn(async move {
+        connections.spawn(async move {
             let why = connection(socket, &listen).await;
             listen.counters.connections.fetch_sub(1, Ordering::Relaxed);
             tracing::info!(peer = %peer, why, "listen: a device's connection ended");
@@ -169,6 +173,11 @@ struct Conn {
     began: Instant,
     /// Whether its last matrix was taken (a change is one record).
     taking: bool,
+}
+
+/// A time as a latency chunk has it.
+fn ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
 }
 
 /// Reads a connection until it ends; the words of why.
@@ -216,9 +225,9 @@ async fn connection(mut socket: TcpStream, listen: &Listen) -> &'static str {
                 }
                 Ok(Some(Chunk::Matrix(m))) => {
                     conn.began = now;
-                    let before = conn.opened.elapsed().as_secs_f64() * 1000.0;
-                    on_matrix(&mut conn, &m, listen);
-                    let after = conn.opened.elapsed().as_secs_f64() * 1000.0;
+                    let before = ms(conn.opened.elapsed());
+                    on_matrix(&mut conn, &m, listen, now);
+                    let after = ms(conn.opened.elapsed());
                     // Never wait on the device: a full socket drops it.
                     let answer = latency(m.order, m.time, before, after);
                     match answer_of(&socket.try_write(&answer)) {
@@ -258,10 +267,10 @@ fn on_hello(conn: &mut Conn, hello: Hello, listen: &Listen) {
     conn.hello = Some(hello);
 }
 
-fn on_matrix(conn: &mut Conn, m: &Matrix, listen: &Listen) {
-    let decision = take(conn.hello.as_ref(), |device| {
-        listen.accepts(device, Instant::now())
-    });
+/// A matrix whose last bytes were read at `at`: the recording's clock is
+/// when the sound came, not when it was encoded (#320).
+fn on_matrix(conn: &mut Conn, m: &Matrix, listen: &Listen, at: Instant) {
+    let decision = take(conn.hello.as_ref(), |device| listen.accepts(device, at));
     let taking = decision == Take::Frames;
     if taking != conn.taking {
         conn.taking = taking;
@@ -290,6 +299,7 @@ fn on_matrix(conn: &mut Conn, m: &Matrix, listen: &Listen) {
     if non_finite_news(before, conn.framer.non_finite) {
         listen.counters.refuse("non_finite");
     }
+    let mut packets = Vec::with_capacity(frames.len());
     for frame in frames {
         listen.counters.frames.fetch_add(1, Ordering::Relaxed);
         let made = conn.encoder.get_or_insert_with(|| {
@@ -302,9 +312,12 @@ fn on_matrix(conn: &mut Conn, m: &Matrix, listen: &Listen) {
             return;
         };
         match encoder.encode(&frame) {
-            Ok(packet) => listen.send_packet(Bytes::from(packet)),
+            Ok(packet) => packets.push(Packet::of(packet, &frame)),
             Err(_) => listen.counters.refuse("encode"),
         }
+    }
+    if let Some(hello) = &conn.hello {
+        listen.send_packets(hello.device, packets, at);
     }
 }
 
@@ -385,6 +398,12 @@ mod tests {
         );
         assert!(!stalled(10, t0 + s(10), t0), "a clock that went back");
         assert_eq!((STALL, STALL_CHECK), (s(5000), s(1000)));
+    }
+
+    #[test]
+    fn a_latency_answers_times_are_milliseconds() {
+        assert_eq!(ms(Duration::from_micros(2500)), 2.5);
+        assert_eq!(ms(Duration::from_secs(3)), 3000.0);
     }
 
     #[test]
