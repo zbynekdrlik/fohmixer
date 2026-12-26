@@ -32,9 +32,9 @@ use super::eq::{EqListView, EqView};
 use super::intent::Intents;
 use super::{
     HubAutotune, HubColors, HubLufs, HubMuteAlarms, HubMuteGuards, HubRec, HubReverb, HubScenes,
-    HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot, TOKEN_KEY,
-    next_range,
+    HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot, next_range,
 };
+use crate::auth::Session;
 use crate::behave::ableset::AbleSetInfo;
 use crate::behave::idle::IdleWatch;
 use crate::behave::iem::IemInfo;
@@ -98,7 +98,6 @@ impl Socket {
 }
 
 struct Inner {
-    token: String,
     conn: Conn,
     slots: HashMap<String, ArcRwSignal<Slot>>,
     ranges: HashMap<(String, String), Range>,
@@ -136,9 +135,8 @@ struct Inner {
 impl Inner {
     /// Every field spelled out (no struct-update base: see
     /// `.claude/rules/hub-rust.md`).
-    fn new(token: String) -> Self {
+    fn new() -> Self {
         Self {
-            token,
             conn: Conn::default(),
             slots: HashMap::new(),
             ranges: HashMap::new(),
@@ -174,8 +172,8 @@ impl Inner {
 #[derive(Clone, Copy)]
 pub struct LiveStore {
     inner: StoredValue<Inner, LocalStorage>,
-    /// The engineer's token; `None` sends the app to the login.
-    session: RwSignal<Option<String>>,
+    /// The app's session: `Out` shows the login.
+    session: RwSignal<Session>,
     /// The served layout.
     pub layout: RwSignal<Option<Arc<Layout>>>,
     /// Why there is no layout (the hub's words), while there is none.
@@ -269,10 +267,10 @@ pub struct LiveStore {
 }
 
 impl LiveStore {
-    /// A store for `token`; `session` is the app's token signal.
-    pub fn new(token: String, session: RwSignal<Option<String>>) -> Self {
+    /// A store of the app's `session`.
+    pub fn new(session: RwSignal<Session>) -> Self {
         Self {
-            inner: StoredValue::new_local(Inner::new(token)),
+            inner: StoredValue::new_local(Inner::new()),
             session,
             layout: RwSignal::new(None),
             layout_note: RwSignal::new(None),
@@ -310,7 +308,7 @@ impl LiveStore {
         }
     }
 
-    /// Connects: fetches the layout (checking the token), then opens the
+    /// Connects: fetches the layout (checking the login), then opens the
     /// socket; starts the dropout watch's own tick (`tick_link`), which runs
     /// until the store stops, and listens for the page hidden or shown and
     /// for its touches (#51, `listen_idle`).
@@ -345,49 +343,47 @@ impl LiveStore {
             .unwrap_or(true)
     }
 
-    fn token(self) -> String {
-        self.inner
-            .try_with_value(|i| i.token.clone())
-            .unwrap_or_default()
-    }
-
-    /// The token was refused: forget it and show the login (once).
+    /// The login is over (logged out elsewhere, its PIN set again): back to
+    /// the login page (once).
     fn logout(self) {
-        dom::log("the hub refused the token: back to the login");
+        dom::log("nobody is logged in here: back to the login");
         self.end_session();
     }
 
-    /// LOG OUT (#184): the login's token forgotten, back to the login.
-    pub fn log_out(self) {
-        dom::log("LOG OUT: back to the login");
-        self.end_session();
+    /// LOG OUT (#184): the hub ends the login, then back to the login page.
+    /// False when it did not: the device is still logged in and stays.
+    pub async fn log_out(self) -> bool {
+        let out = wstack_login::page::leave().await;
+        dom::log(&format!("LOG OUT: {out}"));
+        if out {
+            self.end_session();
+        }
+        out
     }
 
     fn end_session(self) {
         self.stop();
-        dom::storage_remove(TOKEN_KEY);
-        let _ = self.session.try_set(None);
+        let _ = self.session.try_set(Session::Out);
     }
 
     fn connect(self) {
         leptos::task::spawn_local(async move {
-            let token = self.token();
-            let answer = net::fetch_text("GET", "/api/layout", Some(&token), None).await;
+            let answer = net::fetch_layout().await;
             if self.stopped() {
                 return;
             }
-            match answer.map(|(status, body)| net::layout_fetch(status, &body)) {
-                Ok(LayoutFetch::Layout(served)) => {
+            match answer {
+                LayoutFetch::Layout(served) => {
                     self.show_layout(served.rev, served.layout);
                     self.open_socket();
                 }
-                Ok(LayoutFetch::Unauthorized) => self.logout(),
-                Ok(LayoutFetch::NoLayout(why)) => {
+                LayoutFetch::Unauthorized => self.logout(),
+                LayoutFetch::NoLayout(why) => {
                     dom::log(&format!("the hub serves no layout: {why}"));
                     let _ = self.layout_note.try_set(Some(why));
                     self.open_socket();
                 }
-                Ok(LayoutFetch::Failed(why)) | Err(why) => {
+                LayoutFetch::Failed(why) => {
                     dom::log(&format!("the hub did not answer: {why}"));
                     diag::record(&trace::sock(
                         dom::epoch_now(),
@@ -439,7 +435,6 @@ impl LiveStore {
         let url = net::ws_url(
             &location.protocol().unwrap_or_default(),
             &location.host().unwrap_or_default(),
-            &self.token(),
         );
         let ws = match web_sys::WebSocket::new(&url) {
             Ok(ws) => ws,
@@ -961,15 +956,13 @@ impl LiveStore {
             return;
         }
         leptos::task::spawn_local(async move {
-            let token = self.token();
-            let answer = net::fetch_text("GET", "/api/layout", Some(&token), None).await;
-            match answer.map(|(status, body)| net::layout_fetch(status, &body)) {
-                Ok(LayoutFetch::Layout(served)) => {
+            match net::fetch_layout().await {
+                LayoutFetch::Layout(served) => {
                     dom::log(&format!("layout revision {}", served.rev));
                     self.show_layout(served.rev, served.layout);
                 }
-                Ok(LayoutFetch::Unauthorized) => self.logout(),
-                Ok(LayoutFetch::NoLayout(why) | LayoutFetch::Failed(why)) | Err(why) => {
+                LayoutFetch::Unauthorized => self.logout(),
+                LayoutFetch::NoLayout(why) | LayoutFetch::Failed(why) => {
                     dom::log(&format!("cannot load layout revision {rev}: {why}"));
                 }
             }

@@ -34,7 +34,7 @@ time = { version = "0.3", default-features = false, features = ["std"] }
 
 # The login (#321): the PINs, who is in, and the cookie, as in our other
 # programs with a page
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.4.0", features = ["serve"] }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.5.0", features = ["serve"] }
 
 # JWT of the Access check and the instance link, random secrets
 jsonwebtoken = "9"

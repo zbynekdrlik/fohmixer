@@ -1,7 +1,6 @@
-//! The input trims' read and write (#319): `GET /api/trim/days` with the
-//! page's token into `LiveStore.trim_days`, and `set_trim`, sent with an id
-//! as the sectors' requests are, so the hub's `result` or `error` reaches
-//! its `done`. The hub writes Live and reads the value back before it
+//! The input trims' read and write (#319): `GET /api/trim/days` into
+//! `LiveStore.trim_days`, and `set_trim`, sent with an id as the sectors'
+//! requests are, so the hub's `result` or `error` reaches its `done`. The hub writes Live and reads the value back before it
 //! answers; the new value itself comes with its next `trims`.
 
 use fohmixer_proto::client::ClientMsg;
@@ -16,7 +15,7 @@ impl LiveStore {
     /// is logged and leaves the last ones.
     pub fn read_trim_days(self) {
         leptos::task::spawn_local(async move {
-            let answer = net::fetch_text("GET", DAYS_URL, Some(&self.token()), None).await;
+            let answer = net::get_text(DAYS_URL).await;
             match answer.and_then(|(status, body)| days_answer(status, &body)) {
                 Ok(days) => {
                     dom::log(&format!(

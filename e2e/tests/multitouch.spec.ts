@@ -224,7 +224,7 @@ test.describe("A hub restart in the middle of a drag", () => {
     await page.mouse.down();
     for (let i = 1; i <= 3; i++) await page.mouse.move(x, y - 8 * i);
     await until(() => live.get("band", B.target, "value"), (v) => v > 0.51, "the first moves in Live");
-    const restart = harness("/hub/restart", { rotate_secret: false });
+    const restart = harness("/hub/restart");
     await expect(surface).toHaveAttribute("data-connected", "false");
     await restart;
     // The test's own client went down with the hub too.

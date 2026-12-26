@@ -30,6 +30,7 @@ use crate::arrange::{
     Arrangement, Cell, GroupLabel, Item, LineKey, METRICS, PageModel, Shift, Side, Sides,
     arrange_in, items, narrow, pager_on_right, px_value, rooms, thin_line,
 };
+use crate::auth::Session;
 use crate::behave::ableset::tab_dot;
 use crate::behave::arrange_drag::Arrange;
 use crate::behave::column::{KeyPlace, key_place, page_pick_same};
@@ -340,12 +341,12 @@ fn remembered_picks() -> Picks {
 
 /// The surface of a logged-in device.
 #[component]
-pub fn Surface(token: String, session: RwSignal<Option<String>>) -> impl IntoView {
-    // Listen (#210): its own socket with the same token; it outlives the
+pub fn Surface(session: RwSignal<Session>) -> impl IntoView {
+    // Listen (#210): its own socket; it outlives the
     // detail, so the foot says what the page listens to.
-    let listener = crate::listen::Listener::new(token.clone());
+    let listener = crate::listen::Listener::start();
     provide_context(listener);
-    let store = LiveStore::new(token, session);
+    let store = LiveStore::new(session);
     provide_context(store);
     let viewport = RwSignal::new(dom::viewport());
     let extra = RwSignal::new(Extra::None);
@@ -938,7 +939,7 @@ fn ManualView() -> impl IntoView {
     let open = expect_context::<Nav>().manual;
     let parts: RwSignal<Option<Result<(String, String), String>>> = RwSignal::new(None);
     leptos::task::spawn_local(async move {
-        let answer = match crate::net::fetch_text("GET", "/znacky.html", None, None).await {
+        let answer = match crate::net::get_text("/znacky.html").await {
             Ok((200, text)) => {
                 manual_parts(&text).ok_or_else(|| "no manual in the page".to_string())
             }

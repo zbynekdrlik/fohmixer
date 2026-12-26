@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
-import { BASE, dispatchPointer, openDeck, openDetail, openSurface, selectPage, strip, token } from "./support/live";
+import { BASE, dispatchPointer, openDeck, openDetail, openSurface, selectPage, strip, login } from "./support/live";
 
 // The per-control UI usage log (#291, the fleet rule of airuleset#1450):
 // every control the page's user touches goes to the hub, generically by its
@@ -18,8 +18,8 @@ const CONTROL =
   "[data-keys], button, a[href], input, select, textarea, [role=button], [role=tab], [role=switch], [role=option], [role=menuitem]";
 
 /** `GET /api/ui-usage/summary` with `query`. */
-async function summary(bearer: string, query = ""): Promise<any> {
-  const response = await fetch(`${BASE}/api/ui-usage/summary${query}`, { headers: { authorization: `Bearer ${bearer}` } });
+async function summary(cookie: string, query = ""): Promise<any> {
+  const response = await fetch(`${BASE}/api/ui-usage/summary${query}`, { headers: { cookie } });
   if (!response.ok) throw new Error(`summary: ${response.status}`);
   return response.json();
 }
@@ -43,7 +43,7 @@ async function withoutId(page: Page): Promise<string[]> {
 
 test.describe("The UI usage log", () => {
   test("a control's use reaches the hub's summary under its id, as automation's", async ({ page }) => {
-    const bearer = await token();
+    const cookie = await login();
     await openSurface(page);
     const sel = strip(page, "Hand2 #").getByTestId("detail-key");
     await expect(sel).toBeVisible();
@@ -54,15 +54,15 @@ test.describe("The UI usage log", () => {
       webdriver: navigator.webdriver,
     }));
     expect(where.webdriver).toBe(true);
-    const before = countOf(await summary(bearer, "?automation=1&days=2"), where.page, "detail-key", where.label);
+    const before = countOf(await summary(cookie, "?automation=1&days=2"), where.page, "detail-key", where.label);
     // A tap (shorter than SEL's hold): no detail opens, the use is recorded.
     await dispatchPointer(sel, [{ type: "pointerdown" }, { wait: 30 }, { type: "pointerup" }]);
     await expect
-      .poll(async () => countOf(await summary(bearer, "?automation=1&days=2"), where.page, "detail-key", where.label), {
+      .poll(async () => countOf(await summary(cookie, "?automation=1&days=2"), where.page, "detail-key", where.label), {
         timeout: 15_000,
       })
       .toBe(before + 1);
-    const all = await summary(bearer, "?automation=1&days=2");
+    const all = await summary(cookie, "?automation=1&days=2");
     expect(all.automation).toBe(true);
     const used = all.controls.find((c: any) => c.page === where.page && c.control === "detail-key" && c.label === where.label);
     expect(used.days).toBe(1);
@@ -71,7 +71,7 @@ test.describe("The UI usage log", () => {
     // The plain summary leaves out automation's uses: this test's tap is
     // not counted there (other specs' taps are automation's too, but a
     // test asserts only its own).
-    const people = await summary(bearer);
+    const people = await summary(cookie);
     expect(people.automation).toBe(false);
     expect(people.days).toBe(400);
     expect(countOf(people, where.page, "detail-key", where.label)).toBe(0);

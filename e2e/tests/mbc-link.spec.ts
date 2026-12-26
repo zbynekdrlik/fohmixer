@@ -10,7 +10,7 @@ import {
   openSurface,
   resetSectors,
   setSectors,
-  token,
+  login,
   until,
   type SectorsDoc,
 } from "./support/live";
@@ -87,8 +87,8 @@ async function faderValue(fader: ReturnType<Page["locator"]>): Promise<number> {
 }
 
 /** Whether `mbc` is online on the FOH hub. */
-async function mbcOnline(bearer: string): Promise<boolean> {
-  const status = await hubStatus(bearer);
+async function mbcOnline(cookie: string): Promise<boolean> {
+  const status = await hubStatus(cookie);
   return status.instances.some((i: any) => i.name === "mbc" && i.online);
 }
 
@@ -107,8 +107,8 @@ test.describe("The MBC hub and its instance link (#184)", () => {
       }
       await harness("/mbc-hub/start").catch(() => undefined);
       await harness("/mbc-hub/smixer", { on: false });
-      const bearer = await token();
-      await until(() => mbcOnline(bearer), (on) => on, "mbc back online on the FOH hub", UP);
+      const cookie = await login();
+      await until(() => mbcOnline(cookie), (on) => on, "mbc back online on the FOH hub", UP);
       live ??= await LiveClient.open();
       await live.cmd("mbc", [{ target: VOLUME, name: "set_prop", args: { prop: "value", value: 0.85 } }]);
     } finally {
@@ -142,10 +142,10 @@ test.describe("The MBC hub and its instance link (#184)", () => {
   test("MBC faders are in ARRANGE's pool on the FOH page, never a tab or a VIEWS button", async ({ page }) => {
     await page.setViewportSize(IPAD);
     await openSurface(page);
-    const bearer = await token();
-    await until(() => mbcOnline(bearer), (on) => on, "mbc online on the FOH hub", UP);
+    const cookie = await login();
+    await until(() => mbcOnline(cookie), (on) => on, "mbc online on the FOH hub", UP);
     // The composed layout holds the MBC view, pool-only.
-    const { layout } = await (await fetch(`${new URL(page.url()).origin}/api/layout`, { headers: { authorization: `Bearer ${bearer}` } })).json();
+    const { layout } = await (await fetch(`${new URL(page.url()).origin}/api/layout`, { headers: { cookie } })).json();
     const view = layout.pages.find((p: any) => p.id === "view-MBC");
     expect(view?.pool_only, "the MBC group is a pool-only view").toBe(true);
     await expect(page.locator('[data-testid="tab"][data-page="view-MBC"]')).toHaveCount(0);
@@ -334,8 +334,8 @@ test.describe("The MBC hub and its instance link (#184)", () => {
     test(`the FOH foot names its own Lives only and keeps its room at ${size.width} × ${size.height}`, async ({ page }) => {
       await page.setViewportSize(size);
       await openSurface(page);
-      const bearer = await token();
-      await until(() => mbcOnline(bearer), (on) => on, "mbc online on the FOH hub", UP);
+      const cookie = await login();
+      await until(() => mbcOnline(cookie), (on) => on, "mbc online on the FOH hub", UP);
       await expect(page.locator('[data-testid="badge"][data-instance="band"]')).toHaveAttribute("data-live", "on", { timeout: UP });
       if (size.width < 1000) {
         await page.getByTestId("thin-burger").dispatchEvent("pointerdown");

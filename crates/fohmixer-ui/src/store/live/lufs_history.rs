@@ -1,6 +1,6 @@
 //! The LUFS history's reads (#219): `GET /api/lufs/history` and
-//! `GET /api/lufs/days` with the page's token. The URLs and the answers are
-//! the tested `behave::lufs_history`; this is the fetch alone.
+//! `GET /api/lufs/days`. The URLs and the answers are the tested
+//! `behave::lufs_history`; this is the fetch alone.
 
 use fohmixer_proto::lufs::{HistoryDay, HistorySeries};
 
@@ -19,7 +19,7 @@ impl LiveStore {
         to: i64,
     ) -> Option<HistorySeries> {
         let url = history_url(instance, target, from, to);
-        let answer = net::fetch_text("GET", &url, Some(&self.token()), None).await;
+        let answer = net::get_text(&url).await;
         let read = answer.and_then(|(status, body)| series_answer(status, &body));
         match read {
             Ok(series) => {
@@ -43,7 +43,7 @@ impl LiveStore {
     /// not be read (logged with why).
     pub async fn lufs_days(self, instance: &str, target: &str) -> Option<Vec<HistoryDay>> {
         let url = days_url(instance, target);
-        let answer = net::fetch_text("GET", &url, Some(&self.token()), None).await;
+        let answer = net::get_text(&url).await;
         match answer.and_then(|(status, body)| days_answer(status, &body)) {
             Ok(days) => {
                 dom::log(&format!(

@@ -167,8 +167,8 @@ class HarnessTest(unittest.TestCase):
         test, wrote = self, []
 
         class StoppedHub:
-            def restart(self, rotate_secret, between=None):
-                test.assertFalse(rotate_secret)
+            def restart(self, forget_logins, between=None):
+                test.assertFalse(forget_logins)
                 with open(os.path.join(folder, "today.json"), "w", encoding="utf-8") as f:
                     f.write("the stopping hub's")
                 between()
@@ -855,13 +855,16 @@ class MbcConfig(unittest.TestCase):
 
     def test_the_pins_are_copied_and_nothing_else(self):
         src = tempfile.mkdtemp(prefix="fohmixer-harness-test-")
-        dst = os.path.join(tempfile.mkdtemp(prefix="fohmixer-harness-test-"), "secrets")
+        dst = tempfile.mkdtemp(prefix="fohmixer-harness-test-")
         self.addCleanup(shutil.rmtree, src, ignore_errors=True)
-        for name in ("pin_hashes.json", "pepper.test", "jwt_secret"):
+        for folder in ("login", "secrets"):
+            os.mkdir(os.path.join(src, folder))
+        for name in ("login/pins.json", "login/logins.json", "secrets/pepper.test"):
             with open(os.path.join(src, name), "w", encoding="utf-8") as f:
                 f.write(name)
         harness.copy_pins(src, dst)
-        self.assertEqual(sorted(os.listdir(dst)), ["pepper.test", "pin_hashes.json"])
+        self.assertEqual(os.listdir(os.path.join(dst, "login")), ["pins.json"])
+        self.assertEqual(os.listdir(os.path.join(dst, "secrets")), ["pepper.test"])
 
 
 class Stop(unittest.TestCase):

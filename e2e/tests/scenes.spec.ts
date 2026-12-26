@@ -11,7 +11,7 @@ import {
   openSurface,
   ready,
   strip,
-  token,
+  login,
   track,
   until,
   volume,
@@ -49,9 +49,9 @@ async function scene(name: string, bearer: string): Promise<{ status: number; bo
 /** The harness's empty scenes.json again, served when this returns. */
 async function resetScenes() {
   await fetch(`${HARNESS}/hub/scenes/reset`, { method: "POST", body: "{}" });
-  const bearer = await token();
+  const cookie = await login();
   await until(
-    async () => (await hubStatus(bearer)).scenes,
+    async () => (await hubStatus(cookie)).scenes,
     (s: any) => s !== undefined && s.known === 0 && s.strips === 0,
     "the hub serving the empty scenes.json",
   );
@@ -90,7 +90,7 @@ test.describe("The scene automation (#207)", () => {
     page,
   }) => {
     const auto = await automationToken();
-    const bearer = await token();
+    const cookie = await login();
     await openSurface(page);
     await ready(strip(page, "Hand2 #").getByTestId("fader"));
 
@@ -158,7 +158,7 @@ test.describe("The scene automation (#207)", () => {
     await expect(intro.getByTestId("scene-mute")).toHaveText("UNMUTE");
     // The hub keeps it.
     await until(
-      async () => (await hubStatus(bearer)).scenes,
+      async () => (await hubStatus(cookie)).scenes,
       (s: any) => s.strips === 1,
       "the hub keeping the rule",
     );
@@ -193,7 +193,7 @@ test.describe("The scene automation (#207)", () => {
 
   test("a drag of a fader under a glide stops the glide there: the engineer's hand wins", async ({ page }) => {
     const auto = await automationToken();
-    const bearer = await token();
+    const cookie = await login();
     await scene("talk", auto);
     // The rule as a page sends it: Hand2 # to −40 dB over 10 s.
     const answer = await live.ask({
@@ -227,13 +227,13 @@ test.describe("The scene automation (#207)", () => {
     const held: number = await live.get("band", volume(HAND2), "value");
     await page.waitForTimeout(800);
     expect(await live.get("band", volume(HAND2), "value")).toBe(held);
-    expect((await hubStatus(bearer)).scenes.glides).toBe(0);
+    expect((await hubStatus(cookie)).scenes.glides).toBe(0);
   });
 
   test("a wrong token is refused and moves nothing", async () => {
     const answer = await scene("intro", "not-the-token-0123456789abcdef0123456789");
     expect(answer.status).toBe(401);
     expect(answer.body.code).toBe("UNAUTHORIZED");
-    expect((await hubStatus(await token())).scenes.known).toBe(0);
+    expect((await hubStatus(await login())).scenes.known).toBe(0);
   });
 });

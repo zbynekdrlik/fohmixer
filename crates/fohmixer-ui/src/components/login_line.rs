@@ -12,6 +12,16 @@ use crate::store::LiveStore;
 #[component]
 pub fn LoginLine() -> impl IntoView {
     let store = expect_context::<LiveStore>();
+    // The hub did not end the login (#321): still logged in, and said so.
+    let failed = RwSignal::new(false);
+    let log_out = move || {
+        let _ = failed.try_set(false);
+        leptos::task::spawn_local(async move {
+            if !store.log_out().await {
+                let _ = failed.try_set(true);
+            }
+        });
+    };
     let line = Memo::new(move |_| {
         // No layout served yet: not one Live set's page (the FOH page
         // without its layout shows no line).
@@ -33,10 +43,19 @@ pub fn LoginLine() -> impl IntoView {
                     class="logout"
                     use:owns_touches=no_keys
                     data-testid="logout"
-                    on:pointerup=move |_| store.log_out()
+                    on:pointerup=move |_| log_out()
                 >
                     "LOG OUT"
                 </button>
+                {move || {
+                    failed.try_get().unwrap_or(false).then(|| {
+                        view! {
+                            <div class="login-line" data-testid="logout-failed">
+                                "Not logged out, try again"
+                            </div>
+                        }
+                    })
+                }}
             }
         })
     }

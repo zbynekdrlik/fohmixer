@@ -1,10 +1,10 @@
-//! The root component: the PIN login until the device holds a token, then
-//! the mixer surface (S4 design note §6). A refused token brings the login
-//! back once, with no reload.
+//! The root component: the PIN login until somebody is in, then the mixer
+//! surface (S4 design note §6). A login that is over brings the PIN back
+//! once, with no reload.
 
 use leptos::prelude::*;
 
-use crate::auth;
+use crate::auth::{self, Session};
 use crate::pages::login::Login;
 use crate::pages::surface::Surface;
 
@@ -15,9 +15,14 @@ pub fn version_text() -> String {
     fohmixer_proto::version_label()
 }
 
-/// The address the page shows: the surface at `/`, the login at `/login`.
-pub fn page_path(logged_in: bool) -> &'static str {
-    if logged_in { "/" } else { "/login" }
+/// The address the page shows: the surface at `/`, the login at `/login`,
+/// and as it is until the hub has said who is in.
+pub fn page_path(session: Session) -> Option<&'static str> {
+    match session {
+        Session::Asked | Session::Unanswered => None,
+        Session::Out => Some("/login"),
+        Session::In => Some("/"),
+    }
 }
 
 /// Puts `path` in the address bar (no navigation, no reload).
@@ -36,11 +41,23 @@ fn show_path(path: &str) {
 /// The app.
 #[component]
 pub fn App() -> impl IntoView {
-    let session = RwSignal::new(auth::stored_token());
-    Effect::new(move |_| show_path(page_path(session.with(Option::is_some))));
+    let session = RwSignal::new(Session::Asked);
+    auth::ask(session);
+    Effect::new(move |_| {
+        let session = session.get();
+        crate::usage::note_login(session == Session::In);
+        if let Some(path) = page_path(session) {
+            show_path(path);
+        }
+    });
     let page = move || match session.get() {
-        Some(token) => view! { <Surface token=token session=session /> }.into_any(),
-        None => view! { <Login session=session /> }.into_any(),
+        Session::Asked => ().into_any(),
+        Session::Unanswered => {
+            view! { <p class="unanswered" data-testid="unanswered">"Waiting for the hub"</p> }
+                .into_any()
+        }
+        Session::Out => view! { <Login session=session /> }.into_any(),
+        Session::In => view! { <Surface session=session /> }.into_any(),
     };
     view! { <main class="app" data-testid="app">{page}</main> }
 }
@@ -57,7 +74,9 @@ mod tests {
 
     #[test]
     fn the_login_lives_at_its_own_address() {
-        assert_eq!(page_path(false), "/login");
-        assert_eq!(page_path(true), "/");
+        assert_eq!(page_path(Session::Out), Some("/login"));
+        assert_eq!(page_path(Session::In), Some("/"));
+        assert_eq!(page_path(Session::Asked), None);
+        assert_eq!(page_path(Session::Unanswered), None);
     }
 }

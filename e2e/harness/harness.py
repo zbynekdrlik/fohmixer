@@ -35,9 +35,9 @@ what only the harness can do:
                                          a new, empty set (#178), or ``"takes"``:
                                          the vocal takes' set (#299); a running
                                          host is restarted with it
-    POST /hub/restart {"rotate_secret"}  the hub stopped and started; with
-                                         ``rotate_secret`` its JWT secret is new,
-                                         so every token it issued is refused
+    POST /hub/restart {"forget_logins"}  the hub stopped and started; with
+                                         ``forget_logins`` it knows no login any
+                                         more (its ``login/logins.json`` is gone)
     POST /hub/layout {"layout": {...}}   a new layout file (the hub picks it up)
     POST /hub/layout/reset               the original layout file back
     POST /hub/sectors {"doc": {...}}     a new sectors.json (#148; the hub polls it)
@@ -242,7 +242,7 @@ STREAM_READOUT = {
     "binding": {"instance": "mbc", "anchor": {"kind": "ctrl", "id": "stream"}},
 }
 # What the MBC hub's data folder takes from the FOH hub's (#184): the PINs.
-PIN_FILES = ("pin_hashes.json", "pepper.test", "pepper.dpapi")
+PIN_FILES = ("login/pins.json", "secrets/pepper.test", "secrets/pepper.dpapi")
 # The sets a stopped host can start with again (#178): the test site, or a
 # Live with a new, empty set (none of the layout's names resolve).
 SITES = {
@@ -450,13 +450,13 @@ def replace_doc(path, doc, kept):
 
 
 def copy_pins(src, dst):
-    """The FOH hub's PIN files into the MBC hub's ``secrets`` (#184): the
-    same engineer and MBC PINs on both; the ones that exist only."""
-    os.makedirs(dst, exist_ok=True)
+    """The PIN files of the FOH hub's data folder into the MBC hub's (#184):
+    the same engineer and MBC PINs on both; the ones that exist only."""
     for name in PIN_FILES:
-        path = os.path.join(src, name)
+        path, to = os.path.join(src, name), os.path.join(dst, name)
         if os.path.exists(path):
-            shutil.copyfile(path, os.path.join(dst, name))
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            shutil.copyfile(path, to)
 
 
 def b64url(data):
@@ -827,15 +827,15 @@ class Hub:
                 time.sleep(0.1)
         raise RuntimeError("the hub did not answer")
 
-    def restart(self, rotate_secret, between=None):
+    def restart(self, forget_logins, between=None):
         """Stops and starts the hub; ``between`` runs while it is stopped."""
         stop_process(self.proc, "the hub")
         if between is not None:
             between()
-        if rotate_secret:
-            secret = os.path.join(self.data, "secrets", "jwt_secret")
-            if os.path.exists(secret):
-                os.remove(secret)
+        if forget_logins:
+            logins = os.path.join(self.data, "login", "logins.json")
+            if os.path.exists(logins):
+                os.remove(logins)
         self.start()
 
     def stop(self):
@@ -957,7 +957,7 @@ class Harness:
         FOH hub so its link is up when the FOH hub dials it."""
         data = self.data.rstrip(os.sep) + "-mbc"
         os.makedirs(data, exist_ok=True)
-        copy_pins(os.path.join(self.data, "secrets"), os.path.join(data, "secrets"))
+        copy_pins(self.data, data)
         line = link_secret_line()
         store_link_secret(args.hub, self.data, line)
         store_link_secret(args.hub, data, line)
@@ -1200,7 +1200,7 @@ class Harness:
                 self.mbc_sectors_kept = None
             return 200, {"ok": True}
         if parts == ["hub", "restart"] and self.hub is not None:
-            self.hub.restart(bool(body.get("rotate_secret")))
+            self.hub.restart(bool(body.get("forget_logins")))
             return 200, {"ok": True}
         if parts == ["hub", "layout"]:
             self.write_layout(body["layout"])

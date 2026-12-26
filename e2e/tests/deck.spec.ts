@@ -18,7 +18,7 @@ import {
   rightHalfLive,
   selectPage,
   servedLayout,
-  token,
+  login,
   until,
   fixtureLayout,
 } from "./support/live";
@@ -238,7 +238,7 @@ async function leaveQuietly(page: Page, opened: number) {
     screen: `${window.screen.width}x${window.screen.height}@${devicePixelRatio}`,
     origin: location.host,
   }));
-  const bearer = await token();
+  const cookie = await login();
   const context = page.context();
   let onEnd: (request: Request) => void = () => {};
   const ended = new Promise<string>((done) => {
@@ -253,7 +253,7 @@ async function leaveQuietly(page: Page, opened: number) {
     const since = Math.floor(opened / 1000);
     await until(
       async () => {
-        const response = await fetch(`${BASE}/api/status`, { headers: { authorization: `Bearer ${bearer}` } });
+        const response = await fetch(`${BASE}/api/status`, { headers: { cookie } });
         if (!response.ok) throw new Error(`status: ${response.status}`);
         return (await response.json()).client_reports;
       },

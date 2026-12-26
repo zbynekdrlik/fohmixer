@@ -20,7 +20,7 @@ import {
   resetSectors,
   rightHalfLive,
   setSectors,
-  token,
+  login,
   type SectorsDoc,
   until,
 } from "./support/live";
@@ -42,9 +42,9 @@ const ABLESET = new URL(process.env.E2E_ABLESET_URL || "https://ableset.e2e.test
 /** The probe's address: AbleSet's name with the page's port, a number making each probe new. */
 const PROBE_URL = new RegExp(`^${ABLESET.origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/\\.fohmixer/probe\\?\\d+$`);
 const isProbe = (url: URL) => PROBE_URL.test(url.href);
-/** The page's own requests a hub restart under it fails (#90): its layout fetch and its reports, on fohmixer's https page. */
+/** The page's own requests a hub restart under it fails (#90): its question who is logged in, its layout fetch and its reports, on fohmixer's https page. */
 const PAGE_API = new RegExp(
-  `^${new URL(HTTPS).origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/api/(layout|client-report|ui-usage)$`,
+  `^${new URL(HTTPS).origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/api/(session|layout|client-report|ui-usage)$`,
 );
 /** The hub's page on AbleSet's name that stores AbleSet's lock, then opens AbleSet (#90, `ableset::LOCKED`). */
 const LOCKED = "/.fohmixer/locked";
@@ -63,9 +63,9 @@ const SECTORS: SectorsDoc = {
 const SANDBOX =
   "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
 
-/** `/api/status` `ableset` with a token taken once (a login hashes the PIN). */
-async function ablesetStatus(bearer: string): Promise<any> {
-  const response = await fetch(`${BASE}/api/status`, { headers: { authorization: `Bearer ${bearer}` } });
+/** `/api/status` `ableset` with a login taken once (each hashes the PIN). */
+async function ablesetStatus(cookie: string): Promise<any> {
+  const response = await fetch(`${BASE}/api/status`, { headers: { cookie } });
   if (!response.ok) throw new Error(`status: ${response.status}`);
   return (await response.json()).ableset;
 }
@@ -145,13 +145,14 @@ function toldOfAbleSet(headers: Record<string, string>): Promise<any> {
     const request = http.request({
       host: url.hostname,
       port: url.port,
-      path: `/ws?token=${await token()}&proto=2`,
+      path: "/ws?proto=2",
       headers: {
         Connection: "Upgrade",
         Upgrade: "websocket",
         "Sec-WebSocket-Version": "13",
         "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
         ...headers,
+        Cookie: [headers.Cookie, await login()].filter(Boolean).join("; "),
       },
     });
     request.on("upgrade", (_response, socket, head) => {
@@ -229,7 +230,7 @@ test.describe("AbleSet's tab (the LAN path, fohmixer's own https page)", () => {
 
   test("is the last tab, frames AbleSet's page through the hub, and a page's tab takes it away", async ({ page }) => {
     const since = Date.now();
-    const bearer = await token();
+    const cookie = await login();
     const pressed = (await fakeAbleSet.state()).presses;
     await openSurface(page);
     // The tab: from the hub's message, last, right after the Stream Deck's,
@@ -275,7 +276,7 @@ test.describe("AbleSet's tab (the LAN path, fohmixer's own https page)", () => {
     // hit-tests as itself and a real drag of it reaches the hub and Live.
     await rightHalfLive(page, '.slot[data-side="right"] [data-testid="strip"]');
     // AbleSet's socket goes through the hub, and a press inside the frame reaches AbleSet.
-    await until(() => ablesetStatus(bearer), (s) => s.sockets >= 1, "AbleSet's socket counted");
+    await until(() => ablesetStatus(cookie), (s) => s.sockets >= 1, "AbleSet's socket counted");
     // The hub's record of that socket opening (design §6): the frame's own
     // page, over the LAN (#90 PR C review L8).
     const tunnels = async (what: string) =>
@@ -294,7 +295,7 @@ test.describe("AbleSet's tab (the LAN path, fohmixer's own https page)", () => {
     await expect(page.getByTestId("ableset")).toHaveCount(0);
     await expect(page.getByTestId("ableset-frame")).toHaveCount(0);
     await expect(tab).toHaveAttribute("data-selected", "false");
-    await until(() => ablesetStatus(bearer), (s) => s.sockets === 0, "AbleSet's socket closed");
+    await until(() => ablesetStatus(cookie), (s) => s.sockets === 0, "AbleSet's socket closed");
     // And its close: the same tunnel, its time and its bytes both ways.
     const [closed] = await until(
       async () => (await tunnels("close")).filter((r: any) => r.client === opened.client),
@@ -666,7 +667,7 @@ test.describe("AbleSet down while its tab is open", () => {
     // The hub reads AbleSet every 5 s: down after two failed reads (up to
     // ~10 s), up at the next good one, then the probe and the frame's load.
     test.setTimeout(60_000);
-    const bearer = await token();
+    const cookie = await login();
     await openSurface(page);
     const area = await openAbleSet(page);
     await ablesetLoaded(page);
@@ -684,7 +685,7 @@ test.describe("AbleSet down while its tab is open", () => {
     } finally {
       await fakeAbleSet.up();
       // The link is up again before the next test, also after a failure above.
-      await until(() => ablesetStatus(bearer), (s) => s.online === true, "AbleSet's link up", 10_000);
+      await until(() => ablesetStatus(cookie), (s) => s.online === true, "AbleSet's link up", 10_000);
     }
     await expect(area).toHaveAttribute("data-state", "frame", { timeout: 10_000 });
     await expect(page.getByTestId("ableset-dot")).toHaveCount(0);
@@ -846,8 +847,8 @@ function hubPolicies(page: Page): () => (string | null)[] {
 test.describe("A page open while the hub restarts (#90: its page policy)", () => {
   // The hub restarts under an open page on fohmixer's https page (the hub's
   // own listener: no impair proxy holds the page's requests meanwhile), so
-  // while it is down the page's reconnect fails its layout fetch and its
-  // `disconnected` report: failed loads of those addresses only (and a
+  // while it is down the page's reconnect fails its question who is logged
+  // in and its `disconnected` report: failed loads of those addresses only (and a
   // socket, should one attempt land in the gap). The service worker is kept
   // out (Playwright's own warning says so), so those failures are the page's
   // own fetches; it is network-only, so the page policy comes with the hub's

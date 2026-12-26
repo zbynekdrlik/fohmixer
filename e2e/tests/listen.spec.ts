@@ -1,17 +1,19 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import {
+  BASE,
   MBC_MARKERS,
   fixtureLayout,
   harness,
   hostLine,
   hubEvents,
   hubStatus,
+  loginOf,
   openDetail,
   openSurface,
   pageEvents,
   selectPage,
-  token,
+  login,
   until,
 } from "./support/live";
 
@@ -67,8 +69,8 @@ function footLine(page: Page): Locator {
 }
 
 /** The hub's track listened to now (none: nothing). */
-async function hubTarget(bearer: string): Promise<{ track: string; listeners: number } | null> {
-  return (await hubStatus(bearer)).listen?.target ?? null;
+async function hubTarget(cookie: string): Promise<{ track: string; listeners: number } | null> {
+  return (await hubStatus(cookie)).listen?.target ?? null;
 }
 
 test.describe("Listen to a fader in the browser (#210)", () => {
@@ -82,9 +84,9 @@ test.describe("Listen to a fader in the browser (#210)", () => {
       expect(await hostLine("band", `listendev ${t.where} add rack`)).toBe("LISTENDEV 1");
       expect(await hostLine("band", `tone ${t.where} ${hz}`)).toBe(`TONE ${hz}`);
     }
-    const bearer = await token();
+    const cookie = await login();
     await until(
-      async () => (await hubStatus(bearer)).listen?.devices?.length ?? 0,
+      async () => (await hubStatus(cookie)).listen?.devices?.length ?? 0,
       (n) => n >= 2,
       "the hub hears both Listen devices",
     );
@@ -96,12 +98,12 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     for (const t of [HAND2, REVERB]) {
       await hostLine("band", `listendev ${t.where} remove`);
     }
-    const bearer = await token();
-    await until(() => hubTarget(bearer), (t) => t === null, "nothing listened to");
+    const cookie = await login();
+    await until(() => hubTarget(cookie), (t) => t === null, "nothing listened to");
   });
 
   test("the key plays the channel's sound, the foot says so, a tap again stops", async ({ page }) => {
-    const bearer = await token();
+    const cookie = await login();
     const since = Date.now();
     await openSurface(page);
     await expect(footLine(page)).toHaveCount(0);
@@ -118,7 +120,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await expect(key(detail)).toHaveAttribute("data-state", "listening");
     await expect(detail.getByTestId("listen-volume")).toBeVisible();
     await expect(footLine(page)).toHaveText(`listening ${HAND2.label}`);
-    await until(() => hubTarget(bearer), (t) => t?.track === HAND2.name && t.listeners === 1, "the hub sends Hand2 #");
+    await until(() => hubTarget(cookie), (t) => t?.track === HAND2.name && t.listeners === 1, "the hub sends Hand2 #");
 
     // The page decodes and plays the device's tone (0.5 at 440 Hz: about -6 dBFS).
     const playing = await until(
@@ -145,7 +147,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await expect(key(detail)).toHaveAttribute("aria-pressed", "false");
     await expect(detail.getByTestId("listen-volume")).toHaveCount(0);
     await expect(footLine(page)).toHaveCount(0);
-    await until(() => hubTarget(bearer), (t) => t === null, "the hub stopped sending");
+    await until(() => hubTarget(cookie), (t) => t === null, "the hub stopped sending");
     await playerStopped(page);
 
     // The page's flight recorder: the tap, its answer, the open, the hub's
@@ -172,18 +174,32 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     expect(steps[1]).toMatchObject({ instance: "band", track: HAND2.name });
   });
 
+  test("a login that is over ends the sound with the surface", async ({ page }) => {
+    const watching = await login();
+    await openSurface(page);
+    await key(await openDetail(page, HAND2.name)).click();
+    await until(() => stats(page), (s) => s.played > 0, "the page plays the tone", 15000);
+    // Logged out in another tab: the hub closes both sockets of this one, and
+    // neither the end nor the attempts to come back are errors on its console.
+    const cookie = await loginOf(page);
+    expect((await fetch(`${BASE}/api/logout`, { method: "POST", headers: { cookie } })).status).toBe(204);
+    await expect(page.getByTestId("login")).toBeVisible({ timeout: 10_000 });
+    await until(() => hubTarget(watching), (t) => t === null, "the hub stopped sending");
+    await playerStopped(page);
+  });
+
   test("another channel's detail is followed while listening", async ({ page }) => {
-    const bearer = await token();
+    const cookie = await login();
     await openSurface(page);
     let detail = await openDetail(page, HAND2.name);
     await key(detail).click();
-    await until(() => hubTarget(bearer), (t) => t?.track === HAND2.name, "Hand2 # heard");
+    await until(() => hubTarget(cookie), (t) => t?.track === HAND2.name, "Hand2 # heard");
     await detail.getByTestId("detail-exit").click();
     detail = await openDetail(page, REVERB.name);
     // The key lit for the new channel: it is followed, not stopped.
     await expect(key(detail)).toHaveAttribute("aria-pressed", "true");
     await expect(key(detail)).toHaveAttribute("data-state", "listening");
-    await until(() => hubTarget(bearer), (t) => t?.track === REVERB.name && t.listeners === 1, "A-Reverb # heard");
+    await until(() => hubTarget(cookie), (t) => t?.track === REVERB.name && t.listeners === 1, "A-Reverb # heard");
     await expect(footLine(page)).toHaveText(`listening ${REVERB.label}`);
     const before = (await stats(page)).played;
     await until(() => stats(page), (s) => s.played > before + 10 && s.level > -20, "the return's tone plays");
@@ -230,11 +246,11 @@ test.describe("Listen to a fader in the browser (#210)", () => {
   });
 
   test("the newest start takes the hub's one track: the other page is told taken", async ({ page, context }) => {
-    const bearer = await token();
+    const cookie = await login();
     await openSurface(page);
     const first = await openDetail(page, HAND2.name);
     await key(first).click();
-    await until(() => hubTarget(bearer), (t) => t?.track === HAND2.name, "Hand2 # heard");
+    await until(() => hubTarget(cookie), (t) => t?.track === HAND2.name, "Hand2 # heard");
 
     const other = await context.newPage();
     const problems: string[] = [];
@@ -245,7 +261,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await openSurface(other);
     const second = await openDetail(other, REVERB.name);
     await key(second).click();
-    await until(() => hubTarget(bearer), (t) => t?.track === REVERB.name, "A-Reverb # taken");
+    await until(() => hubTarget(cookie), (t) => t?.track === REVERB.name, "A-Reverb # taken");
 
     await expect(key(first)).toHaveAttribute("aria-pressed", "false");
     await expect(key(first)).toHaveAttribute("data-state", "taken");
@@ -256,7 +272,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await key(first).click();
     await expect(key(first)).toHaveAttribute("data-state", "listening");
     await expect(key(second)).toHaveAttribute("data-state", "taken");
-    await until(() => hubTarget(bearer), (t) => t?.track === HAND2.name, "Hand2 # taken back");
+    await until(() => hubTarget(cookie), (t) => t?.track === HAND2.name, "Hand2 # taken back");
     await other.close();
     expect(problems).toEqual([]);
   });
@@ -317,7 +333,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
   });
 
   test("a marker strip (its track by place) is heard by its track's name in Live", async ({ page }) => {
-    const bearer = await token();
+    const cookie = await login();
     await openSurface(page);
     try {
       await harness("/hub/layout", { layout: withMarkers() });
@@ -328,23 +344,23 @@ test.describe("Listen to a fader in the browser (#210)", () => {
       let detail = await openDetail(page, "#2");
       await key(detail).click();
       // The page read the track's name (Hand2 #) before it asked the hub.
-      await until(() => hubTarget(bearer), (t) => t?.track === HAND2.name, "Hand2 # heard through its marker");
+      await until(() => hubTarget(cookie), (t) => t?.track === HAND2.name, "Hand2 # heard through its marker");
       await expect(key(detail)).toHaveAttribute("data-state", "listening");
       await expect(footLine(page)).toHaveText("listening Vox 1");
       // Followed to a strip by name and back.
       await detail.getByTestId("detail-exit").click();
       detail = await openDetail(page, REVERB.name);
-      await until(() => hubTarget(bearer), (t) => t?.track === REVERB.name, "A-Reverb # followed");
+      await until(() => hubTarget(cookie), (t) => t?.track === REVERB.name, "A-Reverb # followed");
       await detail.getByTestId("detail-exit").click();
       detail = await openDetail(page, "#2");
-      await until(() => hubTarget(bearer), (t) => t?.track === HAND2.name, "back to Hand2 #");
+      await until(() => hubTarget(cookie), (t) => t?.track === HAND2.name, "back to Hand2 #");
       await expect(footLine(page)).toHaveText("listening Vox 1");
       await key(detail).click();
       await expect(footLine(page)).toHaveCount(0);
     } finally {
       await hostLine("band", "tuner track 1 remove");
       await harness("/hub/layout/reset");
-      await until(async () => (await hubStatus(bearer)).layout.markers.found, (n: number) => n === MBC_MARKERS, "the Tuner markers gone", 10_000);
+      await until(async () => (await hubStatus(cookie)).layout.markers.found, (n: number) => n === MBC_MARKERS, "the Tuner markers gone", 10_000);
     }
   });
 });

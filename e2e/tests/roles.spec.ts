@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "./support/fixtures";
-import { BASE, PIN, openSurface } from "./support/live";
+import { BASE, PIN, loginOf, openSurface } from "./support/live";
 
 // The MBC login (#184): a second PIN whose login reaches only the Live set
 // mbc. On the harness's FOH hub (band and master, and since PR B the linked
@@ -43,27 +43,44 @@ test.describe("The MBC login", () => {
     const badges = await page.getByTestId("badge").evaluateAll((all) => all.map((b) => b.getAttribute("data-instance")));
     expect(badges).toEqual(["mbc"]);
     await expect(page.getByTestId("logout")).toHaveText("LOG OUT");
-    // The hub itself refuses the FOH side to this token.
-    const token = await page.evaluate(() => localStorage.getItem("fohmixer_token"));
-    const status = await fetch(`${BASE}/api/status`, { headers: { authorization: `Bearer ${token}` } });
+    // The hub itself refuses the FOH side to this login.
+    const cookie = await loginOf(page);
+    const status = await fetch(`${BASE}/api/status`, { headers: { cookie } });
     expect(status.status).toBe(200);
     expect((await status.json()).instances.map((i: any) => i.name)).toEqual(["mbc"]);
-    const songmap = await fetch(`${BASE}/api/songmap?instance=band`, {
-      headers: { authorization: `Bearer ${token}` },
-    });
+    const songmap = await fetch(`${BASE}/api/songmap?instance=band`, { headers: { cookie } });
     expect(songmap.status).toBe(403);
     expect((await songmap.json()).code).toBe("ROLE");
   });
 
   test("LOG OUT returns to the login", async ({ page }) => {
     await logInAsMbc(page);
+    const cookie = await loginOf(page);
     await page.getByTestId("logout").click();
     await expect(page.getByTestId("login")).toBeVisible();
     await expect(page).toHaveURL(/\/login$/);
-    expect(await page.evaluate(() => localStorage.getItem("fohmixer_token"))).toBeNull();
-    // A reload stays on the login: the token is gone.
+    // The browser has it no more, and the hub takes it from nobody.
+    expect(await loginOf(page)).toBe("");
+    expect((await fetch(`${BASE}/api/status`, { headers: { cookie } })).status).toBe(401);
+    // A reload stays on the login.
     await page.reload();
     await expect(page.getByTestId("login")).toBeVisible();
+  });
+
+  test.describe("whose LOG OUT does not reach the hub", () => {
+    test.use({ allowedConsole: [/^Failed to load resource: /] });
+
+    test("says so and stays logged in, and the next one works", async ({ page }) => {
+      await logInAsMbc(page);
+      await page.route("**/api/logout", (route) => route.abort("connectionrefused"), { times: 1 });
+      await page.getByTestId("logout").click();
+      await expect(page.getByTestId("logout-failed")).toHaveText("Not logged out, try again");
+      await expect(page.getByTestId("login-line")).toBeVisible();
+      expect(await loginOf(page)).not.toBe("");
+      await page.getByTestId("logout").click();
+      await expect(page.getByTestId("login")).toBeVisible();
+      expect(await loginOf(page)).toBe("");
+    });
   });
 });
 
