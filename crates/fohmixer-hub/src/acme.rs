@@ -408,7 +408,7 @@ impl Acme {
             .unwrap_or_else(|_| Err(cut_off(self.attempt_limit)))
         {
             Ok(pem) => {
-                state.acme_ok(self.slot, crate::auth::now_secs() as i64);
+                state.acme_ok(self.slot, crate::events::now_secs() as i64);
                 tracing::info!(name = %self.name, not_after = pem.info.not_after, "ACME: new certificate served");
                 Ok(())
             }
@@ -435,7 +435,7 @@ impl Acme {
 pub async fn keep(acme: Acme, https: Arc<Https>, state: Arc<RemoteState>) {
     let store = CertStore::slot(&acme.data_dir, acme.slot, &acme.name);
     loop {
-        let now = crate::auth::now_secs() as i64;
+        let now = crate::events::now_secs() as i64;
         let wait = match plan(&crate::remote::stored(&store, &acme.name), now) {
             Plan::Keep => CHECK_EVERY,
             Plan::Obtain => match acme.renew(&store, &https, &state).await {

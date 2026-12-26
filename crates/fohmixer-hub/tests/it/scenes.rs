@@ -286,8 +286,14 @@ fn a_scene_request_is_refused_without_the_token_from_the_internet_or_with_a_bad_
         )
         .await;
         assert_eq!(code, 401);
-        // The PIN login's token is no automation token.
-        let (code, _) = post_scene(hub.addr, Some(&hub.token), &body, &[]).await;
+        // A login is no automation token.
+        let (code, _) = post_scene(
+            hub.addr,
+            Some(hub.login.trim_start_matches("fohmixer=")),
+            &body,
+            &[],
+        )
+        .await;
         assert_eq!(code, 401);
         // Through a proxy (the internet path): refused before the token (on
         // a hub without `[access]` by the Access check itself, before the

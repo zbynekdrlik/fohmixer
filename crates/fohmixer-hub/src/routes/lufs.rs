@@ -20,7 +20,7 @@ use serde::Deserialize;
 
 use super::role::role_forbidden;
 use crate::Hub;
-use crate::auth::{Rejection, error_response};
+use crate::routes::{Rejection, error_response};
 
 /// The query of `GET /api/lufs/history`.
 #[derive(Debug, Deserialize)]
@@ -41,7 +41,7 @@ pub struct DaysQuery {
 /// The token's role, refused 403 `ROLE` for a point of a Live set it does
 /// not reach.
 fn reach(hub: &Hub, headers: &HeaderMap, instance: &str) -> Result<Role, Rejection> {
-    let (_, role) = hub.auth.require(headers)?;
+    let role = hub.login.require(headers)?;
     if role.reaches(instance) {
         Ok(role)
     } else {

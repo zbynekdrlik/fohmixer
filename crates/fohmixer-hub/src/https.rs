@@ -196,7 +196,7 @@ mod tests {
 
     fn serving() -> (Https, TestCa) {
         let ca = TestCa::new();
-        let now = crate::auth::now_secs() as i64;
+        let now = crate::events::now_secs() as i64;
         let (chain, key) = ca.leaf(&[NAME], now - 3600, now + 86_400);
         let https = Https::bind("127.0.0.1:0".parse().unwrap(), Router::new()).unwrap();
         let pem = checked(chain, key, NAME).unwrap();
@@ -232,7 +232,7 @@ mod tests {
     async fn the_listener_bounds_a_request_head_itself() {
         // #90 follow-up 5: serve applies the listener's own bound.
         let ca = TestCa::new();
-        let now = crate::auth::now_secs() as i64;
+        let now = crate::events::now_secs() as i64;
         let (chain, key) = ca.leaf(&[NAME], now - 3600, now + 86_400);
         let bound = Duration::from_millis(300);
         let https = Https::bind("127.0.0.1:0".parse().unwrap(), Router::new())
@@ -255,7 +255,7 @@ mod tests {
         // A second certificate, of another CA, replaces the first one for
         // the next connection.
         let ca = TestCa::new();
-        let now = crate::auth::now_secs() as i64;
+        let now = crate::events::now_secs() as i64;
         let (chain, key) = ca.leaf(&[name], now - 3600, now + 2 * 86_400);
         let pem = checked(chain, key, name).unwrap();
         https.set_cert(Slot::Primary, name, &pem).unwrap();
@@ -283,7 +283,7 @@ mod tests {
     #[tokio::test]
     async fn ablesets_name_gets_its_own_certificate_by_sni_and_never_holds_back_the_tls_names() {
         let ca = TestCa::new();
-        let now = crate::auth::now_secs() as i64;
+        let now = crate::events::now_secs() as i64;
         let day = 86_400;
         let pem = |names: &[&str], days: i64| {
             let (chain, key) = ca.leaf(names, now - 3600, now + days * day);

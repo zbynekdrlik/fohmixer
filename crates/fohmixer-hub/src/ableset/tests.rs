@@ -1232,7 +1232,7 @@ async fn the_plain_listener_redirects_ablesets_name_once_its_certificate_serves(
         Arc::new(crate::https::Https::bind("127.0.0.1:0".parse().unwrap(), Router::new()).unwrap());
     let _ = hub.https.set(Arc::clone(&https));
     let ca = crate::tls::test_certs::TestCa::new();
-    let now = crate::auth::now_secs() as i64;
+    let now = crate::events::now_secs() as i64;
     let serve = |slot: Slot, name: &str| {
         let (chain, key) = ca.leaf(&[name], now - 3600, now + 86_400);
         let pem = crate::tls::checked(chain, key, name).unwrap();
@@ -1562,7 +1562,7 @@ async fn a_websocket_of_ablesets_name_is_a_byte_tunnel_on_both_listeners_until_a
     assert_eq!(refused(socket(lan().await, &url, &tunnel).await), 403);
     // HTTPS by AbleSet's name (SNI): AbleSet's close reaches the page.
     let ca = TestCa::new();
-    let now = crate::auth::now_secs() as i64;
+    let now = crate::events::now_secs() as i64;
     let https = crate::https::Https::bind(
         "127.0.0.1:0".parse().unwrap(),
         crate::https_router(hub.clone()),
@@ -2607,7 +2607,7 @@ async fn a_tunnel_outlives_the_header_read_bound_on_both_listeners() {
     .unwrap()
     .header_read(bound);
     let ca = TestCa::new();
-    let now = crate::auth::now_secs() as i64;
+    let now = crate::events::now_secs() as i64;
     for (slot, name) in [(Slot::Primary, TLS_NAME), (Slot::AbleSet, NAME)] {
         let (chain, key) = ca.leaf(&[name], now - 3600, now + 86_400);
         let pem = crate::tls::checked(chain, key, name).unwrap();

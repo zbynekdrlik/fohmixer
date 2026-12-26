@@ -62,7 +62,7 @@ async fn a_certificate_comes_by_dns01_and_the_record_goes_again() {
     let (acme, cf_api, ca) = setup(dir.path(), true).await;
     let pem = acme.issue().await.unwrap();
     assert_eq!(pem.info.names, vec![NAME.to_string()]);
-    assert!(pem.info.not_after > crate::auth::now_secs() as i64);
+    assert!(pem.info.not_after > crate::events::now_secs() as i64);
     assert!(pem.chain.contains("BEGIN CERTIFICATE"));
     assert!(pem.key.contains("PRIVATE KEY"));
     // The challenge record was written, checked by the CA, and removed.
@@ -347,7 +347,7 @@ async fn the_keeper_gets_stores_and_serves_a_certificate() {
         crate::config::Config::parse("[tls]\nname = \"foh.example.org\"\n[acme]\n", dir.path())
             .unwrap();
     let status = state
-        .snapshot(&config, Some(&https), crate::auth::now_secs() as i64)
+        .snapshot(&config, Some(&https), crate::events::now_secs() as i64)
         .https
         .unwrap();
     assert_eq!(status.cert_names, vec![NAME.to_string()]);
@@ -366,7 +366,7 @@ async fn a_failed_attempt_is_counted_and_keeps_the_served_certificate() {
     let store = CertStore::new(dir.path());
     // The old certificate, 10 days left, is served.
     let old_ca = TestCa::new();
-    let now = crate::auth::now_secs() as i64;
+    let now = crate::events::now_secs() as i64;
     let (chain, key) = old_ca.leaf(&[NAME], now - 80 * DAY, now + 10 * DAY);
     let old = crate::tls::checked(chain, key, NAME).unwrap();
     https.set_cert(Slot::Primary, NAME, &old).unwrap();
@@ -442,7 +442,7 @@ fn tls_name_by_hand(
     state: &RemoteState,
 ) -> (TestCa, Pem, i64) {
     let own_ca = TestCa::new();
-    let now = crate::auth::now_secs() as i64;
+    let now = crate::events::now_secs() as i64;
     let (chain, key) = own_ca.leaf(&[NAME], now - 80 * DAY, now + 10 * DAY);
     let pem = crate::tls::checked(chain, key, NAME).unwrap();
     CertStore::new(dir).save(&pem).unwrap();

@@ -379,7 +379,7 @@ mod tests {
     const DAY: i64 = 24 * 60 * 60;
 
     fn now() -> i64 {
-        crate::auth::now_secs() as i64
+        crate::events::now_secs() as i64
     }
 
     #[test]

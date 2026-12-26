@@ -263,7 +263,7 @@ mod tests {
     const DAY: i64 = 86_400;
 
     fn now() -> i64 {
-        crate::auth::now_secs() as i64
+        crate::events::now_secs() as i64
     }
 
     fn config(remote: &str) -> Config {

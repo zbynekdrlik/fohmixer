@@ -17,9 +17,9 @@ use axum::response::Response;
 use serde_json::json;
 
 use crate::access::Origin;
-use crate::auth::error_response;
 use crate::events::EventLog;
 use crate::ration::Ration;
+use crate::routes::error_response;
 
 /// Why the gate refuses a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

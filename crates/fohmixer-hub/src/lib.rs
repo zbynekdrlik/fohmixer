@@ -5,8 +5,8 @@
 //! listener per key, the latest value cached and fanned out, coalesced per
 //! client), resubscribes by the original path after every Live `connect`,
 //! reports busy instances, serves and validates the layout (the last good
-//! one stays), runs the one STAGE AUT rule and authenticates the engineer
-//! (PIN → JWT, from iemmixer). It also serves the embedded UI,
+//! one stays), runs the one STAGE AUT rule and lets in who has a PIN
+//! (`login.rs`). It also serves the embedded UI,
 //! `/api/version` and `/api/client-error`, behind the security headers, and
 //! stops gracefully (S0, trimmed from iemmixer's `iem-server` @ 22372bc).
 //! The pages' diagnostic reports (#26, `client_report.rs`) go to the log
@@ -50,7 +50,6 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use axum::Router;
-use axum::extract::FromRef;
 use axum::http::{HeaderName, HeaderValue};
 use fohmixer_proto::client::{HubStatus, InstanceStatus, LayoutStatus};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
@@ -63,8 +62,8 @@ pub mod ableset;
 pub mod accept;
 pub mod access;
 pub mod acme;
-pub mod auth;
 pub mod automation;
+pub mod carry;
 pub mod cf_token;
 pub mod claps_udp;
 pub mod client_report;
@@ -87,7 +86,6 @@ pub mod link;
 pub mod listen;
 pub mod live;
 pub mod login;
-pub mod login_guard;
 pub mod lufs_history;
 pub mod lufs_udp;
 pub mod mute_alarms;
@@ -95,8 +93,6 @@ pub mod mute_guards;
 pub mod outbox;
 pub mod peer_budget;
 pub mod pepper;
-pub mod pin_hash;
-pub mod pin_store;
 pub mod plugwin;
 pub mod poll_ports;
 pub mod presenter;
@@ -128,13 +124,13 @@ pub mod usage;
 pub mod ws;
 
 use access::AccessGate;
-use auth::Auth;
 use companion::CompanionHandle;
 use config::Config;
 use events::EventLog;
 use https::Https;
 use layout::LayoutStore;
 use live::client::{Events, LiveEvent, LiveHandle};
+use login::HubLogin;
 use remote::RemoteState;
 use router::RouterMsg;
 use tls::Slot;
@@ -198,7 +194,8 @@ pub struct Hub(Arc<HubInner>);
 /// What a [`Hub`] holds.
 pub struct HubInner {
     pub config: Config,
-    pub auth: Arc<Auth>,
+    /// Who may use the page (#321).
+    pub login: Arc<HubLogin>,
     pub layout: Arc<LayoutStore>,
     /// The Access check of internet requests (`[access]`); none: they are
     /// refused.
@@ -282,12 +279,6 @@ impl std::ops::Deref for Hub {
 
     fn deref(&self) -> &HubInner {
         &self.0
-    }
-}
-
-impl FromRef<Hub> for Arc<Auth> {
-    fn from_ref(hub: &Hub) -> Self {
-        Arc::clone(&hub.auth)
     }
 }
 
@@ -478,7 +469,7 @@ impl HubInner {
 
     /// `GET /api/status`.
     pub async fn status(&self) -> HubStatus {
-        let now = auth::now_secs() as i64;
+        let now = events::now_secs() as i64;
         let https = self.https.get().map(Arc::as_ref);
         let (reply, answer) = oneshot::channel();
         self.route(RouterMsg::Status { reply });
@@ -569,21 +560,22 @@ impl HubInner {
                 automation: self.automation.is_some(),
                 read_only: self.stream_proof_token.is_some(),
             },
+            login: self.login.status(),
         }
     }
 }
 
 impl Hub {
-    /// Starts the hub of `config` (inside a tokio runtime): loads the
-    /// secrets (created on first use), starts one client per instance, the
-    /// router and the layout check. A corrupt secret, pepper or PIN store
-    /// is an error, never replaced.
+    /// Starts the hub of `config` (inside a tokio runtime): opens the login
+    /// (`login.rs`: one that cannot be opened does not stop the hub), starts
+    /// one client per instance, the router and the layout check. A corrupt
+    /// secret is an error, never replaced.
     pub fn start(config: Config) -> anyhow::Result<Self> {
         std::fs::create_dir_all(&config.data_dir)
             .with_context(|| format!("creating the data folder {}", config.data_dir.display()))?;
-        let auth = Arc::new(Auth::load(&config.data_dir).context("loading the secrets")?);
         let events =
             EventLog::start(config.data_dir.join("logs")).context("starting the event log")?;
+        let login = HubLogin::open(&config.data_dir, &events);
         let lufs_history = lufs_history::LufsHistory::start(&config.data_dir, events.clone())
             .context("starting the LUFS history")?;
         let trims =
@@ -911,7 +903,7 @@ impl Hub {
         let (companion, companion_task) = companion.unzip();
         Ok(Self(Arc::new(HubInner {
             config,
-            auth,
+            login,
             layout,
             access,
             page_policy: policy,
@@ -1280,8 +1272,9 @@ pub fn https_router(hub: Hub) -> Router {
     router(hub, false)
 }
 
-/// The log filter when `RUST_LOG` is not set (or empty).
-pub const DEFAULT_LOG_FILTER: &str = "fohmixer_hub=info";
+/// The log filter when `RUST_LOG` is not set (or empty): the hub's lines and
+/// those of the shared crates it logs in with.
+pub const DEFAULT_LOG_FILTER: &str = "wstack_login=info,fohmixer_hub=info";
 
 /// The log filter from the `RUST_LOG` environment value: exactly what it
 /// says when set (so `fohmixer_hub=debug` raises the hub's own level),
@@ -1668,14 +1661,15 @@ mod tests {
 
     #[test]
     fn the_log_filter_defaults_to_the_hub_at_info() {
-        assert_eq!(log_filter(None).unwrap().to_string(), "fohmixer_hub=info");
+        assert_eq!(log_filter(None).unwrap().to_string(), DEFAULT_LOG_FILTER);
+        assert!(DEFAULT_LOG_FILTER.contains("fohmixer_hub=info"));
         assert_eq!(
             log_filter(Some("")).unwrap().to_string(),
-            "fohmixer_hub=info"
+            DEFAULT_LOG_FILTER
         );
         assert_eq!(
             log_filter(Some("  ")).unwrap().to_string(),
-            "fohmixer_hub=info"
+            DEFAULT_LOG_FILTER
         );
     }
 

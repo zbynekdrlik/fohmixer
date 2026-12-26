@@ -1090,6 +1090,10 @@ fn api_bodies_round_trip() {
             automation: false,
             read_only: true,
         },
+        login: LoginStatus {
+            pins: vec!["mbc".into()],
+            error: Some("no engineer PIN".into()),
+        },
     };
     let json = serde_json::to_value(&status).unwrap();
     assert_eq!(json["link"]["listen"], "10.0.0.5:39201");
@@ -1105,6 +1109,17 @@ fn api_bodies_round_trip() {
             .unwrap()
             .stream_proof,
         StreamProofStatus::default()
+    );
+    // #321: who can log in, the defaults for an older hub.
+    assert_eq!(
+        json["login"],
+        json!({"pins": ["mbc"], "error": "no engineer PIN"})
+    );
+    let mut no_login = json.clone();
+    no_login.as_object_mut().unwrap().remove("login");
+    assert_eq!(
+        serde_json::from_value::<HubStatus>(no_login).unwrap().login,
+        LoginStatus::default()
     );
     // #220: claps, the defaults for an older hub.
     assert_eq!(json["claps"]["state"], "clip");
@@ -1475,35 +1490,9 @@ fn api_bodies_round_trip() {
                "error": "not found: tracks[name=Nobody #]"})
     );
     assert_eq!(serde_json::from_value::<HubStatus>(json).unwrap(), status);
-    let auth = AuthResponse {
-        token: "t".into(),
-        expires_in: 60,
-        role: None,
-    };
     assert_eq!(
-        serde_json::to_value(&auth).unwrap(),
-        json!({"token": "t", "expires_in": 60})
-    );
-    let mbc = AuthResponse {
-        token: "t".into(),
-        expires_in: 60,
-        role: Some(crate::roles::Role::Mbc),
-    };
-    assert_eq!(
-        serde_json::to_value(&mbc).unwrap(),
-        json!({"token": "t", "expires_in": 60, "role": "mbc"})
-    );
-    assert_eq!(
-        serde_json::from_value::<AuthResponse>(json!({"token": "t", "expires_in": 60})).unwrap(),
-        auth
-    );
-    assert_eq!(
-        serde_json::from_value::<AuthRequest>(json!({"pin": "2468"})).unwrap(),
-        AuthRequest { pin: "2468".into() }
-    );
-    assert_eq!(
-        serde_json::to_value(ApiError::new("INVALID_PIN", "Invalid PIN")).unwrap(),
-        json!({"code": "INVALID_PIN", "message": "Invalid PIN"})
+        serde_json::to_value(ApiError::new("ROLE", "Not allowed")).unwrap(),
+        json!({"code": "ROLE", "message": "Not allowed"})
     );
 }
 
@@ -2313,6 +2302,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         takes: None,
         review: None,
         stream_proof: StreamProofStatus::default(),
+        login: LoginStatus::default(),
     };
     let mut json = serde_json::to_value(&status).unwrap();
     assert!(json.get("link").is_none(), "no [link]: no field");

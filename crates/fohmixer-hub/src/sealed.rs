@@ -35,21 +35,12 @@ pub(crate) fn unseal(data: &[u8]) -> io::Result<Vec<u8>> {
     Ok(data.to_vec())
 }
 
+pub(crate) use crate::secrets::stored;
+
 /// The unsealed content of `path`, or `None` when it does not exist. A file
 /// that exists but does not open is an error, never taken as missing.
 pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     stored(path)?.map(|sealed| unseal(&sealed)).transpose()
-}
-
-/// The bytes of `path` as they are stored, still sealed, or `None` when it
-/// does not exist: for a caller that tells a file it cannot read from one
-/// that does not unseal (#309).
-pub(crate) fn stored(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    match std::fs::read(path) {
-        Ok(sealed) => Ok(Some(sealed)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
 }
 
 /// Seals `data` into `path`, replacing it whole (owner-only on Unix).

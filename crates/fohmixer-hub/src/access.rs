@@ -504,7 +504,7 @@ pub async fn decide(
 
 /// The 403 of a refused request.
 pub fn forbidden(reason: &str) -> Response {
-    crate::auth::error_response(
+    crate::routes::error_response(
         StatusCode::FORBIDDEN,
         "ACCESS_DENIED",
         &format!(

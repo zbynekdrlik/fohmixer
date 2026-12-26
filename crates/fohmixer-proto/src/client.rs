@@ -1397,22 +1397,6 @@ pub fn meter_pace(on: bool, meter_ms: Option<u32>) -> Pace {
     }
 }
 
-/// `POST /api/auth` body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AuthRequest {
-    pub pin: String,
-}
-
-/// `POST /api/auth` answer: the token, its lifetime (s) and, since #184,
-/// the role its PIN matched (none from an older hub: the engineer).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AuthResponse {
-    pub token: String,
-    pub expires_in: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<crate::roles::Role>,
-}
-
 /// The body of an API error.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiError {
@@ -1808,6 +1792,18 @@ pub struct HubStatus {
     /// defaults in an older hub's answer.
     #[serde(default)]
     pub stream_proof: StreamProofStatus,
+    /// Who can log in (#321); the defaults in an older hub's answer.
+    #[serde(default)]
+    pub login: LoginStatus,
+}
+
+/// `/api/status` `login` (#321).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginStatus {
+    /// The roles with a PIN, by name.
+    pub pins: Vec<String>,
+    /// Why nobody can log in as the engineer, when nobody can.
+    pub error: Option<String>,
 }
 
 /// `/api/status` `stream_proof` (#274): whether the automation token (#207)

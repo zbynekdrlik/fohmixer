@@ -12,10 +12,9 @@ use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::support::{TestHub, runtime};
+use crate::support::{TestHub, runtime, upgrade};
 use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 /// The hub's log, as this test reads it back.
@@ -72,7 +71,7 @@ fn a_socket_names_its_peer_the_lan_and_its_page_host_in_the_log() {
         let dir = tempfile::tempdir().unwrap();
         let hub = TestHub::start(vec![], dir.path()).await;
         // A page opened at the hub's own address, as a LAN browser opens it.
-        let mut request = hub.ws_url().as_str().into_client_request().unwrap();
+        let mut request = upgrade(&hub.ws_url(), &hub.login);
         let page = format!("http://{}", hub.addr);
         request
             .headers_mut()

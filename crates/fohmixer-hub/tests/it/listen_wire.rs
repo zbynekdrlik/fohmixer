@@ -10,7 +10,7 @@ use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::support::{TestHub, free_port, runtime, serial};
+use crate::support::{TestHub, free_port, runtime, serial, upgrade};
 use fohmixer_hub::config::Config;
 use fohmixer_proto::client::HubStatus;
 use fohmixer_proto::listen::jitnet::{Order, encode_matrix, encode_message};
@@ -140,16 +140,15 @@ fn at_most_64_audio_connections() {
 }
 
 #[test]
-fn the_audio_socket_needs_a_token_and_listen_on() {
+fn the_audio_socket_needs_a_login_and_listen_on() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
         let on = hub(dir.path(), free_port()).await;
-        for url in [
-            format!("ws://{}/ws/audio", on.addr),
-            format!("ws://{}/ws/audio?token=nope", on.addr),
-        ] {
-            let refused = tokio_tungstenite::connect_async(url).await.unwrap_err();
+        let url = format!("ws://{}/ws/audio", on.addr);
+        for login in ["other=x", "fohmixer=nothing"] {
+            let request = upgrade(&url, login);
+            let refused = tokio_tungstenite::connect_async(request).await.unwrap_err();
             assert!(refused.to_string().contains("401"), "{refused}");
         }
         on.stop().await;
@@ -157,8 +156,8 @@ fn the_audio_socket_needs_a_token_and_listen_on() {
         let off = hub(dir.path(), 0).await;
         let status = off.status().await;
         assert_eq!(status.listen, Default::default(), "off: nothing bound");
-        let url = format!("ws://{}/ws/audio?token={}", off.addr, off.token);
-        let refused = tokio_tungstenite::connect_async(url).await.unwrap_err();
+        let request = upgrade(&format!("ws://{}/ws/audio", off.addr), &off.login);
+        let refused = tokio_tungstenite::connect_async(request).await.unwrap_err();
         assert!(refused.to_string().contains("503"), "{refused}");
         off.stop().await;
     });

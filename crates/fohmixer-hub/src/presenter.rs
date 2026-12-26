@@ -642,7 +642,7 @@ impl Failure {
 
     /// The hub's answer to a request whose `Sec-Fetch-Dest` is `dest`.
     pub fn answer(&self, dest: Option<&str>) -> Response {
-        let error = crate::auth::error_response;
+        let error = crate::routes::error_response;
         match self {
             Self::Method(_) => (
                 [(header::ALLOW, "GET, HEAD")],
@@ -740,7 +740,7 @@ pub fn down_answer(dest: Option<&str>, timed_out: bool) -> Response {
         (StatusCode::BAD_GATEWAY, "PRESENTER_DOWN")
     };
     if !matches!(dest, Some("document" | "iframe")) {
-        return crate::auth::error_response(status, code, "Presenter does not answer");
+        return crate::routes::error_response(status, code, "Presenter does not answer");
     }
     let page = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
         <meta name=\"color-scheme\" content=\"dark\">\

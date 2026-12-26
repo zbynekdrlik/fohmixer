@@ -230,7 +230,7 @@ impl Site {
         }
         let code = format!("SITE_{}", failure.kind().to_ascii_uppercase());
         let text = format!("{}: {}", self.name, failure.why());
-        let answer = crate::auth::error_response(status, &code, &text);
+        let answer = crate::routes::error_response(status, &code, &text);
         match failure {
             Failure::Method(_) => {
                 let allow = "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS";

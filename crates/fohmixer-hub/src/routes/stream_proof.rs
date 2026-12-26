@@ -26,8 +26,8 @@ use fohmixer_proto::roles::MBC_INSTANCE;
 use super::automation_gate::{self, Gate, Refusal};
 use crate::Hub;
 use crate::access;
-use crate::auth::bearer;
 use crate::automation::AutomationToken;
+use crate::routes::bearer;
 
 /// The route's path.
 pub const PATH: &str = "/api/mbc/stream-proof";

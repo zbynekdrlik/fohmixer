@@ -1,6 +1,6 @@
-//! `/ws/audio` (#210): a page listens to one track. The upgrade takes the
-//! page socket's token (`?token=`; any role, which then reaches only its
-//! own Live instances); the Access check guards the internet path as for
+//! `/ws/audio` (#210): a page listens to one track. The upgrade is of the
+//! page's login (its cookie, #321; any role, which then reaches only its
+//! own Live instances), and the socket ends with it; the Access check guards the internet path as for
 //! every route. Text in: `AudioClientMsg` (`listen_start`, `listen_stop`);
 //! text out: `AudioServerMsg::AudioStatus`; binary out: one Opus packet per
 //! 20 ms frame. A socket more than [`MAX_BEHIND`] packets behind skips to
@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
@@ -29,7 +29,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use super::rack::Outcome;
 use super::{Lease, Listen};
 use crate::Hub;
-use crate::ws::{Opener, SEND_TIMEOUT, WsQuery, opener};
+use crate::ws::{Opener, SEND_TIMEOUT, opener};
 
 /// A socket more than this many packets behind skips to the newest.
 pub const MAX_BEHIND: usize = 4;
@@ -43,21 +43,26 @@ pub async fn ws_audio(
     State(hub): State<Hub>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Query(query): Query<WsQuery>,
 ) -> Response {
-    let Some(role) = hub.auth.role(query.token.as_deref()) else {
-        return crate::auth::unauthorized();
+    let role = match hub.login.require(&headers) {
+        Ok(role) => role,
+        Err(refused) => return refused.into_response(),
     };
     let Some(listen) = hub.listen.clone() else {
-        return crate::auth::error_response(
+        return crate::routes::error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "LISTEN_OFF",
             "Listen is off on this hub ([listen] port = 0)",
         );
     };
     let who = opener(peer, &headers);
-    ws.on_upgrade(move |socket| session(socket, hub, listen, role, who))
-        .into_response()
+    ws.on_upgrade(async move |socket| {
+        tokio::select! {
+            () = session(socket, &hub, listen, role, &who) => {}
+            () = hub.login.over(&headers) => {}
+        }
+        tracing::info!(peer = %who.peer, "listen: a page's audio socket closed");
+    })
 }
 
 /// A status message.
@@ -186,7 +191,7 @@ fn start(
     })
 }
 
-async fn session(mut socket: WebSocket, hub: Hub, listen: Arc<Listen>, role: Role, who: Opener) {
+async fn session(mut socket: WebSocket, hub: &Hub, listen: Arc<Listen>, role: Role, who: &Opener) {
     let client = hub.next_client();
     tracing::info!(client, peer = %who.peer, source = who.source, "listen: a page's audio socket opened");
     let mut listening: Option<Listening> = None;
@@ -207,7 +212,7 @@ async fn session(mut socket: WebSocket, hub: Hub, listen: Arc<Listen>, role: Rol
                 let out = match serde_json::from_str::<AudioClientMsg>(&text) {
                     Ok(AudioClientMsg::ListenStart { instance, track }) => {
                         listening = None;
-                        match start(&hub, &listen, role, (client, &who.peer), &instance, &track) {
+                        match start(hub, &listen, role, (client, &who.peer), &instance, &track) {
                             Ok(mut l) => {
                                 // The track's rack is switched on before the
                                 // page is told (#238); each LOM call is
@@ -239,7 +244,7 @@ async fn session(mut socket: WebSocket, hub: Hub, listen: Arc<Listen>, role: Rol
                     }
                     Err(_) => status(AudioState::Refused, None),
                 };
-                if !sent(&who, bounded(socket.send(out)).await) {
+                if !sent(who, bounded(socket.send(out)).await) {
                     break;
                 }
             }
@@ -252,7 +257,7 @@ async fn session(mut socket: WebSocket, hub: Hub, listen: Arc<Listen>, role: Rol
                 }
                 let told = status(AudioState::Taken, Some((&l.instance, &l.track)));
                 listening = None;
-                if !sent(&who, bounded(socket.send(told)).await) {
+                if !sent(who, bounded(socket.send(told)).await) {
                     break;
                 }
             }
@@ -268,11 +273,11 @@ async fn session(mut socket: WebSocket, hub: Hub, listen: Arc<Listen>, role: Rol
                         l.last = Instant::now();
                         if std::mem::take(&mut l.told_silent) {
                             let again = status(AudioState::Listening, Some((&l.instance, &l.track)));
-                            if !sent(&who, bounded(socket.send(again)).await) {
+                            if !sent(who, bounded(socket.send(again)).await) {
                                 break;
                             }
                         }
-                        if !sent(&who, bounded(socket.send(Message::Binary(packet))).await) {
+                        if !sent(who, bounded(socket.send(Message::Binary(packet))).await) {
                             break;
                         }
                     }
@@ -286,17 +291,16 @@ async fn session(mut socket: WebSocket, hub: Hub, listen: Arc<Listen>, role: Rol
                 {
                     l.told_silent = true;
                     let told = status(AudioState::NoSource, Some((&l.instance, &l.track)));
-                    if !sent(&who, bounded(socket.send(told)).await) {
+                    if !sent(who, bounded(socket.send(told)).await) {
                         break;
                     }
                 }
-                if !sent(&who, bounded(socket.send(Message::Ping(Bytes::new()))).await) {
+                if !sent(who, bounded(socket.send(Message::Ping(Bytes::new()))).await) {
                     break;
                 }
             }
         }
     }
-    tracing::info!(peer = %who.peer, "listen: a page's audio socket closed");
 }
 
 #[cfg(test)]

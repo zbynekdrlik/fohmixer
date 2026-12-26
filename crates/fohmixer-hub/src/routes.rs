@@ -1,9 +1,9 @@
 //! HTTP routes (trimmed from iemmixer's `iem-server/src/routes.rs` @
 //! 22372bc): the version, client panic reports, the pages' diagnostic
 //! reports (#26, `client_report.rs`) and the embedded UI (public);
-//! the engineer login; the layout, the status, a Pro-Q 4 editor's last
-//! picture (#71 PR E) and the client WebSocket (a token). Every request must
-//! name this hub as its `Host` ([`check_host`]).
+//! the login (`login.rs`); the layout, the status, a Pro-Q 4 editor's last
+//! picture (#71 PR E) and the client WebSocket (its cookie). Every request
+//! must name this hub as its `Host` ([`check_host`]).
 //!
 //! Roles (#184, [`role`]): every API route has one decision in
 //! `role::route_role` (the table `role::API_PATHS` lists them), enforced by
@@ -29,10 +29,11 @@ use fohmixer_proto::markers::migrate::MigrationStatus;
 use fohmixer_proto::roles;
 use rust_embed::RustEmbed;
 
-use crate::auth::{Rejection, error_response};
 use crate::{Assets, Hub};
 
+pub mod answer;
 pub mod automation_gate;
+pub mod before;
 pub mod lufs;
 pub mod role;
 pub mod scene;
@@ -40,6 +41,7 @@ pub mod stream_proof;
 pub mod trim;
 pub mod usage;
 
+pub use answer::{Rejection, bearer, error_response};
 pub use role::{API_PATHS, RouteAccess, route_role};
 use role::{role_gate, status_for};
 
@@ -88,13 +90,16 @@ async fn client_error(Json(report): Json<ClientErrorReport>) -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-/// `GET /api/layout` (a token): the served layout as the login's role sees
+/// `GET /api/layout` (a login): the served layout as the login's role sees
 /// it (`roles::layout_for`) and its revision; 503 while none is served.
 async fn get_layout(
     State(hub): State<Hub>,
     headers: HeaderMap,
 ) -> Result<Json<LayoutResponse>, Rejection> {
-    let (_, role) = hub.auth.require(&headers)?;
+    let role = hub.login.require(&headers).map_err(|refused| {
+        let before = before::layout(&headers);
+        before.map_or(refused, Rejection::from)
+    })?;
     match hub.layout.current() {
         (rev, Some(layout)) => Ok(Json(LayoutResponse {
             rev,
@@ -110,35 +115,35 @@ async fn get_layout(
     }
 }
 
-/// `GET /api/status` (a token): the instances, the layout, STAGE AUT; an
+/// `GET /api/status` (a login): the instances, the layout, STAGE AUT; an
 /// MBC login's trimmed ([`status_for`]).
 async fn get_status(
     State(hub): State<Hub>,
     headers: HeaderMap,
 ) -> Result<Json<HubStatus>, Rejection> {
-    let (_, role) = hub.auth.require(&headers)?;
+    let role = hub.login.require(&headers)?;
     Ok(Json(status_for(role, hub.status().await)))
 }
 
-/// `GET /api/markers/migration` (a token, #68 PR C): each planned track of
+/// `GET /api/markers/migration` (a login, #68 PR C): each planned track of
 /// the frame (the migration of its strips bound by name to Tuner markers)
-/// as the marker keeper finds it in Live. It names tracks: a token only.
+/// as the marker keeper finds it in Live. It names tracks: a login only.
 async fn get_migration(
     State(hub): State<Hub>,
     headers: HeaderMap,
 ) -> Result<Json<MigrationStatus>, Rejection> {
-    hub.auth.require(&headers)?;
+    hub.login.require(&headers)?;
     Ok(Json(hub.migration(false).await))
 }
 
-/// `POST /api/markers/migration` (a token, #68 PR C): names the one plain
+/// `POST /api/markers/migration` (a login, #68 PR C): names the one plain
 /// Tuner of each ready planned track its marker; the rows as they were and
 /// how many renames went to Live.
 async fn post_migration(
     State(hub): State<Hub>,
     headers: HeaderMap,
 ) -> Result<Json<MigrationStatus>, Rejection> {
-    hub.auth.require(&headers)?;
+    hub.login.require(&headers)?;
     Ok(Json(hub.migration(true).await))
 }
 
@@ -165,7 +170,7 @@ fn songmap_missing(missing: crate::router::SongMapMissing) -> Rejection {
     Rejection::from(error_response(status, code, message))
 }
 
-/// `GET /api/songmap?instance=<name>` (a token, #140): the Live set's newest
+/// `GET /api/songmap?instance=<name>` (a login, #140): the Live set's newest
 /// song map (every span, its key and key changes, every problem in words),
 /// 404 for an unknown set, 503 before its first read.
 async fn get_songmap(
@@ -173,7 +178,7 @@ async fn get_songmap(
     headers: HeaderMap,
     Query(query): Query<SongMapQuery>,
 ) -> Result<Json<SongMapReport>, Rejection> {
-    hub.auth.require(&headers)?;
+    hub.login.require(&headers)?;
     hub.songmap(&query.instance)
         .await
         .map(Json)
@@ -187,7 +192,7 @@ pub struct PictureQuery {
     pub path: String,
 }
 
-/// `GET /api/eq/picture?instance=&path=` (a token, #71 PR E): the last
+/// `GET /api/eq/picture?instance=&path=` (a login, #71 PR E): the last
 /// picture of a Pro-Q 4 editor (`image/jpeg`, never cached), or 404 before
 /// its first open.
 async fn get_eq_picture(
@@ -195,7 +200,7 @@ async fn get_eq_picture(
     headers: HeaderMap,
     Query(query): Query<PictureQuery>,
 ) -> Result<Response, Rejection> {
-    hub.auth.require(&headers)?;
+    hub.login.require(&headers)?;
     let key = crate::eq::EditorKey::new(&query.instance, &query.path);
     let Some(jpeg) = hub.pictures.get(&key) else {
         return Err(Rejection::from(error_response(
@@ -379,7 +384,8 @@ pub fn api_routes(hub: Hub) -> Router<Hub> {
             // `client_report`'s tests.
             post(crate::client_report::client_report).layer(DefaultBodyLimit::max(10_240)),
         )
-        .route("/api/auth", post(crate::auth::login))
+        .route("/api/auth", post(before::auth))
+        .merge(crate::login::routes(std::sync::Arc::clone(&hub.login)))
         .route("/api/layout", get(get_layout))
         .route("/api/status", get(get_status))
         .route(
@@ -715,7 +721,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_layout_and_the_status_need_a_token() {
+    async fn the_layout_and_the_status_need_a_login() {
         for path in [
             "/api/layout",
             "/api/status",
@@ -747,57 +753,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn with_a_token_the_migration_answers_its_rows() {
+    async fn with_a_login_the_migration_answers_its_rows() {
         // No frame: nothing planned, nothing renamed (tests/it/markers.rs runs
         // it against SimLive).
         let dir = tempfile::tempdir().unwrap();
         let hub = crate::test_hub(dir.path());
-        let response = get_with_token(&hub, "/api/markers/migration").await;
+        let response = get_as(&hub, Role::Engineer, "/api/markers/migration").await;
         assert_eq!(response.status(), StatusCode::OK);
         let body: serde_json::Value = serde_json::from_slice(&body_bytes(response).await).unwrap();
         assert_eq!(
             body,
             serde_json::json!({"rows": [], "problems": [], "reading": false, "renamed": 0})
         );
-        let token = hub
-            .auth
-            .issue(fohmixer_proto::roles::Role::Engineer)
-            .unwrap();
-        let response = lan(crate::app_router(hub.clone()))
-            .oneshot(
-                Request::post("/api/markers/migration")
-                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
+        let post = Request::post("/api/markers/migration");
+        let response = send_as(&hub, Role::Engineer, post).await;
         assert_eq!(response.status(), StatusCode::OK);
         hub.stop();
     }
 
-    async fn get_with_token(hub: &crate::Hub, path: &str) -> Response {
-        let token = hub
-            .auth
-            .issue(fohmixer_proto::roles::Role::Engineer)
-            .unwrap();
-        lan(crate::app_router(hub.clone()))
-            .oneshot(
-                Request::get(path)
-                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap()
-    }
-
     #[tokio::test]
-    async fn with_a_token_a_pro_q_picture_is_its_last_jpeg_or_404() {
+    async fn with_a_login_a_pro_q_picture_is_its_last_jpeg_or_404() {
         let dir = tempfile::tempdir().unwrap();
         let hub = crate::test_hub(dir.path());
         let path = "/api/eq/picture?instance=band&path=live_set%20tracks%201%20devices%200";
-        let response = get_with_token(&hub, path).await;
+        let response = get_as(&hub, Role::Engineer, path).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let body: serde_json::Value = serde_json::from_slice(&body_bytes(response).await).unwrap();
         assert_eq!(body["code"], "NO_PICTURE");
@@ -808,19 +787,20 @@ mod tests {
         )]));
         hub.pictures
             .put(&key, "live_1", bytes::Bytes::from_static(b"\xFF\xD8jpeg"));
-        let response = get_with_token(&hub, path).await;
+        let response = get_as(&hub, Role::Engineer, path).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(header_of(&response, "content-type"), "image/jpeg");
         assert_eq!(header_of(&response, "cache-control"), "no-store");
         assert_eq!(body_bytes(response).await, b"\xFF\xD8jpeg");
         // Another editor has none; a query without its path is refused.
-        let response = get_with_token(
+        let response = get_as(
             &hub,
+            Role::Engineer,
             "/api/eq/picture?instance=master&path=live_set%20tracks%201%20devices%200",
         )
         .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let response = get_with_token(&hub, "/api/eq/picture?instance=band").await;
+        let response = get_as(&hub, Role::Engineer, "/api/eq/picture?instance=band").await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         hub.stop();
     }
@@ -840,16 +820,16 @@ mod tests {
             link: None,
         }];
         let hub = crate::Hub::start(config).unwrap();
-        let response = get_with_token(&hub, "/api/songmap?instance=band").await;
+        let response = get_as(&hub, Role::Engineer, "/api/songmap?instance=band").await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let body: serde_json::Value = serde_json::from_slice(&body_bytes(response).await).unwrap();
         assert_eq!(body["code"], "NO_SONGMAP");
-        let response = get_with_token(&hub, "/api/songmap?instance=master").await;
+        let response = get_as(&hub, Role::Engineer, "/api/songmap?instance=master").await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let body: serde_json::Value = serde_json::from_slice(&body_bytes(response).await).unwrap();
         assert_eq!(body["code"], "UNKNOWN_INSTANCE");
-        // A query without the set is refused; without a token, nothing.
-        let response = get_with_token(&hub, "/api/songmap").await;
+        // A query without the set is refused; without a login, nothing.
+        let response = get_as(&hub, Role::Engineer, "/api/songmap").await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let response = lan(crate::app_router(hub.clone()))
             .oneshot(
@@ -861,7 +841,7 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         // The status names no map before a read.
-        let response = get_with_token(&hub, "/api/status").await;
+        let response = get_as(&hub, Role::Engineer, "/api/status").await;
         let status: fohmixer_proto::client::HubStatus =
             serde_json::from_slice(&body_bytes(response).await).unwrap();
         assert_eq!(status.songmap, vec![]);
@@ -905,11 +885,11 @@ mod tests {
         role: Role,
         request: axum::http::request::Builder,
     ) -> Response {
-        let token = hub.auth.issue(role).unwrap();
+        let cookie = crate::login::tests::cookie(hub, role).await;
         lan(crate::app_router(hub.clone()))
             .oneshot(
                 request
-                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header(header::COOKIE, cookie)
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -936,7 +916,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_mbc_token_gets_403_on_every_engineer_route() {
+    async fn an_mbc_login_gets_403_on_every_engineer_route() {
         let dir = tempfile::tempdir().unwrap();
         let hub = crate::test_hub(dir.path());
         let engineer_only: Vec<&str> = API_PATHS
@@ -959,7 +939,7 @@ mod tests {
             let response = get_as(&hub, Role::Engineer, path).await;
             assert_ne!(response.status(), StatusCode::FORBIDDEN, "{path}");
         }
-        // Without a token: 401 as before, never 403.
+        // Without a login: 401 as before, never 403.
         let response = get_path("/api/songmap?instance=band").await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         hub.stop();
@@ -1006,7 +986,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_mbc_token_gets_only_mbc_in_the_layout_and_the_status() {
+    async fn an_mbc_login_gets_only_mbc_in_the_layout_and_the_status() {
         let dir = tempfile::tempdir().unwrap();
         let hub = three_lives(dir.path()).await;
         let mbc: serde_json::Value =
@@ -1026,7 +1006,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_engineer_token_is_unchanged() {
+    async fn an_engineers_login_sees_everything() {
         let dir = tempfile::tempdir().unwrap();
         let hub = three_lives(dir.path()).await;
         let body: serde_json::Value = serde_json::from_slice(
@@ -1045,10 +1025,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn with_a_token_the_status_answers_and_a_missing_layout_is_503() {
+    async fn with_a_login_the_status_answers_and_a_missing_layout_is_503() {
         let dir = tempfile::tempdir().unwrap();
         let hub = crate::test_hub(dir.path());
-        let response = get_with_token(&hub, "/api/status").await;
+        let response = get_as(&hub, Role::Engineer, "/api/status").await;
         assert_eq!(response.status(), StatusCode::OK);
         let status: fohmixer_proto::client::HubStatus =
             serde_json::from_slice(&body_bytes(response).await).unwrap();
@@ -1057,7 +1037,7 @@ mod tests {
         assert!(!status.stage_aut.on);
         assert_eq!(status.clients, 0);
         assert!(status.client_reports.is_empty());
-        let response = get_with_token(&hub, "/api/layout").await;
+        let response = get_as(&hub, Role::Engineer, "/api/layout").await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let body: serde_json::Value = serde_json::from_slice(&body_bytes(response).await).unwrap();
         assert_eq!(body["code"], "NO_LAYOUT");
@@ -1273,7 +1253,7 @@ mod tests {
             .unwrap();
         assert_eq!(not_yet.status(), StatusCode::OK);
         let ca = crate::tls::test_certs::TestCa::new();
-        let now = crate::auth::now_secs() as i64;
+        let now = crate::events::now_secs() as i64;
         let (chain, key) = ca.leaf(&["foh.example.org"], now - 3600, now + 86_400);
         let pem = crate::tls::checked(chain, key, "foh.example.org").unwrap();
         https

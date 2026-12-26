@@ -1,0 +1,8 @@
+# Lines the denylist scan passes (--allow; the key of a line:
+# scripts/denylist_scan.py --hash <path> <line>). One kind of line stands
+# here, by the main session's decision (#321): the address of the crates our
+# programs share, which cargo needs as it is, in the manifests that name it.
+# A key is of one path and one whole line, so nothing else passes with it.
+4f972c8acd9d1911607eee4de53a18a66aab74a72d014327c057177ccb3493a8 Cargo.lock: the address of a shared crate
+f645b0453d3b2596a88aed49dca367797dff4ea4eaa00ecb4dded9d6b42b6363 deny.toml: the address of a shared crate
+f77003437c568df9b9ca89606a23f5e92145d81c81ae1fe56e09538c832f061f crates/fohmixer-hub/Cargo.toml: the address of a shared crate

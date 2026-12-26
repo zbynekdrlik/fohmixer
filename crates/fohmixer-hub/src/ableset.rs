@@ -638,7 +638,7 @@ impl AbleSet {
         dest: Option<&str>,
         failure: Failure,
     ) -> Response {
-        let error = crate::auth::error_response;
+        let error = crate::routes::error_response;
         let answer = match &failure {
             Failure::Method(_) => {
                 let allow = [(
@@ -1683,7 +1683,7 @@ pub fn down_answer(dest: Option<&str>, timed_out: bool) -> Response {
         (StatusCode::BAD_GATEWAY, "ABLESET_DOWN")
     };
     if !matches!(dest, Some("document" | "iframe")) {
-        return crate::auth::error_response(status, code, "AbleSet on the PC does not answer");
+        return crate::routes::error_response(status, code, "AbleSet on the PC does not answer");
     }
     let page = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
         <meta http-equiv=\"refresh\" content=\"5\"><title>AbleSet</title>\

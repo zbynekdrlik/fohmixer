@@ -19,7 +19,7 @@ tower = { version = "0.5", features = ["util"] }
 # Async runtime (signal: the binary's graceful stop; io-util: Companion's line reads, #52)
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync", "time", "io-util"] }
 # The WebSocket client of the FohMixer scripts (the version axum's ws uses)
-tokio-tungstenite = "0.28"
+tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 # Serialization (float_roundtrip, #43: a page's times reach the event log and
@@ -32,9 +32,12 @@ toml = { version = "1", default-features = false, features = ["std", "serde", "p
 # Layout backup names (UTC time, no clock feature: the time comes from std)
 time = { version = "0.3", default-features = false, features = ["std"] }
 
-# Auth (from iemmixer): JWT, argon2id PIN hashes, random secrets
+# The login (#321): the PINs, who is in, and the cookie, as in our other
+# programs with a page
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.4.0", features = ["serve"] }
+
+# JWT of the Access check and the instance link, random secrets
 jsonwebtoken = "9"
-argon2 = "0.5"
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
 

@@ -1168,7 +1168,7 @@ fn on_a_link_slower_than_the_frames_a_pong_waits_behind_one_frame_at_most() {
         let dir = tempfile::tempdir().unwrap();
         let hub = TestHub::start_config(config(dir.path(), &host)).await;
         let link = Throttle::start(hub.addr).await;
-        let mut a = Client::connect(&link.ws_url(&hub.token)).await;
+        let mut a = Client::connect(&link.ws_url(), &hub.login).await;
         a.instance_state("band", true, None, Duration::from_secs(10))
             .await;
         a.send(&ClientMsg::EqList { binding: hand2() }).await;

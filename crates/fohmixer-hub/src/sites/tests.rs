@@ -163,7 +163,7 @@ async fn the_plain_listener_sends_a_site_to_https_once_its_own_certificate_serve
     let https = Arc::new(crate::https::Https::bind(at, Router::new()).unwrap());
     let _ = hub.https.set(Arc::clone(&https));
     let ca = TestCa::new();
-    let now = crate::auth::now_secs() as i64;
+    let now = crate::events::now_secs() as i64;
     let serve = |slot: Slot, name: &str| {
         let (chain, key) = ca.leaf(&[name], now - 3600, now + 86_400);
         let pem = crate::tls::checked(chain, key, name).unwrap();

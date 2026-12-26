@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::support::TestHub;
+use crate::support::{TestHub, upgrade};
 use fohmixer_hub::ableset::{CLOSE_BOUND, STOPPED};
 use fohmixer_hub::config::{AbleSetCfg, Config, PresenterCfg, TlsCfg};
 use fohmixer_proto::client::ServerMsg;
@@ -190,8 +190,9 @@ async fn the_public_name_is_served_over_https_next_to_plain_http() {
     );
 
     // The client WebSocket over TLS (wss://).
-    let url = format!("wss://{NAME}:{}/ws?token={}&proto=2", https.port, hub.token);
-    let (mut ws, _) = tokio_tungstenite::client_async(url, tls(https.port, &ca).await)
+    let url = format!("wss://{NAME}:{}/ws?proto=2", https.port);
+    let request = upgrade(&url, &hub.login);
+    let (mut ws, _) = tokio_tungstenite::client_async(request, tls(https.port, &ca).await)
         .await
         .expect("a wss upgrade");
     let hello = tokio::time::timeout(Duration::from_secs(10), ws.next())

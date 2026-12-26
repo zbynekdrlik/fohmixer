@@ -155,7 +155,7 @@ fn request(
 fn bearer(secret: &LinkSecret) -> Option<String> {
     Some(format!(
         "Bearer {}",
-        link_token(secret, crate::auth::now_secs())
+        link_token(secret, crate::events::now_secs())
     ))
 }
 
@@ -256,7 +256,7 @@ async fn a_wrong_token_gets_401_and_a_record() {
     assert_eq!(open(served.addr, None).await.err(), Some(401));
     let old = format!(
         "Bearer {}",
-        link_token(&secret(1), crate::auth::now_secs() - LINK_TOKEN_SECS - 5)
+        link_token(&secret(1), crate::events::now_secs() - LINK_TOKEN_SECS - 5)
     );
     assert_eq!(open(served.addr, Some(old)).await.err(), Some(401));
     let status = served.state.status();

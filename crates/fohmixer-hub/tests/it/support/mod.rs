@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use fohmixer_hub::config::{Config, InstanceCfg};
 use fohmixer_proto::client::{AckItem, ClientMsg, HubStatus, LiveCommand, ServerMsg, ValueItem};
+use fohmixer_proto::roles::Role;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -21,6 +22,8 @@ use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 #[cfg(unix)]
@@ -82,7 +85,8 @@ pub fn free_port() -> u16 {
 pub struct TestHub {
     pub addr: SocketAddr,
     pub dir: PathBuf,
-    pub token: String,
+    /// The `Cookie` header of the engineer's login.
+    pub login: String,
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<anyhow::Result<()>>>,
 }
@@ -156,25 +160,24 @@ impl TestHub {
             .await
             .expect("the hub is ready within 10 s")
             .expect("the hub reports its address");
-        let secret = std::fs::read_to_string(dir.join("secrets").join("jwt_secret")).unwrap();
-        let token = fohmixer_hub::auth::issue_token(
-            secret.trim(),
-            fohmixer_hub::auth::now_secs(),
-            fohmixer_proto::roles::Role::Engineer,
-        )
-        .unwrap();
+        let login = log_in_as(addr, &dir, Role::Engineer).await;
         Self {
             addr,
             dir,
-            token,
+            login,
             stop: Some(stop_tx),
             task: Some(task),
         }
     }
 
-    /// The client WebSocket URL with the token and protocol 2.
+    /// The client WebSocket URL with protocol 2.
     pub fn ws_url(&self) -> String {
-        format!("ws://{}/ws?token={}&proto=2", self.addr, self.token)
+        format!("ws://{}/ws?proto=2", self.addr)
+    }
+
+    /// The `Cookie` header of a new login of `role`.
+    pub async fn login_as(&self, role: Role) -> String {
+        log_in_as(self.addr, &self.dir, role).await
     }
 
     /// Every event-log record written so far (#43), oldest day first.
@@ -204,26 +207,22 @@ impl TestHub {
 
     /// A connected client (past its hello).
     pub async fn client(&self) -> Client {
-        Client::connect(&self.ws_url()).await
+        Client::connect(&self.ws_url(), &self.login).await
     }
 
     /// A connected client of a login of `role` (#184), past its hello.
-    pub async fn client_as(&self, role: fohmixer_proto::roles::Role) -> Client {
-        let secret = std::fs::read_to_string(self.dir.join("secrets").join("jwt_secret")).unwrap();
-        let token =
-            fohmixer_hub::auth::issue_token(secret.trim(), fohmixer_hub::auth::now_secs(), role)
-                .unwrap();
-        Client::connect(&format!("ws://{}/ws?token={token}&proto=2", self.addr)).await
+    pub async fn client_as(&self, role: Role) -> Client {
+        Client::connect(&self.ws_url(), &self.login_as(role).await).await
     }
 
-    /// `GET path` with the token: the status code and the body.
+    /// `GET path` as the engineer: the status code and the body.
     pub async fn get(&self, path: &str) -> (u16, Value) {
-        http(self.addr, "GET", path, Some(&self.token), None).await
+        http(self.addr, "GET", path, Some(&self.login), None).await
     }
 
-    /// `POST path` with the token and no body: the status code and the body.
+    /// `POST path` as the engineer with no body: the status code and the body.
     pub async fn post(&self, path: &str) -> (u16, Value) {
-        http(self.addr, "POST", path, Some(&self.token), None).await
+        http(self.addr, "POST", path, Some(&self.login), None).await
     }
 
     /// `GET /api/status`.
@@ -268,16 +267,63 @@ impl TestHub {
     }
 }
 
-/// One HTTP/1.1 request on its own connection: the status code and the JSON
-/// body (`null` when the body is empty or not JSON).
+/// The PIN of a role's logins.
+pub fn pin(role: Role) -> &'static str {
+    match role {
+        Role::Engineer => "2468",
+        Role::Mbc => "1357",
+    }
+}
+
+/// Logs in with `pin` at the hub at `addr`: the `Cookie` header from then on.
+pub async fn log_in(addr: SocketAddr, pin: &str) -> String {
+    let body = json!({"pin": pin});
+    let (code, head, body) = exchange(addr, "POST", "/api/login", None, Some(&body)).await;
+    assert_eq!(code, 200, "{head}{body}");
+    let cookie = head.split("\r\nset-cookie: ").nth(1).expect("a cookie");
+    cookie.split(';').next().unwrap().to_string()
+}
+
+/// A login of `role` at the hub of the data folder `dir`, whose PIN is set
+/// first when it has none.
+async fn log_in_as(addr: SocketAddr, dir: &Path, role: Role) -> String {
+    let pins = std::fs::read_to_string(dir.join("login").join("pins.json")).unwrap_or_default();
+    if !pins.contains(&format!("\"{}\"", role.as_str())) {
+        fohmixer_hub::provision::store_pin(dir, pin(role), role).unwrap();
+    }
+    log_in(addr, pin(role)).await
+}
+
+/// A request for the WebSocket at `url` with the `Cookie` header `login`.
+pub fn upgrade(url: &str, login: &str) -> Request {
+    let mut request = url.into_client_request().unwrap();
+    let login = login.parse().unwrap();
+    request.headers_mut().insert("cookie", login);
+    request
+}
+
+/// One HTTP/1.1 request on its own connection, with the `Cookie` header
+/// `login`: the status code and the JSON body (`null` when the body is empty
+/// or not JSON).
 pub async fn http(
     addr: SocketAddr,
     method: &str,
     path: &str,
-    token: Option<&str>,
+    login: Option<&str>,
     body: Option<&Value>,
 ) -> (u16, Value) {
-    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let (code, _, body) = exchange(addr, method, path, login, body).await;
+    (code, body)
+}
+
+/// [`http`] with the answer's head too.
+pub async fn exchange(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    login: Option<&str>,
+    body: Option<&Value>,
+) -> (u16, String, Value) {
     let body = body.map(Value::to_string).unwrap_or_default();
     let mut request = format!(
         "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n",
@@ -286,11 +332,17 @@ pub async fn http(
     if !body.is_empty() {
         request.push_str("Content-Type: application/json\r\n");
     }
-    if let Some(token) = token {
-        request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    if let Some(login) = login {
+        request.push_str(&format!("Cookie: {login}\r\n"));
     }
     request.push_str("\r\n");
     request.push_str(&body);
+    send(addr, &request).await
+}
+
+/// Sends `request` (its connection closed after it) as it is.
+pub async fn send(addr: SocketAddr, request: &str) -> (u16, String, Value) {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
     stream.write_all(request.as_bytes()).await.unwrap();
     // Bytes: a picture's body is no UTF-8 (#71).
     let mut bytes = Vec::new();
@@ -304,11 +356,9 @@ pub async fn http(
         .nth(1)
         .and_then(|c| c.parse().ok())
         .unwrap_or_else(|| panic!("not an HTTP answer: {text}"));
-    let json = text
-        .split_once("\r\n\r\n")
-        .and_then(|(_, b)| serde_json::from_str(b).ok())
-        .unwrap_or(Value::Null);
-    (code, json)
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let json = serde_json::from_str(body).unwrap_or(Value::Null);
+    (code, head.to_string(), json)
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -331,9 +381,9 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects and reads the hello.
-    pub async fn connect(url: &str) -> Self {
-        let (mut ws, _) = tokio_tungstenite::connect_async(url)
+    /// Connects with the `Cookie` header `login` and reads the hello.
+    pub async fn connect(url: &str, login: &str) -> Self {
+        let (mut ws, _) = tokio_tungstenite::connect_async(upgrade(url, login))
             .await
             .expect("the WebSocket opens");
         let hello = next_msg(&mut ws, Duration::from_secs(5))

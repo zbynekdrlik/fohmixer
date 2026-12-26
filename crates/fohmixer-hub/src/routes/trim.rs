@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use super::lufs::read_failed;
 use crate::Hub;
-use crate::auth::Rejection;
+use crate::routes::Rejection;
 
 /// The days without the parameter, and the most asked for (a year of three
 /// services a week).
@@ -31,7 +31,7 @@ pub async fn get_days(
     headers: HeaderMap,
     Query(query): Query<DaysQuery>,
 ) -> Result<Json<TrimDays>, Rejection> {
-    let (_, role) = hub.auth.require(&headers)?;
+    let role = hub.login.require(&headers)?;
     let days = query.days.unwrap_or(DAYS).min(MOST_DAYS);
     let trims = hub.trims.clone();
     let mut kept = tokio::task::spawn_blocking(move || trims.days(days))

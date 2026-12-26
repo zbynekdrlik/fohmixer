@@ -65,6 +65,11 @@ fn data_dir() -> PathBuf {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["pin", command] = args.as_slice()
+        && let Some(role) = pin_role(command)
+    {
+        return pin_command(role);
+    }
     match args.as_slice() {
         [] => match run() {
             Ok(()) => ExitCode::SUCCESS,
@@ -74,8 +79,6 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        ["pin", "set-engineer"] => pin_command(Role::Engineer),
-        ["pin", "set-mbc"] => pin_command(Role::Mbc),
         ["cloudflare", "set-token"] => token_command(),
         ["link", "set-secret"] => link_secret_command(),
         ["automation", "set-token"] => automation_command(fohmixer_hub::automation::AUTOMATION),
@@ -94,13 +97,18 @@ fn main() -> ExitCode {
     }
 }
 
-/// `pin set-engineer` / `pin set-mbc`: exit 0 when stored, 2 for a bad PIN
-/// (or one equal to the other role's), 1 on an error.
+/// The role of `pin set-<role>`.
+fn pin_role(command: &str) -> Option<Role> {
+    Role::named(command.strip_prefix("set-")?)
+}
+
+/// `pin set-<role>`: exit 0 when stored, 2 for a bad PIN (or one that is
+/// another role's), 1 on an error.
 fn pin_command(role: Role) -> ExitCode {
     let stdin = std::io::stdin();
-    match provision::run_role(&data_dir(), stdin.lock(), role) {
+    match provision::run(&data_dir(), stdin.lock(), role) {
         Ok(()) => {
-            eprintln!("fohmixer-hub: stored the {} PIN hash", pin_name(role));
+            eprintln!("fohmixer-hub: stored the {} PIN hash", role.as_str());
             ExitCode::SUCCESS
         }
         Err(e @ ProvisionError::Invalid(_)) => {
@@ -111,14 +119,6 @@ fn pin_command(role: Role) -> ExitCode {
             eprintln!("fohmixer-hub: {e}");
             ExitCode::FAILURE
         }
-    }
-}
-
-/// A role's PIN as the CLI names it.
-fn pin_name(role: Role) -> &'static str {
-    match role {
-        Role::Engineer => "engineer",
-        Role::Mbc => "MBC",
     }
 }
 

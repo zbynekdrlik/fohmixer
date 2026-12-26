@@ -76,7 +76,7 @@ pub fn spawn(
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            let status = check(&http, &url, crate::auth::now_secs() as i64).await;
+            let status = check(&http, &url, crate::events::now_secs() as i64).await;
             if let Some(note) = change_note(state.tunnel().as_ref(), &status) {
                 tracing::info!(url = %url, "{note}");
             }
