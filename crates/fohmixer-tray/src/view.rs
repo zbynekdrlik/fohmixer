@@ -219,21 +219,23 @@ pub fn version_line(state: &HubState) -> String {
     }
 }
 
-/// What the log has of the hub since it last went up or down, so that a state
-/// is told once and not at each look.
+/// What the log has of the hub: the version that answers, or the reasons of
+/// this outage. So a state is told once and not at each look, also when a
+/// closed port is refused at one look and out of time at the next.
 #[derive(Debug, Default)]
 pub struct Told(Vec<HubState>);
 
 impl Told {
     /// Whether the log has to say `state`, as told from now on: the hub went
-    /// up or down, or it is another build.
+    /// up or down, it is another build, or it is down for another reason.
     pub fn is_news(&mut self, state: &HubState) -> bool {
-        let is_same = match (self.0.last(), state) {
-            (Some(HubState::Down(_)), HubState::Down(_)) => true,
-            (last, state) => last == Some(state),
-        };
-        self.0 = vec![state.clone()];
-        !is_same
+        if self.0.contains(state) {
+            return false;
+        }
+        let is_down = |state: &HubState| matches!(state, HubState::Down(_));
+        self.0.retain(|told| is_down(told) && is_down(state));
+        self.0.push(state.clone());
+        true
     }
 }
 
@@ -377,8 +379,7 @@ mod tests {
         assert_eq!(log_of(back), [true, true, true]);
     }
 
-    /// The text over the icon has no reason, so the log has each of them; a
-    /// closed port is refused at one look and out of time at the next.
+    /// The text over the icon has no reason, so the log has each of them.
     #[test]
     fn each_reason_of_an_outage_is_told_once() {
         let (refused, late) = (down("refused"), down("timeout"));

@@ -132,7 +132,7 @@ fn show(data_dir: PathBuf) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            tracing::error!(error = %e, "the tray exits: there can be no icon");
+            tracing::error!(error = %e, "the tray exits by an error");
             return ExitCode::FAILURE;
         }
     }
