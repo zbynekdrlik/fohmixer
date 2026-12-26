@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, WebSocket, WebSocketRoute } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import {
   BASE,
@@ -24,8 +24,9 @@ import {
 // foot says `listening <name>`. The sound comes from SimLive's `FohMixer
 // Listen` device (sim/listendev.py: a sine), streamed to the hub
 // (`[listen]`, the harness's --listen-port) and from the hub's /ws/audio
-// to the page, which decodes the Opus with WebCodecs and plays it. One
-// track at a time on a hub: the newest start takes it (`taken`).
+// to the page, which decodes the Opus with WebCodecs and plays it (the shared
+// crate `wstack-listen`, #325, `window.__listen()`). One track at a time on a
+// hub: the newest start takes it (`taken`).
 
 /**
  * Band Hand2 # is band track 1; band A-Reverb # is return 0. `label`: what
@@ -36,28 +37,49 @@ const REVERB = { name: "A-Reverb #", where: "return 0", label: "Reverb" };
 
 type Stats = {
   running: boolean;
-  limiter: boolean;
+  limited: boolean;
   packets: number;
-  arrived: number;
-  decoded: number;
   played: number;
+  dropouts: number;
+  ahead: number;
   level: number;
   gain: number;
   error: string | null;
 };
 
-async function stats(page: Page): Promise<Stats> {
-  return page.evaluate(() => (window as unknown as { __fohmixerListen: () => Stats }).__fohmixerListen());
+/** How the playing goes; null while the player is stopped. */
+async function stats(page: Page): Promise<Stats | null> {
+  return page.evaluate(() => (window as unknown as { __listen: () => Stats | null }).__listen());
 }
 
-/** The page's player is stopped (its audio context closed) and takes no packet. */
-async function playerStopped(page: Page) {
-  await until(() => stats(page), (s) => !s.running, "the player stopped");
-  // Every packet the page's socket hands on counts, player or not: none
-  // comes once the socket is closed.
-  const arrived = (await stats(page)).arrived;
-  await page.waitForTimeout(500);
-  expect((await stats(page)).arrived).toBe(arrived);
+/** So many packets more than now are played, and at least this loud. */
+async function plays(page: Page, more: number, level = -20): Promise<Stats> {
+  const before = (await stats(page))?.played ?? 0;
+  const now = await until(
+    () => stats(page),
+    (s) => s !== null && s.played > before + more && s.level > level,
+    `${more} packets more are played`,
+    15000,
+  );
+  if (!now) throw new Error("the player is stopped");
+  return now;
+}
+
+/** The page's audio sockets, in the order they were opened. */
+function audioSockets(page: Page): WebSocket[] {
+  const sockets: WebSocket[] = [];
+  page.on("websocket", (ws) => {
+    if (AUDIO_SOCKET.test(ws.url())) sockets.push(ws);
+  });
+  return sockets;
+}
+
+const AUDIO_SOCKET = /\/ws\/audio$/;
+
+/** The page's player is stopped and its audio sockets are closed. */
+async function playerStopped(page: Page, sockets: WebSocket[]) {
+  await until(() => stats(page), (s) => s === null, "the player stopped");
+  await until(async () => sockets.filter((ws) => !ws.isClosed()).length, (n) => n === 0, "the audio sockets closed");
 }
 
 function key(detail: Locator): Locator {
@@ -105,6 +127,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
   test("the key plays the channel's sound, the foot says so, a tap again stops", async ({ page }) => {
     const cookie = await login();
     const since = Date.now();
+    const sockets = audioSockets(page);
     await openSurface(page);
     await expect(footLine(page)).toHaveCount(0);
     let detail = await openDetail(page, HAND2.name);
@@ -123,22 +146,17 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await until(() => hubTarget(cookie), (t) => t?.track === HAND2.name && t.listeners === 1, "the hub sends Hand2 #");
 
     // The page decodes and plays the device's tone (0.5 at 440 Hz: about -6 dBFS).
-    const playing = await until(
-      () => stats(page),
-      (s) => s.decoded > 25 && s.played > 25 && s.level > -12 && s.level < 0,
-      "the page plays the tone",
-      15000,
-    );
+    const playing = await plays(page, 25, -12);
+    expect(playing.level).toBeLessThan(0);
     expect(playing.error).toBeNull();
     expect(playing.running).toBe(true);
-    expect(playing.limiter).toBe(true);
+    expect(playing.limited).toBe(true);
 
     // Back to the mix: still listening, the foot says what.
     await detail.getByTestId("detail-exit").click();
     await expect(page.getByTestId("detail")).toHaveCount(0);
     await expect(footLine(page)).toHaveText(`listening ${HAND2.label}`);
-    const before = (await stats(page)).played;
-    await until(() => stats(page), (s) => s.played > before + 10, "it plays on behind the mix");
+    await plays(page, 10);
 
     // Stop from the detail.
     detail = await openDetail(page, HAND2.name);
@@ -148,27 +166,36 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await expect(detail.getByTestId("listen-volume")).toHaveCount(0);
     await expect(footLine(page)).toHaveCount(0);
     await until(() => hubTarget(cookie), (t) => t === null, "the hub stopped sending");
-    await playerStopped(page);
+    await playerStopped(page, sockets);
+    expect(sockets.length).toBe(1);
 
     // The page's flight recorder: the tap, its answer, the open, the hub's
-    // word, the stop.
-    const steps = await until(
+    // word, the sound, the stop, and how it went.
+    const all = await until(
       async () =>
         pageEvents(await hubEvents()).filter((e) => e.ev === "listen" && e.t >= since),
-      (es) => es.some((e) => e.what === "tap" && e.phase === "off"),
+      (es) => es.some((e) => e.what === "stats" && e.phase === "off"),
       "the page's listen steps",
       15000,
     );
+    // Every 10 s one more comes; a busy machine interrupts the sound.
+    const steps = all.filter((e) => e.what !== "stats" && e.what !== "sound");
     expect(steps.map((e) => `${e.what}:${e.phase}`)).toEqual([
       "tap:opening",
       "answer:opening",
       "open:opening",
-      "status:listening",
+      "status:opening",
       // The detail opened again on the same channel: followed, nothing sent.
       "follow:listening",
       "answer:listening",
       "tap:off",
     ]);
+    expect(all.find((e) => e.what === "sound")).toMatchObject({ phase: "listening", track: HAND2.name });
+    const went = all.at(-1);
+    expect(went.what).toBe("stats");
+    expect(went.packets).toBeGreaterThan(35);
+    expect(went.played).toBeGreaterThan(35);
+    for (const of of ["dropouts", "store", "ahead", "since"]) expect(went[of], of).toBeGreaterThanOrEqual(0);
     // The tap asks for the channel's track; its answer names it.
     expect(steps[0].track).toBeUndefined();
     expect(steps[1]).toMatchObject({ instance: "band", track: HAND2.name });
@@ -181,21 +208,23 @@ test.describe("Listen to a fader in the browser (#210)", () => {
 
     test("ends the sound with the surface", async ({ page }) => {
       const watching = await login();
+      const sockets = audioSockets(page);
       await openSurface(page);
       await key(await openDetail(page, HAND2.name)).click();
-      await until(() => stats(page), (s) => s.played > 0, "the page plays the tone", 15000);
+      await plays(page, 0);
       // Logged out in another tab: the hub closes both sockets of this one, and
       // neither the end nor the attempts to come back are errors on its console.
       const cookie = await loginOf(page);
       expect((await fetch(`${BASE}/api/logout`, { method: "POST", headers: { cookie } })).status).toBe(204);
       await expect(page.getByTestId("login")).toBeVisible({ timeout: 10_000 });
       await until(() => hubTarget(watching), (t) => t === null, "the hub stopped sending");
-      await playerStopped(page);
+      await playerStopped(page, sockets);
     });
   });
 
   test("another channel's detail is followed while listening", async ({ page }) => {
     const cookie = await login();
+    const sockets = audioSockets(page);
     await openSurface(page);
     let detail = await openDetail(page, HAND2.name);
     await key(detail).click();
@@ -207,8 +236,9 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await expect(key(detail)).toHaveAttribute("data-state", "listening");
     await until(() => hubTarget(cookie), (t) => t?.track === REVERB.name && t.listeners === 1, "A-Reverb # heard");
     await expect(footLine(page)).toHaveText(`listening ${REVERB.label}`);
-    const before = (await stats(page)).played;
-    await until(() => stats(page), (s) => s.played > before + 10 && s.level > -20, "the return's tone plays");
+    await plays(page, 10);
+    // The same connection.
+    expect(sockets.length).toBe(1);
     await key(detail).click();
     await expect(footLine(page)).toHaveCount(0);
   });
@@ -218,7 +248,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     const detail = await openDetail(page, HAND2.name);
     await key(detail).click();
     const volume = detail.getByTestId("listen-volume");
-    await expect(volume).toHaveAttribute("data-value", "70");
+    await expect(volume).toHaveAttribute("data-value", "75");
     const box = await volume.boundingBox();
     if (!box) throw new Error("no volume box");
     // A real drag from its middle to a quarter, then past its left end.
@@ -226,21 +256,21 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 4, box.y + box.height / 2, { steps: 5 });
     // The page reads whole px: about a quarter, the gain on its dB law
-    // (-40 dB at the left end, +12 dB at the other).
+    // (-36 dB at the left end, +12 dB at the other).
     await until(
       async () => Number(await volume.getAttribute("data-value")),
       (v) => v >= 23 && v <= 27,
       "the volume at about a quarter",
     );
     const place = Number(await volume.getAttribute("data-value")) / 100;
-    const want = Math.pow(10, (-40 + 52 * place) / 20);
-    const quarter = (await stats(page)).gain;
+    const want = Math.pow(10, (-36 + 48 * place) / 20);
+    const quarter = (await stats(page))?.gain ?? 0;
     expect(quarter / want).toBeGreaterThan(0.96);
     expect(quarter / want).toBeLessThan(1.04);
     await page.mouse.move(box.x - 20, box.y + box.height / 2, { steps: 3 });
     await page.mouse.up();
     await expect(volume).toHaveAttribute("data-value", "0");
-    expect((await stats(page)).gain).toBe(0);
+    expect((await stats(page))?.gain).toBe(0);
     // The touch target owns its touches (no loupe, no scroll).
     const prevented = await volume.evaluate((el) => {
       const ev = new Event("touchstart", { bubbles: true, cancelable: true });
@@ -253,6 +283,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
 
   test("the newest start takes the hub's one track: the other page is told taken", async ({ page, context }) => {
     const cookie = await login();
+    const sockets = audioSockets(page);
     await openSurface(page);
     const first = await openDetail(page, HAND2.name);
     await key(first).click();
@@ -272,7 +303,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await expect(key(first)).toHaveAttribute("aria-pressed", "false");
     await expect(key(first)).toHaveAttribute("data-state", "taken");
     await expect(footLine(page)).toHaveText(`${HAND2.label}: taken by another page`);
-    await playerStopped(page);
+    await playerStopped(page, sockets);
     await expect(key(second)).toHaveAttribute("data-state", "listening");
     // A tap on the taken page starts it again and takes it back.
     await key(first).click();
@@ -293,9 +324,48 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await expect(key(detail)).toHaveAttribute("data-state", "no_source", { timeout: 8000 });
     await expect(key(detail)).toHaveAttribute("aria-pressed", "true");
     await expect(footLine(page)).toHaveText("Main: no source");
-    expect((await stats(page)).decoded).toBe(0);
+    expect((await stats(page))?.packets).toBe(0);
     await key(detail).click();
     await expect(footLine(page)).toHaveCount(0);
+  });
+
+  test("a connection that has gone silent is made anew, and the sound goes on", async ({ page }) => {
+    // The first one says nothing more once it is `dead`; nobody tells the page.
+    const sockets: WebSocketRoute[] = [];
+    let isDead = false;
+    await page.routeWebSocket(AUDIO_SOCKET, (ws) => {
+      const isFirst = sockets.push(ws) === 1;
+      const hub = ws.connectToServer();
+      hub.onMessage((message) => {
+        if (!(isFirst && isDead)) ws.send(message);
+      });
+    });
+    await openSurface(page);
+    const detail = await openDetail(page, HAND2.name);
+    await key(detail).click();
+    await plays(page, 10);
+    isDead = true;
+    await expect(key(detail)).toHaveAttribute("data-state", "lost", { timeout: 10_000 });
+    await expect(key(detail)).toHaveAttribute("aria-pressed", "true");
+    await expect(footLine(page)).toHaveText(`${HAND2.label}: reconnecting`);
+    await expect(key(detail)).toHaveAttribute("data-state", "listening", { timeout: 10_000 });
+    await plays(page, 10);
+    expect(sockets.length).toBe(2);
+    await key(detail).click();
+  });
+
+  test("a rack that Live takes 2.5 s to switch leaves the page on its connection", async ({ page }) => {
+    const sockets = audioSockets(page);
+    await openSurface(page);
+    const detail = await openDetail(page, HAND2.name);
+    // Live answers nothing for so long: the hub's two calls wait for it.
+    await hostLine("band", "stall 2500");
+    await key(detail).click();
+    await expect(key(detail)).toHaveAttribute("data-state", "opening");
+    await expect(key(detail)).toHaveAttribute("data-state", "listening", { timeout: 15_000 });
+    await plays(page, 10);
+    expect(sockets.length).toBe(1);
+    await key(detail).click();
   });
 
   test("the key and the volume fit the detail's bar on the tablet and on a phone either way", async ({ page }) => {
@@ -363,6 +433,26 @@ test.describe("Listen to a fader in the browser (#210)", () => {
       await expect(footLine(page)).toHaveText("listening Vox 1");
       await key(detail).click();
       await expect(footLine(page)).toHaveCount(0);
+      await until(() => hubTarget(cookie), (t) => t === null, "the hub stopped sending");
+
+      // Stopped before Live has said the track's name: nothing is asked for.
+      const since = Date.now();
+      const sockets = audioSockets(page);
+      await hostLine("band", "stall 2000");
+      await key(detail).click();
+      await expect(footLine(page)).toHaveText("listening Vox 1");
+      await key(detail).click();
+      await expect(footLine(page)).toHaveCount(0);
+      await playerStopped(page, sockets);
+      const answered = (es: any[]) => es.some((e) => e.what === "answer");
+      const steps = await until(
+        async () => pageEvents(await hubEvents()).filter((e) => e.ev === "listen" && e.t >= since),
+        answered,
+        "Live's late answer",
+        15000,
+      );
+      expect(steps.filter((e) => e.what === "answer").map((e) => e.phase)).toEqual(["off"]);
+      expect(await hubTarget(cookie)).toBeNull();
     } finally {
       await hostLine("band", "tuner track 1 remove");
       await harness("/hub/layout/reset");
