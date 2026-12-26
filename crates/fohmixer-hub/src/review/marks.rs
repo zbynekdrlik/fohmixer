@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use fohmixer_proto::review::ReviewMark;
 
-use super::faders::{beat_of, round};
+use super::faders::beat_of;
+use super::wave::round;
 
 /// How often a playing set's place is marked: with the next push that is
 /// once a second at least.

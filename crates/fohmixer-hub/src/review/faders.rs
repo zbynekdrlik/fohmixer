@@ -11,6 +11,7 @@ use fohmixer_proto::review::{
 };
 use serde_json::{Value, json};
 
+use super::wave::round;
 use crate::config::ReviewWayCfg;
 
 /// A value that comes this soon after the hub wrote its key is the hub's.
@@ -39,12 +40,6 @@ impl Authors {
 /// Whether a write at `at` still counts at `now`.
 fn counts(at: Instant, now: Instant) -> bool {
     now.saturating_duration_since(at) <= OURS
-}
-
-/// `v` to `places` decimals: Live's 32-bit numbers without their tail.
-pub(super) fn round(v: f64, places: i32) -> f64 {
-    let unit = 10f64.powi(places);
-    (v * unit).round() / unit
 }
 
 /// A place in beats as the files write it.

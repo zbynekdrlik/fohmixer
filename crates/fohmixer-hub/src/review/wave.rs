@@ -4,8 +4,13 @@
 
 use fohmixer_proto::review::REVIEW_SILENT_DB;
 
-use super::faders::round;
 use super::place::FRAME_MS;
+
+/// `v` to `places` decimals: Live's 32-bit numbers without their tail.
+pub(super) fn round(v: f64, places: i32) -> f64 {
+    let unit = 10f64.powi(places);
+    (v * unit).round() / unit
+}
 
 /// The packets a value is made of: a second's.
 const PACKETS: u64 = 1_000 / FRAME_MS;
