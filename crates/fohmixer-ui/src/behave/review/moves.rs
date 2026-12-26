@@ -220,6 +220,8 @@ mod tests {
         assert_eq!(one(0.8375), 1);
         assert_eq!(one(0.86), 0);
         assert_eq!(one(0.84), 0);
+        let low = [volume(1_000, 0, at(-8.3), "page 1")];
+        assert_eq!(told(&[("VOX", at(-8.0))], &low), []);
         // There and back.
         let back = [
             volume(1_000, 0, at(-8.0), "page 1"),

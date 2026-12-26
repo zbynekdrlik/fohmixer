@@ -123,9 +123,10 @@ pub fn faders(history: &History, looks: &[Option<&ReviewLook>], len_ms: u64) -> 
         .zip(looks)
         .filter(|(strip, look)| is_engineers(strip, look.is_some_and(|look| look.reverb)))
         .filter_map(|(strip, look)| {
-            let home = look.and_then(|look| look.home_db).unwrap_or(0.0);
-            let level = stood_at(strip, &song, (home * 10.0).round() as i32)?;
-            let far = (i32::from(level) - (home * 10.0).round() as i32).abs();
+            let home_db = look.and_then(|look| look.home_db).unwrap_or(0.0);
+            let home = (home_db * 10.0).round() as i32;
+            let level = stood_at(strip, &song, home)?;
+            let far = (i32::from(level) - home).abs();
             Some((strip.label.as_str(), level, far))
         })
         .collect();
@@ -443,6 +444,15 @@ mod tests {
         }
         let card = faders(&never, &[None], 100_000);
         assert_eq!(off(&card), ["VOX −8 dB"], "nothing known: the whole file");
+        // It began to play as the file ended.
+        never.marks.push(ReviewMark {
+            t: 100_000,
+            beat: Some(64.0),
+            tempo: Some(120.0),
+            playing: true,
+            jump: false,
+        });
+        assert_eq!(off(&faders(&never, &[None], 100_000)), ["VOX −8 dB"]);
     }
 
     #[test]
@@ -492,5 +502,9 @@ mod tests {
         assert_eq!(away.calm, ["the rest at home: the automation alone"]);
         assert_eq!(off(&stands(&home, -0.4, &[])), ["X 0 dB"]);
         assert_eq!(stands(&look(Some(0.0), false), 0.0, &[]).calm, NONE);
+        // The furthest from its own home first.
+        let two = history(&[("X", volume_of(-8.0)), ("Y", volume_of(-5.0))], &[]);
+        let card = faders(&two, &[Some(&home), None], 100_000);
+        assert_eq!(off(&card), ["Y −5 dB", "X −8 dB"]);
     }
 }
