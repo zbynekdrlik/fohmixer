@@ -296,10 +296,8 @@ impl View {
     /// wide, from the view `start` the press began on; never past now.
     pub fn panned(start: View, dx: f64, width: f64, now: i64) -> Self {
         let (t0, t1) = start.window(now);
-        let span = match (start.day, start.since) {
-            (None, None) => start.span,
-            _ => (t1 - t0).min(MAX_SPAN_MS),
-        };
+        // A window's own span; a day's or a service's length, three hours at most.
+        let span = (t1 - t0).min(MAX_SPAN_MS);
         let per_px = (t1 - t0) as f64 / width.max(1.0);
         let end = (t1 as f64 - dx * per_px).round() as i64;
         View {

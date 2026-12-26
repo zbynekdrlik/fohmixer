@@ -238,6 +238,21 @@ fn a_kept_service_shows_whole_and_a_card_never_opens_on_it() {
 }
 
 #[test]
+fn an_input_points_day_chip_is_the_running_service_for_today_only() {
+    let v = View::live(600_000);
+    let d = day(100_000, 5_000_000);
+    let running = Some(Service::Since(NOW - 5_000_000));
+    assert_eq!(
+        v.pick_chip(d, true, running),
+        v.pick_service(Service::Since(NOW - 5_000_000))
+    );
+    assert_eq!(v.pick_chip(d, false, running), v.pick_day(d, false));
+    // No running service: the day chip as an output point's.
+    assert_eq!(v.pick_chip(d, true, Some(Service::Past(d))), v.to_now());
+    assert_eq!(v.pick_chip(d, true, None), v.to_now());
+}
+
+#[test]
 fn a_view_names_its_state() {
     assert_eq!(View::live(600_000).state(), "live");
     let back = View {
