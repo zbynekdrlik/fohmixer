@@ -108,8 +108,8 @@ test.describe("A restarted hub that knows no login any more", () => {
 });
 
 test.describe("A hub that does not say who is in", () => {
-  // Its refused connections are failed resource loads.
-  test.use({ allowedConsole: [/^Failed to load resource: /] });
+  // Its refusals are failed resource loads.
+  test.use({ allowedConsole: [{ text: /^Failed to load resource: /, url: /\/api\/session$/ }] });
 
   for (const [why, refuse] of [
     ["it is not there", (route: Route) => route.abort("connectionrefused")],

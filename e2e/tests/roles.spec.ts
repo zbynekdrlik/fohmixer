@@ -68,7 +68,7 @@ test.describe("The MBC login", () => {
   });
 
   test.describe("whose LOG OUT does not reach the hub", () => {
-    test.use({ allowedConsole: [/^Failed to load resource: /] });
+    test.use({ allowedConsole: [{ text: /^Failed to load resource: /, url: /\/api\/logout$/ }] });
 
     test("says so and stays logged in, and the next one works", async ({ page }) => {
       await logInAsMbc(page);
