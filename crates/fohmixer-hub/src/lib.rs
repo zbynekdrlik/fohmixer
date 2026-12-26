@@ -86,6 +86,7 @@ pub mod layout;
 pub mod link;
 pub mod listen;
 pub mod live;
+pub mod login;
 pub mod login_guard;
 pub mod lufs_history;
 pub mod lufs_udp;

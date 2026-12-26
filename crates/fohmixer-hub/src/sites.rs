@@ -11,7 +11,8 @@
 //!   internet path is its own tunnel. The other guards are AbleSet's
 //!   (`ableset::refusal`, another site's requests and WebSockets).
 //! - `Host` and `Origin` go on as they came and the answers come back as
-//!   they are, hop-by-hop headers aside. A WebSocket is a byte tunnel, as
+//!   they are, hop-by-hop headers aside; the hub's own login stays out of
+//!   both (`login::is_cookie`). A WebSocket is a byte tunnel, as
 //!   AbleSet's (`ableset::pipe`, its bounds included).
 //! - Its certificate is its own (`tls::Slot::Site`); once it serves, the
 //!   plain listener sends the name to HTTPS (`[tls] redirect_http`).
@@ -47,7 +48,7 @@ use crate::config::Config;
 use crate::events::EventLog;
 use crate::ration::Ration;
 use crate::ws::Opener;
-use crate::{Hub, routes, tls::Slot};
+use crate::{Hub, login, routes, tls::Slot};
 
 /// At most this many `site_proxy` records (and warn lines) of one kind per
 /// `ration::GAP`, an outage's start and end aside (`ableset::EDGE_RECORDS`): an app that is down is asked again by every open page.
@@ -363,8 +364,15 @@ async fn https_redirect(
     }
 }
 
-/// A request on to the app, holding a slot until its answer's body ends.
+/// A request on to the app, and its answer without the login's cookie.
 async fn forward(State(site): State<Arc<Site>>, request: Request) -> Response {
+    let mut answer = pass(site, request).await;
+    login::keep_out(answer.headers_mut());
+    answer
+}
+
+/// A request on to the app, holding a slot until its answer's body ends.
+async fn pass(site: Arc<Site>, request: Request) -> Response {
     let ask = Ask::of(&request);
     let (method, headers) = (request.method(), request.headers());
     if let Some(failure) = ableset::refusal(method, request.uri(), headers) {

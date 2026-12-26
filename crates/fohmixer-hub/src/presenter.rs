@@ -420,8 +420,8 @@ impl Presenter {
     }
 
     /// `request` as Presenter is sent it: Presenter's URI, no hop-by-hop or
-    /// proxy header, no Access cookie (`ableset::strip_request`), Presenter's
-    /// own `Host`.
+    /// proxy header, neither the Access cookie nor the login's
+    /// (`ableset::strip_request`), Presenter's own `Host`.
     fn upstream(&self, request: Request) -> Result<Request, Failure> {
         let (mut parts, body) = request.into_parts();
         let path = parts

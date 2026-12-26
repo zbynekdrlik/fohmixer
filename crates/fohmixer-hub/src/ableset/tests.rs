@@ -136,18 +136,18 @@ fn the_upstream_request_keeps_the_browsers_headers_only() {
 #[test]
 fn only_the_access_cookie_is_taken_out() {
     assert_eq!(
-        without_access_cookie(["CF_Authorization=t"].into_iter()),
+        without_our_cookies(["CF_Authorization=t"].into_iter()),
         None
     );
     assert_eq!(
-        without_access_cookie(["a=1;; CF_Authorization=t ; b=2"].into_iter()).as_deref(),
+        without_our_cookies(["a=1;; CF_Authorization=t ; b=2"].into_iter()).as_deref(),
         Some("a=1; b=2")
     );
     assert_eq!(
-        without_access_cookie(["CF_Authorization_x=1"].into_iter()).as_deref(),
+        without_our_cookies(["CF_Authorization_x=1"].into_iter()).as_deref(),
         Some("CF_Authorization_x=1")
     );
-    assert_eq!(without_access_cookie(std::iter::empty()), None);
+    assert_eq!(without_our_cookies(std::iter::empty()), None);
 }
 
 #[test]
