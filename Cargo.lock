@@ -1067,6 +1067,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wstack-login",
+ "wstack-look",
 ]
 
 [[package]]
@@ -4874,6 +4875,11 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "wstack-look"
+version = "0.9.2"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.9.2#5ef9690e79b98326bb3d6e26bbed13ba1ff22650"
 
 [[package]]
 name = "wstack-tray"

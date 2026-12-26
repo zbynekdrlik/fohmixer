@@ -39,7 +39,7 @@ fn a_touch_start_says_where_the_finger_went_down_and_where_the_touch_starts() {
     let keys = vec![KEY.to_string()];
     let start = Start {
         shown: 0.512_341,
-        live: 0.433_336,
+        told: 0.433_336,
         local: true,
         from: 0.512_341,
     };
@@ -180,7 +180,7 @@ fn a_volume_faders_touch_start_names_lives_law() {
     let keys = vec![KEY.to_string()];
     let start = Start {
         shown: 0.6,
-        live: 0.6,
+        told: 0.6,
         local: false,
         from: 0.6,
     };

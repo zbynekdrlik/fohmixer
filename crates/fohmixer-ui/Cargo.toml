@@ -16,6 +16,7 @@ fohmixer-proto = { path = "../fohmixer-proto", default-features = false }
 
 # The login (#321): logs in and out, asks who is in
 wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.9.2", features = ["page"] }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.9.2" }
 
 # Leptos with CSR (client-side rendering)
 leptos = { version = "0.7.8", features = ["csr"] }

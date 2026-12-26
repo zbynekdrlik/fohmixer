@@ -25,8 +25,7 @@
 //! What stays possible: iOS takes the finger and sends no event of any kind.
 //! Then the hold acts at its end, as if the finger were still there.
 
-use super::Down;
-use crate::diag::perf::Pointer;
+use wstack_look::finger::{Down, Pointer};
 
 /// The page's events that can say a finger is gone.
 pub const SIGNS: [&str; 3] = [TOUCH_CANCEL, TOUCH_END, GESTURE_START];

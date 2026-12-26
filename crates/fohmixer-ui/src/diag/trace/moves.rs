@@ -34,8 +34,8 @@
 //! timeline matches it against the touch's lift).
 
 use serde_json::{Value, json};
+use wstack_look::finger::Start;
 
-use crate::behave::Start;
 use crate::behave::fader::VolumeLaw;
 
 /// A touch's first frames of moves stay in the recorder when its backlog is
@@ -96,7 +96,7 @@ pub fn touch_start(t: f64, keys: &[String], pointer: i32, press: Press, start: S
         "c": round1(press.c),
         "travel": round1(press.travel),
         "pos": round5(start.shown),
-        "live": round5(start.live),
+        "live": round5(start.told),
         "local": start.local,
         "from": round5(start.from),
     })

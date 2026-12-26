@@ -17,6 +17,7 @@
 //! end is a tap however late the page gets to it.
 
 use std::time::Duration;
+use wstack_look::finger::Pointer;
 
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -26,7 +27,6 @@ use super::down_of;
 use crate::behave::gone::{SIGNS, Sign, TOUCH_END, finger_gone, second_finger};
 use crate::behave::hold::{Check, Hold, Lift, YIELD_MS};
 use crate::behave::rail::{restarted, stale_press};
-use crate::diag::perf::Pointer;
 use crate::dom;
 
 /// The page-wide `pointerdown` listener (capture phase), kept to remove it
@@ -211,7 +211,7 @@ where
         if let Some(old) = restarted(before, id) {
             (self.step)("lost", old);
         }
-        let _ = self.kind.try_set_value(Pointer::parse(&ev.pointer_type()));
+        let _ = self.kind.try_set_value(Pointer::named(&ev.pointer_type()));
         let _ = self.at.try_set_value(at);
         // Not primary: another finger was there first.
         let _ = self.second.try_set_value(!ev.is_primary());
