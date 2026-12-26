@@ -86,17 +86,20 @@ fn both_sockets_close_when_their_login_is_over() {
         assert_eq!(code, 204, "{head}");
         let start = Instant::now();
         for mut socket in [page.into_socket(), audio] {
+            // As the protocol has it, not cut off: that is an error on the
+            // page's console.
             let closed = async {
-                while let Some(Ok(message)) = socket.next().await {
-                    if matches!(message, Message::Close(_)) {
-                        break;
-                    }
+                let mut last = None;
+                while let Some(message) = socket.next().await {
+                    last = Some(message.expect("the socket is not cut off"));
                 }
+                last
             };
             let left = SOON.saturating_sub(start.elapsed());
-            tokio::time::timeout(left, closed)
+            let last = tokio::time::timeout(left, closed)
                 .await
                 .expect("it closes by itself");
+            assert!(matches!(last, Some(Message::Close(_))), "{last:?}");
         }
         let closed = |records: &[serde_json::Value]| {
             let ours = |r: &&serde_json::Value| r["ev"] == "sock" && r["what"] == "close";
