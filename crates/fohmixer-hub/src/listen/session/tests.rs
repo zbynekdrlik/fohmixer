@@ -1,7 +1,8 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use futures_util::sink::unfold;
+use tokio::sync::mpsc::{self, Sender, UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::*;
 use crate::events::EventLog;
@@ -41,10 +42,13 @@ fn a_name_is_not_empty_and_at_most_256_characters() {
     assert_eq!(MAX_NAME, 256);
 }
 
+/// How many messages wait for a page that takes nothing.
+const ON_THE_WAY: usize = 8;
+
 /// The hub's end of a page's socket, without a network: the clock is paused.
 struct Wire {
     from: UnboundedReceiver<Message>,
-    to: UnboundedSender<Message>,
+    to: Pin<Box<dyn Sink<Message, Error = ()> + Send>>,
 }
 
 impl Stream for Wire {
@@ -58,20 +62,20 @@ impl Stream for Wire {
 impl Sink<Message> for Wire {
     type Error = ();
 
-    fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
-        Poll::Ready(Ok(()))
+    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), ()>> {
+        self.to.as_mut().poll_ready(cx)
     }
 
-    fn start_send(self: Pin<&mut Self>, message: Message) -> Result<(), ()> {
-        self.to.send(message).map_err(|_| ())
+    fn start_send(mut self: Pin<&mut Self>, message: Message) -> Result<(), ()> {
+        self.to.as_mut().start_send(message)
     }
 
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
-        Poll::Ready(Ok(()))
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), ()>> {
+        self.to.as_mut().poll_flush(cx)
     }
 
-    fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
-        Poll::Ready(Ok(()))
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), ()>> {
+        self.to.as_mut().poll_close(cx)
     }
 }
 
@@ -87,19 +91,23 @@ enum Heard {
 
 struct Page {
     to: UnboundedSender<Message>,
-    from: UnboundedReceiver<Message>,
+    from: mpsc::Receiver<Message>,
     opened: Instant,
 }
 
 impl Page {
     fn open(listen: &Arc<Listen>) -> Self {
         let (to, from_page) = unbounded_channel();
-        let (to_page, from) = unbounded_channel();
+        let (to_page, from) = mpsc::channel(ON_THE_WAY);
+        let send = |to: Sender<Message>, message| async move {
+            to.send(message).await.map_err(|_| ())?;
+            Ok(to)
+        };
         let listen = Arc::clone(listen);
         tokio::spawn(async move {
             let mut wire = Wire {
                 from: from_page,
-                to: to_page,
+                to: Box::pin(unfold(to_page, send)),
             };
             let who = opener(([127, 0, 0, 1], 5000).into(), &HeaderMap::new());
             session(&mut wire, listen, Role::Engineer, 7, &who).await;
@@ -309,4 +317,41 @@ async fn a_page_behind_a_slow_tunnel_gets_nothing_until_it_has_caught_up() {
     // is before it.
     assert!((50..150).contains(&heard[0]), "{heard:?}");
     assert!((400..500).contains(&heard[1]), "{heard:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_takes_nothing_frees_the_track() {
+    let listen = hub(Duration::ZERO);
+    let mut page = Page::open(&listen);
+    page.starts("Vox 1");
+    page.hears(100, true).await;
+    while listeners(&listen) == 1 {
+        plays(&listen, 0);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // One write waits for it 5 s, and no longer.
+    let ms = page.opened.elapsed().as_millis();
+    assert!((5_000..6_000).contains(&ms), "{ms}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_that_took_nothing_for_a_while_is_told_of_no_silence() {
+    // What waits then: the packets of 3 s, and a silence that was none.
+    for round in 0..16 {
+        let listen = hub(Duration::ZERO);
+        let mut page = Page::open(&listen);
+        page.starts("Vox 1");
+        page.hears(100, true).await;
+        for n in 0..200 {
+            plays(&listen, 0);
+            let ms = Duration::from_millis(20);
+            if n < 150 {
+                tokio::time::sleep(ms).await;
+                continue;
+            }
+            let all = page.hears(20, true).await;
+            let silence = told("no_source", "Vox 1");
+            assert!(all.iter().all(|(_, h)| *h != silence), "{round}: {all:?}");
+        }
+    }
 }

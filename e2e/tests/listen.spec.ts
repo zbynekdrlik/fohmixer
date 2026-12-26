@@ -193,7 +193,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     ]);
     expect(all.find((e) => e.what === "sound")).toMatchObject({ phase: "listening", track: HAND2.name });
     const went = all.at(-1);
-    expect(went.what).toBe("stats");
+    expect(went).toMatchObject({ what: "stats", instance: "band", track: HAND2.name });
     expect(went.packets).toBeGreaterThan(35);
     expect(went.played).toBeGreaterThan(35);
     for (const of of ["dropouts", "store", "ahead", "since"]) expect(went[of], of).toBeGreaterThanOrEqual(0);
@@ -357,7 +357,8 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     });
     const seen = () => page.evaluate(() => [...(window as unknown as { __seen: Set<string> }).__seen]);
     isDead = true;
-    await until(async () => sockets.length, (n) => n === 2, "another connection", 15_000);
+    // 3 s of silence and one more second, also soon after the first word.
+    await until(async () => sockets.length, (n) => n === 2, "another connection", 8000);
     await expect(key(detail)).toHaveAttribute("data-state", "listening", { timeout: 10_000 });
     await plays(page, 10);
     expect(await seen()).toContain(`lost|true|${HAND2.label}: reconnecting`);
@@ -365,13 +366,37 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     await key(detail).click();
   });
 
-  test("a rack that Live takes 2.5 s to switch leaves the page on its connection", async ({ page }) => {
-    const sockets = audioSockets(page);
+  test("a hub that does not say who is logged in holds the next connection up for 3 s only", async ({ page }) => {
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket(AUDIO_SOCKET, (ws) => {
+      sockets.push(ws);
+      ws.connectToServer();
+    });
     await openSurface(page);
     const detail = await openDetail(page, HAND2.name);
-    // Live answers nothing for so long: the hub's two calls wait for it.
-    await hostLine("band", "stall 2500");
     await key(detail).click();
+    await plays(page, 10);
+    await page.route("**/api/session", () => {});
+    await sockets[0].close();
+    await expect(key(detail)).toHaveAttribute("data-state", "lost");
+    await until(async () => sockets.length, (n) => n === 2, "another connection", 10_000);
+    await plays(page, 10);
+    await key(detail).click();
+  });
+
+  test("racks that Live takes 9 s to switch leave the page on its connection", async ({ page }) => {
+    const sockets = audioSockets(page);
+    await openSurface(page);
+    let detail = await openDetail(page, HAND2.name);
+    await key(detail).click();
+    await plays(page, 10);
+    // There and back at once: the last start waits for the switches of the
+    // one before it too, each until the hub gives Live's answer up after 3 s.
+    await hostLine("band", "stall 9000");
+    await detail.getByTestId("detail-exit").click();
+    detail = await openDetail(page, REVERB.name);
+    await detail.getByTestId("detail-exit").click();
+    detail = await openDetail(page, HAND2.name);
     await expect(key(detail)).toHaveAttribute("data-state", "opening");
     await expect(key(detail)).toHaveAttribute("data-state", "listening", { timeout: 15_000 });
     await plays(page, 10);

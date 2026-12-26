@@ -315,6 +315,25 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_has_128_kbit_a_second() {
+        // Noise, as busy as music gets, 10 s long.
+        let mut last = 1_u32;
+        let mut noise = || {
+            last = last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            0.5 * (f64::from(last) / f64::from(u32::MAX) - 0.5) as f32
+        };
+        let mut encoder = wstack_listen::encode::Encoder::new().unwrap();
+        let bytes: usize = (0..500)
+            .map(|_| {
+                let samples: Vec<f32> = (0..FRAME * CHANNELS).map(|_| noise()).collect();
+                encoder.encode(&samples).unwrap().len()
+            })
+            .sum();
+        let kbit = bytes * 8 / 10 / 1000;
+        assert!((126..=130).contains(&kbit), "{kbit}");
+    }
+
+    #[test]
     fn the_last_whole_page_tells_how_long_a_cut_off_file_plays() {
         let bytes = file(120);
         assert_eq!(last_granule(&bytes), Some(120 * 960));

@@ -447,12 +447,32 @@ fn sockets_that_never_open_end_it_after_three() {
             [Act::Line(rules::Act::OpenAgain(_))]
         ));
     }
+    // A new tap counts afresh.
+    l.tap("VOX 1".into(), Can::Play);
+    tap_on(&mut l, "Vox 1");
+    assert_eq!(l.closed(), again(15));
+    assert_eq!(l.closed(), again(16));
+    assert_eq!(l.closed(), END);
+}
+
+#[test]
+fn a_socket_that_opened_after_the_stop_is_none_for_the_next_tap() {
+    let mut l = Listen::default();
+    tap_on(&mut l, "Vox 1");
+    l.tap("VOX 1".into(), Can::Play);
+    assert_eq!(l.opened(), []);
+    assert_eq!(state_name(l.phase()), "off");
+    tap_on(&mut l, "Vox 2");
+    assert_eq!(l.opened(), [start("Vox 2")]);
 }
 
 #[test]
 fn a_hub_that_says_nothing_is_given_up_after_a_while() {
-    // 10 s until its first word, then 3 s from one to the next.
-    assert_eq!(patience(false, 0.0), Some(10_000));
+    // 10 s until its first word, then 3 s from one to the next. That word may
+    // come at any time, so it is looked after every 3 s.
+    assert_eq!(patience(false, 0.0), Some(3_000));
+    assert_eq!(patience(false, 6_999.0), Some(3_000));
+    assert_eq!(patience(false, 7_500.0), Some(2_500));
     assert_eq!(patience(false, 9_999.5), Some(1));
     assert_eq!(patience(false, 10_000.0), None);
     assert_eq!(patience(true, 0.0), Some(3_000));
