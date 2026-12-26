@@ -92,10 +92,12 @@ exclude_re = [
   # the hub wrote into the page, handed to the tested net::on_hello;
   # ableset.spec.ts reads it against the hub's hellos across a restart).
   "fohmixer-ui/src/dom\\.rs.*(replace|in) (now|epoch_now|event_epoch|hidden|wall_now|log|error|set_style|set_attr|remove_attr|viewport|current_element|child|storage|storage_get|storage_set|storage_remove|prevent_on|event_element|computed|meta_content)( |$)",
-  # net.rs: the fetch wrapper and the handshake reload (location.reload);
-  # #71 PR E added fetch_blob (a Pro-Q 4 card's last picture with the
-  # token; eq.spec.ts reads the card's picture after a close).
-  "fohmixer-ui/src/net\\.rs.*(replace|in) (fetch_text|fetch_blob|last_reload|reload)( |$)",
+  # net.rs: the browser's fetch (get, and get_text and get_blob on it: a
+  # Pro-Q 4 card's last picture, #71 PR E; eq.spec.ts reads it after a
+  # close), the layout asked for once the hub says that somebody is in
+  # (fetch_layout, #321: layout_fetch is the tested decision; login.spec.ts
+  # ends a login elsewhere) and the handshake reload (location.reload).
+  "fohmixer-ui/src/net\\.rs.*(replace|in) (get|get_text|get_blob|fetch_layout|last_reload|reload)( |$)",
   # raf.rs: requestAnimationFrame scheduling around the tested Registry, and
   # a component's registration of its frame function. #51 PR 2c: set_idle
   # (an idle page's pace on or off: a pending timer cleared and a frame
@@ -393,8 +395,11 @@ exclude_re = [
   # `get_prop name` read of a strip bound by its place, the signals. Every
   # decision is the tested behave::listen (Listen, track_name, name_of,
   # gain, volume_at, foot_text) and net::audio_url; listen.spec.ts drives
-  # the glue in Chromium and WebKit against SimLive's Listen device.
-  "fohmixer-ui/src/listen\\.rs.*(replace|in) (Listener::(new|stop|set_volume|tap|follow|resolve|answer|run|act|open|on_text)|AudioSocket::close|label_of)( |$)",
+  # the glue in Chromium and WebKit against SimLive's Listen device. #321
+  # added reopen (the hub asked who is in, then the tested
+  # Listen::reopen_due of a listener that was not stopped, and open);
+  # listen.spec.ts ends the login while the sound plays.
+  "fohmixer-ui/src/listen\\.rs.*(replace|in) (Listener::(start|reopen|reopen_due|stop|set_volume|tap|follow|resolve|answer|run|act|open|on_text)|AudioSocket::close|label_of)( |$)",
   # components/fader_link.rs (#130): link_parts, the fader link's glue:
   # signals over the hub values and the store; its decisions are
   # behave::fader_link (tested), driven end to end by fader-link.spec.ts
@@ -659,11 +664,12 @@ exclude_re = [
   # tested control_id, label_of, page_of and Queue::push), warn_missing (one
   # console.warn per id, its text the tested missing_text), note_live (the
   # store's Rec into a thread-local cell), arm (a setTimeout), automation
-  # (navigator.webdriver through js_sys::Reflect), flush (the stored token,
-  # then the tested Queue::take into post), post (the fetch with the token,
-  # keepalive only when the page leaves, its Response.ok) and answered (the
+  # (navigator.webdriver through js_sys::Reflect), note_login (the app's word
+  # that somebody is in, into a thread-local cell), flush (that cell, then
+  # the tested Queue::take into post), post (the fetch, keepalive only when
+  # the page leaves, its Response.ok) and answered (the
   # tested Queue::sent and Queue::next_ms into arm).
   # e2e/tests/ui-usage.spec.ts drives the glue: a tapped control reaches the
   # hub's summary under its id and label, marked as automation's.
-  "fohmixer-ui/src/usage\\.rs.*(replace|in) (install|control_of|used|warn_missing|note_live|arm|automation|flush|post|answered)( |$)",
+  "fohmixer-ui/src/usage\\.rs.*(replace|in) (install|control_of|used|warn_missing|note_live|note_login|arm|automation|flush|post|answered)( |$)",
 ]
