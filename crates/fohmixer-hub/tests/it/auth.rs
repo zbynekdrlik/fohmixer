@@ -10,10 +10,32 @@ use futures_util::StreamExt as _;
 use serde_json::json;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::support::{Client, TestHub, exchange, http, log_in, pin, runtime, serial, upgrade};
+use crate::support::{
+    Client, Socket, TestHub, exchange, http, log_in, pin, runtime, serial, upgrade,
+};
 
 /// How long a socket may outlive its login: the hub looks once a second.
 const SOON: Duration = Duration::from_secs(5);
+
+/// The hub closes both by itself, as the protocol has it and not cut off: that
+/// is an error on the page's console.
+async fn closed_soon(sockets: [Socket; 2]) {
+    let start = Instant::now();
+    for mut socket in sockets {
+        let closed = async {
+            let mut last = None;
+            while let Some(message) = socket.next().await {
+                last = Some(message.expect("the socket is not cut off"));
+            }
+            last
+        };
+        let left = SOON.saturating_sub(start.elapsed());
+        let last = tokio::time::timeout(left, closed)
+            .await
+            .expect("it closes by itself");
+        assert!(matches!(last, Some(Message::Close(_))), "{last:?}");
+    }
+}
 
 #[test]
 fn the_api_needs_a_login_and_a_pin_gives_one() {
@@ -84,23 +106,7 @@ fn both_sockets_close_when_their_login_is_over() {
         // Logged out in another tab, which has the same cookie.
         let (code, head, _) = exchange(hub.addr, "POST", "/api/logout", Some(&ended), None).await;
         assert_eq!(code, 204, "{head}");
-        let start = Instant::now();
-        for mut socket in [page.into_socket(), audio] {
-            // As the protocol has it, not cut off: that is an error on the
-            // page's console.
-            let closed = async {
-                let mut last = None;
-                while let Some(message) = socket.next().await {
-                    last = Some(message.expect("the socket is not cut off"));
-                }
-                last
-            };
-            let left = SOON.saturating_sub(start.elapsed());
-            let last = tokio::time::timeout(left, closed)
-                .await
-                .expect("it closes by itself");
-            assert!(matches!(last, Some(Message::Close(_))), "{last:?}");
-        }
+        closed_soon([page.into_socket(), audio]).await;
         let closed = |records: &[serde_json::Value]| {
             let ours = |r: &&serde_json::Value| r["ev"] == "sock" && r["what"] == "close";
             records
@@ -112,6 +118,50 @@ fn both_sockets_close_when_their_login_is_over() {
         // Another login of the same role stays.
         assert_eq!(hub.status().await.clients, 1);
         drop(kept);
+        hub.stop().await;
+    });
+}
+
+/// A browser can have two logins, that of HTTPS and a plain one, and they may
+/// be of two roles.
+#[test]
+fn both_sockets_close_with_the_login_they_were_opened_with() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = fohmixer_hub::config::Config::defaults(dir.path());
+        config.lufs.port = 0;
+        config.claps.port = 0;
+        config.claps.device_port = 0;
+        config.listen.port = crate::support::free_port();
+        let hub = TestHub::start_config(config).await;
+        let mbc = hub.login_as(Role::Mbc).await;
+        let engineer = format!("__Host-{}", hub.login_as(Role::Engineer).await);
+        let both = format!("{mbc}; {engineer}");
+        let page = Client::connect(&hub.ws_url(), &both).await;
+        assert!(matches!(
+            page.hello,
+            ServerMsg::Hello {
+                role: Some(Role::Engineer),
+                ..
+            }
+        ));
+        let audio = upgrade(&format!("ws://{}/ws/audio", hub.addr), &both);
+        let (audio, _) = tokio_tungstenite::connect_async(audio).await.unwrap();
+        let (code, head, _) =
+            exchange(hub.addr, "POST", "/api/logout", Some(&engineer), None).await;
+        assert_eq!(code, 204, "{head}");
+        closed_soon([page.into_socket(), audio]).await;
+        // The browser is still in, as the MBC operator.
+        let still = Client::connect(&hub.ws_url(), &both).await;
+        assert!(matches!(
+            still.hello,
+            ServerMsg::Hello {
+                role: Some(Role::Mbc),
+                ..
+            }
+        ));
+        drop(still);
         hub.stop().await;
     });
 }
