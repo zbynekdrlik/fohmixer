@@ -456,6 +456,22 @@ fn sockets_that_never_open_end_it_after_three() {
 }
 
 #[test]
+fn a_lost_socket_is_opened_once_by_the_answer_or_without_it() {
+    let mut l = listening("Vox 1");
+    l.closed();
+    assert!(l.opens_again(1, true));
+    assert!(!l.opens_again(1, true), "the other one comes too late");
+    // Nobody is logged in any more: not opened without the answer either.
+    l.closed();
+    assert!(!l.opens_again(2, false));
+    assert!(!l.opens_again(2, true));
+    // Stopped meanwhile.
+    l.closed();
+    l.tap("VOX 1".into(), Can::Play);
+    assert!(!l.opens_again(3, true));
+}
+
+#[test]
 fn a_socket_that_opened_after_the_stop_is_none_for_the_next_tap() {
     let mut l = Listen::default();
     tap_on(&mut l, "Vox 1");

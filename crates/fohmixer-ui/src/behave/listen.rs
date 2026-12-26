@@ -130,6 +130,8 @@ pub struct Listen {
     pending: Option<String>,
     /// The last track's label: the foot names a track taken or refused.
     last: Option<String>,
+    /// The last turn whose socket was opened again, or was not to be.
+    settled: u32,
 }
 
 impl Listen {
@@ -249,6 +251,17 @@ impl Listen {
     /// Whether the socket waited for in `turn` is still wanted.
     pub fn is_due(&self, turn: u32) -> bool {
         self.line.is_due(turn)
+    }
+
+    /// The hub has said whether somebody is logged in still (`is_in`), or it
+    /// was not waited for any longer: whether the socket of `turn` is opened
+    /// now. What comes first settles it.
+    pub fn opens_again(&mut self, turn: u32, is_in: bool) -> bool {
+        if turn <= self.settled {
+            return false;
+        }
+        self.settled = turn;
+        is_in && self.is_due(turn)
     }
 
     /// The hub said something, be it only that it is there.

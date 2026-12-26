@@ -82,8 +82,6 @@ struct Inner {
     resumers: Vec<WindowListenerHandle>,
     /// While the player runs.
     reports: Option<IntervalHandle>,
-    /// The turn whose question to the hub, who is logged in, is open.
-    asking: Option<u32>,
 }
 
 /// The page's listening (a context of `Surface`).
@@ -106,7 +104,6 @@ impl Listener {
                 stopped: false,
                 resumers: Vec::new(),
                 reports: None,
-                asking: None,
             }),
             view: RwSignal::new(view_of(&Listen::default())),
             volume: RwSignal::new(VOLUME),
@@ -336,12 +333,11 @@ impl Listener {
     /// as soon as the hub's own socket has asked too. An answer that does not
     /// come, over a connection that died too, is not waited for.
     fn reopen(self, turn: u32) {
-        let _ = self.inner.try_update_value(|i| i.asking = Some(turn));
         let open = move |is_in: bool| {
-            let is_first = self
+            let opens = self
                 .inner
-                .try_update_value(|i| i.asking.take_if(|t| *t == turn).is_some());
-            if is_first == Some(true) && is_in && self.is_due(turn) {
+                .try_update_value(|i| !i.stopped && i.machine.opens_again(turn, is_in));
+            if opens == Some(true) {
                 self.open();
             }
         };

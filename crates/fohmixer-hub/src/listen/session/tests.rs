@@ -325,7 +325,10 @@ async fn a_page_that_takes_nothing_frees_the_track() {
     let mut page = Page::open(&listen);
     page.starts("Vox 1");
     page.hears(100, true).await;
-    while listeners(&listen) == 1 {
+    for _ in 0..500 {
+        if listeners(&listen) == 0 {
+            break;
+        }
         plays(&listen, 0);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
