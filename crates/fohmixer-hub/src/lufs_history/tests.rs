@@ -38,8 +38,9 @@ fn line(m: i64, slots: &[i16]) -> String {
 }
 
 #[test]
-fn the_limits_are_fourteen_days_32_mb_and_a_queue_of_64() {
-    assert_eq!(KEEP_DAYS, 14);
+fn the_limits_are_a_year_two_weeks_listed_32_mb_and_a_queue_of_64() {
+    assert_eq!(KEEP_DAYS, 365);
+    assert_eq!(LISTED_DAYS, 15);
     assert_eq!(DAY_CAP, 33_554_432);
     assert_eq!(QUEUE, 64);
     assert_eq!(FOLDER, "lufs");
@@ -47,7 +48,7 @@ fn the_limits_are_fourteen_days_32_mb_and_a_queue_of_64() {
     assert_eq!(
         LIMITS,
         Limits {
-            keep_days: 14,
+            keep_days: 365,
             day_cap: 33_554_432
         }
     );
@@ -322,6 +323,31 @@ fn the_days_hold_only_the_points_spans_newest_first_with_the_unwritten_minute() 
     );
     assert!(history.days("band", "live_set tracks 9").is_empty());
     assert!(LufsHistory::off().days("band", VOX).is_empty());
+}
+
+#[test]
+fn a_kept_day_past_the_list_still_answers_its_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let day_ms = 86_400_000;
+    // One day more than is listed, the oldest first.
+    let back = |days: i64| T0 - days * day_ms;
+    for days in (0..=LISTED_DAYS as i64).rev() {
+        let name = day_files::file_name(STEM, day_files::date_of(back(days)));
+        std::fs::write(dir.path().join(name), line(back(days), &[-230; 60]) + "\n").unwrap();
+    }
+    let (history, _rx) = LufsHistory::channel(Some(dir.path().to_path_buf()), 8);
+    let listed: Vec<i64> = history
+        .days("band", VOX)
+        .iter()
+        .map(|day| day.first_ms)
+        .collect();
+    let newest: Vec<i64> = (0..LISTED_DAYS as i64).map(back).collect();
+    assert_eq!(listed, newest);
+    let oldest = back(LISTED_DAYS as i64);
+    let series = history
+        .history("band", VOX, oldest, oldest + 60_000)
+        .unwrap();
+    assert_eq!(series.values[0], Some(-230));
 }
 
 #[test]

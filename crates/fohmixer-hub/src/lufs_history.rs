@@ -36,8 +36,13 @@ use crate::rules::lufs::history::{
 /// The day files' folder in the data folder, and their stem.
 pub const FOLDER: &str = "lufs";
 pub const STEM: &str = "lufs";
-/// Day files older than this many days are deleted (two Sundays back).
-pub const KEEP_DAYS: i64 = 14;
+/// Day files older than this many days are deleted: a recording of the
+/// band's mix (#320), kept a year, shows its strips' loudness from them.
+pub const KEEP_DAYS: i64 = 365;
+/// The day files looked through for the days of a point: today's and those
+/// of two weeks. Each is read whole, and nobody looks further back in the
+/// graph.
+pub const LISTED_DAYS: usize = 15;
 /// A day file's size past which nothing more is written that day.
 pub const DAY_CAP: u64 = 32 * 1024 * 1024;
 /// Minute lines waiting for the writer before new ones are dropped.
@@ -243,12 +248,15 @@ impl LufsHistory {
         Ok(all)
     }
 
-    /// `GET /api/lufs/days`: the days that hold the point, newest first;
-    /// the minute not written yet counts for its day.
+    /// `GET /api/lufs/days`: which of the newest [`LISTED_DAYS`] days hold
+    /// the point, newest first; the minute not written yet counts for its
+    /// day.
     pub fn days(&self, instance: &str, target: &str) -> Vec<HistoryDay> {
         let mut days: Vec<(UtcDate, HistoryDay)> = Vec::new();
         if let Some(dir) = &self.dir {
-            for (date, path) in day_files_in(dir) {
+            let mut files = day_files_in(dir);
+            files.sort_by_key(|(date, _)| std::cmp::Reverse(*date));
+            for (date, path) in files.into_iter().take(LISTED_DAYS) {
                 if let Some(day) = day_of(&path, instance, target) {
                     days.push((date, day));
                 }
