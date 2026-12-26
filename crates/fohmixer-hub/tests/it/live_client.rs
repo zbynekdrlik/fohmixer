@@ -96,10 +96,14 @@ fn a_host_restart_is_a_disconnect_then_a_connect() {
         })
         .await;
         host.stop();
-        seen.wait(Duration::from_secs(1), |e| {
-            matches!(e, LiveEvent::Disconnected).then_some(())
-        })
-        .await;
+        // The script's word that its set goes (#319), before the end.
+        for (what, of) in [
+            ("the set's close", LiveEvent::SetClosed),
+            ("the end", LiveEvent::Disconnected),
+        ] {
+            let heard = |e: &LiveEvent| (*e == of).then_some(what);
+            seen.wait(Duration::from_secs(1), heard).await;
+        }
         assert!(!live.snapshot().online);
         assert_eq!(live.call(get_name()).await, Err(LiveError::Offline));
         // A few retries find nothing; the client keeps trying.
@@ -493,6 +497,8 @@ fn a_script_that_closes_with_a_reason_is_reported_with_it() {
         let why = seen
             .wait(Duration::from_secs(3), |e| match e {
                 LiveEvent::Closed { why } => Some(why.clone()),
+                // No word of its set: it is still open (#319).
+                LiveEvent::SetClosed => Some("the set closed".to_string()),
                 _ => None,
             })
             .await;

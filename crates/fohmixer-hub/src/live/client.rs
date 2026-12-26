@@ -158,6 +158,10 @@ pub enum LiveEvent {
     Closed {
         why: String,
     },
+    /// The script said its set goes: another one is loaded, or Live closes
+    /// (#319); just before [`LiveEvent::Disconnected`]. A connection that
+    /// only dropped has none.
+    SetClosed,
     /// Another mixer from now on (#314): smixer, or Live (`port`: a local
     /// instance's, 0 for a linked one). Told before the next connection.
     Smixer {
@@ -775,6 +779,7 @@ impl Session<'_> {
                     match parse_frame(text.as_str()) {
                         Ok(Frame::Disconnect) => {
                             tracing::info!(instance = self.name, "the script said disconnect (a set load or Live closing)");
+                            self.emit(LiveEvent::SetClosed);
                             break End::Lost;
                         }
                         Ok(Frame::Connect(info)) if info.instance != self.name => {

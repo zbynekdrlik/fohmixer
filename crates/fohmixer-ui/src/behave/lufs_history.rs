@@ -3,12 +3,16 @@
 //! the graph's look since #253 `docs/mockups/lufs-history-v3.html`).
 //! Every decision the detail's LUFS tab makes, pure and tested:
 //!
-//! - which middle-box tabs a strip has and which one shows (`tabs`,
-//!   `shown_tab`): `EQ` always, `LUFS` only on a `+LUFS` strip; a strip
-//!   with one tab shows no tab row, as before;
-//! - the graph's window (`View`): `10 MIN` / `1 H` / `3 H` ending now, a
-//!   window dragged back in time (`View::panned`), a past day's whole span
-//!   (`View::pick_day`), and `NOW ›` back to the live edge;
+//! - which middle-box tabs a strip has and which one shows (`Point`,
+//!   `tabs`, `shown_tab`): `EQ` always, `LUFS` on an output point, `INPUT`
+//!   and `ALL MICS` on an input point (#319, the owner's approved mockup
+//!   `docs/mockups/trim-v1.html`); a strip with one tab shows no tab row,
+//!   as before;
+//! - the graph's window (`View`): `10 MIN` / `1 H` / `3 H` ending now
+//!   (`windows`; an input point's third is `SERVICE`, the running service
+//!   from its start or the last kept one, #319), a window dragged back in
+//!   time (`View::panned`), a past day's whole span (`View::pick_day`), and
+//!   `NOW ›` back to the live edge;
 //! - a finger's press on the graph (`Press`): a drag after 6 px, a hold
 //!   (the cursor) after 350 ms without one;
 //! - the values in screen columns (#253, the owner's approved mockup v3:
@@ -29,6 +33,7 @@
 //! (`preserveAspectRatio="none"`, the lines' width not scaled), so nothing
 //! here needs the page's pixels; the labels sit beside it in percent.
 
+use fohmixer_proto::layout::LufsSpec;
 use fohmixer_proto::lufs::{HistoryDay, HistoryDays, HistorySeries, text};
 
 use super::Down;
@@ -45,13 +50,37 @@ pub const DAY_MS: i64 = 24 * HOUR_MS;
 /// The graph's box: `0 0 BOX BOX`.
 pub const BOX: f64 = 1000.0;
 
+/// What a strip's `+LUFS` point is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Point {
+    /// No `+LUFS`.
+    None,
+    /// An output point (`+LUFS`), no target.
+    Out,
+    /// An input point (`+LUFS:<target>`): a mic.
+    In,
+}
+
+impl Point {
+    /// The point of a strip's `spec`.
+    pub fn of(spec: Option<LufsSpec>) -> Self {
+        match spec {
+            None => Self::None,
+            Some(LufsSpec { target: None }) => Self::Out,
+            Some(LufsSpec { target: Some(_) }) => Self::In,
+        }
+    }
+}
+
 /// A tab of the detail's middle box (mockup v2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     /// The channel's Pro-Q 4 cards, as before #219.
     Eq,
-    /// The LUFS history (a `+LUFS` strip only).
+    /// The LUFS history (a `+LUFS` strip only); an input point's `INPUT`.
     Lufs,
+    /// Every input point's last services and trim (#319).
+    Mics,
 }
 
 impl Tab {
@@ -60,58 +89,81 @@ impl Tab {
         match self {
             Tab::Eq => "eq",
             Tab::Lufs => "lufs",
+            Tab::Mics => "mics",
         }
     }
 
-    /// Its label on the tab.
-    pub fn label(self) -> &'static str {
-        match self {
-            Tab::Eq => "EQ",
-            Tab::Lufs => "LUFS",
+    /// Its label on `point`'s tab row.
+    pub fn label(self, point: Point) -> &'static str {
+        match (self, point) {
+            (Tab::Eq, _) => "EQ",
+            (Tab::Lufs, Point::In) => "INPUT",
+            (Tab::Lufs, _) => "LUFS",
+            (Tab::Mics, _) => "ALL MICS",
         }
     }
 }
 
-/// The tabs a strip has, in the row's order: `EQ`, then `LUFS` on a
-/// `+LUFS` strip.
-pub fn tabs(has_lufs: bool) -> Vec<Tab> {
-    if has_lufs {
-        vec![Tab::Eq, Tab::Lufs]
-    } else {
-        vec![Tab::Eq]
+/// The tabs a strip has, in the row's order.
+pub fn tabs(point: Point) -> &'static [Tab] {
+    match point {
+        Point::None => &[Tab::Eq],
+        Point::Out => &[Tab::Eq, Tab::Lufs],
+        Point::In => &[Tab::Eq, Tab::Lufs, Tab::Mics],
     }
 }
 
 /// Whether the tab row shows: only with more than one tab (a strip without
 /// `+LUFS` keeps its middle box as before).
-pub fn tab_row(has_lufs: bool) -> bool {
-    tabs(has_lufs).len() > 1
+pub fn tab_row(point: Point) -> bool {
+    tabs(point).len() > 1
 }
 
 /// The tab that shows: the page's kept tab when the strip has it, else
 /// `EQ`.
-pub fn shown_tab(kept: Tab, has_lufs: bool) -> Tab {
-    if tabs(has_lufs).contains(&kept) {
+pub fn shown_tab(kept: Tab, point: Point) -> Tab {
+    if tabs(point).contains(&kept) {
         kept
     } else {
         Tab::Eq
     }
 }
 
-/// The windows' chips, label and span: `10 MIN` (the default), `1 H`,
-/// `3 H`.
-pub const WINDOWS: [(&str, i64); 3] = [
-    ("10 MIN", 10 * MINUTE_MS),
-    ("1 H", HOUR_MS),
-    ("3 H", 3 * HOUR_MS),
-];
+/// A window chip of the graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    /// This long, ending now.
+    Span(i64),
+    /// The service (#319, an input point's).
+    Service,
+}
+
+const TEN_MIN: (&str, Window) = ("10 MIN", Window::Span(DEFAULT_SPAN_MS));
+const ONE_HOUR: (&str, Window) = ("1 H", Window::Span(HOUR_MS));
+
+/// `point`'s window chips, label and window.
+pub fn windows(point: Point) -> [(&'static str, Window); 3] {
+    match point {
+        Point::In => [TEN_MIN, ONE_HOUR, ("SERVICE", Window::Service)],
+        _ => [TEN_MIN, ONE_HOUR, ("3 H", Window::Span(MAX_SPAN_MS))],
+    }
+}
+
+/// The service an input point's `SERVICE` shows (#319).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    /// The running one, from its first counted second.
+    Since(i64),
+    /// The last kept one.
+    Past(HistoryDay),
+}
 
 /// The default window: 10 minutes.
-pub const DEFAULT_SPAN_MS: i64 = WINDOWS[0].1;
+pub const DEFAULT_SPAN_MS: i64 = 10 * MINUTE_MS;
 
 /// The longest window a drag keeps (a past day dragged becomes at most
 /// this).
-pub const MAX_SPAN_MS: i64 = WINDOWS[2].1;
+pub const MAX_SPAN_MS: i64 = 3 * HOUR_MS;
 
 /// The shortest span a past day shows (a day of one reading is still a
 /// window).
@@ -121,7 +173,8 @@ pub const MIN_DAY_SPAN_MS: i64 = MINUTE_MS;
 pub const LIVE_EDGE_MS: i64 = SECOND_MS;
 
 /// What the graph shows: a window of `span` ending now (`end` none) or at
-/// `end`, or a past day's whole span.
+/// `end`, the running service (`since` its start, #319), or a past day's
+/// whole span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct View {
     /// The window's length (the chip that is on).
@@ -130,6 +183,8 @@ pub struct View {
     pub end: Option<i64>,
     /// The past day shown whole.
     pub day: Option<HistoryDay>,
+    /// The running service's start: a window from it to now.
+    pub since: Option<i64>,
 }
 
 impl View {
@@ -139,6 +194,48 @@ impl View {
             span,
             end: None,
             day: None,
+            since: None,
+        }
+    }
+
+    /// The view a card opens on: the running service when `SERVICE` is what
+    /// the page keeps, else a live window of `span` (#319).
+    pub fn opening(span: i64, keeps_service: bool, service: Option<Service>) -> Self {
+        let live = View::live(span);
+        match service.filter(|_| keeps_service) {
+            Some(Service::Since(t)) => live.pick_service(Service::Since(t)),
+            _ => live,
+        }
+    }
+
+    /// `SERVICE`: the running one to the live edge, a kept one whole.
+    pub fn pick_service(self, service: Service) -> Self {
+        let live = self.to_now();
+        match service {
+            Service::Since(t) => View {
+                span: live.span,
+                end: live.end,
+                day: live.day,
+                since: Some(t),
+            },
+            Service::Past(day) => live.pick_day(day, false),
+        }
+    }
+
+    /// A day chip of an input point (#319): today is the running service
+    /// from its start.
+    pub fn pick_chip(self, day: HistoryDay, today: bool, service: Option<Service>) -> Self {
+        match service {
+            Some(Service::Since(t)) if today => self.pick_service(Service::Since(t)),
+            _ => self.pick_day(day, today),
+        }
+    }
+
+    /// Whether `SERVICE`'s chip is on.
+    pub fn service_on(&self, service: Option<Service>) -> bool {
+        match service {
+            Some(Service::Past(day)) => self.day_on(day),
+            _ => self.since.is_some(),
         }
     }
 
@@ -153,6 +250,10 @@ impl View {
         if let Some(day) = self.day {
             let end = day.last_ms.max(day.first_ms + MIN_DAY_SPAN_MS);
             return (day.first_ms, end);
+        }
+        if let Some(since) = self.since {
+            // A day at most (the hub refuses more), a minute at least.
+            return (since.clamp(now - DAY_MS, now - MIN_DAY_SPAN_MS), now);
         }
         let end = self.end.unwrap_or(now);
         (end - self.span, end)
@@ -169,6 +270,7 @@ impl View {
             span,
             end,
             day: None,
+            since: None,
         }
     }
 
@@ -186,6 +288,7 @@ impl View {
             span: self.span,
             end: None,
             day: Some(day),
+            since: None,
         }
     }
 
@@ -193,22 +296,22 @@ impl View {
     /// wide, from the view `start` the press began on; never past now.
     pub fn panned(start: View, dx: f64, width: f64, now: i64) -> Self {
         let (t0, t1) = start.window(now);
-        let span = match start.day {
-            Some(_) => (t1 - t0).min(MAX_SPAN_MS),
-            None => start.span,
-        };
+        // A window's own span; a day's or a service's length, three hours at most.
+        let span = (t1 - t0).min(MAX_SPAN_MS);
         let per_px = (t1 - t0) as f64 / width.max(1.0);
         let end = (t1 as f64 - dx * per_px).round() as i64;
         View {
             span,
             end: settle(end.min(now), now),
             day: None,
+            since: None,
         }
     }
 
-    /// Whether a window chip of `span` is on (never while a day shows).
+    /// Whether a window chip of `span` is on (never while a day or the
+    /// service shows).
     pub fn chip_on(&self, span: i64) -> bool {
-        self.day.is_none() && self.span == span
+        self.day.is_none() && self.since.is_none() && self.span == span
     }
 
     /// Whether `day`'s chip is on.
@@ -525,13 +628,6 @@ pub fn cursor_text(t: i64, col: Column, offset: i64) -> String {
         .map(|f| format!(" \u{b7} FADER {}", db_text(f)))
         .unwrap_or_default();
     format!("{} \u{b7} {value}{fader}", hh_mm_ss(t, offset))
-}
-
-/// An input point's target line in the head: `TARGET −23`.
-pub fn target_text(target: Option<i8>) -> Option<String> {
-    let t = target?;
-    let sign = if t < 0 { "\u{2212}" } else { "" };
-    Some(format!("TARGET {sign}{}", i16::from(t).abs()))
 }
 
 /// `GET /api/lufs/history` for a point over `from..to` (UTC ms).

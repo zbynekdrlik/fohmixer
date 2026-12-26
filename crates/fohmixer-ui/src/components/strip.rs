@@ -43,6 +43,7 @@ use crate::behave::lufs::{
 use crate::behave::mute_alarm::strip_attr;
 use crate::behave::reverb::held_low;
 use crate::behave::scale::{is_home_tick, tick_label, tick_pos, ticks, unity_style};
+use crate::behave::trim::hint_text;
 use crate::binding::{detail_keys, strip_subs};
 use crate::dom;
 use crate::store::{LiveStore, Slot};
@@ -109,15 +110,26 @@ fn LufsSpring(look: Memo<Option<SpringLook>>) -> impl IntoView {
 /// top, in grey (#127; one colour per strip, its own), and the strip's own
 /// Live set (#211, `behave::label::set_text`: none when the group's name
 /// already says it), both in `.strip-side` (`group.css`: the set under the
-/// group's name, yielding whole when the zone is short). It takes no
-/// touch: the fader under it gets it.
+/// group's name, yielding whole when the zone is short). Over ARM and SEL a
+/// mic whose trim is off says by how much (#319: `TRIM` over `+4`, calm,
+/// `trim.css`). It takes no touch: the fader under it gets it.
 #[component]
 fn InfoColumn(
     group_name: Signal<Option<GroupLabel>>,
     #[prop(into)] lufs: Signal<LufsLook>,
     kind: Option<&'static str>,
     instance: String,
+    trim: Memo<Option<i8>>,
 ) -> impl IntoView {
+    let trim_hint = move || {
+        let hint = trim.try_get().flatten()?;
+        Some(view! {
+            <div class="trim-hint" data-testid="trim-hint">
+                <span>"TRIM"</span>
+                <b>{hint_text(hint)}</b>
+            </div>
+        })
+    };
     let set_instance = instance.clone();
     let set = move || {
         let text = group_name
@@ -186,6 +198,7 @@ fn InfoColumn(
                 {side}
                 {set}
             </div>
+            {trim_hint}
         </div>
     }
 }
@@ -491,6 +504,17 @@ pub fn StripView(
             .flatten();
         spring(voice, lufs_spec, spring_law)
     });
+    // The mic's trim (#319): the dB missing to the target, once the hub
+    // says it is worth a turn.
+    let trim_hint = Memo::new(move |_| -> Option<i8> {
+        lufs_key
+            .try_with_value(|key| {
+                let (instance, target) = key.as_ref()?;
+                store.trims.try_with(|t| t.mic(instance, target)?.hint)?
+            })
+            .flatten()
+    });
+    let trim_attr = move || trim_hint.try_get().flatten().map(|_| "true");
     let spring_view = lufs_spec
         .and_then(|s| s.target)
         .map(|_| view! { <LufsSpring look=spring_look /> });
@@ -599,6 +623,7 @@ pub fn StripView(
             data-live=live_attr
             data-mute-alarm=alarm_attr
             data-claps=claps_attr
+            data-trim=trim_attr
         >
             <div class="strip-head">
                 {mute_view}
@@ -614,7 +639,13 @@ pub fn StripView(
             </div>
             <div class="strip-zone" style=unity>
                 {hint}
-                <InfoColumn group_name=group_name lufs=lufs_look kind=lufs_kind instance=set_of />
+                <InfoColumn
+                    group_name=group_name
+                    lufs=lufs_look
+                    kind=lufs_kind
+                    instance=set_of
+                    trim=trim_hint
+                />
                 <ScaleView law=law home_db=home_db />
                 {spring_view}
                 {fader}

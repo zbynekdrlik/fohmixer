@@ -45,6 +45,7 @@ pub const API_PATHS: &[&str] = &[
     "/api/songmap",
     "/api/lufs/history",
     "/api/lufs/days",
+    "/api/trim/days",
     "/api/scene",
     "/api/mbc/stream-proof",
     "/api/ui-usage",
@@ -60,10 +61,10 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
         "/api/version" | "/api/client-error" | "/api/client-report" | "/api/auth" => {
             Some(RouteAccess::Open)
         }
-        // The LUFS history (#219): the handler serves a role its own Live
-        // set's points. The pages' uses (#291): a logged-in page's only.
-        "/api/layout" | "/api/status" | "/api/lufs/history" | "/api/lufs/days" | "/ws"
-        | "/ws/audio" | "/api/ui-usage" => Some(RouteAccess::AnyRole),
+        // The LUFS history (#219) and the input trims' days (#319): the
+        // handler serves a role its own Live set's. The pages' uses (#291): a logged-in page's only.
+        "/api/layout" | "/api/status" | "/api/lufs/history" | "/api/lufs/days"
+        | "/api/trim/days" | "/ws" | "/ws/audio" | "/api/ui-usage" => Some(RouteAccess::AnyRole),
         // The UI usage's summary (#291): every page's uses.
         "/api/markers/migration" | "/api/eq/picture" | "/api/songmap" | "/api/ui-usage/summary" => {
             Some(RouteAccess::EngineerOnly)
