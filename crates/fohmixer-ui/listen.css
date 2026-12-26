@@ -29,9 +29,8 @@
     opacity: 1;
 }
 
-/* No source or reconnecting: still on, the border dimmer (the foot says
-   why). */
-.listen-key[aria-pressed="true"]:is([data-state="no_source"], [data-state="lost"]) {
+/* On, and nothing to hear: the border dimmer (the foot says why). */
+.listen-key[aria-pressed="true"]:is([data-state="no_source"], [data-state="lost"], [data-state="stopped"], [data-state="fault"]) {
     border-color: var(--accent-dim);
 }
 
