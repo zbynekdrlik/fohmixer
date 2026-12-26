@@ -46,7 +46,8 @@
 # - the tray (#39, FohmixerTray.ps1, -TrayExe the job's debug build): in the
 #   bundle, its two tasks registered and read back, the installed tray started
 #   exactly as its task starts it (it reads the installed toml and polls the
-#   hub, its log says so and that the icon is there), a second start that
+#   hub, its log says so and that the icon is there), a public name written
+#   into the toml and taken out again while it runs, a second start that
 #   leaves it alone, a stop without the stop task refused with the tray left
 #   running, and --exit (the stop task's command) ending it gracefully; --exit
 #   with no tray running exits at once; the exe's name, version, icon and
@@ -920,6 +921,18 @@ try {
         Assert (Wait-TrayLog -Text 'the hub does not answer' -Since $mark) 'tray-polls-the-hub-and-logs-it-down'
         Assert (Wait-TrayLog -Text 'the icon is there' -Since $mark) 'tray-icon-is-taken-by-the-bar'
         Assert (Wait-TrayLog -Text 'the icon says over="fohmixer: hub not answering"' -Since $mark) 'tray-icon-says-that-the-hub-does-not-answer'
+        # The toml is read again while the tray runs: a public name written in comes into the menu (its
+        # Copy URL), and goes with it.
+        $trayToml = Join-Path $data 'fohmixer-hub.toml'
+        $tomlBytes = [IO.File]::ReadAllBytes($trayToml)
+        try {
+            [IO.File]::AppendAllText($trayToml, "`r`n[tls]`r`nname = `"foh.example.org`"`r`n")
+            Assert (Wait-TrayLog -Text 'public=Some("https://foh.example.org/")' -Since $mark) 'tray-follows-a-public-name-written-into-the-toml'
+            $gone = (Get-TrayLogText).Length
+        } finally {
+            [IO.File]::WriteAllBytes($trayToml, $tomlBytes)
+        }
+        Assert (Wait-TrayLog -Text 'public=None' -Since $gone) 'tray-follows-a-public-name-taken-out-of-the-toml'
         # A second start without --exit: this session has a tray, so it goes.
         $twin = Start-Process -FilePath $trayRun.execute -ArgumentList $trayRun.arguments -WorkingDirectory $data -WindowStyle Hidden -PassThru
         $null = $twin.Handle

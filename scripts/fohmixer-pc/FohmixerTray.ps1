@@ -52,7 +52,7 @@ function Register-FohTrayTasks {
           [Parameter(Mandatory)][string]$User, [string]$TaskPath = $script:TaskPath)
     $specs = @(
         @{ name = $script:TrayTask; cmd = (Get-FohTrayCommand -AppDir $AppDir -DataDir $DataDir); logon = $true
-           description = 'fohmixer: the tray (#39): the hub state, Open fohmixer, Copy URL. End it with its Exit or fohmixer-tray-stop.' },
+           description = 'fohmixer: the tray (#39): the hub state, Open fohmixer, Copy URL. End it with its Quit tray or fohmixer-tray-stop.' },
         @{ name = $script:TrayStopTask; cmd = (Get-FohTrayCommand -AppDir $AppDir -DataDir $DataDir -Stop); logon = $false
            description = 'fohmixer: asks the running tray to exit (a second start with --exit in its session).' })
     $problems = @()
@@ -86,7 +86,7 @@ function Stop-FohTray {
     if ($running.Count -eq 0) { return [pscustomobject]@{ stopped = $false; text = 'no tray was running' } }
     $pids = ($running | ForEach-Object { $_.pid }) -join ', '
     if ($null -eq (Get-FohTask -Name $script:TrayStopTask -TaskPath $TaskPath)) {
-        throw ("a tray runs (pid $pids) but the task $TaskPath$($script:TrayStopTask) is missing: end the tray with Exit " +
+        throw ("a tray runs (pid $pids) but the task $TaskPath$($script:TrayStopTask) is missing: end the tray with Quit tray " +
             'in its menu, then run the install again')
     }
     Start-ScheduledTask -TaskPath $TaskPath -TaskName $script:TrayStopTask
@@ -95,7 +95,7 @@ function Stop-FohTray {
         $still = ($left | ForEach-Object { $_.pid }) -join ', '
         throw ("the tray (pid $still) did not exit within $TimeoutSeconds s of --exit (see the band user's " +
             '%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.log.<date>). It is not ended by force (spec I7): end it with ' +
-            'Exit in its menu, then run the install again')
+            'Quit tray in its menu, then run the install again')
     }
     Wait-FohTaskIdle -Name $script:TrayTask -TaskPath $TaskPath
     return [pscustomobject]@{ stopped = $true; text = "stopped the tray (pid $pids)" }
