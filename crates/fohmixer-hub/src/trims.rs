@@ -202,9 +202,15 @@ pub fn merged(text: &str, lines: Vec<KeptLine>) -> String {
 pub fn put(dir: &Path, day: UtcDate, lines: Vec<KeptLine>) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = day_path(dir, day);
-    let text = String::from_utf8(stored(&path)?.unwrap_or_default())
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    let text = kept_text(&path)?;
     crate::atomic_write(&path, &merged(&text, lines))
+}
+
+/// A day's file as it is kept, empty before there is one; one that cannot be
+/// read is an error, so nobody writes over it.
+fn kept_text(path: &Path) -> std::io::Result<String> {
+    String::from_utf8(stored(path)?.unwrap_or_default())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 fn carry_out(dir: &Path, job: Job) -> std::io::Result<()> {
