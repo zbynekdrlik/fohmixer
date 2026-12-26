@@ -77,7 +77,15 @@ test.describe("A wrong PIN", () => {
 test.describe("A login that is over", () => {
   test("ended elsewhere, it brings the PIN back on the open surface", async ({ page }) => {
     const loads = countLoads(page);
+    let layouts = 0;
+    page.on("response", (answer) => {
+      if (answer.url().endsWith("/api/layout")) layouts += 1;
+    });
     await openSurface(page);
+    // A page reads the layout before its socket and once more after the
+    // hub's hello: ended between that read's two requests, the login would
+    // have the second one refused, on the console.
+    await expect.poll(() => layouts).toBeGreaterThanOrEqual(2);
     // Logged out in another tab, which has the same cookie. Nothing of it is
     // an error on this page's console.
     const cookie = await loginOf(page);
