@@ -1,7 +1,7 @@
 //! `/ws/audio` (#210): a page listens to one track. The upgrade is of the
 //! page's login (its cookie, #321; any role, which then reaches only its
-//! own Live instances), and the socket ends with it; the Access check guards the internet path as for
-//! every route. Text in: `AudioClientMsg` (`listen_start`, `listen_stop`);
+//! own Live instances), and the socket ends with it; the Access check guards
+//! the internet path as for every route. Text in: `AudioClientMsg` (`listen_start`, `listen_stop`);
 //! text out: `AudioServerMsg::AudioStatus`; binary out: one Opus packet per
 //! 20 ms frame. A socket more than [`MAX_BEHIND`] packets behind skips to
 //! the newest (iemmixer's rule), so a slow link hears the track late by at
@@ -56,10 +56,10 @@ pub async fn ws_audio(
         );
     };
     let who = opener(peer, &headers);
-    ws.on_upgrade(async move |socket| {
+    ws.on_upgrade(async move |mut socket| {
         tokio::select! {
-            () = session(socket, &hub, listen, role, &who) => {}
-            () = hub.login.over(&headers) => {}
+            () = session(&mut socket, &hub, listen, role, &who) => {}
+            () = hub.login.over(&headers) => crate::ws::end(&mut socket).await,
         }
         tracing::info!(peer = %who.peer, "listen: a page's audio socket closed");
     })
@@ -191,7 +191,7 @@ fn start(
     })
 }
 
-async fn session(mut socket: WebSocket, hub: &Hub, listen: Arc<Listen>, role: Role, who: &Opener) {
+async fn session(socket: &mut WebSocket, hub: &Hub, listen: Arc<Listen>, role: Role, who: &Opener) {
     let client = hub.next_client();
     tracing::info!(client, peer = %who.peer, source = who.source, "listen: a page's audio socket opened");
     let mut listening: Option<Listening> = None;

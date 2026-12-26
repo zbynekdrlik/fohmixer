@@ -36,10 +36,9 @@
 //!
 //! Roles (#184): the socket's role is its login's (the cookie of the
 //! upgrade, #321), and it is closed when that login is over
-//! ([`LOGIN_OVER`]); every message it sends
-//! passes [`role::inbound`] first and every message its writer writes
-//! passes [`role::outbound`], so an MBC login neither reaches nor sees the
-//! FOH side.
+//! ([`LOGIN_OVER`]); every message it sends passes [`role::inbound`] first
+//! and every message its writer writes passes [`role::outbound`], so an MBC
+//! login neither reaches nor sees the FOH side.
 
 pub mod role;
 
@@ -193,6 +192,18 @@ pub(crate) async fn close_reload(mut socket: WebSocket) {
         .await;
 }
 
+/// Closes a socket whose login is over and waits for the page's own close,
+/// [`SEND_TIMEOUT`] at most: one that is cut off instead is an error on the
+/// page's console.
+pub(crate) async fn end(socket: &mut WebSocket) {
+    let ended = async {
+        if socket.send(Message::Close(None)).await.is_ok() {
+            while let Some(Ok(_)) = socket.next().await {}
+        }
+    };
+    let _ = tokio::time::timeout(SEND_TIMEOUT, ended).await;
+}
+
 async fn session(
     mut socket: WebSocket,
     hub: &Hub,
@@ -299,10 +310,18 @@ async fn session(
     };
     outbox.close();
     hub.route(RouterMsg::Detach { client });
-    writer.abort();
     log_socket("client disconnected", client, &who);
     hub.events
         .record("sock", sock_fields("close", client, &who, Some(reason)));
+    if reason == LOGIN_OVER {
+        // As [`end`] does; the writer, whose outbox is closed, sends the close.
+        let ended = async {
+            let _ = (&mut writer).await;
+            while let Some(Ok(_)) = stream.next().await {}
+        };
+        let _ = tokio::time::timeout(SEND_TIMEOUT, ended).await;
+    }
+    writer.abort();
 }
 
 /// Writes one message to a client within [`SEND_TIMEOUT`]; why it could
