@@ -167,12 +167,15 @@ impl Conn {
         self.heard = now;
     }
 
-    /// The hub's hello (a protocol this page speaks), at `now`.
+    /// The hub's hello (a protocol this page speaks), at `now`. The layout
+    /// on screen has no revision until the hub's is there again: another hub
+    /// process counts its own from 1 (#329).
     pub fn hello(&mut self, now: f64) -> Hello {
         self.ready = true;
         self.hello_seen = true;
         self.attempt = 0;
         self.heard = now;
+        self.rev = 0;
         Hello {
             specs: self.wanted.specs(),
         }
@@ -313,6 +316,12 @@ impl Conn {
     /// Whether layout revision `rev` is the one on screen.
     pub fn shows(&self, rev: u64) -> bool {
         self.rev == rev
+    }
+
+    /// Whether the layout on screen is one this hub served since its hello:
+    /// only then do its track numbers name the hub's strips (#329).
+    pub fn placed(&self) -> bool {
+        self.rev > 0
     }
 
     /// Layout revision `rev` is on screen.

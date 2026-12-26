@@ -477,6 +477,19 @@ fn a_write_for_the_old_mixer_never_goes_to_the_new_one() {
 }
 
 #[test]
+fn a_write_by_old_track_numbers_is_dropped() {
+    // #329: the numbers are other strips' now, so nothing of it may show.
+    let mut intents = Intents::<&str>::default();
+    let (key, _) = intents.set(AT, json!(0.6), 0.0, true, Some("flash"));
+    let (other, _) = intents.set(("master", TARGET, "value"), json!(0.1), 60.0, true, None);
+    intents.forget("band");
+    assert_eq!(intents.state(&key, 200.0), State::Confirmed);
+    assert_eq!(intents.handler(&key), None);
+    assert_eq!(intents.resend("band", 200.0), Resend::default());
+    assert_eq!(intents.state(&other, 200.0), State::Sending);
+}
+
+#[test]
 fn a_not_sent_write_live_already_holds_is_closed_by_its_value() {
     let mut intents = Intents::<&str>::default();
     let (key, _) = intents.set(AT, json!(0.6), 0.0, true, Some("flash"));

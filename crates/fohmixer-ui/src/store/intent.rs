@@ -476,6 +476,19 @@ impl<F> Intents<F> {
         out
     }
 
+    /// Drops `instance`'s open writes (#329: their track numbers are other
+    /// strips' now).
+    pub fn forget(&mut self, instance: &str) {
+        let Self { open, fails, .. } = self;
+        open.retain(|key, open| {
+            let kept = open.instance != instance;
+            if !kept {
+                fails.remove(key);
+            }
+            kept
+        });
+    }
+
     /// `instance` is another mixer from page time `now` on (#314): a write
     /// the old one did not confirm is `not_sent`, never the new one's.
     pub fn other_mixer(&mut self, instance: &str, now: f64) {

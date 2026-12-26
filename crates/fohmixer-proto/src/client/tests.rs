@@ -460,6 +460,37 @@ fn the_served_protocol_range() {
 }
 
 #[test]
+fn an_instance_names_the_layout_its_places_are_in_and_a_page_what_it_shows() {
+    // #329. Without one (an older hub, none served) the key is left out.
+    let state = |layout| ServerMsg::Instance {
+        name: "mbc".into(),
+        online: true,
+        busy: false,
+        set_name: "set".into(),
+        linked: false,
+        script_missing: false,
+        smixer: false,
+        layout,
+    };
+    let wire = serde_json::to_value(state(Some(7))).unwrap();
+    assert_eq!(wire["layout"], 7);
+    assert_eq!(
+        serde_json::from_value::<ServerMsg>(wire).unwrap(),
+        state(Some(7))
+    );
+    let wire = serde_json::to_value(state(None)).unwrap();
+    assert_eq!(wire.get("layout"), None);
+    assert_eq!(
+        serde_json::from_value::<ServerMsg>(wire).unwrap(),
+        state(None)
+    );
+    round_trip_client(
+        ClientMsg::Shows { rev: 7 },
+        json!({"type": "shows", "rev": 7}),
+    );
+}
+
+#[test]
 fn deck_messages_round_trip() {
     round_trip_client(
         ClientMsg::DeckView { on: true },

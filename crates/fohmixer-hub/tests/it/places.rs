@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crate::support::{Client, Host, TestHub, repo, runtime, serial};
 use fohmixer_hub::config::CONFIG_FILE;
 use fohmixer_hub::smixer::{Ask, run};
-use fohmixer_proto::client::{HubStatus, ServerMsg};
+use fohmixer_proto::client::{ClientMsg, HubStatus, ServerMsg};
 use serde_json::{Value, json};
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -159,11 +159,16 @@ fn a_page_never_writes_a_neighbour_when_the_track_order_changes() {
         let mut page = rig.hub.client().await;
         page.instance_state("mbc", true, None, LIMIT).await;
         let key = format!("mbc|{FIRST}|value");
+        page.send(&ClientMsg::Shows {
+            rev: rev(&rig.hub).await,
+        })
+        .await;
         page.write("mbc", FIRST, "value", json!(0.4), 1, true).await;
         assert_eq!(page.ack_of(&key, 1, LIMIT).await.error, None);
         page.clear();
 
-        // A finger that moves on `Hand 1` through the whole change.
+        // A finger that moves on `Hand 1` through the whole change, until
+        // the page hears of it: its last writes cross the news on the way.
         run(rig.dir.path(), Ask::On(rig.other.port)).unwrap();
         page.instance_state("mbc", false, None, LIMIT).await;
         let (mut seq, mut refused) = (1, 0);
@@ -187,14 +192,22 @@ fn a_page_never_writes_a_neighbour_when_the_track_order_changes() {
             }
         }
         assert!(refused > 0, "no write met the change");
+        page.write("mbc", FIRST, "value", json!(0.9), seq + 1, true)
+            .await;
+        let late = page.ack_of(&key, seq + 1, LIMIT).await;
+        assert!(late.error.is_some(), "taken: {late:?}");
         assert_eq!(volume(&mut page, FIRST).await, json!(HAND_2));
         assert_eq!(volume(&mut page, SECOND).await, json!(HAND_1));
         // The first write after it reaches the strip as ever.
         page.clear();
-        page.write("mbc", SECOND, "value", json!(0.5), seq + 1, true)
+        page.send(&ClientMsg::Shows {
+            rev: rev(&rig.hub).await,
+        })
+        .await;
+        page.write("mbc", SECOND, "value", json!(0.5), seq + 2, true)
             .await;
         let key = format!("mbc|{SECOND}|value");
-        assert_eq!(page.ack_of(&key, seq + 1, LIMIT).await.error, None);
+        assert_eq!(page.ack_of(&key, seq + 2, LIMIT).await.error, None);
         assert_eq!(volume(&mut page, SECOND).await, json!(0.5));
         rig.hub.stop().await;
     });

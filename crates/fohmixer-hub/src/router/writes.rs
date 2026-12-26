@@ -32,6 +32,7 @@ use std::collections::BTreeSet;
 use fohmixer_proto::client::{AckItem, MAX_SETS, set_key};
 use serde_json::{Value, json};
 
+use super::places::held_message;
 use super::reverb::REVERB_CLIENT;
 use super::review::author;
 use super::scenes::SCENES_CLIENT;
@@ -137,6 +138,10 @@ impl Router {
     /// in flight.
     pub(super) fn on_set(&mut self, set: SetMsg) {
         let instance = set.instance.clone();
+        if self.places.refuses(set.client, &instance) {
+            self.refuse_held(&set);
+            return;
+        }
         self.take_set(set);
         self.write_next(&instance);
     }
@@ -154,11 +159,26 @@ impl Router {
         }
         let instances: BTreeSet<String> = sets.iter().map(|s| s.instance.clone()).collect();
         for set in sets {
-            self.take_set(set);
+            if self.places.refuses(set.client, &set.instance) {
+                self.refuse_held(&set);
+            } else {
+                self.take_set(set);
+            }
         }
         for instance in &instances {
             self.write_next(instance);
         }
+    }
+
+    /// A page's write to an instance whose tracks are being read (#329):
+    /// its number may be a neighbour's now, so it is recorded and acked
+    /// failed, never kept for later.
+    fn refuse_held(&mut self, set: &SetMsg) {
+        let key = set_key(&set.instance, &set.target, &set.prop);
+        let ack = AckItem::failed(&key, set.seq, &held_message(&set.instance));
+        let fields = set_fields(set, &key, self.peer(set.client), None, None);
+        self.io.events.record("set", fields);
+        self.send_ack(&set.instance, set.client, ack, None);
     }
 
     /// A set's record and its setter's want (an unknown instance's is

@@ -40,6 +40,7 @@ pub fn inbound(role: Role, msg: &ClientMsg) -> Result<(), &'static str> {
             | ClientMsg::Ping { .. }
             | ClientMsg::Trace { .. }
             | ClientMsg::Idle { .. }
+            | ClientMsg::Shows { .. }
             | ClientMsg::EqFrameAck { .. } => true,
             // The router checks the document (`may_edit_sectors`,
             // `reaches_strip`).

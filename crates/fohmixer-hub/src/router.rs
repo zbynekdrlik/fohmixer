@@ -87,6 +87,7 @@ mod lufs;
 mod markers;
 #[path = "router/markers_io.rs"]
 mod markers_io;
+mod places;
 mod presenter;
 #[path = "router/rec.rs"]
 mod rec;
@@ -233,6 +234,12 @@ pub enum RouterMsg {
     MarkersSettle {
         generation: u64,
     },
+    /// The pages waited [`places::PLACES_MAX_MS`] for `instance`'s strips
+    /// (#329): hold `number` ends, when it still runs.
+    PlacesLate {
+        instance: String,
+        number: u64,
+    },
     /// A client's connection ended.
     Detach {
         client: ClientId,
@@ -277,6 +284,11 @@ pub enum RouterMsg {
         apply: bool,
         reply: oneshot::Sender<fohmixer_proto::markers::migrate::MigrationStatus>,
         lists: Vec<(String, Result<Vec<Value>, String>)>,
+    },
+    /// A page has layout `rev` on screen (#329).
+    Shows {
+        client: ClientId,
+        rev: u64,
     },
     /// A page opened or closed the Stream Deck tab (#52).
     DeckView {
@@ -857,6 +869,8 @@ pub struct Router {
     layout_store: Option<Arc<crate::layout::LayoutStore>>,
     /// The latest markers waiting for their quiet time, and its number.
     markers_pending: Option<Vec<fohmixer_proto::markers::Found>>,
+    /// The instances the pages do not have back yet (#329).
+    places: places::Places,
     markers_generation: u64,
     /// Stamped at every turn of the loop (PR #146 review I1): the Live
     /// clients' writers ping only while it is fresh.
@@ -980,6 +994,7 @@ impl Router {
             markers: markers::Keeper::default(),
             layout_store: None,
             markers_pending: None,
+            places: places::Places::default(),
             markers_generation: 0,
             beat: Beat::steady(),
         }
@@ -1087,6 +1102,8 @@ impl Router {
                 {
                     // A meter key that carries a point's levels (#151)
                     // answers with them, never Live's own value.
+                    // The old numbers' values are no page's (#329).
+                    Ok(reply) if !self.page_gets(&reply.key) => subbed(&reply.key, None),
                     Ok(reply) => match self.lufs_substituted(&reply.key) {
                         Some(level) => subbed(
                             &reply.key,
@@ -1190,6 +1207,7 @@ impl Router {
                 // hold (#104, PR #139 review I1).
                 if self.reverb_settled(&instance) {
                     self.reverb_tracks_known(&instance);
+                    self.places_known(&instance);
                 }
                 self.autotune_release(&instance, "settled");
                 // The sectors' seed waits for every instance's read (#148).
@@ -1197,6 +1215,7 @@ impl Router {
             }
             RouterMsg::MarkersRetry { instance } => self.markers_retried(instance),
             RouterMsg::MarkersSettle { generation } => self.markers_settled(generation),
+            RouterMsg::PlacesLate { instance, number } => self.places_late(&instance, number),
             RouterMsg::Applied {
                 instance,
                 batch,
@@ -1210,6 +1229,7 @@ impl Router {
                 self.peers.remove(&client);
                 self.lan.remove(&client);
                 self.roles.remove(&client);
+                self.places.left(client);
                 for setter in self.setters.values_mut() {
                     setter.drop_client(client);
                 }
@@ -1336,6 +1356,7 @@ impl Router {
                     unresolved: self.names.unresolved(),
                 });
             }
+            RouterMsg::Shows { client, rev } => self.places.shows(client, rev),
             RouterMsg::DeckView { client, on } => self.deck_view(client, on),
             RouterMsg::DeckPress {
                 client,
@@ -1623,6 +1644,8 @@ impl Router {
                 self.takes_connected(instance);
                 // The mics' input trims are found in the set (#319).
                 self.trim_connected(instance);
+                // The pages wait for the strips' places (#329).
+                self.places_connected(instance);
                 self.broadcast_instance(instance);
             }
             // The hub's event sink takes a link's LUFS datagrams
@@ -1674,6 +1697,7 @@ impl Router {
                 self.review_offline(instance);
                 // The recording watch reads the takes: after them.
                 self.rec_offline(instance);
+                self.places.end(instance);
                 self.broadcast_instance(instance);
             }
             LiveEvent::Busy {
@@ -1718,10 +1742,18 @@ impl Router {
         }
     }
 
-    /// An instance's state for one client.
+    /// An instance's state for one client: offline while its strips' places
+    /// are being read (#329).
     fn send_instance(&self, outbox: &Outbox, name: &str) {
-        let state = self.states.get(name).cloned().unwrap_or_default();
+        let known = self.states.get(name).cloned().unwrap_or_default();
         let smixer = self.live.get(name).is_some_and(LiveHandle::smixer);
+        let script_missing =
+            script::shown(known.online, self.script_missing.contains(name), smixer);
+        let state = if self.places.held(name) {
+            InstanceState::default()
+        } else {
+            known
+        };
         outbox.instance(
             name,
             state.online,
@@ -1731,13 +1763,9 @@ impl Router {
                 busy: state.busy,
                 set_name: state.set_name,
                 linked: self.live.get(name).is_some_and(LiveHandle::linked),
-                script_missing: script::shown(
-                    state.online,
-                    self.script_missing.contains(name),
-                    smixer,
-                ),
+                script_missing,
                 smixer,
-                layout: None,
+                layout: (state.online && self.layout_rev > 0).then_some(self.layout_rev),
             },
         );
     }
@@ -2137,8 +2165,9 @@ impl Router {
                 trim_items.push(item);
             } else if let Some(outbox) = self.clients.get(&client) {
                 // A meter key that carries a point's levels (#151 §3.4)
-                // never gets Live's own value.
-                if self.lufs_substituted(&item.sub).is_none() {
+                // never gets Live's own value; an instance whose places
+                // are being read gives a page none (#329).
+                if self.lufs_substituted(&item.sub).is_none() && self.page_gets(&item.sub) {
                     outbox.value(item);
                 }
             }

@@ -30,6 +30,7 @@ pub mod deck;
 pub mod eq;
 pub mod intent;
 mod live;
+pub mod places;
 
 use std::collections::BTreeMap;
 

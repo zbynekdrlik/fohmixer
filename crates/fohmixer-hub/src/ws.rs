@@ -534,6 +534,7 @@ fn handle_text(hub: &Hub, conn: &mut Conn, text: &str) {
         Ok(ClientMsg::Trace { events }) => hub
             .events
             .record("trace", trace_fields(client, &conn.who.peer, &events)),
+        Ok(ClientMsg::Shows { rev }) => hub.route(RouterMsg::Shows { client, rev }),
         Ok(ClientMsg::DeckView { on }) => hub.route(RouterMsg::DeckView { client, on }),
         Ok(ClientMsg::DeckPress {
             key,

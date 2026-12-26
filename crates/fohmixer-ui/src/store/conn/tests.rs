@@ -245,6 +245,20 @@ fn the_layout_on_screen_is_replaced_only_by_another_one() {
 }
 
 #[test]
+fn a_layout_is_the_hubs_only_since_its_hello() {
+    // #329: another hub process counts its layouts from 1 again.
+    let mut c = Conn::default();
+    assert!(!c.placed());
+    c.showing(1);
+    assert!(c.placed() && c.shows(1));
+    c.opened(0.0);
+    c.hello(0.0);
+    assert!(!c.placed() && !c.shows(1));
+    c.showing(1);
+    assert!(c.placed());
+}
+
+#[test]
 fn an_instance_back_online_or_on_another_set_reads_its_ranges_again() {
     let first = instance_change(None, &view(true, "Show"));
     assert_eq!(
