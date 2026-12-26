@@ -73,7 +73,8 @@ pub const STOPS: u32 = 3;
 /// How many filled slots in a row a fire passes over.
 pub const FIRES: u32 = 3;
 /// How long after a halt ([`Act::Halt`]) Live still plays by the fire's own
-/// start (a stop heard ends it at once): Live's longest answer.
+/// start (a stop heard ends it at once), and how long a start after a stop
+/// waits for the answer of the fire before it: Live's longest answer.
 pub const HALT_MS: f64 = 3000.0;
 
 /// What the glue does for the rule.
@@ -142,6 +143,8 @@ pub struct Takes {
     settling: bool,
     /// When a fire was found to have started Live.
     halted: Option<f64>,
+    /// The fire whose answer has not come yet, and when it went.
+    asked: Option<(u64, f64)>,
     helpers: Vec<Helper>,
     /// The track list's version: a look asked before it changed is void.
     epoch: u64,
@@ -180,6 +183,7 @@ impl Takes {
             jump: false,
             settling: false,
             halted: None,
+            asked: None,
             epoch: 0,
             run: None,
             runs: 0,
@@ -432,10 +436,22 @@ impl Takes {
         self.halted.is_some_and(|at| self.now - at < HALT_MS)
     }
 
+    /// Whether a stop ended the last fire's run before its answer: Live may
+    /// play only because that fire came after the stop.
+    fn overtaken(&self) -> bool {
+        let asked = self.asked.is_some_and(|(_, at)| self.now - at < HALT_MS);
+        asked && self.run.is_none()
+    }
+
+    /// The answer of `run`'s fire came, or none will.
+    fn answered(&mut self, run: u64) {
+        self.asked = self.asked.filter(|(no, _)| *no != run);
+    }
+
     /// What the state asks for now: takes of the song at the playhead
     /// started, the running ones ended, or nothing.
     fn judge(&mut self) -> Vec<Act> {
-        let waits = self.settling || self.halting();
+        let waits = self.settling || self.halting() || self.overtaken();
         let (Some(true), Some((pos, _)), false) = (self.playing, self.heard, waits) else {
             return Vec::new();
         };
@@ -504,6 +520,7 @@ impl Takes {
             warn: !refused.is_empty(),
         });
         self.told = None;
+        self.asked = Some((run, self.now));
         self.run = Some(Run {
             no: run,
             song,
@@ -601,6 +618,7 @@ impl Takes {
         now: f64,
     ) -> Vec<Act> {
         self.now = now;
+        self.answered(run);
         let mut acts = Vec::new();
         if played == Some(false) {
             // Live stopped before the fire came: the fire started it again.
@@ -654,6 +672,7 @@ impl Takes {
                 self.helpers[shot.helper].due = true;
             }
             let slots = self.slots_of(&again);
+            self.asked = Some((run, now));
             acts.push(Act::Fire { run, shots: again });
             acts.push(warn(json!({"step": "filled", "run": run, "slots": slots})));
         }
@@ -677,6 +696,7 @@ impl Takes {
 
     /// A fire got no answer: the looks show whether it came through.
     pub fn fire_failed(&mut self, run: u64, why: &str) -> Vec<Act> {
+        self.answered(run);
         if self.run.as_ref().is_none_or(|r| r.no != run) {
             return Vec::new();
         }
