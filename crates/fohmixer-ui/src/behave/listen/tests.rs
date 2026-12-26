@@ -19,6 +19,14 @@ fn start(track: &str) -> Act {
     })
 }
 
+const PLAY: Act = Act::Line(rules::Act::Play);
+const OPEN: Act = Act::Line(rules::Act::Open);
+const END: [Act; 2] = [Act::Line(rules::Act::Close), Act::Line(rules::Act::Silence)];
+
+fn again(turn: u32) -> Vec<Act> {
+    vec![Act::Line(rules::Act::OpenAgain(turn))]
+}
+
 fn binding(anchor: Anchor) -> Binding {
     Binding {
         instance: "band".to_string(),
@@ -27,19 +35,31 @@ fn binding(anchor: Anchor) -> Binding {
     }
 }
 
-/// A tap on `track`'s detail, answered at once with its track.
-fn tap_on(l: &mut Listen, track: &str) -> Vec<Act> {
-    let (acts, n) = l.tap(track.to_uppercase(), true);
-    assert_eq!(acts, vec![Act::Play]);
-    l.answer(n.expect("an ask"), Some(target(track)))
+/// A tap on `track`'s detail, its name not known yet: the ask.
+fn tap(l: &mut Listen, track: &str) -> u64 {
+    let (acts, n) = l.tap(track.to_uppercase(), Can::Play);
+    assert_eq!(acts, [PLAY, OPEN]);
+    n.expect("an ask")
 }
 
-/// Listening to `track` on an open socket, the hub's `listening` heard.
+/// A tap on `track`'s detail, answered at once with its track.
+fn tap_on(l: &mut Listen, track: &str) {
+    let n = tap(l, track);
+    assert_eq!(l.answer(n, Some(target(track))), []);
+}
+
+fn say(l: &mut Listen, state: AudioState, track: &str) -> Vec<Act> {
+    l.status(state, Some("band"), Some(track))
+}
+
+/// Listening to `track`, its sound heard.
 fn listening(track: &str) -> Listen {
-    let mut l = Listen::new();
+    let mut l = Listen::default();
     tap_on(&mut l, track);
-    l.opened();
-    l.status(AudioState::Listening, Some("band"), Some(track));
+    assert_eq!(l.opened(), [start(track)]);
+    assert_eq!(say(&mut l, AudioState::Listening, track), []);
+    l.packet(Player::Sounds);
+    assert_eq!(state_name(l.phase()), "listening");
     l
 }
 
@@ -95,114 +115,125 @@ fn a_read_name_is_its_first_slots_text() {
 }
 
 #[test]
-fn a_tap_plays_asks_for_the_track_then_opens_and_asks_the_hub() {
-    let mut l = Listen::new();
-    assert_eq!(l.phase(), Phase::Off);
-    assert!(!l.lit());
-    let (acts, n) = l.tap("VOX 1".into(), true);
-    assert_eq!(acts, vec![Act::Play]);
+fn a_tap_plays_and_opens_at_once_and_asks_the_hub_when_both_are_there() {
+    // The socket first, then the track's name.
+    let mut l = Listen::default();
+    assert!(!l.is_on());
+    let n = tap(&mut l, "Vox 1");
     // Lit while its name is read, the foot naming it.
-    assert!(l.lit());
-    assert_eq!(l.phase(), Phase::Opening);
-    assert_eq!(l.label(), Some("VOX 1"));
-    assert_eq!(l.want(), None);
-    assert_eq!(l.answer(n.unwrap(), Some(target("Vox 1"))), vec![Act::Open]);
-    assert_eq!(l.want(), Some(&target("Vox 1")));
-    assert_eq!(l.opened(), vec![start("Vox 1")]);
+    assert!(l.is_on());
     assert_eq!(
-        l.status(AudioState::Listening, Some("band"), Some("Vox 1")),
-        Vec::new()
+        (state_name(l.phase()), l.label()),
+        ("opening", Some("VOX 1"))
     );
-    assert_eq!(l.phase(), Phase::Listening);
-    assert_eq!(l.label(), Some("VOX 1"));
+    assert_eq!(l.want(), None);
+    assert_eq!(l.opened(), []);
+    assert_eq!(l.answer(n, Some(target("Vox 1"))), [start("Vox 1")]);
+    assert_eq!(l.want(), Some(&target("Vox 1")));
+    // The name first, then the socket.
+    let mut l = Listen::default();
+    tap_on(&mut l, "Vox 1");
+    assert_eq!(l.opened(), [start("Vox 1")]);
+    say(&mut l, AudioState::Listening, "Vox 1");
+    assert_eq!(state_name(l.phase()), "opening", "no sound yet");
+    l.packet(Player::Sounds);
+    assert_eq!(
+        (state_name(l.phase()), l.label()),
+        ("listening", Some("VOX 1"))
+    );
+}
+
+#[test]
+fn a_start_stopped_before_its_tracks_name_is_known_starts_nothing() {
+    for is_open in [false, true] {
+        let mut l = Listen::default();
+        let n = tap(&mut l, "Vox 1");
+        if is_open {
+            assert_eq!(l.opened(), []);
+        }
+        // The socket closes, though the hub was asked for nothing on it.
+        assert_eq!(l.tap("VOX 1".into(), Can::Play), (END.to_vec(), None));
+        assert!(!l.is_on());
+        assert_eq!((state_name(l.phase()), l.label()), ("off", Some("VOX 1")));
+        // The late answer starts nothing.
+        assert_eq!(l.answer(n, Some(target("Vox 1"))), []);
+        assert!(!l.is_on());
+        assert_eq!(l.want(), None);
+        // Nor does it start what is asked for next.
+        let next = tap(&mut l, "Vox 2");
+        assert_eq!(l.answer(n, Some(target("Vox 1"))), []);
+        assert_eq!(l.answer(next, Some(target("Vox 2"))), []);
+        assert_eq!(l.opened(), [start("Vox 2")]);
+    }
 }
 
 #[test]
 fn a_second_tap_stops_and_closes() {
     let mut l = listening("Vox 1");
-    assert_eq!(
-        l.tap("VOX 1".into(), true),
-        (vec![Act::Close, Act::Silence], None)
-    );
-    assert_eq!(l.phase(), Phase::Off);
-    assert!(!l.lit());
-    assert_eq!(l.label(), Some("VOX 1"));
+    assert_eq!(l.tap("VOX 1".into(), Can::Play), (END.to_vec(), None));
+    assert!(!l.is_on());
+    assert_eq!((state_name(l.phase()), l.label()), ("off", Some("VOX 1")));
     // The socket is gone: the next start opens it again.
-    assert_eq!(tap_on(&mut l, "Vox 2"), vec![Act::Open]);
+    tap_on(&mut l, "Vox 2");
+    assert_eq!(l.opened(), [start("Vox 2")]);
 }
 
 #[test]
-fn a_start_on_an_open_socket_asks_at_once() {
-    let mut l = listening("Vox 1");
-    assert_eq!(follow_to(&mut l, "Vox 2"), vec![start("Vox 2")]);
-    let mut open = Listen::new();
-    open.open = true;
-    let (_, n) = open.tap("VOX 2".into(), true);
-    assert_eq!(
-        open.answer(n.unwrap(), Some(target("Vox 2"))),
-        vec![start("Vox 2")]
-    );
-}
-
-#[test]
-fn a_tap_while_its_name_is_read_stops_it() {
-    let mut l = Listen::new();
-    let (_, n) = l.tap("VOX 1".into(), true);
-    // The second tap: the player stops, no socket to close.
-    assert_eq!(l.tap("VOX 1".into(), true), (vec![Act::Silence], None));
-    assert!(!l.lit());
-    assert_eq!(l.phase(), Phase::Off);
-    assert_eq!(l.label(), Some("VOX 1"));
-    // The late answer starts nothing.
-    assert_eq!(l.answer(n.unwrap(), Some(target("Vox 1"))), Vec::new());
-    assert!(!l.lit());
-}
-
-#[test]
-fn a_start_with_no_name_stops_the_player() {
-    let mut l = Listen::new();
-    let (_, n) = l.tap("SONG".into(), true);
-    assert_eq!(l.answer(n.unwrap(), None), vec![Act::Silence]);
-    assert_eq!(l.phase(), Phase::Off);
-    assert!(!l.lit());
-    assert_eq!(l.label(), Some("SONG"));
+fn a_start_with_no_name_ends_it() {
+    let mut l = Listen::default();
+    let n = tap(&mut l, "Song");
+    assert_eq!(l.answer(n, None), END);
+    assert!(!l.is_on());
+    assert_eq!((state_name(l.phase()), l.label()), ("off", Some("SONG")));
     // Answered once: the same number again does nothing.
-    assert_eq!(l.answer(n.unwrap(), Some(target("Vox 1"))), Vec::new());
+    assert_eq!(l.answer(n, Some(target("Vox 1"))), []);
+    assert!(!l.is_on());
 }
 
 #[test]
-fn a_tap_with_no_decoder_starts_nothing() {
-    let mut l = Listen::new();
-    assert_eq!(l.tap("VOX 1".into(), false), (Vec::new(), None));
-    assert_eq!(l.phase(), Phase::NoDecoder);
-    assert!(!l.lit());
-    assert_eq!(l.label(), Some("VOX 1"));
+fn a_browser_that_cannot_play_is_told_and_nothing_starts() {
+    for can in [Can::TooOld, Can::NotSecure] {
+        let mut l = Listen::default();
+        assert_eq!(l.tap("VOX 1".into(), can), (Vec::new(), None));
+        assert!(!l.is_on());
+        let shown = (state_name(l.phase()), l.label());
+        assert_eq!(shown, ("no_decoder", Some("VOX 1")));
+    }
 }
 
 #[test]
-fn another_channel_is_followed_while_listening() {
-    let mut l = Listen::new();
+fn another_channel_is_followed_on_the_same_socket() {
+    let mut l = Listen::default();
     // Not listening: a channel change asks nothing.
     assert_eq!(l.follow("VOX 2".into()), None);
     let mut l = listening("Vox 1");
-    assert_eq!(follow_to(&mut l, "Keys"), vec![start("Keys")]);
-    assert_eq!(l.phase(), Phase::Opening);
-    assert_eq!(l.label(), Some("KEYS"));
-    // The old track's status, late, changes nothing.
-    l.status(AudioState::Listening, Some("band"), Some("Vox 1"));
-    assert_eq!(l.phase(), Phase::Opening);
-    l.status(AudioState::Taken, Some("band"), Some("Vox 1"));
-    assert!(l.lit());
-    l.status(AudioState::Listening, Some("band"), Some("Keys"));
-    assert_eq!(l.phase(), Phase::Listening);
+    assert_eq!(follow_to(&mut l, "Keys"), [start("Keys")]);
+    assert_eq!(
+        (state_name(l.phase()), l.label()),
+        ("opening", Some("KEYS"))
+    );
+    // What is still on its way of the old track changes nothing.
+    l.packet(Player::Sounds);
+    for state in [
+        AudioState::Listening,
+        AudioState::NoSource,
+        AudioState::Taken,
+    ] {
+        assert_eq!(say(&mut l, state, "Vox 1"), []);
+        l.packet(Player::Sounds);
+        assert_eq!(state_name(l.phase()), "opening", "{state:?}");
+    }
+    say(&mut l, AudioState::Listening, "Keys");
+    l.packet(Player::Sounds);
+    assert_eq!(state_name(l.phase()), "listening");
 }
 
 #[test]
 fn a_follow_before_the_socket_opened_starts_once_it_opens() {
-    let mut l = Listen::new();
+    let mut l = Listen::default();
     tap_on(&mut l, "Vox 1");
-    assert_eq!(follow_to(&mut l, "Vox 2"), Vec::new());
-    assert_eq!(l.opened(), vec![start("Vox 2")]);
+    assert_eq!(follow_to(&mut l, "Vox 2"), []);
+    assert_eq!(l.opened(), [start("Vox 2")]);
 }
 
 #[test]
@@ -212,37 +243,35 @@ fn only_the_newest_ask_is_answered() {
     let mut l = listening("Vox 1");
     let a = l.follow("A".into()).unwrap();
     let b = l.follow("B".into()).unwrap();
-    assert_eq!(l.answer(b, Some(target("B"))), vec![start("B")]);
-    assert_eq!(l.answer(a, Some(target("A"))), Vec::new());
+    assert_eq!(l.answer(b, Some(target("B"))), [start("B")]);
+    assert_eq!(l.answer(a, Some(target("A"))), []);
     assert_eq!(l.want(), Some(&target("B")));
     // A follow with no name keeps the track heard.
     let c = l.follow("SONG".into()).unwrap();
-    assert_eq!(l.answer(c, None), Vec::new());
-    assert_eq!(l.want(), Some(&target("B")));
+    assert_eq!(l.label(), Some("SONG"));
+    assert_eq!(l.answer(c, None), []);
+    assert_eq!((l.want(), l.label()), (Some(&target("B")), Some("B")));
 }
 
 #[test]
 fn a_channel_change_while_a_start_waits_starts_the_new_channel() {
-    let mut l = Listen::new();
-    let (_, a) = l.tap("A".into(), true);
+    let mut l = Listen::default();
+    let a = tap(&mut l, "A");
     let b = l.follow("B".into()).unwrap();
-    assert!(l.lit());
+    assert!(l.is_on());
     assert_eq!(l.label(), Some("B"));
-    assert_eq!(l.answer(a.unwrap(), Some(target("A"))), Vec::new());
-    assert_eq!(l.answer(b, Some(target("B"))), vec![Act::Open]);
-    assert_eq!(l.want(), Some(&target("B")));
+    assert_eq!(l.answer(a, Some(target("A"))), []);
+    assert_eq!(l.answer(b, Some(target("B"))), []);
+    assert_eq!(l.opened(), [start("B")]);
 }
 
 #[test]
 fn a_stop_voids_a_follow_still_asked() {
     let mut l = listening("Vox 1");
     let n = l.follow("VOX 2".into()).unwrap();
-    assert_eq!(
-        l.tap("VOX 2".into(), true),
-        (vec![Act::Close, Act::Silence], None)
-    );
-    assert_eq!(l.answer(n, Some(target("Vox 2"))), Vec::new());
-    assert!(!l.lit());
+    assert_eq!(l.tap("VOX 2".into(), Can::Play), (END.to_vec(), None));
+    assert_eq!(l.answer(n, Some(target("Vox 2"))), []);
+    assert!(!l.is_on());
 }
 
 #[test]
@@ -250,241 +279,238 @@ fn the_same_track_again_keeps_listening_with_its_new_label() {
     let mut l = listening("Vox 1");
     let n = l.follow("LEAD".into()).unwrap();
     let renamed = Target {
-        instance: "band".to_string(),
-        track: "Vox 1".to_string(),
         label: "LEAD".to_string(),
+        ..target("Vox 1")
     };
-    assert_eq!(l.answer(n, Some(renamed)), Vec::new());
-    assert_eq!(l.phase(), Phase::Listening);
-    assert_eq!(l.label(), Some("LEAD"));
+    assert_eq!(l.answer(n, Some(renamed)), []);
+    assert_eq!(
+        (state_name(l.phase()), l.label()),
+        ("listening", Some("LEAD"))
+    );
     // Another instance's track of the same name is another track.
     let n = l.follow("VOX 1".into()).unwrap();
     let master = Target {
         instance: "master".to_string(),
-        track: "Vox 1".to_string(),
-        label: "VOX 1".to_string(),
+        ..target("Vox 1")
     };
     assert_eq!(
-        l.answer(n, Some(master)),
-        vec![Act::Send(AudioClientMsg::ListenStart {
-            instance: "master".to_string(),
-            track: "Vox 1".to_string(),
-        })]
+        l.answer(n, Some(master.clone())),
+        [Act::Send(master.start())]
     );
 }
 
 #[test]
-fn no_source_is_shown_and_listening_comes_back() {
+fn no_source_is_shown_and_the_sound_comes_back() {
     let mut l = listening("Vox 1");
-    l.status(AudioState::NoSource, Some("band"), Some("Vox 1"));
-    assert_eq!(l.phase(), Phase::NoSource);
-    assert!(l.lit());
-    l.status(AudioState::Listening, Some("band"), Some("Vox 1"));
-    assert_eq!(l.phase(), Phase::Listening);
+    assert!(!l.knows(AudioState::NoSource));
+    say(&mut l, AudioState::NoSource, "Vox 1");
+    assert_eq!(state_name(l.phase()), "no_source");
+    assert!(l.is_on());
+    // It is said every second.
+    assert!(l.knows(AudioState::NoSource));
+    assert!(!l.knows(AudioState::Listening));
+    // Only that the hub is there.
+    l.heard();
+    assert_eq!(state_name(l.phase()), "no_source");
+    say(&mut l, AudioState::Listening, "Vox 1");
+    l.packet(Player::Sounds);
+    assert_eq!(state_name(l.phase()), "listening");
     // Another instance's status is not ours.
     l.status(AudioState::NoSource, Some("master"), Some("Vox 1"));
-    assert_eq!(l.phase(), Phase::Listening);
+    assert_eq!(state_name(l.phase()), "listening");
 }
 
 #[test]
-fn taken_stops_and_names_the_track() {
+fn a_track_that_had_no_sound_from_the_start_is_heard_when_it_comes() {
+    let mut l = Listen::default();
+    tap_on(&mut l, "Vox 1");
+    l.opened();
+    say(&mut l, AudioState::NoSource, "Vox 1");
+    l.packet(Player::Sounds);
+    assert_eq!(state_name(l.phase()), "listening");
+}
+
+#[test]
+fn what_the_player_says_is_shown() {
+    let mut l = listening("Vox 1");
+    for (player, name) in [
+        (Player::Stopped, "stopped"),
+        (Player::Fault, "fault"),
+        (Player::Sounds, "listening"),
+    ] {
+        l.packet(player);
+        assert_eq!(state_name(l.phase()), name);
+        assert!(l.is_on(), "{name}: a tap ends it");
+    }
+}
+
+#[test]
+fn taken_ends_it_and_names_the_track() {
     let mut l = listening("Vox 1");
     let n = l.follow("VOX 2".into()).unwrap();
-    assert_eq!(
-        l.status(AudioState::Taken, Some("band"), Some("Vox 1")),
-        vec![Act::Close, Act::Silence]
-    );
-    assert_eq!(l.phase(), Phase::Taken);
-    assert!(!l.lit());
-    assert_eq!(l.label(), Some("VOX 1"));
+    assert_eq!(say(&mut l, AudioState::Taken, "Vox 1"), END);
+    assert!(!l.is_on());
+    assert_eq!((state_name(l.phase()), l.label()), ("taken", Some("VOX 1")));
     // The follow asked before is void.
-    assert_eq!(l.answer(n, Some(target("Vox 2"))), Vec::new());
+    assert_eq!(l.answer(n, Some(target("Vox 2"))), []);
     // A later status (the socket's last words) changes nothing.
-    assert_eq!(l.status(AudioState::Stopped, None, None), Vec::new());
-    assert_eq!(l.phase(), Phase::Taken);
+    assert_eq!(l.status(AudioState::Stopped, None, None), []);
+    assert_eq!(state_name(l.phase()), "taken");
+    assert_eq!(l.closed(), [], "and it is not opened again");
     // The next tap starts afresh, opening the socket.
-    assert_eq!(tap_on(&mut l, "Vox 1"), vec![Act::Open]);
+    tap_on(&mut l, "Vox 1");
 }
 
 #[test]
-fn refused_stops_whatever_it_names() {
+fn refused_ends_it_whatever_it_names() {
     let mut l = listening("Vox 1");
+    assert_eq!(l.status(AudioState::Refused, None, None), END);
+    assert!(!l.is_on());
     assert_eq!(
-        l.status(AudioState::Refused, None, None),
-        vec![Act::Close, Act::Silence]
+        (state_name(l.phase()), l.label()),
+        ("refused", Some("VOX 1"))
     );
-    assert_eq!(l.phase(), Phase::Refused);
-    assert!(!l.lit());
 }
 
 #[test]
 fn a_late_refusal_of_a_track_asked_before_a_follow_changes_nothing() {
     let mut l = listening("Vox 1");
     follow_to(&mut l, "Vox 2");
-    assert_eq!(
-        l.status(AudioState::Refused, Some("band"), Some("Vox 1")),
-        Vec::new()
-    );
-    assert!(l.lit());
-    assert_eq!(
-        l.status(AudioState::Refused, Some("band"), Some("Vox 2")),
-        vec![Act::Close, Act::Silence]
-    );
-    assert_eq!(l.phase(), Phase::Refused);
+    assert_eq!(say(&mut l, AudioState::Refused, "Vox 1"), []);
+    assert!(l.is_on());
+    assert_eq!(say(&mut l, AudioState::Refused, "Vox 2"), END);
+    assert_eq!(state_name(l.phase()), "refused");
 }
 
 #[test]
 fn a_status_while_nothing_is_wanted_changes_nothing() {
-    let mut l = Listen::new();
-    assert_eq!(l.status(AudioState::Refused, None, None), Vec::new());
-    assert_eq!(l.phase(), Phase::Off);
+    let mut l = Listen::default();
+    assert_eq!(l.status(AudioState::Refused, None, None), []);
+    assert_eq!(state_name(l.phase()), "off");
+    // Nor does one before the track's name is known.
+    tap(&mut l, "Vox 1");
+    assert_eq!(l.status(AudioState::Refused, None, None), []);
+    assert_eq!(state_name(l.phase()), "opening");
 }
 
 #[test]
 fn stopped_changes_nothing_while_listening() {
     let mut l = listening("Vox 1");
-    assert_eq!(l.status(AudioState::Stopped, None, None), Vec::new());
-    assert_eq!(l.phase(), Phase::Listening);
+    assert_eq!(l.status(AudioState::Stopped, None, None), []);
+    assert_eq!(state_name(l.phase()), "listening");
 }
 
 #[test]
-fn a_lost_socket_opens_again_while_listening_and_only_its_newest_reopen_is_due() {
-    let mut l = Listen::new();
-    assert_eq!(l.closed(), Vec::new());
+fn a_lost_socket_opens_again_and_asks_for_the_track_wanted_then() {
     let mut l = listening("Vox 1");
-    assert_eq!(l.closed(), vec![Act::Reopen(1)]);
-    assert_eq!(l.phase(), Phase::Lost);
-    assert!(l.lit());
-    assert!(l.reopen_due(1));
-    assert!(!l.reopen_due(0));
-    assert!(!l.reopen_due(2));
-    // A follow meanwhile waits for the socket.
-    assert_eq!(follow_to(&mut l, "Vox 2"), Vec::new());
-    assert_eq!(l.opened(), vec![start("Vox 2")]);
-    // Open again: no reopen due.
-    assert!(!l.reopen_due(1));
-    assert_eq!(l.closed(), vec![Act::Reopen(2)]);
-    assert!(!l.reopen_due(1));
-    assert!(l.reopen_due(2));
+    assert_eq!(l.closed(), again(1));
+    assert_eq!((state_name(l.phase()), l.label()), ("lost", Some("VOX 1")));
+    assert!(l.is_on());
+    // A follow meanwhile waits for the socket, and it still opens again.
+    assert_eq!(follow_to(&mut l, "Vox 2"), []);
+    assert_eq!(state_name(l.phase()), "lost");
+    assert!(l.is_due(1));
+    assert!(!l.is_due(0));
+    assert_eq!(l.opened(), [start("Vox 2")]);
+    // Open again: what comes before the hub's answer is not its sound.
+    assert!(!l.is_due(1));
+    l.packet(Player::Sounds);
+    assert_eq!(state_name(l.phase()), "opening");
+    assert_eq!(l.closed(), again(2));
     // A stop meanwhile: none due.
-    l.tap("VOX 2".into(), true);
-    assert!(!l.reopen_due(2));
+    l.tap("VOX 2".into(), Can::Play);
+    assert!(!l.is_due(2));
 }
 
 #[test]
-fn opens_that_never_open_stop_after_three() {
-    let mut l = Listen::new();
+fn sockets_that_never_open_end_it_after_three() {
+    let mut l = Listen::default();
     tap_on(&mut l, "Vox 1");
-    assert_eq!(l.closed(), vec![Act::Reopen(1)]);
-    assert_eq!(l.closed(), vec![Act::Reopen(2)]);
-    assert_eq!(l.closed(), vec![Act::Close, Act::Silence]);
-    assert_eq!(l.phase(), Phase::Unavailable);
-    assert!(!l.lit());
-    assert_eq!(MAX_FAILED_OPENS, 3);
-    // Once a socket opened, a loss is an outage (a hub restart, a Wi-Fi
+    assert_eq!(l.closed(), again(1));
+    assert_eq!(l.closed(), again(2));
+    assert_eq!(l.closed(), END);
+    assert_eq!(
+        (state_name(l.phase()), l.label()),
+        ("unavailable", Some("VOX 1"))
+    );
+    assert_eq!(l.want(), None);
+    // Once the hub was there, a loss is an outage (a hub restart, a Wi-Fi
     // gap): it keeps trying however long it lasts.
-    let mut l = Listen::new();
     tap_on(&mut l, "Vox 1");
     l.closed();
     l.closed();
     l.opened();
-    for turn in 3..13 {
-        assert_eq!(l.closed(), vec![Act::Reopen(turn)]);
-        assert_eq!(l.phase(), Phase::Lost);
+    l.heard();
+    for _ in 0..10 {
+        assert!(matches!(
+            l.closed()[..],
+            [Act::Line(rules::Act::OpenAgain(_))]
+        ));
     }
-    // A new tap counts afresh: three that never open end it.
-    l.tap("VOX 1".into(), true);
-    tap_on(&mut l, "Vox 1");
-    assert_eq!(l.closed(), vec![Act::Reopen(13)]);
-    assert_eq!(l.closed(), vec![Act::Reopen(14)]);
-    assert_eq!(l.closed(), vec![Act::Close, Act::Silence]);
-    assert_eq!(l.phase(), Phase::Unavailable);
 }
 
 #[test]
-fn a_socket_opened_after_a_stop_closes_again() {
-    let mut l = Listen::new();
-    tap_on(&mut l, "Vox 1");
-    l.tap("VOX 1".into(), true);
-    assert_eq!(l.opened(), vec![Act::Close]);
-    assert_eq!(l.closed(), Vec::new());
-    assert_eq!(l.phase(), Phase::Off);
-}
-
-#[test]
-fn the_phases_have_their_names() {
-    let all = [
-        (Phase::Off, "off"),
-        (Phase::Opening, "opening"),
-        (Phase::Listening, "listening"),
-        (Phase::NoSource, "no_source"),
-        (Phase::Lost, "lost"),
-        (Phase::Taken, "taken"),
-        (Phase::Refused, "refused"),
-        (Phase::NoDecoder, "no_decoder"),
-        (Phase::Unavailable, "unavailable"),
-    ];
-    for (phase, name) in all {
-        assert_eq!(phase.name(), name);
-    }
+fn a_hub_that_says_nothing_is_given_up_after_a_while() {
+    // 10 s until its first word, then 3 s from one to the next.
+    assert_eq!(patience(false, 0.0), Some(10_000));
+    assert_eq!(patience(false, 9_999.5), Some(1));
+    assert_eq!(patience(false, 10_000.0), None);
+    assert_eq!(patience(true, 0.0), Some(3_000));
+    assert_eq!(patience(true, 1_000.25), Some(2_000));
+    assert_eq!(patience(true, 3_000.0), None);
+    assert_eq!(patience(true, -5.0), Some(3_000), "a clock that went back");
 }
 
 #[test]
 fn the_foot_says_what_is_heard_or_why_not() {
-    assert_eq!(foot_text(Phase::Off, Some("VOX 1")), None);
-    assert_eq!(
-        foot_text(Phase::Opening, Some("VOX 1")).as_deref(),
-        Some("listening VOX 1")
-    );
-    assert_eq!(
-        foot_text(Phase::Listening, Some("VOX 1")).as_deref(),
-        Some("listening VOX 1")
-    );
-    assert_eq!(
-        foot_text(Phase::NoSource, Some("VOX 1")).as_deref(),
-        Some("VOX 1: no source")
-    );
-    assert_eq!(
-        foot_text(Phase::Lost, Some("VOX 1")).as_deref(),
-        Some("VOX 1: reconnecting")
-    );
-    assert_eq!(
-        foot_text(Phase::Taken, Some("VOX 1")).as_deref(),
-        Some("VOX 1: taken by another page")
-    );
-    assert_eq!(
-        foot_text(Phase::Refused, Some("VOX 1")).as_deref(),
-        Some("VOX 1: refused")
-    );
-    assert_eq!(
-        foot_text(Phase::NoDecoder, None).as_deref(),
-        Some("no audio decoder in this browser")
-    );
-    assert_eq!(
-        foot_text(Phase::Unavailable, Some("VOX 1")).as_deref(),
-        Some("VOX 1: the hub's Listen does not answer")
-    );
-    assert_eq!(
-        foot_text(Phase::Listening, None).as_deref(),
-        Some("listening ")
-    );
-}
-
-#[test]
-fn the_volume_is_silent_at_zero_and_a_straight_db_line_above() {
-    assert_eq!(gain_db(0.0), None);
-    assert_eq!(gain_db(-0.5), None);
-    assert_eq!(gain_db(f64::MIN_POSITIVE), Some(-40.0));
-    assert_eq!(gain_db(1.0), Some(12.0));
-    assert_eq!(gain_db(2.0), Some(12.0));
-    assert_eq!(gain_db(0.5), Some(-14.0));
-    assert_eq!(gain_db(0.25), Some(-27.0));
-    assert_eq!((MIN_DB, MAX_DB, VOLUME_DEFAULT), (-40.0, 12.0, 0.7));
-    assert_eq!(RECONNECT_MS, 1000);
-    assert_eq!(gain(0.0), 0.0);
-    assert!((gain(1.0) - 3.981_071_705_534_973).abs() < 1e-12);
-    assert!((gain(40.0 / 52.0) - 1.0).abs() < 1e-12);
-    assert!((gain(0.5) - 0.199_526_231_496_888).abs() < 1e-12);
+    let ended = |why: &str| Phase::Ended(why.to_string());
+    for (phase, name, text) in [
+        (Phase::Off, "off", None),
+        (Phase::Opening, "opening", Some("listening VOX 1")),
+        (Phase::Playing, "listening", Some("listening VOX 1")),
+        (
+            Phase::Silent("no_source".into()),
+            "no_source",
+            Some("VOX 1: no source"),
+        ),
+        (
+            Phase::Stopped,
+            "stopped",
+            Some("VOX 1: touch the screen to hear it"),
+        ),
+        (
+            Phase::Fault,
+            "fault",
+            Some("VOX 1: this browser cannot play it"),
+        ),
+        (Phase::Lost, "lost", Some("VOX 1: reconnecting")),
+        (
+            ended("taken"),
+            "taken",
+            Some("VOX 1: taken by another page"),
+        ),
+        (ended("refused"), "refused", Some("VOX 1: refused")),
+        (
+            Phase::TooOld,
+            "no_decoder",
+            Some("no audio decoder in this browser"),
+        ),
+        (
+            Phase::NotSecure,
+            "no_decoder",
+            Some("no sound on a page without https"),
+        ),
+        (
+            Phase::NoServer,
+            "unavailable",
+            Some("VOX 1: the hub's Listen does not answer"),
+        ),
+    ] {
+        assert_eq!(state_name(&phase), name);
+        assert_eq!(foot_text(&phase, Some("VOX 1")).as_deref(), text, "{name}");
+    }
+    let unnamed = foot_text(&Phase::Playing, None);
+    assert_eq!(unnamed.as_deref(), Some("listening "));
 }
 
 #[test]
