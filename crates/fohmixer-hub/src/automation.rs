@@ -6,13 +6,15 @@
 //! - [`STREAM_PROOF`] (#274): a read-only token for `GET
 //!   /api/mbc/stream-proof` only (camera-box's stream-test guard), so a
 //!   reader of the proof never gets the scenes' writes.
+//! - [`HAPPENING`] (#334): a read-only token for `GET /api/happening` only
+//!   (the program that mixes the stream).
 //!
 //! Each is its own secret, never the PIN or a login token: set with
 //! `fohmixer-hub <its command>` (one line on stdin, never argv), sealed for
 //! the hub's user in `<data>/secrets/<its stem>.<dpapi|test>` like the link
 //! secret (`link.rs`), never in the config and never logged; sent as
 //! `Authorization: Bearer <token>`, compared in constant time
-//! ([`same_token`]). The hub reads both at its start. No automation token:
+//! ([`same_token`]). The hub reads them at its start. No automation token:
 //! the hub takes no scene (`POST /api/scene` answers 503) and its pages show
 //! no SCENES section.
 
@@ -49,6 +51,14 @@ pub const STREAM_PROOF: Kind = Kind {
     what: "the stream proof token",
     command: "stream-proof set-token",
     without: "the stream proof takes the automation token only",
+};
+
+/// The read-only token of what goes on in the hall (#334).
+pub const HAPPENING: Kind = Kind {
+    stem: "happening_token",
+    what: "the token of what goes on",
+    command: "happening set-token",
+    without: "nobody can read what goes on",
 };
 
 /// The shortest token taken, in characters.
@@ -170,11 +180,11 @@ pub fn usable(
     }
 }
 
-/// The two kinds, so each is checked against the other.
-pub const KINDS: [Kind; 2] = [AUTOMATION, STREAM_PROOF];
+/// The kinds, so each is checked against the others.
+pub const KINDS: [Kind; 3] = [AUTOMATION, STREAM_PROOF, HAPPENING];
 
 /// Why `token`, about to be stored as `kind`, is refused: it equals the
-/// token stored as `other` (the read-only token would then write scenes).
+/// token stored as `other` (a read-only token would then write scenes).
 /// An `other` that cannot be read is no match (the hub says so at its start).
 pub fn same_as_other(
     kind: Kind,
@@ -186,10 +196,11 @@ pub fn same_as_other(
         .then(|| format!("{} equals {}: set another", kind.what, other.what))
 }
 
-/// The read-only token a hub runs with beside `automation`, and the warn
-/// line when the two are equal (it is dropped: a reader of the proof never
-/// gets the scenes' writes).
+/// The read-only token of `kind` a hub runs with beside `automation`, and
+/// the warn line when the two are equal (it is dropped: a reader never gets
+/// the scenes' writes).
 pub fn read_only_apart(
+    kind: Kind,
     automation: Option<&AutomationToken>,
     read_only: Option<AutomationToken>,
 ) -> (Option<AutomationToken>, Option<String>) {
@@ -198,7 +209,7 @@ pub fn read_only_apart(
             None,
             Some(format!(
                 "{} equals {}, the hub takes it for nothing: set another with `fohmixer-hub {}`",
-                STREAM_PROOF.what, AUTOMATION.what, STREAM_PROOF.command
+                kind.what, AUTOMATION.what, kind.command
             )),
         ),
         other => (other, None),
@@ -230,6 +241,8 @@ mod tests {
     fn the_numbers_are_its_bounds() {
         assert_eq!(AUTOMATION.stem, "automation_token");
         assert_eq!(STREAM_PROOF.stem, "stream_proof_token");
+        assert_eq!(HAPPENING.stem, "happening_token");
+        assert_eq!(HAPPENING.command, "happening set-token");
         assert_eq!(MIN_CHARS, 32);
         assert_eq!(MAX_CHARS, 256);
     }
@@ -395,7 +408,7 @@ mod tests {
             same_as_other(AUTOMATION, STREAM_PROOF, Some(&a), &a).as_deref(),
             Some("the automation token equals the stream proof token: set another")
         );
-        assert_eq!(KINDS, [AUTOMATION, STREAM_PROOF]);
+        assert_eq!(KINDS, [AUTOMATION, STREAM_PROOF, HAPPENING]);
     }
 
     #[test]
@@ -403,12 +416,15 @@ mod tests {
         let a = AutomationToken::of(GOOD).unwrap();
         let b = AutomationToken::of(&"y".repeat(32)).unwrap();
         assert_eq!(
-            read_only_apart(Some(&a), Some(b.clone())),
+            read_only_apart(STREAM_PROOF, Some(&a), Some(b.clone())),
             (Some(b.clone()), None)
         );
-        assert_eq!(read_only_apart(None, Some(b.clone())), (Some(b), None));
-        assert_eq!(read_only_apart(Some(&a), None), (None, None));
-        let (token, warning) = read_only_apart(Some(&a), Some(a.clone()));
+        assert_eq!(
+            read_only_apart(STREAM_PROOF, None, Some(b.clone())),
+            (Some(b), None)
+        );
+        assert_eq!(read_only_apart(STREAM_PROOF, Some(&a), None), (None, None));
+        let (token, warning) = read_only_apart(STREAM_PROOF, Some(&a), Some(a.clone()));
         assert_eq!(token, None);
         assert_eq!(
             warning.as_deref(),

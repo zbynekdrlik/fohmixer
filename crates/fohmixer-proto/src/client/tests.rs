@@ -1106,6 +1106,20 @@ fn api_bodies_round_trip() {
             scene: Some("stream mix smixer".into()),
             error: None,
         }),
+        happening: Some(crate::happening::HappeningStatus {
+            token: true,
+            readers: 1,
+            missing: vec!["band PA BAND".into()],
+            last: crate::happening::Happening {
+                kind: crate::happening::HappeningKind::Speech,
+                since_ms: 1_000,
+                at_ms: 2_000,
+                speech: Vec::new(),
+                music: Vec::new(),
+                band: Default::default(),
+                scene: None,
+            },
+        }),
         takes: Some(crate::takes::TakesStatus {
             instance: "band".into(),
             phase: crate::takes::TakesPhase::Recording,
@@ -2344,6 +2358,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         claps: crate::claps::ClapsStatus::default(),
         takes: None,
         review: None,
+        happening: None,
         follow: None,
         stream_proof: StreamProofStatus::default(),
         login: LoginStatus::default(),
@@ -2351,6 +2366,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
     let mut json = serde_json::to_value(&status).unwrap();
     assert!(json.get("link").is_none(), "no [link]: no field");
     assert!(json.get("takes").is_none(), "no [takes]: no field");
+    assert!(json.get("happening").is_none(), "no [happening]: no field");
     assert!(json.get("review").is_none(), "no [review]: no field");
     assert!(json.get("follow").is_none(), "follows nobody: no field");
     assert_eq!(
@@ -2759,6 +2775,20 @@ fn the_scenes_and_scene_messages_carry_the_document_and_the_scene() {
         serde_json::from_value::<ServerMsg>(older).unwrap(),
         ServerMsg::Scene { live: false, .. }
     ));
+}
+
+#[test]
+fn the_happening_message_says_what_goes_on_since_when() {
+    let msg = ServerMsg::Happening {
+        kind: crate::happening::HappeningKind::Speech,
+        since_ms: 1_700_000_000_000,
+    };
+    let json = serde_json::to_value(&msg).unwrap();
+    assert_eq!(
+        json,
+        json!({"type": "happening", "kind": "speech", "since_ms": 1_700_000_000_000_i64})
+    );
+    assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), msg);
 }
 
 #[test]

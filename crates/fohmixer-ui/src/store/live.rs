@@ -18,6 +18,7 @@ use fohmixer_proto::client::{
     CLOSE_RELOAD, ClientMsg, DeckKey, LiveCommand, POLICY_META, ServerMsg, ValueItem,
 };
 use fohmixer_proto::eq::EqLock;
+use fohmixer_proto::happening::HappeningKind;
 use fohmixer_proto::layout::Layout;
 use fohmixer_proto::trim::TrimDays;
 use leptos::prelude::*;
@@ -224,6 +225,10 @@ pub struct LiveStore {
     /// The last scene the hub told (#207): the column foot's line, the
     /// detail's marked row.
     pub scene: RwSignal<Option<SceneNews>>,
+    /// What goes on in the hall and since when (the hub's UTC ms; #334,
+    /// `ServerMsg::Happening`): the foot's second line. None: the hub does
+    /// not say.
+    pub happening: RwSignal<Option<(HappeningKind, i64)>>,
     /// How many scenes that moved a fader came while this page was open
     /// (#207): each one flashes the mixer's edge once.
     pub scene_flashes: RwSignal<u64>,
@@ -292,6 +297,7 @@ impl LiveStore {
             mute_guards: RwSignal::new(HubMuteGuards::default()),
             scenes: RwSignal::new(HubScenes::default()),
             scene: RwSignal::new(None),
+            happening: RwSignal::new(None),
             scene_flashes: RwSignal::new(0),
             lufs: RwSignal::new(HubLufs::default()),
             trims: RwSignal::new(HubTrims::default()),
@@ -911,6 +917,10 @@ impl LiveStore {
                 moved,
                 live,
             } => self.on_scene(name, at_ms, moved, live),
+            // What goes on in the hall (#334): the foot's line.
+            ServerMsg::Happening { kind, since_ms } => {
+                let _ = self.happening.try_set(Some((kind, since_ms)));
+            }
             // A newer hub's message (#90 B3): ignored, never an error.
             ServerMsg::Unknown => dom::log("a hub message this page does not know: ignored"),
         }
@@ -962,6 +972,8 @@ impl LiveStore {
         // The last scene comes again with the attach (#207): a hub that
         // restarted has none, so the foot's line goes.
         let _ = self.scene.try_set(None);
+        // So does what goes on (#334).
+        let _ = self.happening.try_set(None);
         let _ = self.connected.try_set(true);
         diag::connected();
         self.forget_unwanted();

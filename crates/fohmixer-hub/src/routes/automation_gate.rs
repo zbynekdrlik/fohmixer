@@ -1,6 +1,7 @@
 //! The gate of the automation routes (#207 `POST /api/scene`, #267 `GET
-//! /api/mbc/stream-proof`): one order of checks for every caller that
-//! shows the automation token (`crate::automation`) instead of a login.
+//! /api/mbc/stream-proof`, #334 `GET /api/happening`): one order of checks
+//! for every caller that shows a token of `crate::automation` instead of a
+//! login.
 //!
 //! [`gate`] (pure): an internet request is 403 (`LAN_ONLY`) before anything
 //! else; a hub without a token 503 (`NO_AUTOMATION`, naming the command
@@ -17,6 +18,7 @@ use axum::response::Response;
 use serde_json::json;
 
 use crate::access::Origin;
+use crate::automation::Kind;
 use crate::events::EventLog;
 use crate::ration::Ration;
 use crate::routes::error_response;
@@ -42,8 +44,8 @@ impl Gate {
         }
     }
 
-    /// Its answer.
-    pub fn response(self) -> Response {
+    /// Its answer; `kind`: the route's own token.
+    pub fn response(self, kind: Kind) -> Response {
         match self {
             Gate::Internet => error_response(
                 StatusCode::FORBIDDEN,
@@ -53,12 +55,15 @@ impl Gate {
             Gate::NoToken => error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "NO_AUTOMATION",
-                "This hub has no automation token: set one with `fohmixer-hub automation set-token` and restart it",
+                &format!(
+                    "This hub has no token for it: set one with `fohmixer-hub {}` and restart it",
+                    kind.command
+                ),
             ),
             Gate::Token => error_response(
                 StatusCode::UNAUTHORIZED,
                 "UNAUTHORIZED",
-                "Send the automation token (on the stream proof also its read-only token) as Authorization: Bearer <token>",
+                &format!("Send {} as Authorization: Bearer <token>", kind.what),
             ),
         }
     }
@@ -114,6 +119,7 @@ pub fn note<F: FnOnce(u64) -> String>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::automation::HAPPENING;
 
     #[test]
     fn the_checks_go_lan_token_set_token() {
@@ -132,7 +138,7 @@ mod tests {
             (Gate::NoToken, StatusCode::SERVICE_UNAVAILABLE, "no_token"),
             (Gate::Token, StatusCode::UNAUTHORIZED, "token"),
         ] {
-            assert_eq!(refused.response().status(), status);
+            assert_eq!(refused.response(HAPPENING).status(), status);
             assert_eq!(refused.word(), word);
         }
     }

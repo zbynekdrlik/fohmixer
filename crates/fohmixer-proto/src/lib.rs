@@ -22,6 +22,7 @@ pub mod claps;
 pub mod client;
 pub mod colors;
 pub mod eq;
+pub mod happening;
 pub mod layout;
 pub mod listen;
 pub mod lufs;

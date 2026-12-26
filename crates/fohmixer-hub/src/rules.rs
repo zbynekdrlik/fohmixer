@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 pub mod autotune;
 #[path = "rules/claps.rs"]
 pub mod claps;
+#[path = "rules/happening.rs"]
+pub mod happening;
 #[path = "rules/links.rs"]
 pub mod links;
 #[path = "rules/lufs.rs"]

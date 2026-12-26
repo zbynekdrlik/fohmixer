@@ -693,6 +693,13 @@ class HarnessTest(unittest.TestCase):
         wanted = [takes["switch"], *(name for p in takes["pairs"] for name in p.values())]
         self.assertEqual(sorted(wanted), sorted(names))
 
+    def test_the_happening_table_comes_last(self):
+        # #334.
+        base = harness.hub_config(8480, 1, 2)
+        text = harness.hub_config(8480, 1, 2, happening=True)
+        self.assertEqual(text, base + harness.HAPPENING_TABLE)
+        self.assertEqual(tomllib.loads(text)["happening"]["songs"], "band")
+
     def test_a_switch_names_a_layout_code(self):
         self.assertEqual(harness.code_of({"code": "api-video"}), "api-video")
         for body in [{}, {"code": ""}, {"code": 3}, {"code": "a b"}, {"code": "x;y"}]:
@@ -1082,6 +1089,17 @@ class FakeIemRoutes(unittest.TestCase):
             self.assertEqual(self.config(), whole + harness.TAKES_TABLE)
         finally:
             self.assertEqual(self.harness.set_takes(False), False)
+        self.assertEqual(self.config(), whole)
+
+    def test_the_happening_table_comes_and_goes_with_the_rest_kept(self):
+        # #334: off until a test asks for it (here no hub runs).
+        whole = self.config()
+        self.assertNotIn("[happening]", whole)
+        try:
+            self.assertEqual(self.harness.set_happening(True), True)
+            self.assertEqual(self.config(), whole + harness.HAPPENING_TABLE)
+        finally:
+            self.assertEqual(self.harness.set_happening(False), False)
         self.assertEqual(self.config(), whole)
 
     def test_the_iem_table_goes_and_comes_back_with_the_rest_kept(self):

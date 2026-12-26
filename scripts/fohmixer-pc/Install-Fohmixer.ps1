@@ -241,13 +241,16 @@ try {
     $takes = Resolve-FohTakes -DataDir $DataDir
     # The recording of the band's mix (#320): an installed [review] table is kept as it is.
     $review = Resolve-FohReview -DataDir $DataDir
+    # What goes on in the hall (#334): an installed [happening] table is kept as it is.
+    $happening = Resolve-FohHappening -DataDir $DataDir
     # The MBC Live through its link (#184): checked before any change, kept when not given.
     $linked = Resolve-FohMbcLink -DataDir $DataDir -MbcLink $MbcLink
     $result = Invoke-FohInstall -BundleZip $BundleZip -BandUser $BandUser -MasterUser $MasterUser -DataDir $DataDir `
         -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Layout $Layout `
         -BandUserLibrary $BandUserLibrary -MasterUserLibrary $MasterUserLibrary `
         -BandAbletonPrefs $BandAbletonPrefs -MasterAbletonPrefs $MasterAbletonPrefs -NoTask:$NoTask -Companion $companion `
-        -Eq $eq -Presenter $presenter -Claps $claps -Takes $takes -Review $review -Remote $remote -Linked $linked
+        -Eq $eq -Presenter $presenter -Claps $claps -Takes $takes -Review $review -Happening $happening `
+        -Remote $remote -Linked $linked
     ConvertTo-Json -InputObject $result -Depth 5
 } catch {
     # One unwrapped line (a 5.1 error record wraps at the console width), then where it failed.

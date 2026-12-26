@@ -578,6 +578,58 @@ test.describe("The LUFS reading on a strip", () => {
   });
 });
 
+// What goes on in the hall (#334, the owner's approved mockup
+// docs/mockups/happening-v1.html): the hub with the harness's `[happening]`,
+// where Vox 1 speaks and Vocals is the band.
+test.describe("The column's foot says speech or music (#334)", () => {
+  test.use({ viewport: { width: 1194, height: 834 } });
+  let live: LiveClient;
+  let saved: Saved = [];
+  test.beforeEach(async () => {
+    await harness("/hub/happening", { on: true });
+    live = await LiveClient.open();
+  });
+  test.afterEach(async ({ page }) => {
+    await cleanUp(live, saved);
+    saved = [];
+    live.close();
+    // The page goes before its hub does.
+    await page.goto("about:blank");
+    await harness("/hub/happening", { on: false });
+  });
+
+  /** Both devices' readings, in tenths. */
+  async function readings(vox: number, vocals: number) {
+    for (const [n, tenths] of [vox, vocals].entries()) {
+      expect(await hostLine("band", `lufs track ${n + 1} ${tenths} ${tenths}`)).toMatch(/^LUFS [1-9]\d*$/);
+    }
+  }
+
+  test("what goes on and since when; an empty line keeps its place, so no key moves", async ({ page }) => {
+    saved = await setUp(page, live);
+    await readings(-700, -700);
+    const line = page.getByTestId("column-foot").getByTestId("now-line");
+    const keys = page.locator('[data-testid="column"] .btn, [data-testid="column"] button');
+    const tops = () => keys.evaluateAll((all) => all.map((k) => Math.round(k.getBoundingClientRect().top)));
+    await expect(line).toHaveText("");
+    expect((await line.boundingBox())!.height).toBe(13);
+    const still = await tops();
+    expect(still.length).toBeGreaterThan(8);
+
+    await readings(-250, -700);
+    await expect(line).toHaveText(/^now speech · \d\d:\d\d$/, { timeout: 10_000 });
+    expect(await seen(line)).toBe(true);
+    expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth), "the time not cut").toBe(true);
+    expect((await line.boundingBox())!.height).toBe(13);
+    expect(await tops()).toEqual(still);
+
+    // The band plays on after the last word: three seconds later it is music.
+    await readings(-700, -200);
+    await expect(line).toHaveText(/^now music · \d\d:\d\d$/, { timeout: 15_000 });
+    expect(await tops()).toEqual(still);
+  });
+});
+
 // The phones and the iPad (spec §9: the phone sizes): on the real surface,
 // a strip of 78 px or more shows the caption, a narrower one the number
 // alone, stacked upright; every reading inside its column.

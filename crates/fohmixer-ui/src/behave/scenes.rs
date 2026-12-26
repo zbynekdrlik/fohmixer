@@ -3,6 +3,7 @@
 //! and what its keys ask the hub for, the column foot's line and the edge's
 //! flash. Pure; `components/detail_scenes.rs` and the surface carry it out.
 
+use fohmixer_proto::happening::HappeningKind;
 use fohmixer_proto::scenes::{DEFAULT_TIME_MS, SceneMute, SceneRule, ScenesDoc};
 use fohmixer_proto::sectors::StripRef;
 use fohmixer_proto::volume::{FLOOR_DB, TOP_DB, value2db};
@@ -21,6 +22,17 @@ pub fn flashes(live: bool, moved: u32) -> bool {
 /// The column foot's line: `scene <name> · HH:MM` (local time).
 pub fn foot_text(name: &str, hours: u32, minutes: u32) -> String {
     format!("scene {name} · {hours:02}:{minutes:02}")
+}
+
+/// The foot's line of what goes on in the hall (#334): nothing while neither
+/// speech nor music does.
+pub fn now_text(kind: HappeningKind, hours: u32, minutes: u32) -> String {
+    let what = match kind {
+        HappeningKind::Speech => "speech",
+        HappeningKind::Music => "music",
+        HappeningKind::None => return String::new(),
+    };
+    format!("now {what} · {hours:02}:{minutes:02}")
 }
 
 /// `strip`'s rows: each scene it has a rule for, in the order the hub
@@ -204,6 +216,9 @@ mod tests {
     fn the_foot_names_the_scene_and_its_time() {
         assert_eq!(foot_text("intro", 9, 5), "scene intro · 09:05");
         assert_eq!(foot_text("talk", 19, 0), "scene talk · 19:00");
+        assert_eq!(now_text(HappeningKind::Speech, 9, 5), "now speech · 09:05");
+        assert_eq!(now_text(HappeningKind::Music, 19, 0), "now music · 19:00");
+        assert_eq!(now_text(HappeningKind::None, 19, 0), "");
     }
 
     #[test]

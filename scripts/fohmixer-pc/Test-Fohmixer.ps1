@@ -637,6 +637,17 @@ try {
     $badReview = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Review $wantReview.Replace('C:\FohmixerReview', 'review')
     $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badReview -Dir $checkDir }
     Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[review] folder')) 'hub-toml-check-refuses-a-review-folder-that-is-no-whole-path'
+    # ---- what goes on in the hall (#334): an installed [happening] table is kept after [review] ----
+    $wantHappening = "`r`n[happening]`r`nspeech = [{ instance = `"master`", label = `"Hand1`" }]`r`nmusic = [`r`n  { instance = `"band`", label = `"PA BAND`" },`r`n]`r`nsongs = `"band`"`r`n"
+    $withHappening = New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3 -Takes $wantTakes -Review $wantReview -Happening $wantHappening -Remote $gotRemote
+    Assert ($withHappening -ceq ($baseToml + $wantTakes + $wantReview + $wantHappening + $gotRemote)) 'happening-table-after-review-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withHappening -Name 'happening') -ceq $wantHappening) 'installed-happening-table-read-back-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withHappening -Name 'review') -ceq $wantReview) 'installed-review-table-unchanged-by-happening'
+    $happeningToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Happening $wantHappening
+    Assert ((Test-FohHubToml -Exe $HubExe -Text $happeningToml -Dir $checkDir) -like '*: OK*') 'hub-toml-check-accepts-the-happening-table'
+    $badHappening = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Happening $wantHappening.Replace('songs = "band"', 'songs = "nobody"')
+    $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badHappening -Dir $checkDir }
+    Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[happening]')) 'hub-toml-check-refuses-happening-of-an-unknown-live-set'
     Assert (@(Get-ChildItem -LiteralPath $checkDir -Force).Count -eq 0) 'hub-toml-check-of-the-eq-table-leaves-no-file'
     # The hosts file keeps its encoding: ANSI (a non-ASCII byte in a comment), UTF-8 with a byte order mark.
     $ansiHosts = Join-Path $base 'hosts-ansi'
@@ -1162,6 +1173,13 @@ try {
     Assert ($r11d.code -eq 0 -and $r11d.out.Contains('the [review] table kept as installed')) "install-11d-with-a-review-table-exits-0 ($($r11d.out))"
     Assert ([IO.File]::ReadAllText($tomlC) -ceq $wantReviewC) 'install-11d-keeps-the-review-table-after-takes'
     Assert ($r11d.out -match '"review":\s*true') 'install-11d-result-says-review'
+    # ---- install 11e (#334): a [happening] table written by hand after it is kept too ----
+    $wantHappeningC = $wantReviewC + "`r`n[happening]`r`nspeech = [{ instance = `"master`", label = `"Hand1`" }]`r`nmusic = [{ instance = `"band`", label = `"PA BAND`" }]`r`nsongs = `"band`"`r`n"
+    [IO.File]::WriteAllText($tomlC, $wantHappeningC)
+    $r11e = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataC })
+    Assert ($r11e.code -eq 0 -and $r11e.out.Contains('the [happening] table kept as installed')) "install-11e-with-a-happening-table-exits-0 ($($r11e.out))"
+    Assert ([IO.File]::ReadAllText($tomlC) -ceq $wantHappeningC) 'install-11e-keeps-the-happening-table-after-review'
+    Assert ($r11e.out -match '"happening":\s*true') 'install-11e-result-says-happening'
     # Back to the toml the later steps expect.
     [IO.File]::WriteAllText($tomlC, $wantEqC)
     # A config the hub refuses stops the install before any change: checked

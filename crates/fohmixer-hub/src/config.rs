@@ -100,6 +100,14 @@
 //! backing = "BACKING"    # the backing tracks' strip by its label, with a
 //!                        # LUFS device on its track; without it the review
 //!                        # does not say how loud they were
+//!
+//! # What goes on in the hall (#334), optional, written by hand: it tells
+//! # who mixes the stream whether somebody speaks or the band plays
+//! # (`GET /api/happening`). Strips by their label, each with a LUFS device.
+//! [happening]
+//! speech = [{ instance = "mbc", label = "Hand1" }]
+//! music = [{ instance = "band", label = "PA BAND" }]
+//! songs = "band"         # the Live set with the transport and the songs
 //! ```
 //!
 //! Every key is optional; a missing file is the defaults. `allowed_hosts`
@@ -581,6 +589,48 @@ pub struct ReviewWayCfg {
     pub track: String,
 }
 
+/// `[happening]` (#334): what tells whether somebody speaks or the band
+/// plays.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HappeningCfg {
+    /// The speaking microphones.
+    pub speech: Vec<HappeningStripCfg>,
+    /// The band's sums.
+    pub music: Vec<HappeningStripCfg>,
+    /// The Live set with the transport and the songs.
+    pub songs: String,
+}
+
+/// A strip of `[happening]`: its Live instance and its label.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HappeningStripCfg {
+    pub instance: String,
+    pub label: String,
+}
+
+impl HappeningCfg {
+    fn validate(&self, instances: &[InstanceCfg], lufs: &LufsCfg) -> anyhow::Result<()> {
+        if lufs.port == 0 {
+            bail!("[happening] needs the loudness devices: [lufs] port is 0");
+        }
+        for (key, list) in [("speech", &self.speech), ("music", &self.music)] {
+            if list.is_empty() {
+                bail!("[happening] {key}: at least one strip is needed");
+            }
+        }
+        let strips = self.speech.iter().chain(&self.music);
+        let named = strips.map(|strip| &strip.instance).chain([&self.songs]);
+        for name in named {
+            if !instances.iter().any(|i| i.name == *name) {
+                bail!("[happening] {name:?} is none of the instances");
+            }
+        }
+        Ok(())
+    }
+}
+
 fn default_review_days() -> u32 {
     365
 }
@@ -969,6 +1019,9 @@ pub struct Config {
     /// The recording of the band's mix (#320); none: nothing is recorded.
     #[serde(default)]
     pub review: Option<ReviewCfg>,
+    /// What goes on in the hall (#334); none: nobody is told.
+    #[serde(default)]
+    pub happening: Option<HappeningCfg>,
     /// AUTOTUNE's wait at a play start (#190); none without the table.
     #[serde(default)]
     pub autotune: AutotuneCfg,
@@ -1007,6 +1060,7 @@ impl Config {
             claps: ClapsCfg::default(),
             takes: None,
             review: None,
+            happening: None,
             autotune: AutotuneCfg::default(),
             link: None,
             tray: None,
@@ -1096,6 +1150,9 @@ impl Config {
         }
         if let Some(review) = &self.review {
             review.validate(&self.instances, &self.listen)?;
+        }
+        if let Some(happening) = &self.happening {
+            happening.validate(&self.instances, &self.lufs)?;
         }
         if self.autotune.engage_delay_ms > MAX_ENGAGE_DELAY_MS {
             bail!(
@@ -2485,6 +2542,70 @@ folder = '{}'
             (review_text("services = \"sun 10:00\""), "invalid type"),
             (review_text("[listen]\nport = 0"), "[review] needs Listen"),
         ] {
+            let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());
+            assert!(error.contains(says), "{text}: {error}");
+        }
+    }
+
+    /// `[happening]` (#334) on the default instances.
+    const HAPPENING: &str = r#"[happening]
+speech = [{ instance = "master", label = "Hand1" }]
+music = [{ instance = "band", label = "PA BAND" }]
+songs = "band"
+"#;
+
+    #[test]
+    fn what_goes_on_is_told_from_the_strips_named() {
+        let config = Config::parse(HAPPENING, &data()).unwrap();
+        let strip = |instance: &str, label: &str| HappeningStripCfg {
+            instance: instance.into(),
+            label: label.into(),
+        };
+        assert_eq!(
+            config.happening,
+            Some(HappeningCfg {
+                speech: vec![strip("master", "Hand1")],
+                music: vec![strip("band", "PA BAND")],
+                songs: "band".into(),
+            })
+        );
+        assert_eq!(Config::parse("", &data()).unwrap().happening, None);
+    }
+
+    #[test]
+    fn what_goes_on_refuses_a_missing_an_unknown_and_a_wrong_key_by_name() {
+        let strip =
+            |set: &str, label: &str| format!("{{ instance = \"{set}\", label = \"{label}\" }}");
+        let (hand, band) = (strip("master", "Hand1"), strip("band", "PA BAND"));
+        for (was, new, says) in [
+            (hand.as_str(), String::new(), "[happening] speech: at least"),
+            (&band, String::new(), "[happening] music: at least"),
+            (&hand, strip("x", "Hand1"), "[happening] \"x\" is none"),
+            (&band, strip("y", "PA BAND"), "[happening] \"y\" is none"),
+            (
+                "songs = \"band\"",
+                "songs = \"z\"".into(),
+                "[happening] \"z\" is none",
+            ),
+            ("songs = \"band\"", String::new(), "missing field `songs`"),
+            (
+                ", label = \"Hand1\"",
+                String::new(),
+                "missing field `label`",
+            ),
+            (
+                "label = \"Hand1\"",
+                "track = \"Hand1\"".into(),
+                "unknown field `track`",
+            ),
+            ("songs", "quiet = 3\nsongs".into(), "unknown field `quiet`"),
+            (
+                "[happening]",
+                "[lufs]\nport = 0\n[happening]".into(),
+                "[happening] needs the loudness devices",
+            ),
+        ] {
+            let text = HAPPENING.replace(was, &new);
             let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());
             assert!(error.contains(says), "{text}: {error}");
         }

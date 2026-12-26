@@ -212,6 +212,11 @@
     white-space: nowrap;
 }
 
+/* What goes on (#334): its place stays while it says nothing. */
+.column-foot .now-line {
+    min-height: 13px;
+}
+
 /* The edge's flash: once, about 1 s; reduced motion a steady outline that
    goes after 1 s. Never takes a touch. */
 .scene-flash {
