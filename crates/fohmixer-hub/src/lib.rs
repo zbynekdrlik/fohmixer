@@ -246,6 +246,8 @@ pub struct HubInner {
     /// The recording of the band's mix (#320, `[review]`) and its task, which ends
     /// after the router and closes the last file.
     pub review: Option<Arc<review::Review>>,
+    /// How the hub follows the stream's source (#314).
+    pub follow: smixer::follow::Follow,
     review_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The automation token of `POST /api/scene` (#207); none: the hub
     /// takes no scene.
@@ -558,6 +560,7 @@ impl HubInner {
             claps: router.claps,
             takes: router.takes,
             review: self.review.as_ref().map(|r| r.status()),
+            follow: self.follow.status(),
             stream_proof: fohmixer_proto::client::StreamProofStatus {
                 automation: self.automation.is_some(),
                 read_only: self.stream_proof_token.is_some(),
@@ -639,6 +642,7 @@ impl Hub {
         };
         // smixer in the MBC Live's place (#314): where `mbc` is, for its
         // client and the instance link.
+        let follow = smixer::follow::Follow::default();
         let switcher = smixer::switched(&config.instances)
             .map(|cfg| smixer::Switcher::open(&config.data_dir, cfg));
         let target_of = |cfg: &config::InstanceCfg| match &switcher {
@@ -884,6 +888,13 @@ impl Hub {
         }
         if let Some(switcher) = switcher {
             tasks.push(tokio::spawn(switcher.run(smixer::CHECK_EVERY)));
+            tasks.push(tokio::spawn(smixer::follow::watch(
+                config.data_dir.clone(),
+                remote_http()?.with_timeout(smixer::follow::LIMIT),
+                follow.clone(),
+                events.clone(),
+                smixer::follow::EVERY,
+            )));
         }
         // `script missing` (#184 PR D): Live running without its script.
         tasks.push(tokio::spawn(script_watch::watch(
@@ -931,6 +942,7 @@ impl Hub {
             link,
             listen,
             review,
+            follow,
             review_task: Mutex::new(review_task),
             plugwin,
             live,

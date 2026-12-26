@@ -183,6 +183,7 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
             claps: Default::default(),
             takes: None,
             review: None,
+            follow: None,
             // Whether a token is set, never a value: the MBC sees it too.
             stream_proof: status.stream_proof,
             login: Default::default(),
