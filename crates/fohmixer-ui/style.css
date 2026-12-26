@@ -24,8 +24,8 @@
    middle tabs and a fader's LUFS history, #219), states.css
    (disabled, failed, unresolved, reduced motion) and intent.css (the look
    of a write Live has not confirmed), then deck.css (the Stream Deck tab,
-   #52), ableset.css (AbleSet's tab, #90) and iem.css (iemmixer's tab,
-   #166). */
+   #52), ableset.css (AbleSet's tab, #90), iem.css (iemmixer's tab,
+   #166) and review.css (the review of the recordings, #320). */
 
 @font-face {
     font-family: "Barlow Condensed";

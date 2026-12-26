@@ -223,6 +223,7 @@ fn looks_of(hub: &Hub, recording: &Recording) -> ReviewLooks {
                 label: track.label,
                 color,
                 home_db: strip.home_db,
+                reverb: strip.reverb,
                 lufs: strip.lufs,
                 readings: Vec::new(),
             }
@@ -231,5 +232,8 @@ fn looks_of(hub: &Hub, recording: &Recording) -> ReviewLooks {
     let from = i64::try_from(recording.started_ms).unwrap_or(i64::MAX);
     let to = from.saturating_add_unsigned(recording.len_ms);
     let seconds = hub.lufs_history.seconds(&points, from, to);
-    read::looks(looks, seconds.unwrap_or_default())
+    ReviewLooks {
+        law: layout.config.fader_law.unwrap_or_default(),
+        strips: read::looks(looks, seconds.unwrap_or_default()),
+    }
 }

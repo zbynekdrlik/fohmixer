@@ -67,6 +67,25 @@ fn a_value_holds_from_its_step_to_the_next_one() {
 }
 
 #[test]
+fn a_value_is_held_over_a_time_it_was_not_known() {
+    let history = read(
+        head(),
+        &[
+            json!({"t": 1000, "c": [{"strip": 0, "p": "volume", "v": null, "by": "live"},
+                                    {"strip": 1, "p": "mute", "v": true, "by": "live"}]}),
+            json!({"t": 3000, "c": [{"strip": 0, "p": "volume", "v": 0.4, "by": "live"}]}),
+        ],
+    )
+    .unwrap();
+    let volume = &history.strips[0].values.volume;
+    assert_eq!((volume.at(1000), volume.held(1000)), (None, Some(0.7)));
+    assert_eq!(volume.held(2999), Some(0.7));
+    assert_eq!((volume.held(0), volume.held(3000)), (Some(0.7), Some(0.4)));
+    let mute = &history.strips[1].values.mute;
+    assert_eq!((mute.held(999), mute.held(1000)), (None, Some(true)));
+}
+
+#[test]
 fn a_new_list_of_strips_names_them_anew_and_goes_on_with_the_same_ones() {
     let history = read(
         head(),

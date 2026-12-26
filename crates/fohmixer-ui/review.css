@@ -1,0 +1,522 @@
+/* fohmixer: the review of the recordings (#320; the owner's approved mockup
+   docs/mockups/service-review-v2.html). A page of its own, no mixing
+   surface: its lists scroll and its keys are plain buttons. The strips are
+   strip.css's, at a fixed size, with nobody to touch them. */
+
+.rv {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    background: var(--page);
+    font-family: var(--ui);
+}
+
+.rv button,
+.rv a {
+    font-family: var(--display);
+    text-decoration: none;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+/* --- the days --- */
+
+.rv-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    height: 52px;
+    padding: 0 14px;
+    border-bottom: 1px solid #23233a;
+    background: #12121c;
+}
+
+.rv-bar > b {
+    margin-right: 14px;
+    font: 700 19px/1 var(--display);
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+}
+
+.day {
+    display: grid;
+    place-items: center;
+    min-width: 36px;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    color: #b9b9cc;
+    font: 700 16px/1 var(--display);
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+}
+
+.day.on {
+    color: var(--text);
+}
+
+.day:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.ro {
+    margin-left: auto;
+    color: #7a7a92;
+    font: 700 12px/1 var(--display);
+    letter-spacing: 0.1em;
+    white-space: nowrap;
+}
+
+.day.out {
+    margin-left: 6px;
+    font-size: 13px;
+    letter-spacing: 0.07em;
+}
+
+/* --- the songs --- */
+
+.rv-body {
+    position: relative;
+    display: flex;
+    flex: 1;
+    gap: 10px;
+    min-height: 0;
+    padding: 10px 10px max(10px, env(safe-area-inset-bottom));
+}
+
+.songs {
+    flex: none;
+    width: 232px;
+    overflow-y: auto;
+    padding: 8px 8px 30px;
+    border-radius: 10px;
+    background: #1a1a26;
+    touch-action: pan-y;
+}
+
+.songs h3 {
+    display: flex;
+    justify-content: space-between;
+    margin: 10px 6px 6px;
+    color: #7a7a92;
+    font: 700 12px/1 var(--display);
+    letter-spacing: 0.1em;
+}
+
+.song {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    height: 46px;
+    margin-bottom: 4px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: #12121c;
+    color: #d6d6e4;
+    text-align: left;
+}
+
+.songs .song {
+    touch-action: pan-x pan-y;
+}
+
+.song b {
+    overflow: hidden;
+    font: 700 17px/1.1 var(--display);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.song span {
+    color: #7a7a92;
+    font: 500 12px/1 var(--mono);
+}
+
+.song.on {
+    border-color: var(--accent);
+    background: #1d1d33;
+    color: #fff;
+}
+
+.rv-version {
+    position: absolute;
+    bottom: max(20px, env(safe-area-inset-bottom));
+    left: 26px;
+    color: #5c5c78;
+    font: 500 11px/1 var(--mono);
+}
+
+/* --- the player --- */
+
+.rv-main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    overflow-y: auto;
+    touch-action: pan-y;
+}
+
+.pl {
+    flex: none;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #1a1a26;
+}
+
+.pl-h {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.play {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    border: 1px solid var(--accent);
+    border-radius: 12px;
+    background: #16302f;
+    color: var(--accent);
+}
+
+.ti {
+    min-width: 0;
+}
+
+.ti b,
+.bar b {
+    display: block;
+    overflow: hidden;
+    font: 700 22px/1.1 var(--display);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ti span,
+.bar span {
+    color: #7a7a92;
+    font: 600 13px/1.4 var(--ui);
+    white-space: nowrap;
+}
+
+.bar {
+    flex: none;
+    margin-left: auto;
+    text-align: right;
+}
+
+.cl {
+    flex: none;
+    font: 600 24px/1 var(--mono);
+    white-space: nowrap;
+}
+
+.cl small {
+    color: #7a7a92;
+    font-size: 14px;
+}
+
+.rv-note {
+    margin: 8px 0 0;
+    color: #c9a35a;
+    font: 600 13px/1.4 var(--ui);
+}
+
+/* --- the wave --- */
+
+/* A finger along it seeks, one across it scrolls the page. */
+.wave {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    gap: 1px;
+    height: 74px;
+    margin-top: 8px;
+    padding-top: 12px;
+    cursor: pointer;
+    touch-action: pan-y;
+}
+
+.wave i {
+    flex: 1;
+    border-radius: 1px;
+    background: #34344c;
+}
+
+.wave i.p {
+    background: #5d8f8c;
+}
+
+.wave u {
+    position: absolute;
+    top: 8px;
+    bottom: 0;
+    width: 2px;
+    background: var(--text);
+}
+
+.mv {
+    position: absolute;
+    top: 0;
+    width: 9px;
+    height: 9px;
+    margin-left: -4px;
+    border-radius: 50%;
+    background: #c9a35a;
+    pointer-events: none;
+}
+
+.mv.rule {
+    background: #5c5c78;
+}
+
+/* --- the strips --- */
+
+.st {
+    flex: none;
+    overflow-x: auto;
+    padding: 6px;
+    border-radius: 10px;
+    background: #12121c;
+    touch-action: pan-x pan-y;
+}
+
+.rv .mix {
+    --strip-w: 83.16px;
+    display: flex;
+    gap: 4px;
+    width: max-content;
+    margin: 0 auto;
+    pointer-events: none;
+}
+
+.rv .slot {
+    position: relative;
+    width: 83.16px;
+    height: 366px;
+}
+
+.rv .strip {
+    width: 83.16px;
+    height: 366px;
+}
+
+/* Where SEL is on the surface. */
+.who {
+    position: absolute;
+    bottom: 24px;
+    left: 9px;
+    color: #7a7a92;
+    font: 700 11px/1 var(--display);
+    letter-spacing: 0.07em;
+}
+
+.who.hand {
+    color: #c9a35a;
+}
+
+/* --- under the strips --- */
+
+.lower {
+    display: flex;
+    flex: 1 0 150px;
+    gap: 10px;
+    min-height: 150px;
+}
+
+.lower h4 {
+    margin: 0 0 6px;
+    color: #7a7a92;
+    font: 700 12px/1.2 var(--display);
+    letter-spacing: 0.09em;
+}
+
+.lower p {
+    margin: 0 0 6px;
+    color: #7a7a92;
+    font: 600 14px/1.45 var(--ui);
+}
+
+.mvs {
+    position: relative;
+    flex: none;
+    width: 300px;
+    overflow-y: auto;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #1a1a26;
+    touch-action: pan-y;
+}
+
+.mvs ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.mvs li {
+    display: grid;
+    grid-template-columns: 38px 72px minmax(0, 1fr) auto;
+    align-items: baseline;
+    height: 25px;
+    color: #a4a4ba;
+    font: 600 13px/1 var(--ui);
+}
+
+.mvs li span {
+    font: 500 12px/1 var(--mono);
+}
+
+.mvs li b {
+    overflow: hidden;
+    padding-right: 4px;
+    color: #d6d6e4;
+    font: 700 15px/1.15 var(--display);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mvs em {
+    font-style: normal;
+}
+
+.mvs small {
+    color: #7a7a92;
+    font: 700 11px/1 var(--display);
+    letter-spacing: 0.07em;
+}
+
+.mvs li.now b,
+.mvs li.now em {
+    color: #fff;
+}
+
+.why {
+    display: grid;
+    flex: 1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    min-width: 0;
+}
+
+.why > div {
+    overflow-y: auto;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #1a1a26;
+    touch-action: pan-y;
+}
+
+.why p.off {
+    color: #b9b9cc;
+}
+
+.why p.off b {
+    color: #c9a35a;
+    white-space: nowrap;
+}
+
+/* --- a phone, and an iPad held upright: one under the other --- */
+
+@media (max-width: 1000px) {
+    .rv-bar {
+        padding: 0 10px;
+    }
+
+    .rv-bar > b {
+        margin-right: 4px;
+        font-size: 16px;
+    }
+
+    .ro {
+        display: none;
+    }
+
+    .day.out {
+        margin-left: auto;
+    }
+
+    .rv-body {
+        flex-direction: column;
+        overflow-y: auto;
+        touch-action: pan-y;
+    }
+
+    .songs {
+        display: flex;
+        gap: 6px;
+        width: auto;
+        overflow: auto hidden;
+        padding: 6px;
+        touch-action: pan-x pan-y;
+    }
+
+    .songs h3 {
+        display: none;
+    }
+
+    .song {
+        flex: none;
+        width: auto;
+        margin: 0;
+    }
+
+    .rv-main {
+        flex: none;
+        overflow-y: visible;
+    }
+
+    .pl-h {
+        gap: 10px;
+    }
+
+    .bar span,
+    .ti span {
+        display: none;
+    }
+
+    .bar b {
+        font-size: 18px;
+    }
+
+    .cl {
+        font-size: 18px;
+    }
+
+    .cl small {
+        font-size: 12px;
+    }
+
+    .lower {
+        flex: none;
+        flex-direction: column;
+    }
+
+    .mvs {
+        width: auto;
+    }
+
+    .why {
+        flex: none;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rv-version {
+        position: static;
+        align-self: center;
+        padding: 4px 0;
+    }
+}

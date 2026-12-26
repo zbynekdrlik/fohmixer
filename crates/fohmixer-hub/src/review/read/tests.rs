@@ -247,6 +247,7 @@ fn each_look_with_a_loudness_point_gets_its_own_seconds() {
         label: label.into(),
         color: None,
         home_db: None,
+        reverb: false,
         lufs: lufs.then_some(LufsSpec { target: None }),
         readings: Vec::new(),
     };
@@ -260,7 +261,7 @@ fn each_look_with_a_loudness_point_gets_its_own_seconds() {
         look("PA", true),
         look("X", true),
     ];
-    let got = looks(strips, vec![of(&[-200, HOLE]), of(&[HOLE, HOLE])]).strips;
+    let got = looks(strips, vec![of(&[-200, HOLE]), of(&[HOLE, HOLE])]);
     let readings: Vec<_> = got.iter().map(|l| l.readings.clone()).collect();
     assert_eq!(readings, [vec![Some(-200), None], vec![], vec![], vec![]]);
 }

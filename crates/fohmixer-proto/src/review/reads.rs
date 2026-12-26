@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ReviewGaps, ReviewSong};
 use crate::colors::ColorKey;
-use crate::layout::LufsSpec;
+use crate::layout::{FaderLaw, LufsSpec};
 
 pub const DAYS: &str = "/api/review/days";
 pub const SONGS: &str = "/api/review/songs";
@@ -86,14 +86,17 @@ pub struct ReviewLook {
     pub color: Option<ColorKey>,
     /// Its fader's home (`+HOME`), dB.
     pub home_db: Option<f64>,
+    /// Its fader is one of REVERB's (`+REVERB`): the rule moves it.
+    pub reverb: bool,
     pub lufs: Option<LufsSpec>,
     /// A reading for every second of the clock from the one the file started
     /// in, tenths of LUFS; none: not known. Empty: nothing is kept.
     pub readings: Vec<Option<i16>>,
 }
 
-/// The strips of the layout the hub serves now.
+/// The strips of the layout the hub serves now, and its faders' law.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReviewLooks {
+    pub law: FaderLaw,
     pub strips: Vec<ReviewLook>,
 }

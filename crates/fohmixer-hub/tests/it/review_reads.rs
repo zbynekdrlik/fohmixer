@@ -11,6 +11,7 @@ use fohmixer_hub::day_files::{date_of, file_name};
 use fohmixer_hub::review::keep::{self, name_of};
 use fohmixer_hub::review::opus_file::{OpusFile, SILENCE};
 use fohmixer_hub::rules::lufs::history::{MinuteLine, PointMinute, encode};
+use fohmixer_proto::layout::FaderLaw;
 use fohmixer_proto::review::reads::{DayPart, ReviewDays, ReviewLooks, ReviewSongs};
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewSong};
 use fohmixer_proto::roles::Role;
@@ -66,7 +67,7 @@ async fn hub(dir: &Path, review: bool) -> TestHub {
         json!({"kind": "strip", "strip_kind": "standard", "lufs": lufs,
             "binding": {"instance": "band", "anchor": {"kind": "track", "name": name}}})
     };
-    let layout = json!({"schema": 2, "default_page": "p", "pages": [{"id": "p", "title": "P",
+    let layout = json!({"schema": 2, "config": {"fader_law": "touchosc"}, "default_page": "p", "pages": [{"id": "p", "title": "P",
     "rows": [{"sections": [{"kind": "group", "id": "g", "title": "G", "color": "#1E3A1E",
         "controls": [strip("VOX #", json!({"target": -20})), strip("BACKING #", json!({}))]
     }]}]}]});
@@ -219,6 +220,7 @@ async fn a_review_login_reads_the_day_its_songs_and_a_recording() {
     assert_eq!((vox.home_db, vox.lufs.unwrap().target), (None, Some(-20)));
     assert_eq!(vox.readings, [Some(-250); 60]);
     assert_eq!((backing.color, backing.readings[0]), (None, Some(-200)));
+    assert_eq!(looks.law, FaderLaw::Touchosc);
 
     // The sound, whole and in parts, as a player asks for it.
     let sound =

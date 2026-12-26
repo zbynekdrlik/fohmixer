@@ -58,6 +58,7 @@ mod lufs_history;
 mod mute_alarms;
 mod mute_guards;
 mod presenter;
+mod review;
 mod scenes;
 mod sectors;
 mod trims;

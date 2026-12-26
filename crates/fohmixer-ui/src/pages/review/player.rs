@@ -1,0 +1,167 @@
+//! The player: play, the song's name, the bar and the time, and the wave
+//! with the faders' moves over it, which a finger seeks on.
+
+use std::sync::Arc;
+
+use leptos::html;
+use leptos::prelude::*;
+
+use super::sound::Sound;
+use crate::behave::review::moves::By;
+use crate::behave::review::scrub::Scrub;
+use crate::behave::review::show;
+use crate::behave::review::song::Song;
+use crate::dom;
+
+/// `scrub`: the moment under a finger that drags along the wave.
+#[component]
+pub fn Player(
+    song: Arc<Song>,
+    sound: Sound,
+    at: Memo<u64>,
+    scrub: RwSignal<Option<u64>>,
+) -> impl IntoView {
+    let len_ms = song.take.len_ms;
+    let clock_s = song.take.clock_s;
+    let title = song.take.song.title();
+    let t = move || at.try_get().unwrap_or(0);
+    let playing = move || sound.playing.try_get().unwrap_or(false);
+    let label = move || if playing() { "Pause" } else { "Play" };
+    let shape = move || {
+        if playing() {
+            "M6 4h4v16H6zM14 4h4v16h-4z"
+        } else {
+            "M7 4l13 8-13 8z"
+        }
+    };
+    let wall = Memo::new(move |_| show::wall(clock_s, t()));
+    let time = Memo::new(move |_| show::length(t()));
+    let of = song.clone();
+    let bar = Memo::new(move |_| show::bar_text(show::bar(&of.history, t())));
+    let trouble = move || {
+        sound.trouble.try_get().flatten().map(|why| {
+            view! { <p class="rv-note" data-testid="sound-trouble">{why}</p> }
+        })
+    };
+    let missing = show::missing(&song.take)
+        .map(|text| view! { <p class="rv-note" data-testid="missing">{text}</p> });
+    view! {
+        <div class="pl">
+            <div class="pl-h">
+                <button
+                    type="button"
+                    class="play"
+                    data-testid="play"
+                    data-playing=move || playing().to_string()
+                    aria-label=label
+                    on:click=move |_| sound.toggle()
+                >
+                    <svg viewBox="0 0 24 24" width="26" height="26">
+                        <path fill="currentColor" d=shape></path>
+                    </svg>
+                </button>
+                <div class="ti">
+                    <b data-testid="song-title">{title}</b>
+                    <span data-testid="wall">"Band mix to the PA · " {wall}</span>
+                </div>
+                <div class="bar">
+                    <b data-testid="bar">{bar}</b>
+                    <span>"in the Live set"</span>
+                </div>
+                <div class="cl">
+                    <span data-testid="time">{time}</span>
+                    <small>" / " {show::length(len_ms)}</small>
+                </div>
+            </div>
+            <Wave song=song at=at scrub=scrub sound=sound />
+            {missing}
+            {trouble}
+        </div>
+    }
+}
+
+#[component]
+fn Wave(
+    song: Arc<Song>,
+    at: Memo<u64>,
+    scrub: RwSignal<Option<u64>>,
+    sound: Sound,
+) -> impl IntoView {
+    let len_ms = song.take.len_ms;
+    let root = NodeRef::<html::Div>::new();
+    let finger = StoredValue::new(Scrub::default());
+    let place = move |x: f64| {
+        let edges = root
+            .try_get_untracked()
+            .flatten()?
+            .get_bounding_client_rect();
+        Some(show::seek(x - edges.left(), edges.width(), len_ms))
+    };
+    let on_down = move |ev: web_sys::PointerEvent| {
+        if !ev.is_primary() {
+            return;
+        }
+        let id = ev.pointer_id();
+        let _ = finger.try_update_value(|f| f.down(id, f64::from(ev.client_x())));
+        // A finger is captured by the browser itself, a mouse is not.
+        if let Some(el) = dom::current_element(&ev) {
+            let _ = el.set_pointer_capture(id);
+        }
+    };
+    let on_move = move |ev: web_sys::PointerEvent| {
+        let x = f64::from(ev.client_x());
+        let there = finger.try_update_value(|f| f.moved(ev.pointer_id(), x));
+        if let Some(t) = there.flatten().and_then(place) {
+            let _ = scrub.try_set(Some(t));
+        }
+    };
+    let on_up = move |ev: web_sys::PointerEvent| {
+        let x = f64::from(ev.client_x());
+        let there = finger.try_update_value(|f| f.up(ev.pointer_id(), x));
+        if let Some(t) = there.flatten().and_then(place) {
+            sound.seek(t);
+            let _ = scrub.try_set(None);
+        }
+    };
+    let on_cancel = move |ev: web_sys::PointerEvent| {
+        if finger.try_update_value(|f| f.end(ev.pointer_id())) == Some(true) {
+            let _ = scrub.try_set(None);
+        }
+    };
+    let played = Memo::new(move |_| show::played(at.try_get().unwrap_or(0), len_ms));
+    let bars = song
+        .wave
+        .iter()
+        .enumerate()
+        .map(|(nth, height)| {
+            let style = format!("height:{:.1}%", height * 100.0);
+            let past = move || played.try_get().is_some_and(|played| nth < played);
+            view! { <i class:p=past style=style></i> }
+        })
+        .collect_view();
+    let dots = song
+        .moves
+        .iter()
+        .map(|one| {
+            let style = show::left(show::along(one.t, len_ms));
+            let rule = one.by == By::Rule;
+            view! { <span class="mv" class:rule=rule data-testid="dot" style=style></span> }
+        })
+        .collect_view();
+    let cursor = move || show::left(show::along(at.try_get().unwrap_or(0), len_ms));
+    view! {
+        <div
+            class="wave"
+            data-testid="wave"
+            node_ref=root
+            on:pointerdown=on_down
+            on:pointermove=on_move
+            on:pointerup=on_up
+            on:pointercancel=on_cancel
+        >
+            {bars}
+            <u data-testid="cursor" style=cursor></u>
+            {dots}
+        </div>
+    }
+}

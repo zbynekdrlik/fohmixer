@@ -51,6 +51,13 @@ impl<T: Copy + PartialEq> Track<T> {
     pub fn at(&self, t: u64) -> Option<T> {
         self.step(t)?.v
     }
+
+    /// As [`Self::at`], over a time it was not known by the value before
+    /// it: a Live whose connection broke kept its faders.
+    pub fn held(&self, t: u64) -> Option<T> {
+        let next = self.0.partition_point(|step| step.t <= t);
+        self.0[..next].iter().rev().find_map(|step| step.v)
+    }
 }
 
 /// A fader and its mute.

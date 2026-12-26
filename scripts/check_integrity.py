@@ -44,9 +44,14 @@ FORCE_KILL = re.compile(
 # Every element of a fohmixer-ui component or page that takes a pointerdown
 # carries `use:owns_touches` (#43 PR G): only an active touchstart listener
 # that prevents it stops WebKit's loupe of a tap followed by a hold. The login
-# page is no surface.
+# page is no surface, nor is the review's (#320): its lists scroll and its keys
+# are plain buttons, both of which a prevented touchstart would stop.
 TAP_TREES = ("crates/fohmixer-ui/src/components", "crates/fohmixer-ui/src/pages")
-TAP_EXEMPT = {"crates/fohmixer-ui/src/pages/login.rs"}
+TAP_EXEMPT = (
+    "crates/fohmixer-ui/src/pages/login.rs",
+    "crates/fohmixer-ui/src/pages/review.rs",
+    "crates/fohmixer-ui/src/pages/review/",
+)
 TAP = re.compile(r"\bon:pointerdown\b")
 # Nor does one take a mouse event: an owned ancestor's prevented touchstart
 # swallows every compatibility mouse event of a touch on the iPad (the click
@@ -112,7 +117,7 @@ def violations(root: Path) -> list[str]:
     for base in TAP_TREES:
         for path in files(root, base, (".rs",)):
             rel = path.relative_to(root).as_posix()
-            if rel in TAP_EXEMPT:
+            if rel.startswith(TAP_EXEMPT):
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
             found += [f"{rel}:{n}: tap target without use:owns_touches (#43)" for n in unowned_taps(text)]

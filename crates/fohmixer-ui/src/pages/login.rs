@@ -1,12 +1,12 @@
-//! The engineer's PIN login (S4 design note §6; the iemmixer engineer
-//! login @ 22372bc): four digits submit at once, and the device stays
+//! The PIN login (S4 design note §6; the iemmixer engineer login
+//! @ 22372bc): four digits submit at once, and the device stays
 //! logged in (spec X8).
 
 use leptos::html;
 use leptos::prelude::*;
 
 use crate::app::version_text;
-use crate::auth::{PIN_LEN, Session, refusal};
+use crate::auth::{PIN_LEN, Session, entered};
 
 /// The keypad's keys, in order.
 const KEYS: [&str; 12] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "⌫"];
@@ -50,11 +50,11 @@ pub fn Login(session: RwSignal<Session>) -> impl IntoView {
         }
         let _ = busy.try_set(true);
         leptos::task::spawn_local(async move {
-            match refusal(&wstack_login::page::enter(None, &current).await) {
-                None => {
-                    let _ = session.try_set(Session::In);
+            match entered(&wstack_login::page::enter(None, &current).await) {
+                Ok(now) => {
+                    let _ = session.try_set(now);
                 }
-                Some(why) => {
+                Err(why) => {
                     let _ = error.try_set(Some(why));
                     let _ = pin.try_set(String::new());
                     let _ = busy.try_set(false);
@@ -123,7 +123,7 @@ pub fn Login(session: RwSignal<Session>) -> impl IntoView {
         <div class="login" data-testid="login" tabindex="-1" node_ref=root on:keydown=on_key>
             <div class="login-box">
                 <h1 class="login-title">"fohmixer"</h1>
-                <p class="login-hint">"Engineer PIN"</p>
+                <p class="login-hint">"PIN"</p>
                 <div class="pin-dots" data-testid="pin-dots">{dots}</div>
                 <div class="pin-pad">{keys}</div>
                 {message}

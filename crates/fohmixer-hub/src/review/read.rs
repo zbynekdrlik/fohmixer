@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use fohmixer_proto::layout::LufsPoint;
 use fohmixer_proto::lufs::gated;
 use fohmixer_proto::review::reads::{
-    LISTED_MS, ReviewDays, ReviewLook, ReviewLooks, ReviewMic, ReviewSongs, ReviewTake,
+    LISTED_MS, ReviewDays, ReviewLook, ReviewMic, ReviewSongs, ReviewTake,
 };
 use fohmixer_proto::review::{Recording, ReviewGaps};
 use fohmixer_proto::trim::MicLine;
@@ -169,9 +169,9 @@ pub fn songs(
 
 /// The strips' looks with their loudness: `seconds` one for each look that
 /// has a loudness point, in their order.
-pub fn looks(strips: Vec<ReviewLook>, seconds: Vec<Seconds>) -> ReviewLooks {
+pub fn looks(strips: Vec<ReviewLook>, seconds: Vec<Seconds>) -> Vec<ReviewLook> {
     let mut seconds = seconds.into_iter();
-    let strips = strips
+    strips
         .into_iter()
         .map(|mut look| {
             let known = look.lufs.and_then(|_| seconds.next());
@@ -184,8 +184,7 @@ pub fn looks(strips: Vec<ReviewLook>, seconds: Vec<Seconds>) -> ReviewLooks {
             }
             look
         })
-        .collect();
-    ReviewLooks { strips }
+        .collect()
 }
 
 #[cfg(test)]
