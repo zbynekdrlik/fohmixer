@@ -174,18 +174,24 @@ test.describe("Listen to a fader in the browser (#210)", () => {
     expect(steps[1]).toMatchObject({ instance: "band", track: HAND2.name });
   });
 
-  test("a login that is over ends the sound with the surface", async ({ page }) => {
-    const watching = await login();
-    await openSurface(page);
-    await key(await openDetail(page, HAND2.name)).click();
-    await until(() => stats(page), (s) => s.played > 0, "the page plays the tone", 15000);
-    // Logged out in another tab: the hub closes both sockets of this one, and
-    // neither the end nor the attempts to come back are errors on its console.
-    const cookie = await loginOf(page);
-    expect((await fetch(`${BASE}/api/logout`, { method: "POST", headers: { cookie } })).status).toBe(204);
-    await expect(page.getByTestId("login")).toBeVisible({ timeout: 10_000 });
-    await until(() => hubTarget(watching), (t) => t === null, "the hub stopped sending");
-    await playerStopped(page);
+  test.describe("with a login that is over", () => {
+    // The taps above it go to the usage log within 2 s: a batch that leaves
+    // before the page has heard of the end is refused.
+    test.use({ allowedConsole: [{ text: /status of 401/, url: /\/api\/ui-usage$/ }] });
+
+    test("ends the sound with the surface", async ({ page }) => {
+      const watching = await login();
+      await openSurface(page);
+      await key(await openDetail(page, HAND2.name)).click();
+      await until(() => stats(page), (s) => s.played > 0, "the page plays the tone", 15000);
+      // Logged out in another tab: the hub closes both sockets of this one, and
+      // neither the end nor the attempts to come back are errors on its console.
+      const cookie = await loginOf(page);
+      expect((await fetch(`${BASE}/api/logout`, { method: "POST", headers: { cookie } })).status).toBe(204);
+      await expect(page.getByTestId("login")).toBeVisible({ timeout: 10_000 });
+      await until(() => hubTarget(watching), (t) => t === null, "the hub stopped sending");
+      await playerStopped(page);
+    });
   });
 
   test("another channel's detail is followed while listening", async ({ page }) => {

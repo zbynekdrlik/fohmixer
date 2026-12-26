@@ -313,15 +313,15 @@ test.describe("A hub that does not tell of iemmixer", () => {
 
 test.describe("A hub without [iem] and then with it", () => {
   // The hub restarts under an open page on fohmixer's https page, as in
-  // ableset.spec.ts: while it is down the page's reconnect fails its layout
-  // fetch and its `disconnected` report. The service worker is kept out, so
-  // those failures are the page's own fetches.
+  // ableset.spec.ts: while it is down the page's reconnect fails its question
+  // who is logged in and its `disconnected` report. The service worker is
+  // kept out, so those failures are the page's own fetches.
   test.use({
     baseURL: HTTPS,
     serviceWorkers: "block",
     allowedConsole: [
       [
-        { text: /^Failed to load resource: /, url: /\/api\/(layout|client-report|ui-usage)$/ },
+        { text: /^Failed to load resource: /, url: /\/api\/(session|layout|client-report|ui-usage)$/ },
         /^WebSocket connection to 'wss:\/\/[^']+\/ws\?[^']*' failed/,
         /^Service Worker registration blocked by Playwright$/,
       ],

@@ -40,8 +40,8 @@
 //! The data folder is `$FOHMIXER_DATA` (default: the working folder): the
 //! config `fohmixer-hub.toml`, `secrets/`, the layout, its backups and
 //! `hub-state.json`. Logging: `RUST_LOG` when set (e.g.
-//! `fohmixer_hub=debug`), else `fohmixer_hub=info`; an invalid `RUST_LOG`
-//! stops the start. SIGTERM or SIGINT (Windows: Ctrl-Break or Ctrl-C) stop
+//! `fohmixer_hub=debug`), else `fohmixer_hub::DEFAULT_LOG_FILTER`; an invalid
+//! `RUST_LOG` stops the start. SIGTERM or SIGINT (Windows: Ctrl-Break or Ctrl-C) stop
 //! it gracefully: open requests get up to 5 s, then it exits 0. Nothing is
 //! force-killed (spec I7).
 
