@@ -276,6 +276,8 @@ fn a_layout_is_read_until_it_is_on_screen_or_its_connection_ends() {
     c.closed();
     assert!(!c.lacks(first, 8), "its connection ended");
     let second = c.opened(1.0);
+    assert_eq!(c.socket(), second);
+    assert_ne!(first, second);
     c.hello(1.0);
     assert!(!c.lacks(first, 8), "another connection's number");
     assert!(c.lacks(second, 1));

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use fohmixer_proto::client::{CLOSE_RELOAD, ServerMsg};
 use fohmixer_proto::roles::Role;
-use futures_util::StreamExt as _;
+use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::json;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -112,6 +112,45 @@ fn both_sockets_close_when_their_login_is_over() {
         // Another login of the same role stays.
         assert_eq!(hub.status().await.clients, 1);
         drop(kept);
+        hub.stop().await;
+    });
+}
+
+#[test]
+fn a_page_slower_than_the_end_of_its_login_is_not_cut_off() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = TestHub::start(vec![], dir.path()).await;
+        let ended = hub.login_as(Role::Engineer).await;
+        let mut page = Client::connect(&hub.ws_url(), &ended).await.into_socket();
+        let (code, head, _) = exchange(hub.addr, "POST", "/api/logout", Some(&ended), None).await;
+        assert_eq!(code, 204, "{head}");
+        let over = |records: &[serde_json::Value]| {
+            records
+                .iter()
+                .any(|r| r["ev"] == "sock" && r["reason"] == "its login is over")
+        };
+        hub.events_until(SOON, over).await;
+        // The hub has let go of the page, which still says something and only
+        // then reads. A connection that is gone by now answers with a reset.
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            page.send(Message::text("late"))
+                .await
+                .expect("the hub still listens");
+        }
+        let closed = async {
+            let mut last = None;
+            while let Some(message) = page.next().await {
+                last = Some(message.expect("the socket is not cut off"));
+            }
+            last
+        };
+        let last = tokio::time::timeout(SOON, closed)
+            .await
+            .expect("it closes by itself");
+        assert!(matches!(last, Some(Message::Close(_))), "{last:?}");
         hub.stop().await;
     });
 }

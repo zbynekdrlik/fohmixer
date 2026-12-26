@@ -11,7 +11,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use super::super::reverb::tests::{answer, next_read, read_answered, settle, slot};
 use super::super::tests::{attach, offline_router, records, set_msg};
 use super::super::{Router, RouterMsg};
-use super::{PLACES_MAX_MS, Places, held_message};
+use super::{PLACES_MAX_MS, Places};
 use crate::live::client::LiveEvent;
 use crate::outbox::Outbox;
 
@@ -202,7 +202,8 @@ async fn a_write_meanwhile_is_refused_and_never_kept() {
             .collect();
         assert_eq!(acks.len(), 1, "{acks:?}");
         assert_eq!(acks[0].seq, seq);
-        assert_eq!(acks[0].error, Some(held_message("band")));
+        let why = "band is back, its tracks are being read";
+        assert_eq!(acks[0].error.as_deref(), Some(why));
     };
     router.handle(set_msg(1, "band", 1, 0.9));
     refused(&page, 1);

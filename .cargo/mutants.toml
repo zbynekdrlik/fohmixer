@@ -132,7 +132,12 @@ exclude_re = [
   # #184 added log_out (LOG OUT) beside logout, both through end_session
   # (the store stopped, the login shown); roles.spec.ts logs out and finds
   # the login, and that the cookie of before opens nothing (#321).
-  "fohmixer-ui/src/store/live\\.rs.*(replace|in) LiveStore::(new|start|stop|stopped|logout|log_out|end_session|connect|retry|show_layout|open_socket|watch|drop_socket|on_close|heard|on_text|on_binary|on_hello|on_instance|on_layout|apply|mark_pending|slots_of|mark_stale|forget_unwanted|send|send_text|send_sub|slot|slot_signal|set_wanted|cmd|finish|set_hub|range|fetch_ranges|fetch_range)( |$)",
+  # #329 added read_layout (a layout's fetch and its next attempt, on the
+  # tested Conn::lacks and Conn::takes), places_known (what the tested
+  # Places::known gives back, into take_instance and apply) and placed (a
+  # value through the tested Places::keep); mbc-link.spec.ts moves the MBC's
+  # tracks and watches every frame for a neighbour's value.
+  "fohmixer-ui/src/store/live\\.rs.*(replace|in) LiveStore::(new|start|stop|stopped|logout|log_out|end_session|connect|retry|show_layout|open_socket|watch|drop_socket|on_close|heard|on_text|on_binary|on_hello|on_instance|on_layout|read_layout|places_known|placed|apply|mark_pending|slots_of|mark_stale|forget_unwanted|send|send_text|send_sub|slot|slot_signal|set_wanted|cmd|finish|set_hub|range|fetch_ranges|fetch_range)( |$)",
   # store/live/live_down.rs (#178): a Live that is down, the store's glue,
   # one function at a time: word_of and instance_of (reads of the store's
   # signals), judging_slots (the wanted slots whose target judges_set, the
@@ -199,7 +204,9 @@ exclude_re = [
   # #314 added keep_back (the tested Intents::other_mixer with the page clock,
   # on the tested conn::other_mixer); mbc-link.spec.ts holds an unconfirmed
   # write across a switch of the MBC mixer and reads no write after it.
-  "fohmixer-ui/src/store/live/writes\\.rs.*(replace|in) LiveStore::(on_ack|resend|keep_back|set|set_each|set_together|sent_set|release|touch|intent_state|intent_view|live_value|note_intents)( |$)",
+  # #329 added forget_writes (keep_back, then the tested Intents::forget);
+  # mbc-link.spec.ts holds a finger on a fader while the tracks move.
+  "fohmixer-ui/src/store/live/writes\\.rs.*(replace|in) LiveStore::(on_ack|resend|keep_back|forget_writes|set|set_each|set_together|sent_set|release|touch|intent_state|intent_view|live_value|note_intents)( |$)",
   # store/live/deck.rs (#52): the Stream Deck's glue, one function at a time:
   # on_deck, on_deck_keys and on_deck_ack (the hub's messages into the
   # signals and the tested DeckWaiting), deck_view and deck_hello (the tab's

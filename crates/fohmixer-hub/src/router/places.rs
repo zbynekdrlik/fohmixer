@@ -112,9 +112,10 @@ pub(super) fn held_message(instance: &str) -> String {
 
 impl Router {
     /// `instance` connected: the pages wait until its strips' places are
-    /// known, unless the keeper knows them or no layout names strips.
+    /// known. Without a layout no strip has one: the keeper follows no
+    /// instance then, and one it does not follow is settled.
     pub(super) fn places_connected(&mut self, instance: &str) {
-        if self.layout_store.is_none() || self.reverb_settled(instance) {
+        if self.reverb_settled(instance) {
             return;
         }
         let number = self.places.hold(instance, Instant::now());
