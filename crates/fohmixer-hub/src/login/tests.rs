@@ -14,6 +14,7 @@ use wstack_login::{Host, Origin};
 
 use super::*;
 use crate::Hub;
+use crate::ws::tests::logged;
 
 /// The test PIN of a role.
 fn pin(role: Role) -> &'static str {
@@ -315,6 +316,38 @@ async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
     let error = hub.login.status().error.unwrap();
     assert_eq!(error, "the PINs cannot be read (invalid data)");
     hub.stop();
+}
+
+#[test]
+fn the_log_says_each_reason_once_and_when_it_is_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let pepper = dir
+        .path()
+        .join(crate::secrets::SECRETS_DIR)
+        .join(crate::pepper::PEPPER_FILE);
+    let login = dir.path().join(LOGIN_DIR);
+    std::fs::create_dir(pepper.parent().unwrap()).unwrap();
+    std::fs::create_dir(&login).unwrap();
+    std::fs::write(&pepper, "too short").unwrap();
+    let hash = r#"{"mbc": "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"}"#;
+    std::fs::write(login.join(PINS_FILE), hash).unwrap();
+    let (events, _records) = EventLog::channel(8);
+    let mut opened = None;
+    let first = logged(|| opened = Some(HubLogin::open(dir.path(), &events)));
+    let hub = opened.unwrap();
+    assert!(first.contains("does not hold a 32-byte pepper"), "{first}");
+    assert_eq!(logged(|| hub.try_open()), "", "the same again");
+    // Of the same kind for whoever asks, and another one for the log: it
+    // names the way out.
+    let told = hub.status();
+    std::fs::remove_file(&pepper).unwrap();
+    let second = logged(|| hub.try_open());
+    assert!(second.contains("start over"), "{second}");
+    assert_eq!(hub.status(), told);
+    std::fs::rename(login.join(PINS_FILE), login.join("aside")).unwrap();
+    let over = logged(|| hub.try_open());
+    assert!(over.contains("the login is open"), "{over}");
+    assert!(over.contains("pin set-engineer"), "{over}");
 }
 
 #[tokio::test]

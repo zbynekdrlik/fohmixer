@@ -74,7 +74,15 @@ pub struct HubLogin {
     events: EventLog,
     open: OnceLock<Open>,
     /// Why it is not open.
-    shut: Mutex<String>,
+    shut: Mutex<Why>,
+}
+
+#[derive(Default)]
+struct Why {
+    /// To whoever asks; it names no file.
+    told: String,
+    /// As the log has it.
+    logged: String,
 }
 
 impl HubLogin {
@@ -87,22 +95,27 @@ impl HubLogin {
             shut: Mutex::default(),
         };
         login.try_open();
-        if let Some(error) = login.status().error {
-            tracing::warn!("nobody can log in as the engineer: {error}");
-        }
         Arc::new(login)
     }
 
-    /// Tries to open it. The error line comes once for each reason.
+    /// Tries to open it. Each error is one line of the log, however often it
+    /// comes, and so is the end of it.
     fn try_open(&self) {
         match open(&self.data_dir, &self.events) {
-            Ok(open) => drop(self.open.set(open)),
+            Ok(open) => {
+                drop(self.open.set(open));
+                tracing::info!("the login is open");
+                if let Some(error) = self.status().error {
+                    tracing::warn!("nobody can log in as the engineer: {error}");
+                }
+            }
             Err((what, error)) => {
-                let why = format!("{what} ({}), the hub's log says more", error.kind());
+                let line = format!("nobody can log in, {what}: {error}");
                 let mut shut = self.shut();
-                if *shut != why {
-                    tracing::error!(%error, "{what}: nobody can log in");
-                    *shut = why;
+                if shut.logged != line {
+                    tracing::error!("{line}");
+                    shut.told = format!("{what} ({}), the hub's log says more", error.kind());
+                    shut.logged = line;
                 }
             }
         }
@@ -118,7 +131,7 @@ impl HubLogin {
         }
     }
 
-    fn shut(&self) -> MutexGuard<'_, String> {
+    fn shut(&self) -> MutexGuard<'_, Why> {
         self.shut.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -127,7 +140,7 @@ impl HubLogin {
     /// is told the same.
     pub fn status(&self) -> LoginStatus {
         let Some(open) = self.open.get() else {
-            let error = Some(self.shut().clone());
+            let error = Some(self.shut().told.clone());
             return LoginStatus {
                 pins: Vec::new(),
                 error,
@@ -268,7 +281,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>(login: Arc<HubLogin>) -> Router<
 
 async fn answer(State(login): State<Arc<HubLogin>>, request: Request) -> Response {
     let Some(open) = login.open.get() else {
-        let why = login.shut().clone();
+        let why = login.shut().told.clone();
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "LOGIN_SHUT", &why);
     };
     let Ok(answer) = open.routes.clone().oneshot(request).await;
