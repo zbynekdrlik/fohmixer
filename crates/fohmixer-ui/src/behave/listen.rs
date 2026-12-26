@@ -234,7 +234,8 @@ impl Listen {
     /// The audio socket opened: the wanted track is asked for, once its name
     /// is known.
     pub fn opened(&mut self) -> Vec<Act> {
-        self.is_open = true;
+        // Stopped meanwhile: this socket is closed already.
+        self.is_open = self.is_on();
         self.start()
     }
 
@@ -325,14 +326,15 @@ fn acts_of(acts: Vec<rules::Act>) -> Vec<Act> {
     acts.into_iter().map(Act::Line).collect()
 }
 
-/// For how many ms more a socket may say nothing, when it `has_spoken` or not
-/// and has been silent for `silent` ms; none when it is as good as closed. A
-/// browser is not always told that a connection is dead; the hub says at least
-/// every second that it is there.
+/// In how many ms to look again whether a socket still speaks, when it
+/// `has_spoken` or not and has been silent for `silent` ms; none when it is as
+/// good as closed. A browser is not always told that a connection is dead; the
+/// hub says at least every second that it is there. Its first word may come at
+/// any time, and from then on [`SILENT_MS`] count: never a longer wait.
 pub fn patience(has_spoken: bool, silent: f64) -> Option<u32> {
     let most = if has_spoken { SILENT_MS } else { OPENING_MS };
     let left = f64::from(most) - silent.max(0.0);
-    (left > 0.0).then_some(left.ceil() as u32)
+    (left > 0.0).then_some((left.ceil() as u32).min(SILENT_MS))
 }
 
 /// The column foot's line: what the page listens to, or why it does not hear

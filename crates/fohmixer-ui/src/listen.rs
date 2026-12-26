@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wstack_listen::play;
-use wstack_listen::rules::{self, AGAIN_MS, Phase, VOLUME, gain};
+use wstack_listen::rules::{self, AGAIN_MS, Phase, SILENT_MS, VOLUME, gain};
 
 use crate::behave::label::shown_label;
 use crate::behave::listen::{
@@ -82,6 +82,8 @@ struct Inner {
     resumers: Vec<WindowListenerHandle>,
     /// While the player runs.
     reports: Option<IntervalHandle>,
+    /// The turn whose question to the hub, who is logged in, is open.
+    asking: Option<u32>,
 }
 
 /// The page's listening (a context of `Surface`).
@@ -104,6 +106,7 @@ impl Listener {
                 stopped: false,
                 resumers: Vec::new(),
                 reports: None,
+                asking: None,
             }),
             view: RwSignal::new(view_of(&Listen::default())),
             volume: RwSignal::new(VOLUME),
@@ -122,6 +125,7 @@ impl Listener {
 
     /// The surface goes: the socket closes, the player stops.
     pub fn stop(self) {
+        self.report(None);
         let Some((socket, resumers, reports)) = self.inner.try_update_value(|i| {
             i.stopped = true;
             (
@@ -211,14 +215,17 @@ impl Listener {
     /// Runs one step of the machine (its acts and whatever else it
     /// returns), records it, shows it and carries out its acts.
     fn run<R>(self, what: &str, step: impl FnOnce(&mut Listen) -> (Vec<Act>, R)) -> Option<R> {
-        let (acts, out, view) = self.inner.try_update_value(|i| {
+        let (acts, out, view, before) = self.inner.try_update_value(|i| {
+            let before = i.machine.want().cloned();
             let (acts, out) = step(&mut i.machine);
-            (acts, out, view_of(&i.machine))
+            (acts, out, view_of(&i.machine), before)
         })?;
-        self.record(|phase, track| diag::trace::listen(dom::epoch_now(), what, phase, track));
+        self.record(None, |phase, track| {
+            diag::trace::listen(dom::epoch_now(), what, phase, track)
+        });
         self.show(view);
         for act in acts {
-            self.act(act);
+            self.act(act, before.as_ref());
         }
         Some(out)
     }
@@ -232,17 +239,24 @@ impl Listener {
             (*i.machine.phase() != before).then(|| view_of(&i.machine))
         });
         if let Some(Some(view)) = new {
-            self.record(|phase, track| {
+            self.record(None, |phase, track| {
                 diag::trace::listen(dom::epoch_now(), "sound", phase, track)
             });
             self.show(view);
         }
     }
 
-    fn record(self, event: impl FnOnce(&str, Option<(&str, &str)>) -> Value) {
+    /// An event of `heard`, else of the track wanted.
+    fn record(
+        self,
+        heard: Option<&Target>,
+        event: impl FnOnce(&str, Option<(&str, &str)>) -> Value,
+    ) {
         let _ = self.inner.try_with_value(|i| {
             let m = &i.machine;
-            let track = m.want().map(|t| (t.instance.as_str(), t.track.as_str()));
+            let track = heard
+                .or(m.want())
+                .map(|t| (t.instance.as_str(), t.track.as_str()));
             diag::record(&event(state_name(m.phase()), track));
         });
     }
@@ -253,25 +267,26 @@ impl Listener {
         }
     }
 
-    /// How the playing goes, for whoever reads afterwards why it was heard
-    /// badly.
-    fn report(self) {
+    /// How the playing of `heard` went, else how that of the track wanted
+    /// goes: for whoever reads afterwards why it was heard badly.
+    fn report(self, heard: Option<&Target>) {
         if let Some(stats) = play::stats() {
-            self.record(|phase, track| {
+            self.record(heard, |phase, track| {
                 diag::trace::listen_stats(dom::epoch_now(), phase, track, &stats)
             });
         }
     }
 
-    fn act(self, act: Act) {
+    /// `before`: the track wanted before the step that said so.
+    fn act(self, act: Act, before: Option<&Target>) {
         match act {
             Act::Line(rules::Act::Play) => {
                 play::start();
-                let reports = set_interval_with_handle(move || self.report(), REPORT).ok();
+                let reports = set_interval_with_handle(move || self.report(None), REPORT).ok();
                 let _ = self.inner.try_update_value(|i| i.reports = reports);
             }
             Act::Line(rules::Act::Silence) => {
-                self.report();
+                self.report(before);
                 let reports = self.inner.try_update_value(|i| i.reports.take()).flatten();
                 if let Some(reports) = reports {
                     reports.clear();
@@ -318,13 +333,21 @@ impl Listener {
 
     /// Opens the lost socket again, unless the login is over (#321): the
     /// hub would refuse it, an error on the console, and the surface goes
-    /// as soon as the hub's own socket has asked too.
+    /// as soon as the hub's own socket has asked too. An answer that does not
+    /// come, over a connection that died too, is not waited for.
     fn reopen(self, turn: u32) {
-        leptos::task::spawn_local(async move {
-            let who = wstack_login::page::who().await;
-            if !matches!(who, Ok(None)) && self.is_due(turn) {
+        let _ = self.inner.try_update_value(|i| i.asking = Some(turn));
+        let open = move |is_in: bool| {
+            let is_first = self
+                .inner
+                .try_update_value(|i| i.asking.take_if(|t| *t == turn).is_some());
+            if is_first == Some(true) && is_in && self.is_due(turn) {
                 self.open();
             }
+        };
+        set_timeout(move || open(true), Duration::from_millis(SILENT_MS.into()));
+        leptos::task::spawn_local(async move {
+            open(!matches!(wstack_login::page::who().await, Ok(None)));
         });
     }
 

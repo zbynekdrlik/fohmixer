@@ -123,6 +123,8 @@ impl Listening {
             return Next::Racked(outcome);
         }
         tokio::select! {
+            // After a write that waited long both are there: it was no silence.
+            biased;
             packet = newest(&mut self.rx) => Next::Packet(packet),
             () = sleep_until(self.last + NO_SOURCE), if !self.is_silent => Next::Silence,
         }

@@ -151,7 +151,7 @@ pub fn shared_ports(ports: impl IntoIterator<Item = u16>) -> u64 {
 }
 
 /// The Live set's name of an instance as its script told it now; none while
-/// it is unknown (the hub's `HubInner::set_name`).
+/// it is unknown (the hub's is `crate::set_name_of`).
 pub type SetNames = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// A [`SetNames`] that knows no set: the target keeps the name it started

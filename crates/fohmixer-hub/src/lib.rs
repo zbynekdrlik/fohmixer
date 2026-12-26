@@ -974,7 +974,7 @@ pub fn live_events(
 }
 
 /// The Live set's name of `instance` in `live` as its script told it; none
-/// while unknown or empty (`HubInner::set_name`, Listen's [`listen::SetNames`]).
+/// while unknown or empty (Listen's [`listen::SetNames`]).
 pub fn set_name_of(live: &BTreeMap<String, LiveHandle>, instance: &str) -> Option<String> {
     live.get(instance)
         .map(|live| live.snapshot().info.set_name)
