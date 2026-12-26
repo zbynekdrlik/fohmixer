@@ -3,7 +3,8 @@ name: mutation-full
 # Mutants on demand (copied from iemmixer @ 22372bc and adapted), never on a
 # schedule: the whole tree (/mutation-sweep), or what changed since a commit
 # (`since`; #326: the hub's changes no gate judged from 15.11. to
-# 26.12.2026). Survivors are reported in the `survivors` job and in the
+# 26.12.2026), or only the mutants a pattern names (`only`: the survivors of
+# a run again, once they have their tests). Survivors are reported in the `survivors` job and in the
 # uploaded mutants.out, and filed as test-quality issues; they do not fail
 # the run, a mutant that was not built for another reason than itself does.
 
@@ -16,6 +17,9 @@ on:
       packages:
         description: The crates
         default: fohmixer-proto fohmixer-hub fohmixer-ui fohmixer-tray
+      only:
+        description: Only mutants whose name matches this regex (empty = all)
+        default: ""
       first_shard:
         description: One run tests at most 256 shards; the next one starts here
         default: "0"
@@ -26,6 +30,7 @@ permissions:
 env:
   SINCE: ${{ inputs.since }}
   PACKAGES: ${{ inputs.packages }}
+  ONLY: ${{ inputs.only }}
 
 jobs:
   list:
@@ -60,6 +65,7 @@ jobs:
             git diff "${SINCE}...HEAD" -- '*.rs' > "$RUNNER_TEMP/since.diff"
             options+=(--in-diff "$RUNNER_TEMP/since.diff")
           fi
+          if [ -n "$ONLY" ]; then options+=(--re "$ONLY"); fi
           cargo mutants --list "${options[@]}" > "$RUNNER_TEMP/mutants.txt"
           count="$(wc -l < "$RUNNER_TEMP/mutants.txt")"
           python3 - "$count" >> "$GITHUB_OUTPUT" <<'PY'
@@ -119,6 +125,7 @@ jobs:
             git diff "${SINCE}...HEAD" -- '*.rs' > "$RUNNER_TEMP/since.diff" || exit 1
             options+=(--in-diff "$RUNNER_TEMP/since.diff")
           fi
+          if [ -n "$ONLY" ]; then options+=(--re "$ONLY"); fi
           # In the checkout itself, --timeout 360: as ci.yml's gate.
           cargo mutants --in-place --baseline=skip --timeout 360 --shard "${SHARD}/${SHARDS}" "${options[@]}" \
             "${packages[@]}" --all-features -- --all-targets
