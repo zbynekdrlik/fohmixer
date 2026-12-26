@@ -168,14 +168,19 @@ test.describe("The mics' input trims", () => {
       [390, 844],
     ]) {
       await page.setViewportSize({ width, height });
-      await expect(hint).toBeVisible();
       const why = `${width} x ${height}`;
+      const place = (label: string) => strip(page, label).getByTestId("fader").boundingBox();
+      // Laid out for the new size: a phone held upright mounts the strips anew
+      // a moment after the resize, and meanwhile they are off the screen or gone.
+      await expect
+        .poll(async () => {
+          const [one, two] = [await place("Vox 1"), await place("Vox 2")];
+          if (!one || !two || two.x + two.width > width) return "not laid out";
+          return [one.y - two.y, one.height - two.height];
+        }, `${why}: the fader keeps its place and height`)
+        .toEqual([0, 0]);
+      await expect(hint).toBeVisible();
       await fits(off.locator(".strip-zone"), ".trim-hint, .lufs, .group-side, .strip-set, .scale span, .strip-sel-word", why);
-      const place = async (label: string) => {
-        const box = (await strip(page, label).getByTestId("fader").boundingBox())!;
-        return [box.y, box.height];
-      };
-      expect(await place("Vox 1"), `${why}: the fader keeps its place and height`).toEqual(await place("Vox 2"));
     }
   });
 
