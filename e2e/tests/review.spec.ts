@@ -39,7 +39,8 @@ function reviewedLayout(): any {
     binding: { instance, anchor: { kind: "track", name } },
   });
   const controls = [
-    ...[1, 2, 3, 4, 5].map((n) => strip(`VOX ${n}`, "band", { lufs: { target: -25 } })),
+    // Named: the number at a track's name is no part of its strip's label.
+    ...[1, 2, 3, 4, 5].map((n) => strip(`VOX ${n}`, "band", { label: `VOX ${n}`, lufs: { target: -25 } })),
     ...["VOCALS", "BAND", "REVERB"].map((name) => strip(name, "band")),
     strip("BACKING", "band", { lufs: {} }),
     strip("PA", "master"),
@@ -299,6 +300,21 @@ test.describe("The recordings' page", () => {
     await expect(who(page, "VOX 1")).toHaveCount(0);
     await expect(page.locator('[data-testid="move"].now')).toHaveText("1:41BACKING0.0 → +3.0HAND");
     await expect(page.getByTestId("wall")).toHaveText(/ · 10:06:(1[789]|2\d)$/);
+    // A mic at its input, below and at its target; the backing after its fader.
+    const loud = (label: string) => strip(page, label).getByTestId("lufs");
+    await expect(loud("VOX 2")).toHaveText(/^−(29\.[89]|30\.\d)$/);
+    await expect(loud("VOX 2")).toHaveAttribute("data-kind", "in");
+    await expect(loud("VOX 4")).toHaveText(/^−2[56]\.\d$/);
+    await expect(loud("BACKING")).toHaveText(/^−1[23]\.\d$/);
+    await expect(loud("BACKING")).toHaveAttribute("data-kind", "out");
+    await expect(strip(page, "PA")).not.toHaveAttribute("data-lufs");
+    // Each in its colour of the mixer; one without a colour is grey.
+    const colour = (label: string) =>
+      strip(page, label).getByTestId("mute").evaluate((el) => (el as HTMLElement).style.getPropertyValue("--tc"));
+    expect(await colour("VOX 1")).toBe("#de8a4e");
+    expect(await colour("VOX 2")).toBe("#4bb3a6");
+    expect(await colour("PA")).toBe("#d6b24e");
+    expect(await colour("REVERB")).toBe("#73738a");
 
     // Back to the beginning: everything stands as it stood.
     await seek(page, 2);
