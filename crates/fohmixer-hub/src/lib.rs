@@ -2153,6 +2153,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_stop_waits_for_the_recordings_last_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::defaults(dir.path());
+        config.instances.clear();
+        let hub = Hub::start(config).unwrap();
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = Arc::clone(&closed);
+        *hub.review_task.lock().unwrap() = Some(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+        }));
+        hub.stop();
+        hub.review_stopped().await;
+        assert!(closed.load(std::sync::atomic::Ordering::Relaxed));
+        // A hub without the recording has nothing to wait for.
+        hub.review_stopped().await;
+    }
+
+    #[tokio::test]
     async fn the_stop_waits_for_the_companion_task_to_remove_its_device() {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
