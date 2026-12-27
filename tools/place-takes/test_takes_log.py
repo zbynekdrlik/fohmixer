@@ -125,6 +125,11 @@ class Ends(unittest.TestCase):
         later = fire() | {"ts": 2 + LOSS_MS}
         self.assertIsNone(ends(lost, later, measured(), ended())[KEY].doubt)
 
+    def test_a_take_ran_from_the_fire_of_its_slot(self):
+        rest = [measured() | {"ts": 1_800}, ended() | {"ts": 9_000}]
+        self.assertEqual(ends(fire() | {"ts": 1_000}, *rest)[KEY].ran, (1_000, 9_000))
+        self.assertEqual(ends(*rest)[KEY].ran, (0, 9_000), "its fire was not read")
+
     def test_a_take_tells_where_the_vocal_tracks_were_while_it_ran(self):
         def vocals(*records):
             return ends(*records)[KEY].vocals

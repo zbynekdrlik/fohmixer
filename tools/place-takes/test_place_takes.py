@@ -121,7 +121,7 @@ class Placing(unittest.TestCase):
         self.files = 0
 
     def file(self, made):
-        """A recording on the disk, finished at ``made``."""
+        """A recording on the disk, its file made at ``made``."""
         self.files += 1
         path = os.path.join(self.folder, f"take {self.files}.wav")
         with open(path, "wb"):
@@ -167,7 +167,7 @@ class Placing(unittest.TestCase):
                     key = (helper.name, i, "001 One", 100.0)
                     ran = (TEN + i * 60_000, TEN + i * 60_000 + 50_000)
                     self.ends[key] = self.ends[key]._replace(ran=ran, vocals=(0, 2))
-                    os.utime(helper.clip_slots[i].clip.file_path, (ran[0] / 1000,) * 2)
+                    os.utime(helper.clip_slots[i].clip.file_path, (ran[0] / 1000 - 60,) * 2)
                 read = {0: first, 2: second}
                 f.write(heard(ran[0], {n: v for n, v in read.items() if v is not None}))
         return Loudness(self.folder, "band", Follower())
@@ -962,7 +962,7 @@ class Command(unittest.TestCase):
         tracks = {"ev": "takes", "ts": TEN - 1, "step": "tracks", "vocals": [0]}
         with open(log, "w", encoding="utf-8") as f:
             f.writelines(json.dumps(r) + "\n" for r in [tracks, *records])
-        os.utime(os.path.join(self.folder, "a.wav"), (TEN / 1000 + 9,) * 2)
+        os.utime(os.path.join(self.folder, "a.wav"), (TEN / 1000 - 90,) * 2)
         path = os.path.join(self.folder, "lufs", "lufs-2026-12-27.jsonl")
         with open(path, "w", encoding="utf-8") as f:
             f.write(heard(TEN, {0: -48}))
