@@ -11,6 +11,7 @@ use fohmixer_hub::day_files::{date_of, file_name};
 use fohmixer_hub::review::keep::{self, name_of};
 use fohmixer_hub::review::opus_file::{OpusFile, SILENCE};
 use fohmixer_hub::rules::lufs::history::{MinuteLine, PointMinute, encode};
+use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::layout::FaderLaw;
 use fohmixer_proto::review::reads::{DayPart, ReviewDays, ReviewLooks, ReviewSongs};
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewSong};
@@ -127,7 +128,7 @@ async fn range(addr: SocketAddr, login: &str, path: &str, range: &str) -> (u16, 
 }
 
 #[tokio::test]
-async fn a_review_login_reads_the_day_its_songs_and_a_recording() {
+async fn the_engineers_login_reads_the_day_its_songs_and_a_recording() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(folder(dir.path())).unwrap();
     let at = noon();
@@ -175,7 +176,7 @@ async fn a_review_login_reads_the_day_its_songs_and_a_recording() {
     .unwrap();
 
     let hub = hub(dir.path(), true).await;
-    let login = hub.login_as(Role::Review).await;
+    let login = hub.login_as(Role::Engineer).await;
     let get = |path: String| {
         let (addr, login) = (hub.addr, login.clone());
         async move { http(addr, "GET", &path, Some(&login), None).await }
@@ -278,8 +279,6 @@ async fn a_review_login_reads_the_day_its_songs_and_a_recording() {
     let mbc = hub.login_as(Role::Mbc).await;
     let (code, body) = http(hub.addr, "GET", &path, Some(&mbc), None).await;
     assert_eq!((code, &body["code"]), (403, &json!("ROLE")));
-    let (code, _) = hub.get("/api/review/days").await;
-    assert_eq!(code, 200, "the engineer's login reads it too");
     let (code, _) = http(hub.addr, "POST", "/api/review/days", Some(&login), None).await;
     assert_eq!(code, 405, "nothing is written");
     hub.stop().await;
@@ -300,4 +299,25 @@ async fn a_hub_that_records_nothing_has_no_days() {
     let (code, _) = hub.get(&format!("/api/review/sound?file={file}")).await;
     assert_eq!(code, 404);
     hub.stop().await;
+}
+
+/// Whether a page of `role` is told that there are recordings to look over.
+async fn told(hub: &TestHub, role: Role) -> bool {
+    match hub.client_as(role).await.hello {
+        ServerMsg::Hello { review, .. } => review,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_engineers_page_hears_that_the_hub_keeps_recordings() {
+    let dir = tempfile::tempdir().unwrap();
+    let recording = hub(dir.path(), true).await;
+    assert!(told(&recording, Role::Engineer).await);
+    assert!(!told(&recording, Role::Mbc).await, "it may not read them");
+    recording.stop().await;
+    let dir = tempfile::tempdir().unwrap();
+    let without = hub(dir.path(), false).await;
+    assert!(!told(&without, Role::Engineer).await);
+    without.stop().await;
 }

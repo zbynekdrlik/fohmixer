@@ -9,8 +9,7 @@
 //! `role::route_role` (the table `role::API_PATHS` lists them), enforced by
 //! `role::role_gate` on every matched API route, so a route added without a decision is refused to
 //! everyone; an MBC login gets 403 `ROLE` on an engineer-only route, and
-//! its layout and status hold only the Live set `mbc`; a review login (#320)
-//! gets it on every route but the recordings' ([`review`]).
+//! its layout and status hold only the Live set `mbc`.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -520,7 +519,7 @@ mod tests {
     use fohmixer_proto::roles::Role;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
-    use wstack_login::{LOGIN, LOGOUT, SESSION};
+    use wstack_login::LOGOUT;
 
     /// The router as a LAN client reaches it: the peer address the
     /// listener inserts (`ConnectInfo`; without one the Access check takes
@@ -927,7 +926,7 @@ mod tests {
             .copied()
             .filter(|p| route_role(p) == Some(RouteAccess::EngineerOnly))
             .collect();
-        assert_eq!(engineer_only.len(), 4);
+        assert_eq!(engineer_only.len(), 9);
         for path in engineer_only {
             for request in [Request::get(path), Request::post(path)] {
                 let response = send_as(&hub, Role::Mbc, request).await;
@@ -973,19 +972,6 @@ mod tests {
                         opened.push(*path);
                     }
                 }
-            }
-            if role == Role::Review {
-                let recordings = [
-                    review::DAYS,
-                    review::SONGS,
-                    review::HISTORY,
-                    review::SOUND,
-                    review::LOOKS,
-                ];
-                let mut only = vec!["/api/version", "/api/client-error", "/api/client-report"];
-                only.extend([LOGIN, SESSION, "/api/auth"]);
-                only.extend(recordings);
-                assert_eq!(opened, only);
             }
         }
         hub.stop();

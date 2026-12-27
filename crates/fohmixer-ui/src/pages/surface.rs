@@ -25,7 +25,7 @@ use leptos::html;
 use leptos::prelude::*;
 use serde_json::json;
 
-use crate::app::version_text;
+use crate::app::{Place, Turn, version_text};
 use crate::arrange::{
     Arrangement, Cell, GroupLabel, Item, LineKey, METRICS, PageModel, Shift, Side, Sides,
     arrange_in, items, narrow, pager_on_right, px_value, rooms, thin_line,
@@ -826,8 +826,9 @@ fn TabBar(
             }
         })
         .collect_view();
-    // The Stream Deck's tab (#52), AbleSet's (#90), iemmixer's (#166), then
-    // Presenter's (#90) end the pages' bar, each from a hub with one.
+    // The Stream Deck's tab (#52), AbleSet's (#90), iemmixer's (#166),
+    // Presenter's (#90), then the recordings' (#320) end the pages' bar, each
+    // from a hub with one.
     let extra_tabs = (level == 0).then(|| {
         let has_deck = move || nav.store.deck.with(Option::is_some);
         let has_ableset = move || nav.store.ableset.with(Option::is_some);
@@ -838,11 +839,13 @@ fn TabBar(
                 .try_with(Option::is_some)
                 .unwrap_or(false)
         };
+        let has_recordings = move || nav.store.review.try_get().unwrap_or(false);
         view! {
             <Show when=has_deck><DeckTab /></Show>
             <Show when=has_ableset><AbleSetTab /></Show>
             <Show when=has_iem><IemTab /></Show>
             <Show when=has_presenter><PresenterTab /></Show>
+            <Show when=has_recordings><ReviewTab /></Show>
         }
     });
     // No tab takes the key: it ends the bar in a row of its own (#212).
@@ -1087,6 +1090,27 @@ fn PresenterTab() -> impl IntoView {
             <Show when=offline>
                 <i class="presenter-dot" data-testid="presenter-dot"></i>
             </Show>
+        </button>
+    }
+}
+
+/// The way to the recordings of the band's mix (#320), the list's last row:
+/// a page in the mixer's place, not a pane beside its faders, so it is never
+/// the one lit.
+#[component]
+fn ReviewTab() -> impl IntoView {
+    let turn = expect_context::<Turn>();
+    // A tab owns its touches (#43 PR G); it writes no key.
+    let no_keys: Vec<String> = Vec::new();
+    view! {
+        <button
+            type="button"
+            class="tab extra-tab review-tab"
+            use:owns_touches=no_keys
+            data-testid="review-tab"
+            on:pointerdown=move |_| turn.to(Place::Review)
+        >
+            "REVIEW"
         </button>
     }
 }
