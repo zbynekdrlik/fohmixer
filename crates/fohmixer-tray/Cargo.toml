@@ -22,7 +22,7 @@ toml = { version = "1", default-features = false, features = ["std", "serde", "p
 # The icon beside the clock (#323), as in our other programs with one: its
 # menu, one in a session, the clipboard, the browser, the question to the hub.
 # Not on Linux, where it needs GTK.
-wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.9.2" }
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.13.0" }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
