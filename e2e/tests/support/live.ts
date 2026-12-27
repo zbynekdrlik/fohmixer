@@ -861,9 +861,14 @@ export async function runCheck(page: Page) {
  * timed inside the page: the fader's double tap wants its releases 50–250 ms
  * apart, which two real clicks cannot hit in both engines. The taps are the
  * same pointer events a finger sends (the WebKit multi-touch path sends them too).
+ * First it waits until a touch just before can be no first tap any more (250 ms
+ * from its release): a scripted drag that is back where it began within 200 ms
+ * is one, the double tap was then complete at the first of these two, and the
+ * second stopped the glide (#321, the run of 2.8.0 on master).
  */
 export async function doubleTap(control: Locator, gapMs = 100) {
   await dispatchPointer(control, [
+    { wait: 260 },
     { type: "pointerdown" },
     { wait: 20 },
     { type: "pointerup" },
