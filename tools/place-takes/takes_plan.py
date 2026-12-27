@@ -39,7 +39,7 @@ class Take:
     start_marker: float = 0.0
     end: float = 0.0
     file: str | None = None
-    # When its recording was finished (the time of its file), if known.
+    # When it was recorded (the time of its file), if known.
     made: float | None = None
 
 
@@ -198,14 +198,15 @@ def _after(laid, take, start, end, changes):
     return sorted([*clips, *rests, copy], key=lambda clip: clip.start)
 
 
-def decide(helper, takes, laid, ends, replace=False):
+def decide(helper, takes, laid, ends, replace=False, unheard=False):
     """The verdicts of one helper track's takes over the clips ``laid`` on
     its vocal track, in the order of their starts; the ones left come last.
     With ``replace`` a take that can be placed replaces what lies in its
     range; ``changes`` then counts on the ones before it being placed. They
     then go in the order they were recorded (``made``), the later one over
     the earlier, as arrangement record did, and none goes over a clip that is
-    not known to be older. A take in which nobody sang counts for nothing."""
+    not known to be older. A take in which nobody sang counts for nothing;
+    one of which that is not known goes over another only with ``unheard``."""
     spans, left = {}, []
     for i, take in enumerate(takes):
         ended = ends.get(key_of(helper, take))
@@ -286,6 +287,14 @@ def decide(helper, takes, laid, ends, replace=False):
             leave("it ends on a whole beat: that may be its old loop's end, not the recording's")
         else:
             changes = overwritten(planned, start, end)
+            if changes and ends[key_of(helper, take)].unheard and not unheard:
+                first = changes[0].clip
+                leave(
+                    f"{first.name!r} lies there ({first.start:.3f} to {first.end:.3f}), and "
+                    "whether anybody sang in this take is not known: listen to it, then "
+                    "--unheard-too"
+                )
+                continue
             planned = _after(planned, take, start, end, changes)
             verdicts.append(Verdict(take, PLACE, start, end, cut, changes))
     return verdicts + left
