@@ -35,6 +35,7 @@ use crate::{Assets, Hub};
 pub mod answer;
 pub mod automation_gate;
 pub mod before;
+pub mod happening;
 pub mod lufs;
 pub mod review;
 pub mod role;
@@ -403,6 +404,7 @@ pub fn api_routes(hub: Hub) -> Router<Hub> {
             post(scene::post_scene).layer(DefaultBodyLimit::max(1_024)),
         )
         .route(stream_proof::PATH, get(stream_proof::get_stream_proof))
+        .route(happening::PATH, get(happening::get_happening))
         .route(
             fohmixer_proto::usage::USAGE_PATH,
             // 64 KiB, a literal for cargo-mutants: 200 uses of about 200

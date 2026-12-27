@@ -256,6 +256,14 @@ pub struct HubInner {
     /// /api/mbc/stream-proof` only; none: that route takes the automation
     /// token alone.
     pub stream_proof_token: Option<automation::AutomationToken>,
+    /// The token of `GET /api/happening` (#334), which opens that route
+    /// only; none: nobody reads what goes on.
+    pub happening_token: Option<automation::AutomationToken>,
+    /// What goes on in the hall, as the router tells it (#334); none
+    /// without `[happening]`.
+    pub happening: Option<tokio::sync::watch::Receiver<fohmixer_proto::happening::Happening>>,
+    /// The ration of its refusals.
+    pub happening_refusals: Mutex<ration::Ration>,
     /// The ration of the scene requests' refusal lines and records.
     pub scene_refusals: Mutex<ration::Ration>,
     /// The MBC stream proofs (#267, `GET /api/mbc/stream-proof`): the last
@@ -554,6 +562,10 @@ impl HubInner {
             takes: router.takes,
             review: self.review.as_ref().map(|r| r.status()),
             follow: self.follow.status(),
+            happening: router.happening.map(|mut happening| {
+                happening.token = self.happening_token.is_some();
+                happening
+            }),
             stream_proof: fohmixer_proto::client::StreamProofStatus {
                 automation: self.automation.is_some(),
                 read_only: self.stream_proof_token.is_some(),
@@ -711,9 +723,9 @@ impl Hub {
             policy = %revision,
             "hub started"
         );
-        // The automation token (#207) and the stream proof's read-only
-        // token (#274): read at the start; a token that cannot be read
-        // never stops the hub, it runs without it.
+        // The automation token (#207) and the read-only tokens of the stream
+        // proof (#274) and of what goes on (#334): read at the start; a
+        // token that cannot be read never stops the hub, it runs without it.
         let secrets_dir = config.data_dir.join(secrets::SECRETS_DIR);
         let read_token = |kind| {
             let (token, warning) = automation::usable(kind, automation::load(kind, &secrets_dir));
@@ -723,11 +735,16 @@ impl Hub {
             token
         };
         let automation = read_token(automation::AUTOMATION);
-        let (stream_proof_token, same) =
-            automation::read_only_apart(automation.as_ref(), read_token(automation::STREAM_PROOF));
-        if let Some(same) = same {
-            tracing::warn!("{same}");
-        }
+        let read_only = |kind| {
+            let (token, same) =
+                automation::read_only_apart(kind, automation.as_ref(), read_token(kind));
+            if let Some(same) = same {
+                tracing::warn!("{same}");
+            }
+            token
+        };
+        let stream_proof_token = read_only(automation::STREAM_PROOF);
+        let happening_token = read_only(automation::HAPPENING);
         let mut router = router::Router::new(
             live.clone(),
             hub_state,
@@ -785,6 +802,13 @@ impl Hub {
             let (tx, rx) = mpsc::unbounded_channel();
             router = router.with_review(cfg.clone(), tx);
             review_heard = Some((cfg.clone(), rx));
+        }
+        // What goes on in the hall (#334), for whoever reads it.
+        let mut happening = None;
+        if let Some(cfg) = &config.happening {
+            let (tx, rx) = tokio::sync::watch::channel(Default::default());
+            router = router.with_happening(cfg.clone(), tx);
+            happening = Some(rx);
         }
         tokio::spawn(router.run(router_rx));
         // The instance link (#184, `[link]`): its LUFS tap and its server,
@@ -942,6 +966,9 @@ impl Hub {
             router: router_tx,
             automation,
             stream_proof_token,
+            happening_token,
+            happening,
+            happening_refusals: Mutex::new(ration::Ration::default()),
             scene_refusals: Mutex::new(ration::Ration::default()),
             stream_proofs: stream_proof::StreamProofs::default(),
             next_client: AtomicU64::new(1),

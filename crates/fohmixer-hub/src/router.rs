@@ -79,6 +79,8 @@ mod claps;
 #[path = "router/deck.rs"]
 mod deck;
 mod eq;
+#[path = "router/happening.rs"]
+mod happening;
 mod iem;
 #[path = "router/links.rs"]
 mod links;
@@ -768,6 +770,8 @@ pub struct RouterStatus {
     pub claps: fohmixer_proto::claps::ClapsStatus,
     /// The vocal takes (#299); none without `[takes]`.
     pub takes: Option<fohmixer_proto::takes::TakesStatus>,
+    /// What goes on in the hall (#334); none without `[happening]`.
+    pub happening: Option<fohmixer_proto::happening::HappeningStatus>,
     pub clients: usize,
     pub unresolved: Vec<Unresolved>,
 }
@@ -859,6 +863,8 @@ pub struct Router {
     takes: Option<takes::TakesIo>,
     /// The recording of the band's mix (#320); none without `[review]`.
     review: Option<review::ReviewIo>,
+    /// What goes on in the hall (#334); none without `[happening]`.
+    happening: Option<happening::HappeningIo>,
     /// The mics' input trims and their verdicts (#319).
     trim: trim::TrimIo,
     /// Every instance's transport (#104, D18), by instance.
@@ -996,6 +1002,7 @@ impl Router {
             claps: claps::ClapsIo::default(),
             takes: None,
             review: None,
+            happening: None,
             trim: trim::TrimIo::default(),
             state,
             transport,
@@ -1093,6 +1100,7 @@ impl Router {
                 self.marks_attach::<fohmixer_proto::mute_alarms::MuteAlarmsDoc>(&outbox);
                 self.marks_attach::<fohmixer_proto::mute_guards::MuteGuardsDoc>(&outbox);
                 self.scenes_attach(&outbox);
+                self.happening_attach(&outbox);
                 self.claps_attach(&outbox);
                 if self.layout_rev > 0 {
                     outbox.layout(self.layout_rev);
@@ -1336,6 +1344,7 @@ impl Router {
                     scenes: self.scenes_status(),
                     claps: self.claps_status(std::time::Instant::now()),
                     takes: self.takes_status(),
+                    happening: self.happening_status(),
                     clients: self.clients.len(),
                     unresolved: self.names.unresolved(),
                 });

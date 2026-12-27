@@ -211,6 +211,7 @@ pub fn outbound(role: Role, msg: ServerMsg) -> Option<ServerMsg> {
         | ServerMsg::Reverb(_)
         | ServerMsg::Autotune(_)
         | ServerMsg::Rec(_)
+        | ServerMsg::Happening { .. }
         | ServerMsg::Claps(_) => None,
     }
 }

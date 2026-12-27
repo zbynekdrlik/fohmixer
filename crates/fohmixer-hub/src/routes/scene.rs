@@ -28,6 +28,7 @@ use serde_json::json;
 use super::automation_gate::{self, Gate, Refusal};
 use crate::Hub;
 use crate::access::{self, Origin};
+use crate::automation::AUTOMATION;
 use crate::router::RouterMsg;
 use crate::routes::{bearer, error_response};
 
@@ -62,7 +63,7 @@ impl Refused {
     /// Its answer.
     pub fn response(&self) -> Response {
         match self {
-            Refused::Gate(gate) => gate.response(),
+            Refused::Gate(gate) => gate.response(AUTOMATION),
             Refused::Body(why) => error_response(StatusCode::BAD_REQUEST, "BAD_SCENE", why),
         }
     }

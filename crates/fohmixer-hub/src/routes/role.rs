@@ -18,7 +18,7 @@ use fohmixer_proto::roles::Role;
 use wstack_login::{LOGIN, LOGOUT, SESSION};
 
 use crate::Hub;
-use crate::routes::{error_response, review};
+use crate::routes::{error_response, happening, review};
 
 /// Who may call an API route (#184).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,8 @@ pub enum RouteAccess {
     /// The engineer's login only: an MBC login gets 403 `ROLE`.
     EngineerOnly,
     /// No login: the handler checks the automation token itself (#207,
-    /// `POST /api/scene`; #267, `GET /api/mbc/stream-proof`).
+    /// `POST /api/scene`; #267, `GET /api/mbc/stream-proof`; #334, `GET
+    /// /api/happening`).
     Automation,
 }
 
@@ -58,6 +59,7 @@ pub const API_PATHS: &[&str] = &[
     "/api/trim/days",
     "/api/scene",
     "/api/mbc/stream-proof",
+    happening::PATH,
     "/api/ui-usage",
     "/api/ui-usage/summary",
     review::DAYS,
@@ -89,7 +91,7 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
         review::DAYS | review::SONGS | review::HISTORY | review::SOUND | review::LOOKS => {
             Some(RouteAccess::Review)
         }
-        "/api/scene" | "/api/mbc/stream-proof" => Some(RouteAccess::Automation),
+        "/api/scene" | "/api/mbc/stream-proof" | happening::PATH => Some(RouteAccess::Automation),
         _ => None,
     }
 }
@@ -211,6 +213,7 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
             claps: Default::default(),
             takes: None,
             review: None,
+            happening: None,
             follow: None,
             // Whether a token is set, never a value: the MBC sees it too.
             stream_proof: status.stream_proof,

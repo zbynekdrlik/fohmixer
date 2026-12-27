@@ -698,6 +698,13 @@ pub enum ServerMsg {
         #[serde(default)]
         live: bool,
     },
+    /// What goes on in the hall and since when (the hub's UTC ms), as the
+    /// hub tells the program that mixes the stream (#334), at attach and at
+    /// every change; sent only by a hub with `[happening]`.
+    Happening {
+        kind: crate::happening::HappeningKind,
+        since_ms: i64,
+    },
     /// A message of a newer hub that this page does not know (#90 B3): any
     /// other `type` reads as this, and the page ignores it, so a new
     /// message never breaks an older page.
@@ -1787,6 +1794,10 @@ pub struct HubStatus {
     /// nobody (and in an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowStatus>,
+    /// What goes on in the hall, as last told (#334); none without
+    /// `[happening]` (and in an older hub's answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub happening: Option<crate::happening::HappeningStatus>,
     /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
     /// defaults in an older hub's answer.
     #[serde(default)]

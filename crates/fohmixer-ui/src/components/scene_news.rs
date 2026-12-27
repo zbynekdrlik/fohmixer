@@ -4,11 +4,13 @@
 //! page's local time) and the mixer's edge flashing green once for a scene
 //! that came while the page was open and moved a fader (`scene-flash`, a
 //! layer over the surface that takes no touch; `scenes.css`). The texts and
-//! the flash's decision are `behave::scenes`.
+//! the flash's decision are `behave::scenes`. Under the scene's line the one
+//! of what goes on (#334, the owner's approved mockup
+//! `docs/mockups/happening-v1.html`): `now speech · HH:MM`.
 
 use leptos::prelude::*;
 
-use crate::behave::scenes::foot_text;
+use crate::behave::scenes::{foot_text, now_text};
 use crate::store::LiveStore;
 
 /// The page's local hours and minutes of a hub UTC ms.
@@ -38,6 +40,23 @@ pub fn SceneLine() -> impl IntoView {
                     </div>
                 }
             })
+    }
+}
+
+/// The foot's line of what goes on, for a hub that says it: empty while
+/// neither goes on, its place kept, so no key above it ever moves.
+#[component]
+pub fn NowLine() -> impl IntoView {
+    let store = expect_context::<LiveStore>();
+    move || {
+        store.happening.try_get().flatten().map(|(kind, since_ms)| {
+            let (h, m) = local_hours_minutes(since_ms as f64);
+            view! {
+                <div class="scene-line now-line" data-testid="now-line">
+                    {now_text(kind, h, m)}
+                </div>
+            }
+        })
     }
 }
 

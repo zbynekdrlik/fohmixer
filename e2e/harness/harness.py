@@ -130,6 +130,11 @@ what only the harness can do:
                                          ``[takes]`` (#299: the tracks of the site
                                          ``takes``, ``/host/band/start``), and the
                                          hub restarted; {"takes": what it now holds}
+    POST /hub/happening {"on": <bool>}   the hub's config with or without
+                                         ``[happening]`` (#334: the band's strips
+                                         ``Vox 1`` for speech, ``Vocals`` for music,
+                                         lufs.spec.ts's), and the hub restarted;
+                                         {"happening": what it now holds}
     POST /hub/trim {"files": {NAME: T}}  the hub's kept input trims (#319, its
                                          ``trim`` folder) replaced whole by these
                                          files while the hub is stopped, then the
@@ -283,6 +288,12 @@ pairs = [
     { vocal = "Vox 2", helper = "Vox 2 REC take" },
 ]
 """
+# What goes on in the hall (#334), by two loudness strips of lufs.spec.ts.
+HAPPENING_TABLE = """[happening]
+speech = [{ instance = "band", label = "Vox 1" }]
+music = [{ instance = "band", label = "Vocals" }]
+songs = "band"
+"""
 TIMELINE = os.path.join(REPO, "tools", "forensics", "timeline.py")
 # The longest a timeline run may take (it reads the window's day files only).
 TIMELINE_S = 120
@@ -331,6 +342,7 @@ def hub_config(
     listen=None,
     takes=False,
     review=None,
+    happening=False,
 ):
     """The hub's ``fohmixer-hub.toml`` for the two hosts (layout polled fast) and
     the Pro-Q 4 screen on the simulated window backend (#71 PR E), with the
@@ -346,7 +358,8 @@ def hub_config(
     (#184), and ``[listen]`` on ``listen`` (its port) when given (#210: the
     band host's SimLive Listen devices; they ask this hub's ``http_port``
     whether they are selected), and ``[takes]`` for the site ``takes`` when
-    asked (#299), and ``review``, the text of ``[review]`` (#320)."""
+    asked (#299), and ``review``, the text of ``[review]`` (#320), and
+    ``[happening]`` when asked (#334)."""
     text = (
         f"http_port = {http_port}\n"
         'layout = "layout.json"\n'
@@ -388,6 +401,8 @@ def hub_config(
         text += TAKES_TABLE
     if review:
         text += review
+    if happening:
+        text += HAPPENING_TABLE
     return text
 
 
@@ -949,6 +964,8 @@ class Harness:
         self.takes_on = False
         # [review] (#320): off, and no recording, until a test asks for it.
         self.review_on = False
+        # [happening] (#334): off until a test asks for it.
+        self.happening_on = False
         self.presenter_fake = None
         if args.fake_presenter_port is not None:
             self.presenter_fake = fake_presenter.Child(args.fake_presenter_port)
@@ -1026,6 +1043,7 @@ class Harness:
                     self.listen,
                     self.takes_on,
                     review_files.config(self.data) if self.review_on else None,
+                    self.happening_on,
                 )
             )
 
@@ -1074,6 +1092,15 @@ class Harness:
         if self.hub is not None:
             self.hub.restart(False)
         return self.takes_on
+
+    def set_happening(self, on):
+        """The hub's config with or without ``[happening]`` (#334), the hub
+        restarted when there is one; answers what it now holds."""
+        self.happening_on = bool(on)
+        self.write_config()
+        if self.hub is not None:
+            self.hub.restart(False)
+        return self.happening_on
 
     def set_review(self, on):
         """The hub's config with ``[review]`` and the test's recordings
@@ -1298,6 +1325,8 @@ class Harness:
             return 200, {"iem": self.set_iem(on_of(body, "/hub/iem"))}
         if parts == ["hub", "takes"] and self.hub is not None:
             return 200, {"takes": self.set_takes(on_of(body, "/hub/takes"))}
+        if parts == ["hub", "happening"] and self.hub is not None:
+            return 200, {"happening": self.set_happening(on_of(body, "/hub/happening"))}
         if parts == ["hub", "review"] and self.hub is not None:
             return 200, self.set_review(on_of(body, "/hub/review"))
         if parts == ["hub", "trim"] and self.hub is not None:

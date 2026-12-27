@@ -155,6 +155,7 @@ fn samples() -> Vec<ServerMsg> {
         json!({"type": "lufs", "items": [{"instance": "band", "target": "live_set tracks 1",
             "tenths": -253}]}),
         json!({"type": "trims", "items": [trim_item("band")]}),
+        json!({"type": "happening", "kind": "speech", "since_ms": 1000}),
         json!({"type": "sectors", "doc": {"rev": 2, "sectors": {"lu": [
             {"id": "lu-1", "title": "VOX", "strips": [{"instance": "band", "label": "Vox 1"}]}]}}}),
         json!({"type": "colors", "doc": {"colors": {"band": {"Vox 1": "teal"}}}}),

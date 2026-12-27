@@ -353,12 +353,13 @@ fn automation_set_token_exits_2_on_a_short_token_and_stores_a_good_one_sealed() 
     assert_eq!(stored, fohmixer_hub::automation::AutomationToken::of(&good));
 }
 
-#[test]
-fn stream_proof_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
+/// `command` `set-token` of a read-only token: a bad one is refused, a good
+/// one stored sealed as `kind`, a file of its own.
+fn stores_its_token_apart(command: &str, kind: fohmixer_hub::automation::Kind) {
     use std::io::Write;
     let run = |dir: &std::path::Path, stdin: &str| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_fohmixer-hub"))
-            .args(["stream-proof", "set-token"])
+            .args([command, "set-token"])
             .env("FOHMIXER_DATA", dir)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -378,7 +379,7 @@ fn stream_proof_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_ap
     assert_eq!(out.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .contains("the stream proof token is visible ASCII, no space"),
+            .contains(&format!("{} is visible ASCII, no space", kind.what)),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -388,19 +389,28 @@ fn stream_proof_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_ap
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("stored the stream proof token (sealed)"),
+        stderr.contains(&format!("stored {} (sealed)", kind.what)),
         "{stderr}"
     );
     assert!(!stderr.contains(&good), "never printed");
     assert!(out.stdout.is_empty());
     let secrets = dir.path().join("secrets");
-    let stored =
-        fohmixer_hub::automation::load(fohmixer_hub::automation::STREAM_PROOF, &secrets).unwrap();
+    let stored = fohmixer_hub::automation::load(kind, &secrets).unwrap();
     assert_eq!(stored, fohmixer_hub::automation::AutomationToken::of(&good));
     // Its own file: no automation token was set.
     let automation =
         fohmixer_hub::automation::load(fohmixer_hub::automation::AUTOMATION, &secrets).unwrap();
     assert_eq!(automation, None);
+}
+
+#[test]
+fn stream_proof_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
+    stores_its_token_apart("stream-proof", fohmixer_hub::automation::STREAM_PROOF);
+}
+
+#[test]
+fn happening_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
+    stores_its_token_apart("happening", fohmixer_hub::automation::HAPPENING);
 }
 
 fn smixer(dir: &std::path::Path, args: &[&str]) -> (Option<i32>, String) {

@@ -458,6 +458,7 @@ impl Router {
         });
         // The mics' verdicts over the same second (#319).
         self.trim_tick(crate::events::now_ms());
+        self.happening_tick(now, crate::events::now_ms());
     }
 
     /// A Live set's second for the history (#255): its transport as last

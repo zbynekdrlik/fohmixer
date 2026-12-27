@@ -26,7 +26,7 @@ use fohmixer_proto::roles::MBC_INSTANCE;
 use super::automation_gate::{self, Gate, Refusal};
 use crate::Hub;
 use crate::access;
-use crate::automation::AutomationToken;
+use crate::automation::{AutomationToken, STREAM_PROOF};
 use crate::routes::bearer;
 
 /// The route's path.
@@ -74,7 +74,7 @@ pub async fn get_stream_proof(
                 line: |skipped| refused_line(refused, &peer_ip, skipped),
             },
         );
-        return refused.response();
+        return refused.response(STREAM_PROOF);
     }
     tracing::debug!(peer = %peer_ip, source, "stream proof asked");
     let answer = hub

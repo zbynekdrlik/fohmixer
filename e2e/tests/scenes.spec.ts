@@ -101,6 +101,8 @@ test.describe("The scene automation (#207)", () => {
     const line = page.getByTestId("column-foot").getByTestId("scene-line");
     await expect(line).toHaveText(/^scene intro · \d\d:\d\d$/);
     await expect(page.getByTestId("scene-flash")).toHaveCount(0);
+    // This hub does not say what goes on (#334): no line and no empty place.
+    await expect(page.getByTestId("now-line")).toHaveCount(0);
     // The line costs the stage miniature's room, never the rail's rows.
     const rows = await page.locator(".rail-main").evaluate((e) => getComputedStyle(e).gridTemplateRows.split(" "));
     for (const r of rows) expect(r, "every rail row keeps 44 px").toBe("44px");
