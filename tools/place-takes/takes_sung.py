@@ -31,9 +31,6 @@ HOLE = -(2**15)
 # A reading holds the seconds before it: the first ones of a take tell what
 # was sung before it.
 REACH_MS = 3_000
-# How far outside the hub's times of a take its file's time may lie. One of
-# another run is a take of its own: the log then tells of the wrong one.
-NEAR_MS = 10_000
 MINUTE_MS = 60_000
 SECOND_MS = 1_000
 
@@ -143,7 +140,8 @@ def with_quiet(ends, takes, helper, at, loudness):
         loudest = None
         vocal = ended.vocals[at] if at < len(ended.vocals) else None
         since, until = ended.ran
-        ours = take.made is not None and (since - NEAR_MS <= take.made * 1000 <= until + NEAR_MS)
+        # A file made later is another run's: the log then tells of the wrong one.
+        ours = take.made is not None and take.made * 1000 < since
         if vocal is not None and ours:
             loudest = loudness.loudest(f"live_set tracks {vocal}", since, until)
         if loudest is None:

@@ -41,9 +41,10 @@ arrangement record does: a clip inside it goes, one that reaches in keeps its
 part outside. Of several takes of one place (a rehearsal, then the event) the
 later one replaces the earlier in the same way, and an earlier one never goes
 over a later one that lies there. The time of the audio file says which is the
-later one, so that also holds for a clip laid by hand; a clip whose file is
-missing is not replaced. Every other reason to leave a take stays one. The plan names
-each clip that is replaced, with its range before and after; a take that would
+later one (Live makes a track's files in the order it records them), so that
+also holds for a clip laid by hand; a clip whose file is missing is not
+replaced. Every other reason to leave a take stays one. The plan names each
+clip that is replaced, with its range before and after; a take that would
 replace something else than that when its turn comes is left (its real length
 is known only once its loop is off: start again, the plan is right then).
 Writing asks for ``--set-copy``, a copy of the saved set: it must be a file of

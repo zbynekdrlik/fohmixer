@@ -62,7 +62,6 @@ pub mod ableset;
 pub mod accept;
 pub mod access;
 pub mod automation;
-pub mod carry;
 pub mod claps_udp;
 pub mod client_report;
 pub mod clock;
@@ -1384,7 +1383,6 @@ where
         .map(|tls| SocketAddr::new(addr.ip(), tls.port));
     let hub = Hub::start(config).context("starting the hub")?;
     if let Some(at) = https_at {
-        carry::https(&hub.config);
         start_https(&hub, at, HTTPS_BIND_RETRY);
     }
     start_link(&hub, ableset::link::PERIOD);

@@ -10,7 +10,7 @@ import unittest
 
 from takes_log import End, Follower
 from takes_plan import Take
-from takes_sung import HOLE, MINUTE_MS, NEAR_MS, REACH_MS, SUNG, Loudness, with_quiet
+from takes_sung import HOLE, MINUTE_MS, REACH_MS, SUNG, Loudness, with_quiet
 
 # 27.12.2026, 23:58 UTC.
 MINUTE = 1_798_415_880_000
@@ -129,11 +129,11 @@ class Loudest(History):
 class Quiet(History):
     def told(self, *ends, made=None, at=0):
         """What is told of a take for each of ``ends``, its file of the time
-        ``made`` (a second into ``MINUTE``; without: when it began)."""
+        ``made`` (a second into ``MINUTE``; without: before it began)."""
         found = {(HELPER, i, "001 One", 10.5): end for i, end in enumerate(ends)}
         takes = []
         for i, end in enumerate(ends):
-            time = end.ran[0] / 1000 if made is None else MINUTE / 1000 + made
+            time = end.ran[0] / 1000 - 90 if made is None else MINUTE / 1000 + made
             takes.append(Take(i, {}, {}, "001 One @10.5", True, False, made=time))
         takes.append(Take(len(ends), {}, {}, "mine", True, False))
         loudness = Loudness(self.folder, "band", self.log)
@@ -161,10 +161,11 @@ class Quiet(History):
             gone = self.ended(10, 30, vocals)
             self.assertEqual(self.told(gone, at=0), [(None, True)], "where it was is not known")
 
-    def test_a_file_of_another_time_is_not_the_take_the_log_tells_of(self):
+    def test_a_file_made_after_the_take_began_is_not_the_take_the_log_tells_of(self):
+        # Live makes a recording's file as the one before it starts, minutes
+        # or hours ahead; as this take starts, it makes the next one's.
         self.write((MINUTE, [point(QUIET)]))
-        self.assertEqual(NEAR_MS, 10_000)
-        for made, ours in ((20, True), (10, True), (9, False), (55, True), (56, False)):
+        for made, ours in ((-3600, True), (19.9, True), (20, False), (45, False), (900, False)):
             got = self.told(self.ended(20, 45), made=made)
             self.assertEqual(got, [(-52.9, False) if ours else (None, True)], made)
 

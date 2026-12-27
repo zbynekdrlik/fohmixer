@@ -39,7 +39,8 @@ class Take:
     start_marker: float = 0.0
     end: float = 0.0
     file: str | None = None
-    # When it was recorded (the time of its file), if known.
+    # When its file was made, if known: Live makes it as the recording before
+    # it on the track starts, so it tells the order, not when it was recorded.
     made: float | None = None
 
 
@@ -203,7 +204,7 @@ def decide(helper, takes, laid, ends, replace=False, unheard=False):
     its vocal track, in the order of their starts; the ones left come last.
     With ``replace`` a take that can be placed replaces what lies in its
     range; ``changes`` then counts on the ones before it being placed. They
-    then go in the order they were recorded (``made``), the later one over
+    then go in the order they were recorded (that of ``made``), the later one over
     the earlier, as arrangement record did, and none goes over a clip that is
     not known to be older. A take in which nobody sang counts for nothing;
     one of which that is not known goes over another only with ``unheard``."""

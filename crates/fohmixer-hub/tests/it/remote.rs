@@ -485,46 +485,6 @@ async fn a_served_hub_without_ableset_tells_no_page_of_it() {
 }
 
 #[tokio::test]
-async fn a_hub_over_the_folder_of_one_before_it_shows_that_ones_certificates() {
-    // #321: nobody asks for a new certificate because of the update. One
-    // that cannot be used costs only its own name, and the hub starts.
-    let dir = tempfile::tempdir().unwrap();
-    let old = dir.path().join("tls");
-    std::fs::create_dir_all(old.join("ableset")).unwrap();
-    std::fs::write(old.join("cert.pem"), "damaged").unwrap();
-    std::fs::write(old.join("key.pem"), "damaged").unwrap();
-    let (ca, chain, key) = certificate_for(ABLESET);
-    std::fs::write(old.join("ableset/cert.pem"), chain).unwrap();
-    std::fs::write(old.join("ableset/key.pem"), key).unwrap();
-    let mut config = Config::defaults(dir.path());
-    config.instances.clear();
-    config.tls = Some(TlsCfg {
-        name: NAME.into(),
-        port: 0,
-        redirect_http: true,
-    });
-    config.ableset = Some(AbleSetCfg {
-        name: ABLESET.into(),
-        upstream: indexed_ableset().await,
-        access_aud: Vec::new(),
-        title: fohmixer_hub::config::DEFAULT_ABLESET_TITLE.into(),
-    });
-    let hub = TestHub::start_config(config).await;
-    let settled = |status: &HubStatus| {
-        let ableset = &status.ableset.as_ref().unwrap().cert;
-        let https = &status.remote.https.as_ref().unwrap().cert;
-        ableset.serving && https.error.is_some()
-    };
-    let status = hub.status_until(Duration::from_secs(5), settled).await;
-    let https = status.remote.https.unwrap();
-    assert!(!https.cert.serving, "{https:?}");
-    assert_eq!(status.ableset.unwrap().cert.error, None);
-    let (code, _, _) = get(tls_for(https.port, &ca, ABLESET).await, ABLESET, "/", &[]).await;
-    assert_eq!(code, 200);
-    hub.stop().await;
-}
-
-#[tokio::test]
 async fn without_a_certificate_https_waits_and_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let hub = hub(dir.path(), None, None).await;
