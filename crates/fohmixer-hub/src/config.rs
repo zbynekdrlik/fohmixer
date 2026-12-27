@@ -1777,7 +1777,7 @@ mod tests {
     }
 
     #[test]
-    fn presenters_url_is_plain_http_to_a_lan_address_and_nothing_after_it() {
+    fn presenters_url_is_plain_http_to_a_lan_address_or_a_name_and_nothing_after_it() {
         for url in [
             "http://10.0.0.9",
             "http://10.0.0.9/",
@@ -1791,6 +1791,10 @@ mod tests {
             "http://[::1]:8080",
             "http://[fd00::9]:8080/",
             "http://100.64.0.1:8080",
+            // A name of the LAN's DNS (#339): where it leads is judged at each
+            // connect (`presenter::dial`).
+            "http://presenter.example.org",
+            "http://presenter.example.org:8080/",
         ] {
             assert!(is_presenter_url(url), "{url}");
         }
@@ -1800,7 +1804,11 @@ mod tests {
             "10.0.0.9:8080",
             "http://8.8.8.8:8080",
             "http://192.0.2.7:8080",
-            "http://presenter.example.org:8080",
+            "https://presenter.example.org",
+            "http://presenter.example.org/stage",
+            "http://user@presenter.example.org",
+            "http://presenter..example.org",
+            "http://-presenter.example.org",
             "http://user@10.0.0.9:8080",
             "http://user:pw@10.0.0.9:8080",
             "http://10.0.0.9:0",
