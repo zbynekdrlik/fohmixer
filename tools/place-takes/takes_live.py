@@ -1,5 +1,5 @@
 """The set as the placing sees it, over the FohMixer script (#299): one of the
-four files of ``place_takes.py`` (see its docstring). The reads, and the only
+five files of ``place_takes.py`` (see its docstring). The reads, and the only
 four writes: a take's loop off, its end, the copy, the slot emptied.
 
 Every object is named by the script's ``$ref`` with its class, never by its
@@ -190,8 +190,9 @@ class Script:
 
 
 def _made(path):
-    """When the recording in the file ``path`` was finished: Live writes it
-    once. None without a file."""
+    """When the file ``path`` was recorded: its start as long as Live holds it
+    open (Windows sets a file's time when it is closed), its end after that.
+    None without a file."""
     try:
         return os.stat(path).st_mtime if path else None
     except OSError:

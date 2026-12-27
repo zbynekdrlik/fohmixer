@@ -171,6 +171,7 @@ fn server_messages_round_trip() {
             min_client_proto: MIN_CLIENT_PROTO,
             policy: Some("0123456789abcdef".into()),
             role: None,
+            review: false,
         },
         json!({"type": "hello", "proto": 2, "build": "0.1.0", "min_client_proto": 2,
             "policy": "0123456789abcdef"}),
@@ -182,9 +183,22 @@ fn server_messages_round_trip() {
             min_client_proto: MIN_CLIENT_PROTO,
             policy: None,
             role: Some(crate::roles::Role::Mbc),
+            review: false,
         },
         json!({"type": "hello", "proto": 2, "build": "0.1.0", "min_client_proto": 2,
             "role": "mbc"}),
+    );
+    round_trip_server(
+        ServerMsg::Hello {
+            proto: UI_PROTO,
+            build: "0.1.0".into(),
+            min_client_proto: MIN_CLIENT_PROTO,
+            policy: None,
+            role: Some(crate::roles::Role::Engineer),
+            review: true,
+        },
+        json!({"type": "hello", "proto": 2, "build": "0.1.0", "min_client_proto": 2,
+            "role": "engineer", "review": true}),
     );
     round_trip_server(
         ServerMsg::Result {
@@ -439,6 +453,7 @@ fn the_hellos_page_policy_is_optional_both_ways() {
             min_client_proto: 2,
             policy: None,
             role: None,
+            review: false,
         }
     );
     // A field the page does not know is ignored, as a page before #90

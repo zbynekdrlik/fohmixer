@@ -28,9 +28,6 @@ pub enum RouteAccess {
     /// A login that mixes, the engineer's or the MBC operator's; the handler
     /// serves a role its own view.
     Mixer,
-    /// The recordings of the band's mix (#320): the engineer's and the
-    /// review's login, to read.
-    Review,
     /// The engineer's login only: an MBC login gets 403 `ROLE`.
     EngineerOnly,
     /// No login: the handler checks the automation token itself (#207,
@@ -88,8 +85,9 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
         "/api/markers/migration" | "/api/eq/picture" | "/api/songmap" | "/api/ui-usage/summary" => {
             Some(RouteAccess::EngineerOnly)
         }
+        // The recordings of the band's mix (#320), to read.
         review::DAYS | review::SONGS | review::HISTORY | review::SOUND | review::LOOKS => {
-            Some(RouteAccess::Review)
+            Some(RouteAccess::EngineerOnly)
         }
         "/api/scene" | "/api/mbc/stream-proof" | happening::PATH => Some(RouteAccess::Automation),
         _ => None,
@@ -114,8 +112,6 @@ fn opens(role: Role, access: RouteAccess) -> bool {
             access,
             RouteAccess::Open | RouteAccess::Mixer | RouteAccess::Automation
         ),
-        // What needs no login, and the recordings.
-        Role::Review => matches!(access, RouteAccess::Open | RouteAccess::Review),
     }
 }
 
@@ -156,15 +152,13 @@ pub async fn role_gate(
     role_forbidden()
 }
 
-/// The status `role` is served: the engineer the whole one; another login
-/// the Live sets it reaches only (the MBC's its own, a review's none; the
-/// gate refuses that one before), the layout's revision and those sets'
-/// unresolved bindings, and nothing of the FOH side (every other field
-/// empty).
+/// The status `role` is served: the engineer the whole one; an MBC login
+/// its own Live set only, the layout's revision and that set's unresolved
+/// bindings, and nothing of the FOH side (every other field empty).
 pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
     match role {
         Role::Engineer => status,
-        Role::Mbc | Role::Review => HubStatus {
+        Role::Mbc => HubStatus {
             instances: status
                 .instances
                 .into_iter()

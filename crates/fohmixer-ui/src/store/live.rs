@@ -274,6 +274,9 @@ pub struct LiveStore {
     /// The login's role as the hub's last hello named it (#184): none
     /// before a hello (and from an older hub).
     pub role: RwSignal<Option<fohmixer_proto::roles::Role>>,
+    /// The hub keeps recordings this login may look over (#320): the REVIEW
+    /// tab, kept through a reconnect until the hub's next hello.
+    pub review: RwSignal<bool>,
 }
 
 impl LiveStore {
@@ -316,6 +319,7 @@ impl LiveStore {
             eq: RwSignal::new(None),
             eq_undone: RwSignal::new(None),
             role: RwSignal::new(None),
+            review: RwSignal::new(false),
         }
     }
 
@@ -331,7 +335,9 @@ impl LiveStore {
 
     /// Ends the store (the surface unmounts): closes the socket, stops
     /// reconnecting, stops listening for the page hidden or shown and for
-    /// its touches, and leaves no idle pace behind (#51, `end_idle`).
+    /// its touches, and leaves no idle pace behind (#51, `end_idle`). The
+    /// page may go on without a reload (#320): what it keeps for itself is
+    /// left as after a close, for the next store.
     pub fn stop(self) {
         self.unlisten_idle();
         self.end_idle();
@@ -346,6 +352,9 @@ impl LiveStore {
         if let Some(socket) = socket {
             socket.close();
         }
+        let _ = diag::with_trace(trace::Recorder::requeue);
+        diag::left();
+        crate::usage::note_live(None);
     }
 
     fn stopped(self) -> bool {
@@ -696,7 +705,13 @@ impl LiveStore {
                 min_client_proto,
                 policy,
                 role,
-            } => self.on_hello(proto, &build, min_client_proto, policy.as_deref(), role),
+                review,
+            } => {
+                if self.review.try_get_untracked() != Some(review) {
+                    let _ = self.review.try_set(review);
+                }
+                self.on_hello(proto, &build, min_client_proto, policy.as_deref(), role);
+            }
             ServerMsg::Subbed {
                 sub,
                 value,

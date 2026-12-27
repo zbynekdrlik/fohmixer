@@ -225,6 +225,8 @@ async fn session(
         // #90: a page that loaded with another policy reloads.
         policy: Some(hub.policy_rev.clone()),
         role: Some(role),
+        // #320: its REVIEW tab, where there is something to look over.
+        review: role == Role::Engineer && hub.config.review.is_some(),
     };
     if socket.send(text(&hello)).await.is_err() {
         return;

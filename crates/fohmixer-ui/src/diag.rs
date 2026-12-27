@@ -190,8 +190,10 @@ pub struct Diag {
     errors: VecDeque<String>,
     /// Errors waiting for the error window, the oldest first.
     waiting: VecDeque<String>,
-    /// Hub hellos since the page loaded.
-    hellos: u32,
+    /// Whether the hub said hello to the mixer on the screen.
+    greeted: bool,
+    /// Its later hellos, since the page loaded.
+    reconnects: u32,
 }
 
 impl Diag {
@@ -285,17 +287,23 @@ impl Diag {
     /// A hub hello: what it reports (`Connected` the first time,
     /// `Reconnect` after).
     pub fn hello(&mut self) -> Kind {
-        self.hellos = self.hellos.saturating_add(1);
-        if self.hellos == 1 {
-            Kind::Connected
-        } else {
+        if std::mem::replace(&mut self.greeted, true) {
+            self.reconnects = self.reconnects.saturating_add(1);
             Kind::Reconnect
+        } else {
+            Kind::Connected
         }
     }
 
-    /// The socket's reconnects so far: the hellos after the first.
+    /// The mixer leaves the screen and its socket with it (#320): the hello
+    /// after it comes back is a first one.
+    pub fn left(&mut self) {
+        self.greeted = false;
+    }
+
+    /// The socket's reconnects so far.
     pub fn reconnects(&self) -> u32 {
-        self.hellos.saturating_sub(1)
+        self.reconnects
     }
 }
 
@@ -726,6 +734,11 @@ pub fn connected() {
         return;
     };
     report(kind);
+}
+
+/// The mixer left the screen (`LiveStore::stop`).
+pub fn left() {
+    let _ = DIAG.try_with(|diag| diag.borrow_mut().left());
 }
 
 /// The hub socket closed or was dropped (`LiveStore::on_close`).

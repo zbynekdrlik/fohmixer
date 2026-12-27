@@ -927,7 +927,9 @@ fn the_handshake_is_hello_and_a_protocol_mismatch_closes_with_4001() {
                 min_client_proto,
                 policy,
                 role,
+                review,
             } => {
+                assert!(!review, "this hub records nothing");
                 assert_eq!(*role, Some(fohmixer_proto::roles::Role::Engineer));
                 assert_eq!(*proto, UI_PROTO);
                 assert_eq!(build, fohmixer_proto::VERSION);
