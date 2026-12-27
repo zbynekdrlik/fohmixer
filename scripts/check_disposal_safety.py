@@ -208,9 +208,8 @@ MULTILINE_METHOD_HEAD = re.compile(
 # Cleanup check (#52, the Stream Deck page's tab leave, checkpoint C):
 # a component's `on_cleanup` must not touch a signal the component bound
 # itself (`let <name> = RwSignal::new(...)`). The cleanup runs while the
-# component's view still exists: a reactive child's view is dropped only
-# when its render effect's task is next polled, a microtask later, so a
-# write there wakes the dying view's render effects, which then read the
+# component's view still exists (a `move ||`'s and a `Show`'s, which Leptos
+# 0.8 drops right after), so a write there wakes the dying view's render effects, which then read the
 # signal after its owner disposed it ("Tried to access a reactive value
 # that has already been disposed", a panic at `With::with`). Passing the
 # signal to a helper is flagged too: the helper may write it (the deck

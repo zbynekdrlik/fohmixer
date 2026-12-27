@@ -158,9 +158,8 @@ pub fn AbleSetView() -> impl IntoView {
     // in the page, and it fails if no answer came within PROBE_MS. The
     // browser loads an image whatever happens to the view, so its one
     // handler (load or error) belongs to the JS GC (`into_js_value`), not
-    // to a view: a view's `on:load` closure is dropped with the view, and an
-    // answer after the bound, or after the tab closed, then called a dropped
-    // closure (#90 C2). `answer` takes only the probe on its way, and finds
+    // to a view, whose `on:load` goes with it, also when the answer comes
+    // after the bound or after the tab closed (#90 C2). `answer` takes only the probe on its way, and finds
     // nothing once the tab is gone.
     Effect::new(move |_| {
         let due = probes(

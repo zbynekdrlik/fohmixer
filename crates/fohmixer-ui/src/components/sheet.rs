@@ -70,8 +70,8 @@ impl LiftKey {
 /// Closes a sheet from a key's lift, a task later: the lift's own
 /// `lostpointercapture` (the capture's implicit release) is dispatched to
 /// the key right after its `pointerup`, after the microtasks in which a
-/// direct close removes the key and drops its handlers ("closure invoked
-/// recursively or after being dropped", `.claude/rules/leptos-view-macro.md`).
+/// direct close removes the key with its handlers, which then never hear it
+/// (`.claude/rules/leptos-view-macro.md`).
 pub fn close_later(open: RwSignal<bool>) {
     after_lift(move || {
         let _ = open.try_set(false);

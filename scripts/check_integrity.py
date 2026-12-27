@@ -43,12 +43,12 @@ FORCE_KILL = re.compile(
     r"|(?:\bforeach-object|%)\s+(?:-membername\s+)?['\"]?kill\b")
 # Every element of a fohmixer-ui component or page that takes a pointerdown
 # carries `use:owns_touches` (#43 PR G): only an active touchstart listener
-# that prevents it stops WebKit's loupe of a tap followed by a hold. The login
-# page is no surface, nor is the review's (#320): its lists scroll and its keys
-# are plain buttons, both of which a prevented touchstart would stop.
+# that prevents it stops WebKit's loupe of a tap followed by a hold. The
+# review's page is no surface (#320): its lists scroll and its keys are plain
+# buttons, both of which a prevented touchstart would stop. (The login's is
+# wstack-look's, #321.)
 TAP_TREES = ("crates/fohmixer-ui/src/components", "crates/fohmixer-ui/src/pages")
 TAP_EXEMPT = (
-    "crates/fohmixer-ui/src/pages/login.rs",
     "crates/fohmixer-ui/src/pages/review.rs",
     "crates/fohmixer-ui/src/pages/review/",
 )
