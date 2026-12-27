@@ -140,7 +140,7 @@ function Get-FohPresenterToml {
     param([AllowEmptyString()][string]$Url = '')
     if (-not $Url) { return '' }
     if ($Url -notmatch '\Ahttp://[^\s"\\]+\z') {
-        throw "Presenter address refused: [$Url] (http://<LAN address>[:port])"
+        throw "Presenter address refused: [$Url] (http://<LAN name or address>[:port])"
     }
     $lines = @('', '[presenter]', ('url = "{0}"' -f $Url))
     return (($lines -join "`r`n") + "`r`n")

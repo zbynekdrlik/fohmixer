@@ -90,6 +90,26 @@ fn get(addr: SocketAddr, path: &str, extra: &str) -> String {
 }
 
 #[tokio::test]
+async fn presenter_is_followed_by_its_name_too() {
+    // #339: the only name every machine leads to itself; where a name may
+    // lead is `presenter::dial`'s own tests' business.
+    let fake = FakePresenter::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("http://localhost:{}", fake.addr.port());
+    let hub = hub(dir.path(), Some(url)).await;
+    let mut page = hub.client().await;
+    stage_until(&mut page, |online, list, current| {
+        online == Some(true) && list.len() == 3 && current == Some("worship")
+    })
+    .await;
+    // Its socket, and its page through the hub's own HTTP client.
+    fake.switch("preach");
+    stage_until(&mut page, |_, _, current| current == Some("preach")).await;
+    let (code, _, body) = raw(hub.addr, &get(hub.addr, "/stage?preview=1", "")).await;
+    assert_eq!((code, body.as_str()), (200, PAGE));
+}
+
+#[tokio::test]
 async fn the_pages_are_told_the_layouts_the_one_on_stage_and_every_switch_made_in_presenter() {
     let fake = FakePresenter::start().await;
     let dir = tempfile::tempdir().unwrap();

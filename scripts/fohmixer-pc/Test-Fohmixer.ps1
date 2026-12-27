@@ -554,6 +554,8 @@ try {
     Assert ((Get-FohInstalledPresenterToml -Text $withBoth) -ceq '') 'installed-presenter-none-without-the-table'
     $stageToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Presenter $wantP -Remote $gotRemote
     Assert ((Test-FohHubToml -Exe $HubExe -Text $stageToml -Dir $checkDir) -like '*: OK*') 'hub-toml-check-accepts-the-presenter-table'
+    $namedP = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Presenter (Get-FohPresenterToml -Url 'http://presenter.example.org')
+    Assert ((Test-FohHubToml -Exe $HubExe -Text $namedP -Dir $checkDir) -like '*: OK*') 'hub-toml-check-accepts-presenters-name'
     $publicP = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Presenter (Get-FohPresenterToml -Url 'http://8.8.8.8:8080')
     $publicError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $publicP -Dir $checkDir }
     # .Contains, not -like: [ ] are a wildcard's class.

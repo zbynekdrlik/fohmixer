@@ -26,7 +26,7 @@ The full text of this rule is in `.claude/rules-reference/deploy-pc.md`, which i
 - 19: Remote access (#17, `FohmixerRemote.ps1`, only with `-PublicName`):
 - 20: AbleSet's name (#90, `-AbleSetName <name> [-AbleSetAccessAud <aud[,aud]>] [-AbleSetTitle <title>]`, only with `-PublicName`):
 - 26: iemmixer's page (#166, `-IemUrl <https address> [-IemTitle <title>]`, only with `-PublicName`):
-- 27: Presenter's stage tab (#90, `-PresenterUrl http://<LAN address>[:port]`):
+- 27: Presenter's stage tab (#90, `-PresenterUrl http://<LAN name>[:port]`):
 - 28: The Stream Deck tab (#52, `-CompanionHost <host[:port]>`):
 - 29: The Pro-Q 4 screen (#71 PR E, `.claude/rules/plugin-window.md`): off on the PC until it is turned on by hand.
 - 35: Post-deploy check on the live hub (#9):
