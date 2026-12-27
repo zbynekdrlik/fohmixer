@@ -21,7 +21,6 @@ fn pin(role: Role) -> &'static str {
     match role {
         Role::Engineer => "2468",
         Role::Mbc => "1357",
-        Role::Review => "8642",
     }
 }
 

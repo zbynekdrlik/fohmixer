@@ -220,6 +220,15 @@
     color: var(--faint);
 }
 
+/* A low screen (a phone on its side) has no row left for the recordings'
+   (#320): a fourth one took the rail's last button (presenter.css). They are
+   there with the phone upright. */
+@media (max-height: 520px) {
+    .column .review-tab {
+        display: none;
+    }
+}
+
 .column .solo-clear.on {
     display: flex;
     justify-content: center;

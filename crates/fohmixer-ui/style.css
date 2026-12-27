@@ -179,6 +179,12 @@ body {
     inset: 0;
 }
 
+/* Right after the turn between the mixer and the recordings (#320, app.rs
+   `Turn`): a second tap must not land on what took the key's place. */
+.app[data-guard="true"] > * {
+    pointer-events: none;
+}
+
 /* The login page is wstack-look's, with its own sheet (#321). */
 
 /* The hub has not said who is in (#321). */

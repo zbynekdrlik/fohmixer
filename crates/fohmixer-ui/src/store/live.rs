@@ -274,6 +274,9 @@ pub struct LiveStore {
     /// The login's role as the hub's last hello named it (#184): none
     /// before a hello (and from an older hub).
     pub role: RwSignal<Option<fohmixer_proto::roles::Role>>,
+    /// The hub keeps recordings this login may look over (#320): the REVIEW
+    /// tab, kept through a reconnect until the hub's next hello.
+    pub review: RwSignal<bool>,
 }
 
 impl LiveStore {
@@ -316,6 +319,7 @@ impl LiveStore {
             eq: RwSignal::new(None),
             eq_undone: RwSignal::new(None),
             role: RwSignal::new(None),
+            review: RwSignal::new(false),
         }
     }
 
@@ -696,7 +700,13 @@ impl LiveStore {
                 min_client_proto,
                 policy,
                 role,
-            } => self.on_hello(proto, &build, min_client_proto, policy.as_deref(), role),
+                review,
+            } => {
+                if self.review.try_get_untracked() != Some(review) {
+                    let _ = self.review.try_set(review);
+                }
+                self.on_hello(proto, &build, min_client_proto, policy.as_deref(), role);
+            }
             ServerMsg::Subbed {
                 sub,
                 value,

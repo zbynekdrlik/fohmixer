@@ -33,7 +33,7 @@ fn every_api_route_has_a_role_decision() {
     ] {
         assert_eq!(route_role(path), Some(RouteAccess::EngineerOnly), "{path}");
     }
-    // #320: the recordings, the engineer's and the review's.
+    // #320: the recordings.
     for path in [
         review::DAYS,
         review::SONGS,
@@ -41,7 +41,7 @@ fn every_api_route_has_a_role_decision() {
         review::SOUND,
         review::LOOKS,
     ] {
-        assert_eq!(route_role(path), Some(RouteAccess::Review), "{path}");
+        assert_eq!(route_role(path), Some(RouteAccess::EngineerOnly), "{path}");
     }
     // #207: the automation token, checked by the handler.
     assert_eq!(route_role("/api/scene"), Some(RouteAccess::Automation));
@@ -61,7 +61,6 @@ fn each_role_opens_only_what_is_its_own_and_a_route_without_a_decision_nobody() 
         let all = [
             (RouteAccess::Open, "open"),
             (RouteAccess::Mixer, "mixer"),
-            (RouteAccess::Review, "review"),
             (RouteAccess::EngineerOnly, "engineer"),
             (RouteAccess::Automation, "automation"),
         ];
@@ -72,10 +71,9 @@ fn each_role_opens_only_what_is_its_own_and_a_route_without_a_decision_nobody() 
             .filter(|(access, _)| !refused(Some(*access), Some(role)));
         opened.map(|(_, name)| *name).collect::<Vec<_>>()
     };
-    let everything = ["open", "mixer", "review", "engineer", "automation"];
+    let everything = ["open", "mixer", "engineer", "automation"];
     assert_eq!(opened(Role::Engineer), everything);
     assert_eq!(opened(Role::Mbc), ["open", "mixer", "automation"]);
-    assert_eq!(opened(Role::Review), ["open", "review"]);
     for role in [None].into_iter().chain(Role::ALL.map(Some)) {
         assert!(refused(None, role), "{role:?}");
     }
@@ -105,9 +103,6 @@ fn the_mbc_status_holds_its_live_set_only() {
         );
     }
     assert_eq!(status_for(Role::Engineer, status.clone()), status);
-    let review = status_for(Role::Review, status.clone());
-    assert!(review.instances.is_empty() && review.layout.unresolved.is_empty());
-    assert_eq!((review.clients, review.login), (0, Default::default()));
     let mbc = status_for(Role::Mbc, status);
     assert_eq!(mbc.instances.len(), 1);
     assert_eq!(mbc.instances[0].name, "mbc");

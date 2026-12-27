@@ -572,11 +572,6 @@ jobs:
           echo "::add-mask::$mbc"
           printf '%s\n' "$mbc" | ./target/release/fohmixer-hub pin set-mbc
           echo "E2E_MBC_PIN=$mbc" >> "$GITHUB_ENV"
-          # The recordings' page's (#320): a third one, unlike both.
-          review="$(PINS="$pin $mbc" python3 -c 'import os, secrets; print(next(p for p in (f"{secrets.randbelow(10000):04d}" for _ in iter(int, 1)) if p not in os.environ["PINS"].split()))')"
-          echo "::add-mask::$review"
-          printf '%s\n' "$review" | ./target/release/fohmixer-hub pin set-review
-          echo "E2E_REVIEW_PIN=$review" >> "$GITHUB_ENV"
       - name: Start the hubs with three SimLive hosts (e2e/harness/harness.py)
         env:
           RUST_LOG: info

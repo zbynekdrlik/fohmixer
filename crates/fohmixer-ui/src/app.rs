@@ -1,12 +1,15 @@
-//! The root component: the PIN login until somebody is in, then the page
-//! that login opens: the mixer surface (S4 design note §6) or the review of
-//! the recordings (#320). A login that is over brings the PIN back once,
-//! with no reload.
+//! The root component: the PIN login until somebody is in, then the mixer
+//! surface (S4 design note §6) or, in its place, the review of the
+//! recordings (#320): the surface's REVIEW tab leads there, the page's MIXER
+//! key back. A login that is over brings the PIN back once, with no reload.
+
+use std::time::Duration;
 
 use fohmixer_proto::roles::Role;
 use leptos::prelude::*;
 
 use crate::auth::{self, Session};
+use crate::behave::hold::OPEN_GUARD_MS;
 use crate::pages::login::Login;
 use crate::pages::review::Review;
 use crate::pages::surface::Surface;
@@ -21,35 +24,61 @@ pub fn version_text() -> String {
 /// The address of the review of the recordings (#320).
 const REVIEW: &str = "/review";
 
-/// Whether `role` sees the review: its own login nothing else, whatever
-/// address it opened; the engineer where they `opened` its address; the MBC
-/// operator never.
-fn reviews(role: Role, opened: &str) -> bool {
-    match role {
-        Role::Review => true,
-        Role::Engineer => opened.trim_end_matches('/') == REVIEW,
-        Role::Mbc => false,
+/// The two pages of a login, one in the other's place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Mixer,
+    Review,
+}
+
+impl Place {
+    /// The page of the address the browser came to.
+    fn of(address: &str) -> Place {
+        if address.trim_end_matches('/') == REVIEW {
+            Place::Review
+        } else {
+            Place::Mixer
+        }
     }
+}
+
+/// The turn from one page to the other, with no reload: the surface leaves
+/// as at a logout. It makes no entry in the browser's history: on an iPad a
+/// swipe from the screen's edge, where faders lie, goes back.
+#[derive(Clone, Copy)]
+pub struct Turn {
+    place: RwSignal<Place>,
+    guard: RwSignal<bool>,
+}
+
+impl Turn {
+    /// Shows `place`, which takes no touch for a moment (`data-guard`,
+    /// `style.css`): a second tap at MIXER's spot would land on a strip.
+    pub fn to(self, place: Place) {
+        let _ = self.guard.try_set(true);
+        let _ = self.place.try_set(place);
+        set_timeout(
+            move || {
+                let _ = self.guard.try_set(false);
+            },
+            Duration::from_millis(OPEN_GUARD_MS as u64),
+        );
+    }
+}
+
+/// Whether `role` sees the review at `place`: the MBC operator never.
+fn reviews(role: Role, place: Place) -> bool {
+    role == Role::Engineer && place == Place::Review
 }
 
 /// The address the page shows: the surface at `/`, the login at `/login`,
 /// the review at its own, and as it is until the hub has said who is in.
-/// `opened`: the address the browser came to.
-pub fn page_path(session: Session, opened: &str) -> Option<&'static str> {
+pub fn page_path(session: Session, place: Place) -> Option<&'static str> {
     match session {
         Session::Asked | Session::Unanswered => None,
         Session::Out => Some("/login"),
-        Session::In(role) if reviews(role, opened) => Some(REVIEW),
+        Session::In(role) if reviews(role, place) => Some(REVIEW),
         Session::In(_) => Some("/"),
-    }
-}
-
-/// Whether the usage log takes the uses of `session` (#291): not a review
-/// login's, whose only routes are the recordings'.
-fn logs_uses(session: Session) -> bool {
-    match session {
-        Session::In(role) => role != Role::Review,
-        Session::Asked | Session::Unanswered | Session::Out => false,
     }
 }
 
@@ -77,12 +106,14 @@ fn show_path(path: &str) {
 pub fn App() -> impl IntoView {
     let session = RwSignal::new(Session::Asked);
     // Kept through the login, whose own address takes its place in the bar.
-    let opened = StoredValue::new(path_now());
+    let place = RwSignal::new(Place::of(&path_now()));
+    let guard = RwSignal::new(false);
+    provide_context(Turn { place, guard });
     auth::ask(session);
     Effect::new(move |_| {
         let session = session.get();
-        crate::usage::note_login(logs_uses(session));
-        if let Some(path) = opened.with_value(|opened| page_path(session, opened)) {
+        crate::usage::note_login(matches!(session, Session::In(_)));
+        if let Some(path) = page_path(session, place.get()) {
             show_path(path);
         }
     });
@@ -93,13 +124,17 @@ pub fn App() -> impl IntoView {
             view! { <p class="unanswered" data-testid="unanswered">{waiting}</p> }.into_any()
         }
         Session::Out => view! { <Login session=session /> }.into_any(),
-        Session::In(role) if opened.with_value(|opened| reviews(role, opened)) => {
-            view! { <Review session=session role=role /> }.into_any()
+        Session::In(role) if reviews(role, place.get()) => {
+            view! { <Review session=session /> }.into_any()
         }
         Session::In(_) => view! { <Surface session=session /> }.into_any(),
     };
     // No `<main>`: the login page is one itself.
-    view! { <div class="app" data-testid="app">{page}</div> }
+    view! {
+        <div class="app" data-testid="app" data-guard=move || guard.get().to_string()>
+            {page}
+        </div>
+    }
 }
 
 #[cfg(test)]
@@ -114,10 +149,10 @@ mod tests {
 
     #[test]
     fn the_login_lives_at_its_own_address() {
-        for opened in ["/", "/login", "/review"] {
-            assert_eq!(page_path(Session::Out, opened), Some("/login"));
-            assert_eq!(page_path(Session::Asked, opened), None);
-            assert_eq!(page_path(Session::Unanswered, opened), None);
+        for place in [Place::Mixer, Place::Review] {
+            assert_eq!(page_path(Session::Out, place), Some("/login"));
+            assert_eq!(page_path(Session::Asked, place), None);
+            assert_eq!(page_path(Session::Unanswered, place), None);
         }
     }
 
@@ -125,23 +160,9 @@ mod tests {
     fn each_login_lands_on_its_page() {
         let lands = |role: Role| {
             ["/", "/login", "/review", "/review/", "/reviews"]
-                .map(|opened| page_path(Session::In(role), opened).unwrap())
+                .map(|opened| page_path(Session::In(role), Place::of(opened)).unwrap())
         };
-        assert_eq!(lands(Role::Review), ["/review"; 5]);
         assert_eq!(lands(Role::Engineer), ["/", "/", "/review", "/review", "/"]);
         assert_eq!(lands(Role::Mbc), ["/"; 5]);
-    }
-
-    #[test]
-    fn a_review_login_has_no_usage_log() {
-        assert!(logs_uses(Session::In(Role::Engineer)));
-        assert!(logs_uses(Session::In(Role::Mbc)));
-        let none = [
-            Session::In(Role::Review),
-            Session::Out,
-            Session::Asked,
-            Session::Unanswered,
-        ];
-        assert!(!none.into_iter().any(logs_uses));
     }
 }

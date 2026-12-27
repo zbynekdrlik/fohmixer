@@ -17,7 +17,6 @@ use std::time::Duration;
 use fohmixer_proto::VersionInfo;
 use fohmixer_proto::review::history::History;
 use fohmixer_proto::review::reads::{self, ReviewDays, ReviewLooks, ReviewSongs, ReviewTake};
-use fohmixer_proto::roles::Role;
 use leptos::html;
 use leptos::prelude::*;
 use serde::de::DeserializeOwned;
@@ -26,7 +25,7 @@ use self::notes::Notes;
 use self::player::Player;
 use self::sound::Sound;
 use self::strips::Strips;
-use crate::app::version_text;
+use crate::app::{Place, Turn, version_text};
 use crate::auth::{self, Session};
 use crate::behave::review::asks::{Answer, Asks, What};
 use crate::behave::review::show;
@@ -259,7 +258,7 @@ fn parsed<T: DeserializeOwned>(body: &str) -> Option<T> {
 }
 
 #[component]
-pub fn Review(session: RwSignal<Session>, role: Role) -> impl IntoView {
+pub fn Review(session: RwSignal<Session>) -> impl IntoView {
     let shown = Shown::new(session);
     let sound = shown.sound;
     let scrub = shown.scrub;
@@ -302,7 +301,7 @@ pub fn Review(session: RwSignal<Session>, role: Role) -> impl IntoView {
     };
     view! {
         <div class="rv" data-testid="review" node_ref=root>
-            <Bar shown=shown role=role />
+            <Bar shown=shown />
             <div class="rv-body">
                 <Songs shown=shown />
                 <div class="rv-main">
@@ -315,10 +314,10 @@ pub fn Review(session: RwSignal<Session>, role: Role) -> impl IntoView {
     }
 }
 
-/// The days, and the way out: the engineer's back to the mixer, the review
-/// login's out of it.
+/// The days, and the way back to the mixer.
 #[component]
-fn Bar(shown: Shown, role: Role) -> impl IntoView {
+fn Bar(shown: Shown) -> impl IntoView {
+    let turn = expect_context::<Turn>();
     let next = move |older: bool| {
         shown
             .days
@@ -339,25 +338,6 @@ fn Bar(shown: Shown, role: Role) -> impl IntoView {
     let day = move || {
         let day = shown.day.try_get().flatten();
         day.map_or_else(|| "—".to_string(), |day| show::day(&day))
-    };
-    let out = move |_| {
-        leptos::task::spawn_local(async move {
-            if wstack_login::page::leave().await {
-                let _ = shown.session.try_set(Session::Out);
-            }
-        });
-    };
-    let way_out = match role {
-        Role::Review | Role::Mbc => view! {
-            <button type="button" class="day out" data-testid="logout" on:click=out>
-                "LOG OUT"
-            </button>
-        }
-        .into_any(),
-        Role::Engineer => view! {
-            <a class="day out" href="/" data-testid="to-mixer">"MIXER"</a>
-        }
-        .into_any(),
     };
     view! {
         <header class="rv-bar">
@@ -384,7 +364,14 @@ fn Bar(shown: Shown, role: Role) -> impl IntoView {
                 "›"
             </button>
             <span class="ro">"READ ONLY"</span>
-            {way_out}
+            <button
+                type="button"
+                class="day out"
+                data-testid="to-mixer"
+                on:click=move |_| turn.to(Place::Mixer)
+            >
+                "MIXER"
+            </button>
         </header>
     }
 }

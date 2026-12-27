@@ -1,15 +1,15 @@
 import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "./support/fixtures";
-import { BASE, PIN, fixtureLayout, harness, hubStatus, loginOf, pinPage, resetLayout, servedLayout, typePin, until } from "./support/live";
+import { BASE, PIN, fixtureLayout, harness, hubStatus, loginOf, resetLayout, servedLayout, typePin, until } from "./support/live";
 
 // The review of the recordings (#320; the owner's approved mockup
-// docs/mockups/service-review-v2.html): a login of its own that only reads,
-// the day's songs, the player, and everything that stood at the moment
-// played: the strips, the moves, the bar, and how loud it was in the hall.
+// docs/mockups/service-review-v2.html): the way to it from the mixer and
+// back (docs/mockups/review-entry-v1.html), the day's songs, the player, and
+// everything that stood at the moment played: the strips, the moves, the
+// bar, and how loud it was in the hall.
 // The recordings are e2e/harness/review_files.py's; the moments below are
 // `river`'s there.
 
-const REVIEW_PIN = process.env.E2E_REVIEW_PIN || "";
 const MBC_PIN = process.env.E2E_MBC_PIN || "";
 const RIVER_S = 217;
 const COLORS = {
@@ -51,7 +51,6 @@ function reviewedLayout(): any {
 }
 
 test.beforeAll(async () => {
-  expect(REVIEW_PIN, "E2E_REVIEW_PIN is set by the job").not.toBe("");
   days = (await harness("/hub/review", { on: true })).days;
   await harness("/hub/layout", { layout: reviewedLayout() });
   await harness("/hub/colors", { doc: { colors: COLORS } });
@@ -74,7 +73,7 @@ async function listenIn(page: Page) {
     const Player = window.Audio;
     const places: number[] = ((window as any).places = []);
     window.Audio = function () {
-      const player = new Player();
+      const player = ((window as any).player = new Player());
       for (const event of ["playing", "timeupdate"])
         player.addEventListener(event, () => player.paused || places.push(player.currentTime));
       return player;
@@ -110,11 +109,11 @@ async function songOpen(page: Page) {
   await expect(page.getByTestId("review-strips").getByTestId("strip")).toHaveCount(10);
 }
 
-/** Opens the page with its own login and the service's River Song on it. */
+/** Opens the page by its address and the service's River Song on it. */
 async function openRiver(page: Page) {
   await listenIn(page);
-  await page.goto("/");
-  await typePin(page, REVIEW_PIN);
+  await page.goto("/review");
+  await typePin(page, PIN);
   await expect(page.getByTestId("review")).toBeVisible();
   await page.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
   await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
@@ -147,72 +146,114 @@ async function timeOf(page: Page): Promise<number> {
   return min * 60 + sec;
 }
 
-test.describe("The review's login", () => {
-  // The refused socket is a line in both browsers' consoles.
-  test.use({ allowedConsole: [/^WebSocket connection to '[^']*\/ws' failed/] });
+/** The column's list of pages, top to bottom. */
+const listed = (page: Page) =>
+  page
+    .locator('.column .seg[data-level="0"] > *')
+    .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.testid));
 
-  test("opens the recordings and nothing else", async ({ page }) => {
-    const sockets: string[] = [];
-    page.on("websocket", (ws) => sockets.push(ws.url()));
-    const writes: string[] = [];
-    page.on("request", (r) => {
-      const { pathname } = new URL(r.url());
-      // The page's word on its own health (#26) is any page's, before a login too.
-      if (r.method() !== "GET" && pathname !== "/api/client-report") writes.push(`${r.method()} ${pathname}`);
-    });
-    await openRiver(page);
-    await expect(page).toHaveURL(/\/review$/);
-    await expect(page.getByTestId("version")).toHaveText(/^v\d+\.\d+\.\d+$/);
-    await page.getByTestId("play").click();
-    await expect.poll(() => timeOf(page)).toBeGreaterThan(0);
-    // The address of the mixer brings it back here.
+test.describe("The way to the recordings", () => {
+  test("REVIEW in the mixer's list opens them and MIXER leads back", async ({ page }) => {
+    await listenIn(page);
     await page.goto("/");
-    await songOpen(page);
+    await typePin(page, PIN);
+    const tab = page.getByTestId("review-tab");
+    await expect(tab).toHaveText("REVIEW");
+    // Beside the pages of the other programs, the last of them.
+    expect((await listed(page)).slice(-2)).toEqual(["presenter-tab", "review-tab"]);
+    let loads = 0;
+    page.on("load", () => (loads += 1));
+    await tab.click();
     await expect(page).toHaveURL(/\/review$/);
     await expect(page.getByTestId("stage")).toHaveCount(0);
-    await expect(page.getByTestId("to-mixer")).toHaveCount(0);
-    expect(sockets).toEqual([]);
-    expect(writes).toEqual(["POST /api/login"]);
+    await songOpen(page);
+    await page.getByTestId("play").click();
+    await expect.poll(() => timeOf(page)).toBeGreaterThan(0);
 
-    // The hub itself keeps everything else from it.
-    const cookie = await loginOf(page);
-    for (const path of ["/api/status", "/api/layout", "/api/songmap?instance=band", "/api/ui-usage"]) {
-      const refused = await fetch(`${BASE}${path}`, { headers: { cookie } });
-      expect(refused.status, path).toBe(403);
-      expect((await refused.json()).code, path).toBe("ROLE");
-    }
-    const socket = await page.evaluate(
-      () =>
-        new Promise((done) => {
-          const ws = new WebSocket(`ws://${location.host}/ws`);
-          ws.onopen = () => done("open");
-          ws.onclose = () => done("closed");
-        }),
-    );
-    expect(socket).toBe("closed");
-
-    await page.getByTestId("logout").click();
-    await expect(pinPage(page)).toBeVisible();
-    expect(await loginOf(page)).toBe("");
-    expect((await fetch(`${BASE}/api/review/days`, { headers: { cookie } })).status).toBe(401);
+    await page.getByTestId("to-mixer").click();
+    await expect(page.getByTestId("stage")).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("review")).toHaveCount(0);
+    // One page of the app all the way: no load, and the song is over.
+    expect(loads).toBe(0);
+    expect(await page.evaluate(() => (window as any).player.paused)).toBe(true);
+    // The mixer hears its Lives again, and the way is there again.
+    await expect(page.getByTestId("ableset-tab")).toHaveAttribute("data-offline", "false");
+    await tab.click();
+    await songOpen(page);
   });
-});
 
-test.describe("The other logins at /review", () => {
-  test("the engineer stays there and has a way back", async ({ page }) => {
+  test("a phone has it upright, and not on its side, where the rail needs the row", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await typePin(page, PIN);
+    await page.getByTestId("thin-burger").click();
+    const tab = page.getByTestId("review-tab");
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(page.getByTestId("presenter-tab")).toBeVisible();
+    await expect(tab).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await tab.click();
+    await songOpen(page);
+  });
+
+  test("a second tap at MIXER's place touches nothing of the mixer", async ({ page }) => {
+    await page.goto("/review");
+    await typePin(page, PIN);
+    await songOpen(page);
+    const app = page.getByTestId("app");
+    await expect(app).toHaveAttribute("data-guard", "false");
+    const key = (await page.getByTestId("to-mixer").boundingBox())!;
+    // What is under the finger as soon as the mixer's page is there.
+    const seen = page.evaluate(
+      ([x, y]) =>
+        new Promise((done) => {
+          const app = document.querySelector('[data-testid="app"]')!;
+          new MutationObserver((_, watch) => {
+            if (!document.querySelector('[data-testid="stage"]')) return;
+            watch.disconnect();
+            const under = document.elementFromPoint(x, y) as HTMLElement;
+            done([app.getAttribute("data-guard"), under.dataset.testid]);
+          }).observe(app, { childList: true, subtree: true });
+        }),
+      [key.x + key.width / 2, key.y + key.height / 2],
+    );
+    await page.getByTestId("to-mixer").click();
+    expect(await seen).toEqual(["true", "app"]);
+    await expect(app).toHaveAttribute("data-guard", "false");
+  });
+
+  test("its address opens it after the login and after a reload", async ({ page }) => {
     await page.goto("/review");
     await typePin(page, PIN);
     await expect(page.getByTestId("review")).toBeVisible();
     await expect(page).toHaveURL(/\/review$/);
     await songOpen(page);
-    await expect(page.getByTestId("logout")).toHaveCount(0);
     await page.reload();
     await expect(page.getByTestId("review")).toBeVisible();
     await songOpen(page);
-    await page.getByTestId("to-mixer").click();
-    await expect(page.getByTestId("stage")).toBeVisible();
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByTestId("review")).toHaveCount(0);
+  });
+
+  test("it asks the hub for the recordings and writes nothing", async ({ page }) => {
+    await page.goto("/review");
+    await typePin(page, PIN);
+    await songOpen(page);
+    const sockets: string[] = [];
+    page.on("websocket", (ws) => sockets.push(ws.url()));
+    const asked = new Set<string>();
+    page.on("request", (r) => asked.add(`${r.method()} ${new URL(r.url()).pathname}`));
+    await page.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
+    await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
+    await songOpen(page);
+    await page.getByTestId("play").click();
+    await expect.poll(() => timeOf(page)).toBeGreaterThan(0);
+    await seek(page, 105);
+    expect(sockets).toEqual([]);
+    // The app's own words on its health (#26) and use (#291) are any page's.
+    const own = [...asked].filter((ask) => !/^POST \/api\/(client-report|ui-usage)$/.test(ask));
+    expect(own.length).toBeGreaterThan(0);
+    for (const ask of own) expect(ask).toMatch(/^GET \/api\/review\//);
   });
 
   test("the MBC operator comes to the mixer", async ({ page }) => {
@@ -221,6 +262,7 @@ test.describe("The other logins at /review", () => {
     await typePin(page, MBC_PIN);
     await expect(page.getByTestId("login-line")).toHaveText("logged in: MBC");
     await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("review-tab")).toHaveCount(0);
     const cookie = await loginOf(page);
     const refused = await fetch(`${BASE}/api/review/days`, { headers: { cookie } });
     expect(refused.status).toBe(403);
@@ -236,8 +278,8 @@ test.describe("The recordings' page", () => {
   };
 
   test("lists the day's songs, the rehearsal's and the service's", async ({ page }) => {
-    await page.goto("/");
-    await typePin(page, REVIEW_PIN);
+    await page.goto("/review");
+    await typePin(page, PIN);
     await expect(page.getByTestId("day")).toHaveText(dayText(days[0]));
     await expect(page.getByTestId("part")).toHaveText(["REHEARSAL08:56", "SERVICE10:01"]);
     // The take of 12 s is kept, and not in the list.
@@ -473,8 +515,8 @@ test.describe("The recordings' page", () => {
 
   test("a page opened before anything was recorded has it once it is seen again", async ({ page }) => {
     await page.route("**/api/review/days", (route) => route.fulfill({ json: { days: [] } }));
-    await page.goto("/");
-    await typePin(page, REVIEW_PIN);
+    await page.goto("/review");
+    await typePin(page, PIN);
     await expect(page.getByTestId("review-note")).toHaveText("Nothing is recorded yet");
     await expect(page.getByTestId("day")).toHaveText("—");
     await page.unroute("**/api/review/days");
@@ -566,8 +608,8 @@ test.describe("The recordings' page", () => {
         asked += 1;
         return route.fulfill({ status: 404, json: { code: "NO_RECORDING", message: "no recording of that name" } });
       });
-      await page.goto("/");
-      await typePin(page, REVIEW_PIN);
+      await page.goto("/review");
+      await typePin(page, PIN);
       await expect(page.getByTestId("review-note")).toHaveText("This recording cannot be opened");
       await page.waitForTimeout(2500);
       expect(asked).toBe(1);
@@ -579,8 +621,8 @@ test.describe("The recordings' page", () => {
 
     test("asks a hub that does not answer again", async ({ page }) => {
       await page.route("**/api/review/days", (route) => route.abort("connectionrefused"), { times: 1 });
-      await page.goto("/");
-      await typePin(page, REVIEW_PIN);
+      await page.goto("/review");
+      await typePin(page, PIN);
       await expect(page.getByTestId("review-note")).toHaveText("The hub does not answer, asking again");
       await expect(page.getByTestId("song")).toHaveCount(8);
       await expect(page.getByTestId("review-note")).toHaveCount(0);

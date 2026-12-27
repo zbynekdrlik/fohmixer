@@ -469,6 +469,11 @@ pub enum ServerMsg {
         /// in: MBC`. None from a hub before it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<crate::roles::Role>,
+        /// The hub keeps recordings of the band's mix (`[review]`) and this
+        /// login may look them over (#320): the page shows its REVIEW tab.
+        /// False from a hub before it; a page before it ignores it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        review: bool,
     },
     /// The script's result slots for a `cmd`, in command order.
     Result { id: String, data: Vec<Value> },
