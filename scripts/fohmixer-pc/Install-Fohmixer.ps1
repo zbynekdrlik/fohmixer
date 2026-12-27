@@ -191,7 +191,7 @@ param(
     # The Stream Deck tab (#52): Bitfocus Companion's Satellite API as host or host:port
     # (default port 16622). Without it an installed [companion] table is kept.
     [string]$CompanionHost = '',
-    # Presenter's stage tab (#90): Presenter's server as http://<LAN address>[:port].
+    # Presenter's stage tab (#90): Presenter's server as http://<LAN name or address>[:port].
     # Without it an installed [presenter] table is kept.
     [string]$PresenterUrl = ''
 )
