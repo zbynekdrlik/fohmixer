@@ -9,6 +9,9 @@ import { BASE, PIN, countLoads, harness, loginOf, openSurface, pinPage, typePin 
 /** The dots of the digits that are typed. */
 const typed = (page: Page) => pinPage(page).locator(".ws-dots .ws-on");
 
+/** The sheets the login page put on; the mixer has only its own files. */
+const worn = (page: Page) => page.evaluate(() => document.adoptedStyleSheets.length);
+
 /** The page, loaded once, shows the login within `timeout` ms and stays on it. */
 async function expectLoginOnce(page: Page, loads: () => number, timeout: number) {
   await expect(pinPage(page)).toBeVisible({ timeout });
@@ -23,6 +26,7 @@ test.describe("The engineer login", () => {
     await page.goto("/");
     await expect(pinPage(page)).toBeVisible();
     await expect(page).toHaveURL(/\/login$/);
+    expect(await worn(page), "the login page's look").toBe(1);
     await typePin(page, PIN);
     await expect(page.getByTestId("stage")).toBeVisible();
     await expect(page).toHaveURL(/:\d+\/$/);
@@ -30,8 +34,7 @@ test.describe("The engineer login", () => {
     // What logs it in is nothing that a program of the page could give away.
     expect(await loginOf(page)).not.toBe("");
     expect(await page.evaluate(() => document.cookie)).toBe("");
-    // The login's own look went with it: the mixer has only its own sheets.
-    expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
+    expect(await worn(page), "it went with the login page").toBe(0);
     // A reload keeps the device logged in: no login during a service.
     await page.reload();
     await expect(page.getByTestId("stage")).toBeVisible();
@@ -103,8 +106,10 @@ test.describe("A login that is over", () => {
     const cookie = await loginOf(page);
     expect((await fetch(`${BASE}/api/logout`, { method: "POST", headers: { cookie } })).status).toBe(204);
     await expectLoginOnce(page, loads, 10_000);
+    expect(await worn(page), "the look came back with the login page").toBe(1);
     await typePin(page, PIN);
     await expect(page.getByTestId("surface")).toHaveAttribute("data-connected", "true");
+    expect(await worn(page)).toBe(0);
   });
 });
 
