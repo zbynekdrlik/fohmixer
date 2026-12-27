@@ -1,4 +1,4 @@
-"""How each take ended, from the hub's event log (#299): one of the four
+"""How each take ended, from the hub's event log (#299): one of the five
 files of ``place_takes.py`` (see its docstring).
 
 A take's name gives its start, not where it must end. A jump of the playhead
@@ -36,20 +36,21 @@ class End(typing.NamedTuple):
     beats: float
     # Why its start or end must not be trusted, or None.
     doubt: str | None
-
-
-def key_of(helper, slot, song, start):
-    """What names a take in the log and in the set."""
-    return (helper, slot, song, start)
+    # When it ran: from its measure to its closing record (ms).
+    ran: tuple[int, int] = (0, 0)
+    # Its loudest second (LUFS) when nobody sang in it (``takes_sung.py``).
+    quiet: float | None = None
 
 
 class _Open(typing.NamedTuple):
     key: tuple
+    since: int
     drifted: bool
 
 
 class Follower:
-    """Reads the records in their order; ``ends`` holds the closed takes."""
+    """Reads the records in their order; ``ends`` holds the closed takes by
+    ``(helper track, slot, song, start)``, which names a take in the set too."""
 
     def __init__(self):
         self.ends = {}
@@ -78,8 +79,8 @@ class Follower:
             self._jump = record["from"]
         elif step == "measured":
             helper = record["track"]
-            key = key_of(helper, record["slot"], record["song"], record["start"])
-            self._open[helper] = _Open(key, False)
+            key = (helper, record["slot"], record["song"], record["start"])
+            self._open[helper] = _Open(key, record["ts"], False)
             self.ends.pop(key, None)
         elif step == "drifted" and record["track"] in self._open:
             helper = record["track"]
@@ -107,7 +108,7 @@ class Follower:
             doubt = "the hub's log lost records while it ran"
         elif closing.get("why") == "jump" and jump is None:
             doubt = "a jump ended it, and the hub's log does not say where"
-        self.ends[found.key] = End(jump, take["beats"], doubt)
+        self.ends[found.key] = End(jump, take["beats"], doubt, (found.since, closing["ts"]))
 
 
 def read_ends(folder):

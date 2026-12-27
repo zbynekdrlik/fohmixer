@@ -9,6 +9,7 @@ from takes_plan import (
     LEAVE,
     PLACE,
     SAME,
+    SILENT,
     Laid,
     Take,
     decide,
@@ -254,6 +255,27 @@ class Replacing(unittest.TestCase):
             plan(laid(90.0, 130.0, file="/else.wav")),
         ):
             self.assertFalse(same_changes(plan(there), now))
+
+
+class Silent(unittest.TestCase):
+    def test_a_take_in_which_nobody_sang_counts_for_nothing(self):
+        sung, round_2 = take(made=10.0), take(slot=1, made=20.0)
+        ends = {**end(), **end(slot=1)}
+        got = decide(HELPER, [sung, round_2], [], ends, replace=True)
+        self.assertEqual([(v.take.slot, v.act) for v in got], [(0, PLACE), (1, PLACE)])
+        key = (HELPER, 1, SONG, 100.0)
+        ends[key] = ends[key]._replace(quiet=-52.9, doubt="the hub was not sure")
+        for replace in (False, True):
+            got = decide(HELPER, [sung, round_2], [], ends, replace)
+            self.assertEqual(brief(got), [(0, PLACE, 100.0, 116.5), (1, SILENT, None, None)])
+            self.assertEqual(got[1].why, "nobody sang in it, -52.9 LUFS at most")
+
+    def test_also_one_whose_start_is_not_sure(self):
+        ends = {key: e._replace(quiet=-70.0) for key, e in end().items()}
+        got = decide(HELPER, [take(name=f"{SONG} @100.0 unsure")], [], ends)
+        self.assertEqual([v.act for v in got], [SILENT])
+        got = decide(HELPER, [take(name=f"{SONG} @?"), take(name="mine")], [], ends)
+        self.assertEqual([v.act for v in got], [LEAVE, LEAVE])
 
 
 class ReadBack(unittest.TestCase):

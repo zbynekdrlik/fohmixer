@@ -2,6 +2,7 @@
 script's own commands (``FohMixer.lom.ops``) with faults put between them,
 and the command itself against ``sim/host.py``. Names are invented."""
 
+import base64
 import contextlib
 import io
 import json
@@ -9,6 +10,7 @@ import os
 import queue
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,12 +34,29 @@ from FohMixer.lom.registry import Registry  # noqa: E402
 from probe import ProbeError  # noqa: E402
 from takes_live import Refused, Script  # noqa: E402
 from takes_log import End  # noqa: E402
+from takes_sung import Loudness  # noqa: E402
 
 READY_S = 20.0
 STOP_S = 10.0
 NO_Q = Live.Song.Quantization.q_no_q
 PAIRS = [("Vox 1", "Vox 1 REC take"), ("Vox 2", "Vox 2 REC take")]
 COPY = "duplicate_clip_to_arrangement"
+# 27.12.2026, 10:00 UTC.
+TEN = 1_798_365_600_000
+
+
+def heard(minute, levels):
+    """The hub's line of a minute in which the vocal track ``n`` read
+    ``levels[n]`` LUFS all the time."""
+    points = [
+        {
+            "i": "band",
+            "t": f"live_set tracks {n}",
+            "v": base64.b64encode(struct.pack("<60h", *[level * 10] * 60)).decode(),
+        }
+        for n, level in levels.items()
+    ]
+    return json.dumps({"m": minute, "p": points}) + "\n"
 
 
 class Conn:
@@ -131,12 +150,25 @@ class Placing(unittest.TestCase):
         self.vocal._sim_lay(clip)
         return clip
 
-    def run_it(self, write=True, pairs=None, replace=False):
+    def run_it(self, write=True, pairs=None, replace=False, **more):
         self.lines = []
         script = Script(self.conn, 0.1)
         return place_takes.place(
-            script, pairs or PAIRS, self.ends, write, self.lines.append, replace
+            script, pairs or PAIRS, self.ends, write, self.lines.append, replace, **more
         )
+
+    def loop(self, *levels):
+        """Rounds of a loop on both helpers, each a minute long: what the two
+        vocal tracks read in each. Gives the history of it."""
+        with open(os.path.join(self.folder, "lufs-2026-12-27.jsonl"), "w", encoding="utf-8") as f:
+            for i, (first, second) in enumerate(levels):
+                for helper in (self.helper, self.helper_2):
+                    self.record(i, 100.0, 16.5, helper)
+                    key = (helper.name, i, "001 One", 100.0)
+                    ran = (TEN + i * 60_000, TEN + i * 60_000 + 50_000)
+                    self.ends[key] = self.ends[key]._replace(ran=ran)
+                f.write(heard(TEN + i * 60_000, {0: first, 2: second}))
+        return Loudness(self.folder, "band")
 
     def spans(self, track=None):
         return [(c.start_time, c.end_time) for c in (track or self.vocal).arrangement_clips]
@@ -163,6 +195,59 @@ class Placing(unittest.TestCase):
         self.assertIn("placed 3, already there 0, left 0", self.said())
         self.assertFalse(self.song.is_playing)
         self.assertEqual(self.run_it(), place_takes.DONE, "nothing is left to do")
+
+    def test_a_silent_round_of_a_loop_never_replaces_the_sung_one(self):
+        loudness = self.loop((-25, -53), (-50, -30), (-51, -52))
+        files = [s.clip.file_path for s in self.helper.clip_slots if s.has_clip]
+        got = self.run_it(replace=True, loudness=loudness)
+        self.assertEqual(got, place_takes.LEFT, self.said())
+        self.assertIn("placed 2, already there 0, left 4, pairs left 0\n", self.said())
+        self.assertIn("nobody sang in it, -50.0 LUFS at most", self.said())
+        self.assertEqual([c.file_path for c in self.vocal.arrangement_clips], files[:1])
+        self.assertEqual((self.filled(), self.filled(self.helper_2)), ([1, 2], [0, 2]))
+        self.assertEqual([c.name for c in self.vocal_2.arrangement_clips], ["001 One @100.0"])
+
+    def test_the_silent_rounds_slots_are_emptied_when_asked(self):
+        loudness = self.loop((-25, -53), (-50, -30), (-51, -52))
+        files = [s.clip.file_path for s in self.helper.clip_slots if s.has_clip]
+        asked = {"replace": True, "loudness": loudness, "empty_silent": True}
+        self.assertEqual(self.run_it(write=False, **asked), place_takes.DONE, self.said())
+        self.assertIn("NOBODY SANG: slot 2 '001 One @100.0'", self.said())
+        self.assertEqual(self.conn.writes(), [])
+        self.assertEqual(self.run_it(**asked), place_takes.DONE, self.said())
+        self.assertIn(
+            "placed 2, already there 0, left 0, pairs left 0, emptied as silent 4", self.said()
+        )
+        self.assertIn(f"its file stays: {files[1]!r}", self.said())
+        self.assertEqual(self.filled() + self.filled(self.helper_2), [])
+        self.assertEqual([c.file_path for c in self.vocal.arrangement_clips], files[:1])
+        self.assertTrue(all(os.path.exists(f) for f in files))
+
+    def test_a_silent_take_that_changed_since_the_plan_stays(self):
+        loudness = self.loop((-50, -50))
+        clip = self.helper.clip_slots[0].clip
+        self.conn.on["delete_clip"] = lambda: setattr(clip, "name", "mine")
+        # The second pair's first: its delete renames nothing of its own.
+        pairs = PAIRS[::-1]
+        got = self.run_it(pairs=pairs, loudness=loudness, empty_silent=True)
+        self.assertEqual(got, place_takes.LEFT, self.said())
+        self.assertIn("refused: its name or file changed since the plan", self.said())
+        self.assertEqual((self.filled(), self.filled(self.helper_2)), ([0], []))
+
+    def test_a_silent_takes_slot_that_does_not_empty_ends_the_run(self):
+        loudness = self.loop((-50, -50))
+        with mock.patch.object(Script, "empty", return_value=False):
+            got = self.run_it(loudness=loudness, empty_silent=True)
+        self.assertEqual(got, place_takes.ENDED, self.said())
+        self.assertIn("nobody sang in it, but its slot did not empty", self.said())
+        self.assertIn("not tried", self.said())
+
+    def test_without_a_history_every_take_counts_as_sung(self):
+        self.record(0, 100.0, 16.5)
+        empty = Loudness(self.folder, "band")
+        got = self.run_it(loudness=empty, empty_silent=True)
+        self.assertEqual(got, place_takes.DONE, self.said())
+        self.assertIn("placed 1, already there 0, left 0", self.said())
 
     def test_a_dry_run_writes_nothing_and_shows_the_plan(self):
         self.record(0, 100.0, 16.5)
@@ -845,6 +930,26 @@ class Command(unittest.TestCase):
 
     def clips(self):
         return int(self.host.control("clip rename 0 0 old").split()[1])
+
+    def test_it_reads_the_loudness_beside_the_logs(self):
+        os.mkdir(os.path.join(self.folder, "lufs"))
+        log = os.path.join(self.logs, "events-2026-12-24.jsonl")
+        with open(log, encoding="utf-8") as f:
+            records = [json.loads(line) for line in f]
+        for at, record in enumerate(records):
+            record["ts"] = TEN + at * 10_000
+        with open(log, "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(r) + "\n" for r in records)
+        path = os.path.join(self.folder, "lufs", "lufs-2026-12-27.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(heard(TEN, {0: -48}))
+        code, out = self.main("--write")
+        self.assertEqual(code, place_takes.LEFT, out)
+        self.assertIn("nobody sang in it, -48.0 LUFS at most", out)
+        code, out = self.main("--write", "--empty-silent")
+        self.assertEqual(code, place_takes.DONE, out)
+        self.assertIn("emptied as silent 1", out)
+        self.assertEqual(self.clips(), 120)
 
     def test_dry_then_write_then_nothing_left(self):
         code, out = self.main()
