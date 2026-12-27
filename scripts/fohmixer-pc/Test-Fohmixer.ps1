@@ -520,22 +520,6 @@ try {
     Assert ((Get-FohInstalledRemoteToml -Text (New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3)) -ceq '') 'installed-remote-tables-none-without-tls'
     Assert ((Get-FohInstalledRemoteToml -Text ((New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3) + $ablesetRemote)) -ceq $ablesetRemote) 'installed-remote-tables-carry-ableset'
     Assert ((Get-FohInstalledRemoteToml -Text ((New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3) + $iemRemote)) -ceq $iemRemote) 'installed-remote-tables-carry-iem'
-    # A toml of an install before #321: its [acme] table goes, every other line
-    # stays, and the hub (which refuses the table) takes what is left.
-    $oldAcme = "`r`n`r`n[acme]`r`nemail = `"owner@example.org`"`r`n"
-    $oldRemote = $iemRemote.Replace("port = 443`r`n", "port = 443$oldAcme")
-    $oldToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Remote $oldRemote
-    Assert ((ErrorOf { Test-FohHubToml -Exe $HubExe -Text $oldToml -Dir $checkDir }) -like '*refused by the hub (exit 2)*unknown field*acme*') 'hub-toml-check-refuses-an-acme-table'
-    Assert ((Get-FohInstalledRemoteToml -Text $oldToml) -ceq $iemRemote) 'installed-remote-tables-without-the-old-acme-table'
-    foreach ($c in @(
-            @{ what = 'at-the-end'; text = "`r`n[acme]`r`nemail = `"owner@example.org`"`r`n"; left = '' },
-            @{ what = 'empty'; text = "`r`n[acme]`r`n`r`n[access]`r`n"; left = "`r`n[access]`r`n" },
-            @{ what = 'with-every-setting'; text = "`r`n[acme]`r`nemail = `"a@example.org`"`r`n`r`ndirectory = `"https://ca.example.org/dir`"`r`npropagation_s = 5`r`n`r`n[sites]`r`n"; left = "`r`n[sites]`r`n" },
-            @{ what = 'with-a-note-inside'; text = "`r`n[acme]`r`n# Who is told`r`nemail = `"a@example.org`"`r`n`r`n[access]`r`n"; left = "`r`n[access]`r`n" },
-            @{ what = 'before-a-hand-written-note'; text = "`r`n[acme]`r`n`r`n# The mixer`r`n[sites]`r`n"; left = "`r`n# The mixer`r`n[sites]`r`n" })) {
-        $tlsOnly = "`r`n[tls]`r`nname = `"foh.example.org`"`r`nport = 443`r`n"
-        Assert ((Get-FohInstalledRemoteToml -Text ("http_port = 1`r`n" + $tlsOnly + $c.text)) -ceq ($tlsOnly + $c.left)) "installed-acme-table-taken-out-$($c.what)"
-    }
     # ---- the Stream Deck tab (#52): the [companion] table ----
     $wantCompanion = "`r`n[companion]`r`nhost = `"companion.example.org`"`r`nport = 16622`r`n"
     Assert ((Get-FohCompanionToml -Endpoint 'companion.example.org') -ceq $wantCompanion) 'companion-toml-default-port'
@@ -1103,11 +1087,6 @@ try {
     $newer = @(Get-ChangedFiles $watchR)
     Assert ($newer.Count -eq 0) "install-7-keeps-the-remote-access ($($newer -join ', '))"
     Assert ([IO.File]::ReadAllText((Join-Path $dataR 'fohmixer-hub.toml')) -ceq $wantR) 'install-7-keeps-the-ableset-and-iem-tables'
-    # The same update over the toml of an install before #321: only its [acme] table goes.
-    [IO.File]::WriteAllText((Join-Path $dataR 'fohmixer-hub.toml'), $wantR.Replace("port = 18443`r`n", "port = 18443$oldAcme"))
-    $r7b = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR })
-    Assert ($r7b.code -eq 0 -and $r7b.out -like '*remote access kept as installed*') "install-7b-over-an-acme-table-exits-0 ($($r7b.out))"
-    Assert ([IO.File]::ReadAllText((Join-Path $dataR 'fohmixer-hub.toml')) -ceq $wantR) 'install-7b-takes-the-acme-table-out'
     Set-Stamps $watchR
     # ---- install 8: the Stream Deck tab (#52): -CompanionHost writes [companion], an update keeps it ----
     $dataC = Join-Path $base 'data-companion'

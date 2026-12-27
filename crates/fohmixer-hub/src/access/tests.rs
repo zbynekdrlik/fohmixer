@@ -730,7 +730,7 @@ async fn the_middleware_gates_every_route_the_spa_included() {
     assert_eq!(status.status(), StatusCode::UNAUTHORIZED);
     // The Origin guard on the LAN: a cross-site login attempt.
     let mut login = request(
-        "/api/auth",
+        "/api/login",
         "192.168.1.20",
         &[("origin", "https://evil.example")],
     );
@@ -856,7 +856,7 @@ fn a_refusal_in_a_loop_writes_its_deny_line_rationed() {
     let posts = (0..12)
         .map(|_| {
             let origin = [("origin", "https://evil.example")];
-            let mut post = request("/api/auth", "192.168.1.20", &origin);
+            let mut post = request("/api/login", "192.168.1.20", &origin);
             *post.method_mut() = Method::POST;
             post
         })

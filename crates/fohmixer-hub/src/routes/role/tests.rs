@@ -11,7 +11,7 @@ fn every_api_route_has_a_role_decision() {
     }
     assert_eq!(route_role("/api/nothing"), None);
     assert_eq!(route_role("/api/version"), Some(RouteAccess::Open));
-    for path in [LOGIN, LOGOUT, SESSION, "/api/auth"] {
+    for path in [LOGIN, LOGOUT, SESSION] {
         assert_eq!(route_role(path), Some(RouteAccess::Open), "{path}");
     }
     assert_eq!(route_role("/api/client-error"), Some(RouteAccess::Open));

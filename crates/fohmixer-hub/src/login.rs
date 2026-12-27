@@ -206,8 +206,6 @@ type Shut = (&'static str, io::Error);
 fn open(data_dir: &Path, events: &EventLog) -> Result<Open, Shut> {
     let because = |what| move |error| (what, error);
     let folder = data_dir.join(LOGIN_DIR);
-    crate::carry::pins(data_dir, &folder)
-        .map_err(because("the PINs of the hub before cannot be taken over"))?;
     let pepper = crate::pepper::load_or_create(data_dir)
         .map_err(because("the PINs' secret is not there"))?;
     let login = Login::open(&folder, Some(pepper)).map_err(because("the PINs cannot be read"))?;

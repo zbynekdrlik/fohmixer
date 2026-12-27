@@ -1550,11 +1550,6 @@ mod tests {
                 "[tls]\nname = \"foh.example.org\"\ncolour = 1\n",
                 "unknown field",
             ),
-            // Of a hub before #321: the installer takes it out.
-            (
-                "[tls]\nname = \"foh.example.org\"\n[acme]\n",
-                "unknown field `acme`",
-            ),
             (
                 "[access]\nteam_domain = \"team\"\naud = [\"a\"]\n",
                 "team.cloudflareaccess.com",

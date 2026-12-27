@@ -51,20 +51,6 @@ fn a_pin_of_another_role_is_refused_and_nothing_written() {
 }
 
 #[test]
-fn a_pin_set_before_the_new_hubs_first_start_leaves_the_others() {
-    let dir = tempfile::tempdir().unwrap();
-    set(dir.path(), "2468", Role::Engineer).unwrap();
-    set(dir.path(), "1357", Role::Mbc).unwrap();
-    // As a hub before #321 left it.
-    let old = dir.path().join("secrets").join("pin_hashes.json");
-    std::fs::rename(dir.path().join(LOGIN_DIR).join(PINS_FILE), &old).unwrap();
-    set(dir.path(), "8642", Role::Mbc).unwrap();
-    let pins = pins(dir.path());
-    assert!(pins.is_of("engineer", "2468").unwrap());
-    assert!(pins.is_of("mbc", "8642").unwrap());
-}
-
-#[test]
 fn a_file_that_cannot_be_written_is_no_bad_pin() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(LOGIN_DIR), "in the way").unwrap();

@@ -67,7 +67,6 @@ use crate::clock::ClockSync;
 use crate::live::subs::ClientId;
 use crate::outbox::Outbox;
 use crate::router::{RouterMsg, TrimMsg};
-use crate::routes::before;
 
 /// How long one message may take to reach a client.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -75,9 +74,6 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// The query of `/ws`.
 #[derive(Debug, serde::Deserialize)]
 pub struct WsQuery {
-    /// Only a page of before #321 has one (`routes::before`): it opens
-    /// nothing, and tells such a page apart.
-    pub token: Option<String>,
     pub proto: Option<u32>,
 }
 
@@ -170,7 +166,6 @@ pub async fn ws_handler(
 ) -> Response {
     let role = match hub.login.require(&headers) {
         Ok(role) => role,
-        Err(_) if before::is_socket(query.token.as_deref()) => return before::socket(ws),
         Err(refused) => return refused.into_response(),
     };
     let who = opener(peer, &headers);
@@ -184,7 +179,7 @@ fn text(msg: &ServerMsg) -> Message {
     Message::Text(serde_json::to_string(msg).unwrap_or_default().into())
 }
 
-pub(crate) async fn close_reload(mut socket: WebSocket) {
+async fn close_reload(mut socket: WebSocket) {
     let _ = socket
         .send(Message::Close(Some(CloseFrame {
             code: CLOSE_RELOAD,

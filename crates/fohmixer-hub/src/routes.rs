@@ -34,7 +34,6 @@ use crate::{Assets, Hub};
 
 pub mod answer;
 pub mod automation_gate;
-pub mod before;
 pub mod happening;
 pub mod lufs;
 pub mod review;
@@ -99,10 +98,7 @@ async fn get_layout(
     State(hub): State<Hub>,
     headers: HeaderMap,
 ) -> Result<Json<LayoutResponse>, Rejection> {
-    let role = hub.login.require(&headers).map_err(|refused| {
-        let before = before::layout(&headers);
-        before.map_or(refused, Rejection::from)
-    })?;
+    let role = hub.login.require(&headers)?;
     match hub.layout.current() {
         (rev, Some(layout)) => Ok(Json(LayoutResponse {
             rev,
@@ -384,7 +380,6 @@ pub fn api_routes(hub: Hub) -> Router<Hub> {
             // `client_report`'s tests.
             post(crate::client_report::client_report).layer(DefaultBodyLimit::max(10_240)),
         )
-        .route("/api/auth", post(before::auth))
         .merge(crate::login::routes(std::sync::Arc::clone(&hub.login)))
         .route("/api/layout", get(get_layout))
         .route("/api/status", get(get_status))
@@ -983,7 +978,7 @@ mod tests {
                     review::LOOKS,
                 ];
                 let mut only = vec!["/api/version", "/api/client-error", "/api/client-report"];
-                only.extend([LOGIN, SESSION, "/api/auth"]);
+                only.extend([LOGIN, SESSION]);
                 only.extend(recordings);
                 assert_eq!(opened, only);
             }

@@ -251,12 +251,12 @@ fn a_record_names_why_somebody_was_refused() {
 #[tokio::test]
 async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
     let dir = tempfile::tempdir().unwrap();
-    let old = dir.path().join("secrets").join("pin_hashes.json");
-    std::fs::create_dir(old.parent().unwrap()).unwrap();
-    std::fs::write(&old, r#"{"engineer": "2468"}"#).unwrap();
+    crate::pepper::load_or_create(dir.path()).unwrap();
+    let pins = dir.path().join(LOGIN_DIR).join(PINS_FILE);
+    std::fs::create_dir(pins.parent().unwrap()).unwrap();
+    std::fs::write(&pins, "{").unwrap();
     let hub = crate::test_hub(dir.path());
-    let why = "the PINs of the hub before cannot be taken over (invalid data), \
-               the hub's log says more";
+    let why = "the PINs cannot be read (invalid data), the hub's log says more";
     let shut = LoginStatus {
         pins: Vec::new(),
         error: Some(why.into()),
@@ -277,7 +277,7 @@ async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
     hub.login.over(&HeaderMap::new(), Role::Engineer).await;
 
     // Once the file is away it opens by itself, and has no PIN.
-    std::fs::rename(&old, dir.path().join("aside")).unwrap();
+    std::fs::rename(&pins, dir.path().join("aside")).unwrap();
     let opened = async {
         while hub.login.status() == shut {
             tokio::time::sleep(Duration::from_millis(50)).await;

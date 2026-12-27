@@ -16,9 +16,6 @@ pub const PIN_LEN: usize = 4;
 /// How soon a hub that did not say who is in is asked again.
 const ASK_AGAIN: Duration = Duration::from_secs(1);
 
-/// Where a page of before #321 kept its token (goes one release later).
-const OLD_TOKEN: &str = "fohmixer_token";
-
 /// Whether somebody is logged in on this device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Session {
@@ -50,7 +47,6 @@ pub fn entered(tried: &Tried) -> Result<Session, (String, u64)> {
 
 /// Asks the hub who is in until it answers, and says so in `session`.
 pub fn ask(session: RwSignal<Session>) {
-    crate::dom::storage_remove(OLD_TOKEN);
     leptos::task::spawn_local(async move {
         match page::who().await {
             Ok(who) => {

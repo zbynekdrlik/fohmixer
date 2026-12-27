@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use fohmixer_proto::client::{CLOSE_RELOAD, ServerMsg};
+use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::roles::Role;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::json;
@@ -201,46 +201,6 @@ fn a_page_slower_than_the_end_of_its_login_is_not_cut_off() {
             .await
             .expect("it closes by itself");
         assert!(matches!(last, Some(Message::Close(_))), "{last:?}");
-        hub.stop().await;
-    });
-}
-
-#[test]
-fn a_page_of_the_hub_before_is_led_to_its_reload() {
-    let _serial = serial();
-    runtime().block_on(async {
-        let dir = tempfile::tempdir().unwrap();
-        let hub = TestHub::start(vec![], dir.path()).await;
-        // At its login: a token, which it then keeps.
-        let body = json!({"pin": "2468"});
-        let (code, body) = http(hub.addr, "POST", "/api/auth", None, Some(&body)).await;
-        assert_eq!((code, body["expires_in"].as_u64()), (200, Some(0)));
-        let given = body["token"].as_str().unwrap().to_string();
-        for token in [given.as_str(), "header.claims.signature"] {
-            // On to the layout with it, where 401 would mean the login again.
-            let get = |token: &str| {
-                format!(
-                    "GET /api/layout HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\
-                     Authorization: Bearer {token}\r\n\r\n",
-                    hub.addr
-                )
-            };
-            let (code, _, body) = crate::support::send(hub.addr, &get(token)).await;
-            assert_eq!((code, &body["code"]), (503, &json!("NO_LAYOUT")));
-            let (code, ..) = crate::support::send(hub.addr, &get("no-such-token")).await;
-            assert_eq!(code, 401);
-            // And to its socket, whose close reloads it.
-            let url = format!("ws://{}/ws?token={token}&proto=2", hub.addr);
-            let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-            match ws.next().await {
-                Some(Ok(Message::Close(Some(frame)))) => {
-                    assert_eq!(u16::from(frame.code), CLOSE_RELOAD);
-                }
-                other => panic!("{other:?}"),
-            }
-            let status = http(hub.addr, "GET", "/api/status", None, None).await;
-            assert_eq!(status.0, 401, "it is not in");
-        }
         hub.stop().await;
     });
 }
