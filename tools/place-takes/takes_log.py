@@ -39,7 +39,7 @@ class End(typing.NamedTuple):
     beats: float
     # Why its start or end must not be trusted, or None.
     doubt: str | None
-    # When it ran: from its measure to its closing record (ms).
+    # When it ran: from the fire of its slot to its closing record (ms).
     ran: tuple[int, int] = (0, 0)
     # Where the vocal tracks lay in the set while it ran, in the order of the
     # pairs; empty when that is not known.
@@ -69,6 +69,7 @@ class Follower:
         self._lossy = False
         self._loss = None
         self._vocals = ()
+        self._fired = 0
         # What the loudness points showed: ``(ts, state)`` by instance and
         # target, and when the hub noted lost records.
         self.states = {}
@@ -98,6 +99,7 @@ class Follower:
         if step == "fire":
             # A take still open here was never closed: the hub lost it.
             self._open.clear()
+            self._fired = record["ts"]
             self._jump = None
             self._lossy = self._loss is not None and record["ts"] <= self._loss
         elif step == "tracks":
@@ -107,7 +109,7 @@ class Follower:
         elif step == "measured":
             helper = record["track"]
             key = (helper, record["slot"], record["song"], record["start"])
-            self._open[helper] = _Open(key, record["ts"], False, self._vocals)
+            self._open[helper] = _Open(key, self._fired, False, self._vocals)
             self.ends.pop(key, None)
         elif step == "drifted" and record["track"] in self._open:
             helper = record["track"]
