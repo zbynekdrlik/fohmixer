@@ -1,6 +1,25 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, WebSocket, WebSocketRoute } from "@playwright/test";
 import { test, expect, type Page } from "./support/fixtures";
-import { BASE, PIN, fixtureLayout, harness, hubStatus, loginOf, resetLayout, servedLayout, typePin, until } from "./support/live";
+import {
+  BASE,
+  HUB_SOCKET,
+  LiveClient,
+  PIN,
+  dispatchPointer,
+  fixtureLayout,
+  harness,
+  hubEvents,
+  hubStatus,
+  loginOf,
+  openSurface,
+  pageEvents,
+  ready,
+  resetLayout,
+  servedLayout,
+  track,
+  typePin,
+  until,
+} from "./support/live";
 
 // The review of the recordings (#320; the owner's approved mockup
 // docs/mockups/service-review-v2.html): the way to it from the mixer and
@@ -160,7 +179,7 @@ test.describe("The way to the recordings", () => {
     const tab = page.getByTestId("review-tab");
     await expect(tab).toHaveText("REVIEW");
     // Beside the pages of the other programs, the last of them.
-    expect((await listed(page)).slice(-2)).toEqual(["presenter-tab", "review-tab"]);
+    await expect.poll(async () => (await listed(page)).slice(-2)).toEqual(["presenter-tab", "review-tab"]);
     let loads = 0;
     page.on("load", () => (loads += 1));
     await tab.click();
@@ -198,30 +217,142 @@ test.describe("The way to the recordings", () => {
     await songOpen(page);
   });
 
-  test("a second tap at MIXER's place touches nothing of the mixer", async ({ page }) => {
+  test("a second tap at MIXER's place touches nothing of the mixer, however late its faders come", async ({ page }) => {
     await page.goto("/review");
     await typePin(page, PIN);
     await songOpen(page);
     const app = page.getByTestId("app");
     await expect(app).toHaveAttribute("data-guard", "false");
+    // The hub answers slowly: the faders come long after the tap.
+    await page.route("**/api/layout", async (route) => {
+      await new Promise((done) => setTimeout(done, 1000));
+      await route.continue();
+    });
     const key = (await page.getByTestId("to-mixer").boundingBox())!;
-    // What is under the finger as soon as the mixer's page is there.
+    // What takes a touch as soon as the faders are there: at the key's place,
+    // and on their caps (which take one also in a part that takes none).
     const seen = page.evaluate(
       ([x, y]) =>
         new Promise((done) => {
+          const under = (x: number, y: number) => (document.elementFromPoint(x, y) as HTMLElement | null)?.dataset.testid;
           const app = document.querySelector('[data-testid="app"]')!;
           new MutationObserver((_, watch) => {
-            if (!document.querySelector('[data-testid="stage"]')) return;
+            if (!document.querySelector(".fader-cap")) return;
             watch.disconnect();
-            const under = document.elementFromPoint(x, y) as HTMLElement;
-            done([app.getAttribute("data-guard"), under.dataset.testid]);
+            // After all of this change is done, before any timer set in it.
+            setTimeout(() => {
+              const caps = [...document.querySelectorAll(".fader-cap")].map((cap) => cap.getBoundingClientRect());
+              const shown = caps.filter((c) => c.width > 0 && c.top > 0 && c.bottom < innerHeight && c.left > 0 && c.right < innerWidth);
+              const hit = shown.map((c) => under(c.x + c.width / 2, c.y + c.height / 2));
+              done({ guard: app.getAttribute("data-guard"), key: under(x, y), caps: [...new Set(hit)] });
+            });
           }).observe(app, { childList: true, subtree: true });
         }),
       [key.x + key.width / 2, key.y + key.height / 2],
     );
     await page.getByTestId("to-mixer").click();
-    expect(await seen).toEqual(["true", "app"]);
+    expect(await seen).toEqual({ guard: "true", key: "app", caps: ["app"] });
     await expect(app).toHaveAttribute("data-guard", "false");
+    // A new layout under the finger guards nothing: only the turn does.
+    const guarded = app.evaluate(
+      (el) =>
+        new Promise((done) => {
+          const watch = new MutationObserver(() => done(true));
+          watch.observe(el, { attributeFilter: ["data-guard"] });
+          setTimeout(() => done(false), 4000);
+        }),
+    );
+    const edited = reviewedLayout();
+    edited.pages.find((p: any) => p.id === "foh").rail.find((c: any) => c.label === "ZVUKAR").label = "ZVUKAR B";
+    await harness("/hub/layout", { layout: edited });
+    try {
+      await expect(page.locator('[data-testid="param-toggle"][data-label="ZVUKAR B"]')).toBeVisible();
+      expect(await guarded).toBe(false);
+    } finally {
+      await harness("/hub/layout", { layout: reviewedLayout() });
+      await until(servedLayout, (l) => !JSON.stringify(l).includes("ZVUKAR B"), "the layout as it was");
+    }
+  });
+
+  test("the mixer's connection ends with it, and each way back opens one", async ({ page }) => {
+    const sockets: WebSocket[] = [];
+    page.on("websocket", (ws) => void (HUB_SOCKET.test(ws.url()) && sockets.push(ws)));
+    const open = () => sockets.filter((ws) => !ws.isClosed()).length;
+    await openSurface(page);
+    expect(sockets.length).toBe(1);
+    for (let turn = 1; turn <= 3; turn++) {
+      await page.getByTestId("review-tab").click();
+      await songOpen(page);
+      await expect.poll(open, "none while the recordings are open").toBe(0);
+      await page.getByTestId("to-mixer").click();
+      await expect(page.getByTestId("surface")).toHaveAttribute("data-connected", "true");
+      expect([sockets.length, open()]).toEqual([turn + 1, 1]);
+    }
+    // The hub was never away: no reconnect of the page's in its reports.
+    const ua = await page.evaluate(() => navigator.userAgent);
+    const since = Math.floor(Date.now() / 1000);
+    await seenAgain(page);
+    const report = await until(
+      async () => (await hubStatus()).client_reports.find((r: any) => r.ua === ua && r.at >= since && r.kind === "visibility"),
+      (r) => r !== undefined,
+      "the page's report",
+    );
+    expect(report.reconnects).toBe("0");
+  });
+
+  test("a key held at the turn lets go", async ({ page }) => {
+    const HAND4 = track("Hand4 #");
+    const live = await LiveClient.open();
+    try {
+      await live.set("band", HAND4, "mute", true);
+      await openSurface(page);
+      // It opens the mic while it is pressed; another finger turns the page.
+      const talk = page.locator('[data-testid="param-toggle"][data-label="ZVUKAR"]');
+      await ready(talk);
+      await dispatchPointer(talk, [{ type: "pointerdown" }], 41);
+      await until(() => live.get("band", HAND4, "mute"), (v) => v === false, "open while held");
+      await dispatchPointer(page.getByTestId("review-tab"), [{ type: "pointerdown" }, { type: "pointerup" }], 42, false);
+      await expect(page.getByTestId("review")).toBeVisible();
+      await until(() => live.get("band", HAND4, "mute"), (v) => v === true, "closed at the turn");
+      await songOpen(page);
+    } finally {
+      await live.set("band", HAND4, "mute", true);
+      live.close();
+    }
+  });
+
+  test("what the flight recorder sent last is sent again after a turn", async ({ page }) => {
+    // The first connection swallows the last batches and what would prove
+    // them, as one that ends with them on their way.
+    let swallow = false;
+    let swallowed = "";
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket(HUB_SOCKET, (ws) => {
+      const first = sockets.push(ws) === 1;
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        if (first && swallow && /^\{"type":"(trace|ping)"/.test(String(message))) swallowed += message;
+        else server.send(message);
+      });
+      server.onMessage((message) => ws.send(message));
+    });
+    await openSurface(page);
+    swallow = true;
+    const talk = page.locator('[data-testid="param-toggle"][data-label="ZVUKAR"]');
+    await ready(talk);
+    const from = await page.evaluate(() => performance.timeOrigin + performance.now());
+    await dispatchPointer(talk, [{ type: "pointerdown" }, { wait: 50 }, { type: "pointerup" }], 43);
+    const touches = async () =>
+      pageEvents(await hubEvents())
+        .filter((e: any) => e.ev === "touch" && e.t >= from && e.pointer === 43)
+        .map((e: any) => e.what);
+    await expect.poll(() => /"pointer":43[^}]*"what":"up"/.test(swallowed), { timeout: 10_000 }).toBe(true);
+    expect(await touches()).toEqual([]);
+    await page.getByTestId("review-tab").click();
+    await songOpen(page);
+    await page.getByTestId("to-mixer").click();
+    await until(touches, (got) => got.length === 2, "the touch in the hub's log");
+    expect(await touches()).toEqual(["down", "up"]);
   });
 
   test("its address opens it after the login and after a reload", async ({ page }) => {
@@ -236,11 +367,11 @@ test.describe("The way to the recordings", () => {
   });
 
   test("it asks the hub for the recordings and writes nothing", async ({ page }) => {
+    const sockets: string[] = [];
+    page.on("websocket", (ws) => sockets.push(ws.url()));
     await page.goto("/review");
     await typePin(page, PIN);
     await songOpen(page);
-    const sockets: string[] = [];
-    page.on("websocket", (ws) => sockets.push(ws.url()));
     const asked = new Set<string>();
     page.on("request", (r) => asked.add(`${r.method()} ${new URL(r.url()).pathname}`));
     await page.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();

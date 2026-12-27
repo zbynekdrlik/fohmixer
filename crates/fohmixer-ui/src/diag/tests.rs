@@ -224,6 +224,12 @@ fn the_first_hello_connects_the_later_ones_reconnect() {
     assert_eq!(diag.hello(), Kind::Reconnect);
     assert_eq!(diag.hello(), Kind::Reconnect);
     assert_eq!(diag.reconnects(), 2);
+    // The mixer left the screen (#320): coming back to it lost nothing.
+    diag.left();
+    assert_eq!(diag.reconnects(), 2);
+    assert_eq!(diag.hello(), Kind::Connected);
+    assert_eq!(diag.hello(), Kind::Reconnect);
+    assert_eq!(diag.reconnects(), 3);
 }
 
 #[test]
