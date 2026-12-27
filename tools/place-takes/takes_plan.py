@@ -1,12 +1,10 @@
-"""What happens to each take (#299), pure: one of the four files of
+"""What happens to each take (#299), pure: one of the five files of
 ``place_takes.py`` (see its docstring). Beats everywhere; position 0 of a
 take lies at the start in its name (the hub's ``take_name``).
 """
 
 import dataclasses
 import re
-
-from takes_log import key_of
 
 # Two places closer than this are one: less than a sample at 96 kHz above
 # 58 bpm, and well above what Live makes of a start (8e-8, measured #299).
@@ -22,6 +20,8 @@ PLACE = "place"
 # A copy of it is there already (a run that was cut): only its slot is left.
 EMPTY = "empty its slot"
 LEAVE = "leave"
+# Nobody sang in it: it stays, or only its slot is emptied (``--empty-silent``).
+SILENT = "nobody sang"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -81,6 +81,14 @@ def same(a, b):
     return abs(a - b) <= SAME
 
 
+def key_of(helper, take):
+    """What names the take in the hub's log, or None."""
+    named = NAME.fullmatch(take.name)
+    if named is None or named["at"] == "?":
+        return None
+    return (helper, take.slot, named["song"], float(named["at"]))
+
+
 def span_of(helper, take, ends):
     """``(start, end, cut)`` of a take by itself, or why it is left (text)."""
     named = NAME.fullmatch(take.name)
@@ -99,7 +107,7 @@ def span_of(helper, take, ends):
         return "its warping is off, so its length is not in beats"
     if not same(take.start_marker, 0.0):
         return "its start marker was moved"
-    ended = ends.get(key_of(helper, take.slot, named["song"], start))
+    ended = ends.get(key_of(helper, take))
     if ended is None:
         return "the hub's log does not say how it ended (a jump in it is not ruled out)"
     if ended.doubt is not None:
@@ -197,9 +205,15 @@ def decide(helper, takes, laid, ends, replace=False):
     range; ``changes`` then counts on the ones before it being placed. They
     then go in the order they were recorded (``made``), the later one over
     the earlier, as arrangement record did, and none goes over a clip that is
-    not known to be older."""
+    not known to be older. A take in which nobody sang counts for nothing."""
     spans, left = {}, []
     for i, take in enumerate(takes):
+        ended = ends.get(key_of(helper, take))
+        if ended is not None and ended.quiet is not None:
+            left.append(
+                Verdict(take, SILENT, why=f"nobody sang in it, {ended.quiet:.1f} LUFS at most")
+            )
+            continue
         span = span_of(helper, take, ends)
         if isinstance(span, str):
             left.append(Verdict(take, LEAVE, why=span))
@@ -215,8 +229,7 @@ def decide(helper, takes, laid, ends, replace=False):
         others = [s for j, s in starts.items() if j != i]
         others += [c.start for c in laid if c not in copies[i]]
         spans[i] = _joined(span, others)
-        named = NAME.fullmatch(takes[i].name)
-        ended = ends[key_of(helper, takes[i].slot, named["song"], span[0])]
+        ended = ends[key_of(helper, takes[i])]
         stops = others if ended.jump is None else [*others, ended.jump]
         if _at_loop_end(takes[i], spans[i][1], stops):
             looped.add(i)

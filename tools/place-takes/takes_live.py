@@ -1,5 +1,5 @@
 """The set as the placing sees it, over the FohMixer script (#299): one of the
-four files of ``place_takes.py`` (see its docstring). The reads, and the only
+five files of ``place_takes.py`` (see its docstring). The reads, and the only
 four writes: a take's loop off, its end, the copy, the slot emptied.
 
 Every object is named by the script's ``$ref`` with its class, never by its
