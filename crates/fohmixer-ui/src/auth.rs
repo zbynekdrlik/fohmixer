@@ -36,19 +36,16 @@ pub fn session_of(who: Option<&str>) -> Session {
     who.and_then(Role::named).map_or(Session::Out, Session::In)
 }
 
-/// What a try at the login gave: the session, or the words of its refusal.
-pub fn entered(tried: &Tried) -> Result<Session, String> {
-    let why = match tried {
+/// What a try at the login gave: the session, or what the login page says and
+/// for how many seconds its keys rest.
+pub fn entered(tried: &Tried) -> Result<Session, (String, u64)> {
+    match tried {
         Tried::In(name) => match session_of(Some(name)) {
-            Session::Out => "This page is older than the hub, reload it",
-            session => return Ok(session),
+            Session::Out => Err(("This page is older than the hub, reload it".into(), 0)),
+            session => Ok(session),
         },
-        Tried::Wrong | Tried::Nobody => "Wrong PIN",
-        Tried::NoPin => "No PIN is set on this PC yet",
-        Tried::Wait(secs) => return Err(format!("Too many attempts, wait {secs} s")),
-        Tried::NoServer => "The hub did not answer, or cannot log anybody in (see its log)",
-    };
-    Err(why.to_string())
+        refused => Err(refused.refused().unwrap_or_default()),
+    }
 }
 
 /// Asks the hub who is in until it answers, and says so in `session`.
@@ -82,24 +79,16 @@ mod tests {
     }
 
     #[test]
-    fn the_login_page_words_each_refusal() {
-        for (tried, says) in [
-            (Tried::Wrong, "Wrong PIN"),
-            (Tried::Nobody, "Wrong PIN"),
-            (Tried::NoPin, "No PIN is set on this PC yet"),
-            (Tried::Wait(7), "Too many attempts, wait 7 s"),
-            (
-                Tried::NoServer,
-                "The hub did not answer, or cannot log anybody in (see its log)",
-            ),
-            (
-                Tried::In("a role of a newer hub".into()),
-                "This page is older than the hub, reload it",
-            ),
-        ] {
-            assert_eq!(entered(&tried), Err(says.to_string()));
-        }
+    fn a_try_opens_a_page_or_says_why_not() {
         let review = Tried::In("review".into());
         assert_eq!(entered(&review), Ok(Session::In(Role::Review)));
+        let newer = Tried::In("a role of a newer hub".into());
+        let old = "This page is older than the hub, reload it";
+        assert_eq!(entered(&newer), Err((old.into(), 0)));
+        // The words of the others are the shared login's, the wait too.
+        for tried in [Tried::Wrong, Tried::Nobody, Tried::NoPin, Tried::NoServer] {
+            assert_eq!(entered(&tried).unwrap_err().1, 0);
+        }
+        assert_eq!(entered(&Tried::Wait(7)).unwrap_err().1, 7);
     }
 }

@@ -1,4 +1,5 @@
 import { test, expect } from "./support/fixtures";
+import { pinPage } from "./support/live";
 
 test.describe("The app loads", () => {
   test("the root renders the app with its title", async ({ page }) => {
@@ -6,7 +7,7 @@ test.describe("The app loads", () => {
     await expect(page.getByTestId("app")).toBeVisible();
     await expect(page).toHaveTitle("fohmixer");
     // A device that is not logged in gets the engineer login.
-    await expect(page.getByTestId("login")).toBeVisible();
+    await expect(pinPage(page)).toBeVisible();
     // The loading shell is gone once the app has mounted.
     await expect(page.locator("#app-shell")).toHaveCount(0);
   });
@@ -15,7 +16,7 @@ test.describe("The app loads", () => {
     const response = await page.goto("/foo/bar");
     expect(response?.status()).toBe(200);
     await expect(page.getByTestId("app")).toBeVisible();
-    await expect(page.getByTestId("version")).toBeVisible();
+    await expect(pinPage(page).locator(".ws-version")).toBeVisible();
     await expect(page).toHaveTitle("fohmixer");
   });
 

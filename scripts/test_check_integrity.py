@@ -217,7 +217,7 @@ class IntegrityTests(unittest.TestCase):
         for event in ("pointerdown", "pointerup", "pointermove", "lostpointercapture"):
             self.put(rel, f"view! {{ <div use:owns_touches=k on:{event}=f></div> }}\n")
             self.assertEqual(ci.violations(self.root), [], event)
-        for rel in ("crates/fohmixer-ui/src/pages/login.rs", "crates/fohmixer-ui/src/app.rs"):
+        for rel in ("crates/fohmixer-ui/src/pages/review.rs", "crates/fohmixer-ui/src/app.rs"):
             with tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 (root / rel).parent.mkdir(parents=True)
@@ -226,9 +226,8 @@ class IntegrityTests(unittest.TestCase):
 
     def test_the_pages_that_are_no_surface_and_other_crates_keep_their_touches(self) -> None:
         tap = "view! { <div on:pointerdown=a on:click=b></div> }\n"
-        for rel in ("crates/fohmixer-ui/src/pages/login.rs", "crates/fohmixer-ui/src/pages/review.rs",
-                    "crates/fohmixer-ui/src/pages/review/player.rs", "crates/fohmixer-hub/src/a.rs",
-                    "crates/fohmixer-ui/src/behave/a.rs"):
+        for rel in ("crates/fohmixer-ui/src/pages/review.rs", "crates/fohmixer-ui/src/pages/review/player.rs",
+                    "crates/fohmixer-hub/src/a.rs", "crates/fohmixer-ui/src/behave/a.rs"):
             with tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 (root / rel).parent.mkdir(parents=True)

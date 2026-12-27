@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "./support/fixtures";
-import { BASE, PIN, fixtureLayout, harness, hubStatus, loginOf, resetLayout, servedLayout, until } from "./support/live";
+import { BASE, PIN, fixtureLayout, harness, hubStatus, loginOf, pinPage, resetLayout, servedLayout, typePin, until } from "./support/live";
 
 // The review of the recordings (#320; the owner's approved mockup
 // docs/mockups/service-review-v2.html): a login of its own that only reads,
@@ -64,11 +64,6 @@ test.afterAll(async () => {
   await harness("/hub/review", { on: false });
   await until(hubStatus, (s) => s.instances.every((i: any) => i.online), "the Lives back at the restarted hub");
 });
-
-async function typePin(page: Page, pin: string) {
-  await expect(page.getByTestId("login")).toBeVisible();
-  for (const digit of pin) await page.locator(`[data-testid="pin-key"][data-key="${digit}"]`).click();
-}
 
 /**
  * Listens in on the page: its gain's value and the sound behind it, and where
@@ -197,7 +192,7 @@ test.describe("The review's login", () => {
     expect(socket).toBe("closed");
 
     await page.getByTestId("logout").click();
-    await expect(page.getByTestId("login")).toBeVisible();
+    await expect(pinPage(page)).toBeVisible();
     expect(await loginOf(page)).toBe("");
     expect((await fetch(`${BASE}/api/review/days`, { headers: { cookie } })).status).toBe(401);
   });

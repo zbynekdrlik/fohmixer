@@ -492,6 +492,15 @@ export async function seed(context: BrowserContext, cookie: string, base?: strin
 /** The login's cookie under `url` (over HTTPS one that only its own host can set). */
 export const cookieName = (url: string) => (url.startsWith("https:") ? "__Host-fohmixer" : "fohmixer");
 
+/** The page on which somebody logs in, the one that all our programs share (wstack-look). */
+export const pinPage = (page: Page) => page.locator(".ws-pin");
+
+/** Presses `pin` on the login page's keypad. */
+export async function typePin(page: Page, pin: string) {
+  const keys = pinPage(page).getByRole("group", { name: "Keypad" });
+  for (const digit of pin) await keys.getByRole("button", { name: digit, exact: true }).click();
+}
+
 /** The `Cookie` header of the login that the page's browser holds; none: "". */
 export async function loginOf(page: Page): Promise<string> {
   const its = (await page.context().cookies(page.url())).find((c) => c.name === cookieName(page.url()));
