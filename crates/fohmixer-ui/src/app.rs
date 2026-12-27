@@ -98,7 +98,8 @@ pub fn App() -> impl IntoView {
         }
         Session::In(_) => view! { <Surface session=session /> }.into_any(),
     };
-    view! { <main class="app" data-testid="app">{page}</main> }
+    // No `<main>`: the login page is one itself.
+    view! { <div class="app" data-testid="app">{page}</div> }
 }
 
 #[cfg(test)]

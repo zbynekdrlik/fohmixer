@@ -8,7 +8,7 @@
    writes (`--p` on a fader and a pan, a meter cover's transform).
 
    The stylesheets, linked in this order by index.html (the cascade is the
-   one file's they were split from, #43): style.css (fonts, tokens, login,
+   one file's they were split from, #43): style.css (fonts, tokens,
    surface, the tabs, the status), page.css (the page: its sides and the
    control column, #63), buttons.css (rail buttons,
    TechAlert), strip.css (strips, meter, fader, name button, parameter
@@ -179,95 +179,7 @@ body {
     inset: 0;
 }
 
-/* --- login --- */
-
-.login {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    outline: none;
-    touch-action: manipulation;
-}
-
-.login-box {
-    width: 20rem;
-    padding: 1.5rem;
-    border-radius: 12px;
-    background: var(--panel);
-    text-align: center;
-}
-
-.login-title {
-    margin: 0 0 0.25rem;
-    font-size: 1.1rem;
-    letter-spacing: 0.15em;
-    text-transform: uppercase;
-}
-
-.login-hint {
-    margin: 0 0 1rem;
-    color: var(--muted);
-}
-
-.pin-dots {
-    display: flex;
-    justify-content: center;
-    gap: 0.75rem;
-    margin-bottom: 1.25rem;
-}
-
-.pin-dot {
-    width: 0.9rem;
-    height: 0.9rem;
-    border-radius: 50%;
-    border: 2px solid var(--muted);
-}
-
-.pin-dot.filled {
-    background: var(--accent);
-    border-color: var(--accent);
-}
-
-.pin-dot.error {
-    border-color: var(--danger);
-}
-
-.pin-pad {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.5rem;
-}
-
-.pin-key {
-    height: 3.2rem;
-    border: 0;
-    border-radius: 8px;
-    background: var(--off);
-    color: var(--text);
-    font: inherit;
-    font-size: 1.3rem;
-    cursor: pointer;
-}
-
-.pin-key:active {
-    background: #3a3f47;
-}
-
-.login-error {
-    margin: 1rem 0 0;
-    color: var(--danger);
-}
-
-.login-version {
-    position: absolute;
-    top: 0.6rem;
-    right: 0.9rem;
-    color: var(--muted);
-    font-size: 0.85rem;
-    font-variant-numeric: tabular-nums;
-}
+/* The login page is wstack-look's, with its own sheet (#321). */
 
 /* The hub has not said who is in (#321). */
 .unanswered {

@@ -12,6 +12,7 @@ import {
   openDetail,
   openSurface,
   pageEvents,
+  pinPage,
   selectPage,
   login,
   until,
@@ -216,7 +217,7 @@ test.describe("Listen to a fader in the browser (#210)", () => {
       // neither the end nor the attempts to come back are errors on its console.
       const cookie = await loginOf(page);
       expect((await fetch(`${BASE}/api/logout`, { method: "POST", headers: { cookie } })).status).toBe(204);
-      await expect(page.getByTestId("login")).toBeVisible({ timeout: 10_000 });
+      await expect(pinPage(page)).toBeVisible({ timeout: 10_000 });
       await until(() => hubTarget(watching), (t) => t === null, "the hub stopped sending");
       await playerStopped(page, sockets);
     });

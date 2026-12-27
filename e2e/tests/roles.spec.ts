@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "./support/fixtures";
-import { BASE, PIN, loginOf, openSurface } from "./support/live";
+import { BASE, PIN, loginOf, openSurface, pinPage, typePin } from "./support/live";
 
 // The MBC login (#184): a second PIN whose login reaches only the Live set
 // mbc. On the harness's FOH hub (band and master, and since PR B the linked
@@ -9,16 +9,10 @@ import { BASE, PIN, loginOf, openSurface } from "./support/live";
 
 const MBC_PIN = process.env.E2E_MBC_PIN || "";
 
-async function typePin(page: Page, pin: string) {
-  for (const digit of pin) {
-    await page.locator(`[data-testid="pin-key"][data-key="${digit}"]`).click();
-  }
-}
-
 async function logInAsMbc(page: Page) {
   expect(MBC_PIN, "E2E_MBC_PIN is set by the job").not.toBe("");
   await page.goto("/");
-  await expect(page.getByTestId("login")).toBeVisible();
+  await expect(pinPage(page)).toBeVisible();
   await typePin(page, MBC_PIN);
   await expect(page.getByTestId("login-line")).toHaveText("logged in: MBC");
 }
@@ -57,14 +51,14 @@ test.describe("The MBC login", () => {
     await logInAsMbc(page);
     const cookie = await loginOf(page);
     await page.getByTestId("logout").click();
-    await expect(page.getByTestId("login")).toBeVisible();
+    await expect(pinPage(page)).toBeVisible();
     await expect(page).toHaveURL(/\/login$/);
     // The browser has it no more, and the hub takes it from nobody.
     expect(await loginOf(page)).toBe("");
     expect((await fetch(`${BASE}/api/status`, { headers: { cookie } })).status).toBe(401);
     // A reload stays on the login.
     await page.reload();
-    await expect(page.getByTestId("login")).toBeVisible();
+    await expect(pinPage(page)).toBeVisible();
   });
 
   test.describe("whose LOG OUT does not reach the hub", () => {
@@ -78,7 +72,7 @@ test.describe("The MBC login", () => {
       await expect(page.getByTestId("login-line")).toBeVisible();
       expect(await loginOf(page)).not.toBe("");
       await page.getByTestId("logout").click();
-      await expect(page.getByTestId("login")).toBeVisible();
+      await expect(pinPage(page)).toBeVisible();
       expect(await loginOf(page)).toBe("");
     });
   });

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { TUNNEL, accessJwt } from "./support/access";
 import { test, expect } from "./support/fixtures";
-import { BASE, PIN, centre, frames, openSurface, login } from "./support/live";
+import { BASE, PIN, centre, frames, openSurface, login, pinPage, typePin } from "./support/live";
 import {
   HTTPS,
   recordWakeLockWrites,
@@ -81,8 +81,8 @@ test.describe("The public name over HTTPS (the LAN path)", () => {
 
   test("the PIN logs in with a cookie that only this name can set, and a reload stays logged in", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByTestId("login")).toBeVisible();
-    for (const digit of PIN) await page.locator(`[data-testid="pin-key"][data-key="${digit}"]`).click();
+    await expect(pinPage(page)).toBeVisible();
+    await typePin(page, PIN);
     const surface = page.getByTestId("surface");
     await expect(surface).toHaveAttribute("data-connected", "true");
     const cookies = (await page.context().cookies(HTTPS)).filter((c) => c.name.endsWith("fohmixer"));
@@ -98,7 +98,7 @@ test.describe("The public name over HTTPS (the LAN path)", () => {
     ]);
     await page.reload();
     await expect(surface).toHaveAttribute("data-connected", "true");
-    await expect(page.getByTestId("login")).toHaveCount(0);
+    await expect(pinPage(page)).toHaveCount(0);
   });
 
   test("a device that grants the wake lock only on a touch gets it at the end of the first touch", async ({

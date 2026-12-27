@@ -1,30 +1,27 @@
 import { test, expect, type Page } from "./support/fixtures";
 import type { Route } from "@playwright/test";
-import { BASE, PIN, countLoads, harness, loginOf, openSurface } from "./support/live";
+import { BASE, PIN, countLoads, harness, loginOf, openSurface, pinPage, typePin } from "./support/live";
 
 // The engineer login (S4 design note §6, spec X8; #321): a PIN pad, a cookie
 // that keeps the device logged in and that no program of the page can read,
 // and the PIN again, once and with a clean console, when the login is over.
 
-async function typePin(page: Page, pin: string) {
-  for (const digit of pin) {
-    await page.locator(`[data-testid="pin-key"][data-key="${digit}"]`).click();
-  }
-}
+/** The dots of the digits that are typed. */
+const typed = (page: Page) => pinPage(page).locator(".ws-dots .ws-on");
 
 /** The page, loaded once, shows the login within `timeout` ms and stays on it. */
 async function expectLoginOnce(page: Page, loads: () => number, timeout: number) {
-  await expect(page.getByTestId("login")).toBeVisible({ timeout });
+  await expect(pinPage(page)).toBeVisible({ timeout });
   await expect(page).toHaveURL(/\/login$/);
   await page.waitForTimeout(3000);
-  await expect(page.getByTestId("login")).toBeVisible();
+  await expect(pinPage(page)).toBeVisible();
   expect(loads(), "no reload").toBe(1);
 }
 
 test.describe("The engineer login", () => {
   test("the right PIN opens the surface and the device stays logged in", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByTestId("login")).toBeVisible();
+    await expect(pinPage(page)).toBeVisible();
     await expect(page).toHaveURL(/\/login$/);
     await typePin(page, PIN);
     await expect(page.getByTestId("stage")).toBeVisible();
@@ -33,27 +30,43 @@ test.describe("The engineer login", () => {
     // What logs it in is nothing that a program of the page could give away.
     expect(await loginOf(page)).not.toBe("");
     expect(await page.evaluate(() => document.cookie)).toBe("");
+    // The login's own look went with it: the mixer has only its own sheets.
+    expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
     // A reload keeps the device logged in: no login during a service.
     await page.reload();
     await expect(page.getByTestId("stage")).toBeVisible();
-    await expect(page.getByTestId("login")).toHaveCount(0);
+    await expect(pinPage(page)).toHaveCount(0);
   });
 
   test("the keypad's clear and backspace edit the PIN", async ({ page }) => {
     await page.goto("/");
     await typePin(page, "12");
-    await expect(page.locator(".pin-dot.filled")).toHaveCount(2);
-    await page.locator('[data-testid="pin-key"][data-key="⌫"]').click();
-    await expect(page.locator(".pin-dot.filled")).toHaveCount(1);
-    await page.locator('[data-testid="pin-key"][data-key="CLR"]').click();
-    await expect(page.locator(".pin-dot.filled")).toHaveCount(0);
-    await expect(page.getByTestId("login-error")).toHaveCount(0);
+    await expect(typed(page)).toHaveCount(2);
+    await pinPage(page).getByRole("button", { name: "Back" }).click();
+    await expect(typed(page)).toHaveCount(1);
+    await pinPage(page).getByRole("button", { name: "Clear" }).click();
+    await expect(typed(page)).toHaveCount(0);
+    await expect(pinPage(page).getByRole("status")).toHaveText("");
+  });
+
+  test("the keys of a keyboard work, and none on the screen says which it is to the usage log", async ({ page }) => {
+    await page.goto("/");
+    await expect(pinPage(page)).toBeVisible();
+    await page.keyboard.type("12");
+    await page.keyboard.press("Backspace");
+    await expect(typed(page)).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(typed(page)).toHaveCount(0);
+    const ids = await pinPage(page).getByRole("button").evaluateAll((keys) => keys.map((k) => k.getAttribute("data-testid")));
+    expect(ids).toEqual(Array(12).fill("pin-key"));
+    await page.keyboard.type(PIN);
+    await expect(page.getByTestId("stage")).toBeVisible();
   });
 
   test("the token of an older version leaves the device", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("fohmixer_token", "an.old.token"));
     await page.goto("/");
-    await expect(page.getByTestId("login")).toBeVisible();
+    await expect(pinPage(page)).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem("fohmixer_token"))).toBeNull();
   });
 });
@@ -67,10 +80,13 @@ test.describe("A wrong PIN", () => {
     await page.goto("/");
     const wrong = String((Number(PIN) + 1) % 10000).padStart(4, "0");
     await typePin(page, wrong);
-    await expect(page.getByTestId("login-error")).toHaveText("Wrong PIN");
-    await expect(page.locator(".pin-dot.filled")).toHaveCount(0);
+    await expect(pinPage(page).getByRole("status")).toHaveText("That is not the PIN.");
+    await expect(typed(page)).toHaveCount(0);
     await expect(page.getByTestId("stage")).toHaveCount(0);
     expect(await loginOf(page)).toBe("");
+    // The next try needs no touch first, on a keyboard neither.
+    await page.keyboard.type(PIN);
+    await expect(page.getByTestId("stage")).toBeVisible();
   });
 });
 
@@ -124,7 +140,7 @@ test.describe("A hub that does not say who is in", () => {
       await page.route("**/api/session", (route) => (answers ? route.continue() : refuse(route)));
       const opened = openSurface(page);
       await expect(page.getByTestId("unanswered")).toHaveText("Waiting for the hub (if it takes long, its log says why)");
-      await expect(page.getByTestId("login"), "nobody has to log in again").toHaveCount(0);
+      await expect(pinPage(page), "nobody has to log in again").toHaveCount(0);
       answers = true;
       await opened;
     });
