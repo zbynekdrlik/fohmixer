@@ -83,6 +83,7 @@ use crate::ration::{Ration, clip};
 use crate::ws::Opener;
 use crate::{Hub, routes};
 
+pub mod dial;
 pub mod link;
 
 /// Presenter's paths the hub passes as they are: its stage page, its list
@@ -298,8 +299,8 @@ pub fn local_location(location: &str, authority: &Authority, whep: bool) -> Opti
 pub struct Presenter {
     /// `[presenter] url` without a trailing `/`.
     pub base: String,
-    authority: Authority,
-    client: Client<HttpConnector, Body>,
+    pub authority: Authority,
+    client: Client<HttpConnector<dial::Lookup>, Body>,
     events: EventLog,
     slots: Arc<Semaphore>,
     sockets: Arc<Semaphore>,
@@ -311,15 +312,14 @@ pub struct Presenter {
 }
 
 impl Presenter {
-    /// Presenter at `base` (`http://<address>[:port]`, as
+    /// Presenter at `base` (`http://<address or name>[:port]`, as
     /// `config::is_presenter_url` accepts it, its `/` cut).
     pub fn new(base: &str, events: EventLog) -> Self {
         let authority = base
             .strip_prefix("http://")
             .and_then(|a| a.parse::<Authority>().ok())
             .expect("a url config::is_presenter_url accepted");
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
+        let mut connector = dial::connector();
         connector.set_nodelay(true);
         let client = Client::builder(TokioExecutor::new()).build(connector);
         Self {

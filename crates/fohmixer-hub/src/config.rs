@@ -340,7 +340,7 @@ impl IemCfg {
 }
 
 /// `[presenter]` (#90, the stage tab): Presenter's server on the LAN,
-/// `http://<address>[:port]` ([`is_presenter_url`]). The hub follows its
+/// `http://<address or name>[:port]` ([`is_presenter_url`]). The hub follows its
 /// stage layout, switches it for a page's held key and passes its stage
 /// page's own paths on fohmixer's origin (`presenter.rs`). The address is
 /// site data: the installer writes it (`-PresenterUrl`), never this
@@ -940,10 +940,11 @@ pub fn is_iem_url(url: &str) -> bool {
 }
 
 /// Whether `url` may be Presenter's server (#90): `http://`, a loopback or
-/// private address (`access::is_private_ip`) or `localhost`, an optional
-/// port and at most a `/` after it; no credentials. Presenter has no TLS
-/// and no login, so the hub talks to it on the LAN only, and only to its
-/// server, never a path of its choosing.
+/// private address (`access::is_private_ip`), `localhost` or a DNS name
+/// (#339: where it leads is judged at each connect, `presenter::dial`), an
+/// optional port and at most a `/` after it; no credentials. Presenter has
+/// no TLS and no login, so the hub talks to it on the LAN only, and only to
+/// its server, never a path of its choosing.
 pub fn is_presenter_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("http://") else {
         return false;
@@ -955,6 +956,7 @@ pub fn is_presenter_url(url: &str) -> bool {
     let host = authority.host();
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     let local = host.eq_ignore_ascii_case("localhost")
+        || is_dns_name(host)
         || bare
             .parse::<std::net::IpAddr>()
             .is_ok_and(crate::access::is_private_ip);
@@ -1300,7 +1302,7 @@ impl Config {
             && !is_presenter_url(&presenter.url)
         {
             bail!(
-                "[presenter] url {:?}: http://, a LAN address with an optional port and nothing after it, like http://10.0.0.9:8080",
+                "[presenter] url {:?}: http://, a LAN address or name with an optional port and nothing after it, like http://presenter.example.org:8080",
                 presenter.url
             );
         }

@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::Presenter;
+use super::{Presenter, dial};
 use crate::ableset::link::{Link, link_step};
 
 /// How long the hub waits before it tries Presenter again.
@@ -195,16 +195,14 @@ pub fn switch_answer(status: u16, body: &[u8], code: &str) -> Result<String, Str
 /// The hub's own client of Presenter's server.
 #[derive(Clone)]
 pub struct Api {
-    client: Client<HttpConnector, Full<Bytes>>,
+    client: Client<HttpConnector<dial::Lookup>, Full<Bytes>>,
     base: String,
 }
 
 impl Api {
-    /// A client of Presenter at `base` (`http://<address>[:port]`).
+    /// A client of Presenter at `base` (`http://<address or name>[:port]`).
     pub fn new(base: &str) -> Self {
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(super::CONNECT_TIMEOUT));
-        let client = Client::builder(TokioExecutor::new()).build(connector);
+        let client = Client::builder(TokioExecutor::new()).build(dial::connector());
         Self {
             client,
             base: base.to_string(),
@@ -285,8 +283,11 @@ where
     F: Fn(LinkEvent),
 {
     let url = socket_url(&site.base);
-    let socket = tokio::time::timeout(READ_TIMEOUT, tokio_tungstenite::connect_async(url.as_str()));
-    let mut socket = match socket.await {
+    let open = async {
+        let stream = dial::connect(&site.authority).await?;
+        tokio_tungstenite::client_async(url.as_str(), stream).await
+    };
+    let mut socket = match tokio::time::timeout(READ_TIMEOUT, open).await {
         Ok(Ok((socket, _))) => socket,
         Ok(Err(e)) => return format!("the live socket: {e}"),
         Err(_) => {
