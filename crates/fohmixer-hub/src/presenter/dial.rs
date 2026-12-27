@@ -9,13 +9,12 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::task::{Context, Poll};
 
 use axum::http::uri::Authority;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::dns::Name;
 use tokio::net::TcpStream;
-use tower::Service;
+use tower::util::{ServiceFn, service_fn};
 
 /// The addresses of `found` on our own network, in their order; an error
 /// that names `host` when none is.
@@ -41,35 +40,41 @@ async fn lookup(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
     on_our_network(host, tokio::net::lookup_host((host, port)).await?)
 }
 
-/// A TCP connection to `authority` (port 80 without one).
+/// A TCP connection to `authority` (port 80 without one): to the first of
+/// its addresses that answers, each with [`super::CONNECT_TIMEOUT`] of its
+/// own, so a silent one (an old DNS record) never hides the next.
 pub async fn connect(authority: &Authority) -> io::Result<TcpStream> {
     let host = authority.host();
     let bare = host.trim_start_matches('[').trim_end_matches(']');
-    let found = lookup(bare, authority.port_u16().unwrap_or(80)).await?;
-    TcpStream::connect(found.as_slice()).await
+    first_open(&lookup(bare, authority.port_u16().unwrap_or(80)).await?).await
 }
 
+/// The first of `addresses` that answers, or why the last one did not.
+async fn first_open(addresses: &[SocketAddr]) -> io::Result<TcpStream> {
+    let mut why = io::Error::from(io::ErrorKind::AddrNotAvailable);
+    for address in addresses {
+        match tokio::time::timeout(super::CONNECT_TIMEOUT, TcpStream::connect(address)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(e)) => why = e,
+            Err(_) => why = io::ErrorKind::TimedOut.into(),
+        }
+    }
+    Err(why)
+}
+
+/// The addresses of a name, as the HTTP clients' connector takes them.
+type Found = Pin<Box<dyn Future<Output = io::Result<std::vec::IntoIter<SocketAddr>>> + Send>>;
+
 /// The lookup of the HTTP clients' connector.
-#[derive(Debug, Clone, Copy)]
-pub struct Lookup;
+pub type Lookup = ServiceFn<fn(Name) -> Found>;
 
-impl Service<Name> for Lookup {
-    type Response = std::vec::IntoIter<SocketAddr>;
-    type Error = io::Error;
-    type Future = Pin<Box<dyn Future<Output = io::Result<Self::Response>> + Send>>;
-
-    fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn call(&mut self, name: Name) -> Self::Future {
-        Box::pin(async move { Ok(lookup(name.as_str(), 0).await?.into_iter()) })
-    }
+fn found(name: Name) -> Found {
+    Box::pin(async move { Ok(lookup(name.as_str(), 0).await?.into_iter()) })
 }
 
 /// The connector of every HTTP client of Presenter.
 pub fn connector() -> HttpConnector<Lookup> {
-    let mut connector = HttpConnector::new_with_resolver(Lookup);
+    let mut connector = HttpConnector::new_with_resolver(service_fn(found as fn(Name) -> Found));
     connector.set_connect_timeout(Some(super::CONNECT_TIMEOUT));
     connector
 }
@@ -120,12 +125,22 @@ mod tests {
 
     #[tokio::test]
     async fn the_http_clients_lookup_keeps_to_our_network() {
-        let found: Vec<SocketAddr> = Lookup
-            .call("localhost".parse().unwrap())
-            .await
-            .unwrap()
-            .collect();
+        let found: Vec<SocketAddr> = found("localhost".parse().unwrap()).await.unwrap().collect();
         assert!(!found.is_empty());
         assert!(found.iter().all(|a| a.ip().is_loopback()), "{found:?}");
+    }
+
+    #[tokio::test]
+    async fn an_address_that_does_not_answer_never_hides_the_next() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let open = server.local_addr().unwrap();
+        // A port just given back: nothing listens there.
+        let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed = gone.local_addr().unwrap();
+        drop(gone);
+        let stream = first_open(&[closed, open]).await.unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), open);
+        // Windows tries a closed port for 2 s, so the kind of error differs.
+        assert!(first_open(&[closed]).await.is_err());
     }
 }
