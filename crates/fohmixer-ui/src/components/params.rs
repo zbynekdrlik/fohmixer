@@ -150,16 +150,23 @@ pub fn ParamToggleView(
     };
     // A hidden page ends a running pulse (#124): a hidden Home Screen app
     // keeps no touch going, and a pulse left on is worse than a stuck fader.
-    let hidden = window_event_listener_untyped("visibilitychange", move |_| {
-        if !dom::hidden() {
-            return;
-        }
+    let end = move || {
         if let Some(Some(old)) = ctl.try_update_value(ToggleCtl::hidden) {
             let _ = keys.try_with_value(|k| trace_touch("lost", k, old));
             write(Write::Off);
         }
+    };
+    let hidden = window_event_listener_untyped("visibilitychange", move |_| {
+        if dom::hidden() {
+            end();
+        }
     });
-    on_cleanup(move || hidden.remove());
+    // So does the key's own end (the recordings' page or a new layout in its
+    // place): its release comes to nobody then.
+    on_cleanup(move || {
+        hidden.remove();
+        end();
+    });
     let on_up = move |ev: web_sys::PointerEvent| {
         if let Some(what) = touch_end_name(&ev.type_()) {
             let _ = keys.try_with_value(|k| trace_touch(what, k, ev.pointer_id()));

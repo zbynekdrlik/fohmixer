@@ -335,7 +335,9 @@ impl LiveStore {
 
     /// Ends the store (the surface unmounts): closes the socket, stops
     /// reconnecting, stops listening for the page hidden or shown and for
-    /// its touches, and leaves no idle pace behind (#51, `end_idle`).
+    /// its touches, and leaves no idle pace behind (#51, `end_idle`). The
+    /// page may go on without a reload (#320): what it keeps for itself is
+    /// left as after a close, for the next store.
     pub fn stop(self) {
         self.unlisten_idle();
         self.end_idle();
@@ -350,6 +352,9 @@ impl LiveStore {
         if let Some(socket) = socket {
             socket.close();
         }
+        let _ = diag::with_trace(trace::Recorder::requeue);
+        diag::left();
+        crate::usage::note_live(None);
     }
 
     fn stopped(self) -> bool {
