@@ -3,7 +3,7 @@
 arrangement (#299), after an event, with Live stopped.
 
     python place_takes.py --config <data folder>/fohmixer-hub.toml [--write]
-        [--replace-old [--set-copy <copy of the set file>]] [--empty-silent]
+        [--replace-old [--set-copy <copy of the set file>] [--unheard-too]] [--empty-silent]
 
 Without ``--write`` it changes nothing and prints the plan. It takes the pairs
 of tracks and the instance from the hub's own config (``[takes]``), that
@@ -27,7 +27,9 @@ were recorded):
   its microphone above -40 LUFS in the history) stays in its slot too and
   never replaces a sung one. With ``--empty-silent`` its slot is emptied, so
   that the next service finds free ones; its file, named in the log, stays on
-  the disk. What the history does not know is treated as sung;
+  the disk. Where the history and the hub's log do not say it, the take is
+  placed as a sung one, but with ``--replace-old`` never over another clip or
+  take; when you listened to it, ``--unheard-too`` lets it;
 - when only its last 0.05 beats run into what comes next, the take is cut
   there (two songs in a row);
 - the copy is read back: one new clip, the same audio file, start and end
@@ -73,13 +75,14 @@ import sys
 import tomllib
 
 from takes_live import Lost, Refused, Script
-from takes_log import read_ends
+from takes_log import read_log
 from takes_plan import (
     LEAVE,
     PLACE,
     SILENT,
     Verdict,
     decide,
+    key_of,
     misplaced,
     overwritten,
     same,
@@ -186,11 +189,14 @@ class Pair:
 class Run:
     """One run over ``script``; ``say`` prints and logs a line."""
 
-    def __init__(self, script, ends, say, replace=False, loudness=None, empty_silent=False):
+    def __init__(
+        self, script, ends, say, replace=False, loudness=None, empty_silent=False, unheard=False
+    ):
         self._script = script
         self._ends = ends
         self._loudness = loudness
         self._empty_silent = empty_silent
+        self._unheard = unheard
         self._say = say
         self._replace = replace
         self._placed = []
@@ -205,7 +211,7 @@ class Run:
         """The verdicts of every pair whose tracks are there."""
         tracks = self._script.tracks()
         found = []
-        for vocal_name, helper_name in pairs:
+        for at, (vocal_name, helper_name) in enumerate(pairs):
             vocal, helper = (
                 [t for t in tracks if t.get("name") == name] for name in (vocal_name, helper_name)
             )
@@ -224,9 +230,8 @@ class Run:
             laid = self._script.laid(vocal[0])
             ends = self._ends
             if self._loudness is not None:
-                point = f"live_set tracks {tracks.index(vocal[0])}"
-                ends = with_quiet(ends, takes, helper_name, point, self._loudness)
-            verdicts = decide(helper_name, takes, laid, ends, self._replace)
+                ends = with_quiet(ends, takes, helper_name, at, self._loudness)
+            verdicts = decide(helper_name, takes, laid, ends, self._replace, self._unheard)
             if not self._empty_silent:
                 verdicts = [
                     dataclasses.replace(v, act=LEAVE) if v.act == SILENT else v for v in verdicts
@@ -244,6 +249,8 @@ class Run:
                     self._say(f"    {_changed(change)}")
                 if verdict.act == LEAVE:
                     self._leave(helper_name, verdict)
+                elif ends[key_of(helper_name, verdict.take)].unheard:
+                    self._say("    whether anybody sang in it is not known")
         return found
 
     def _leave(self, helper_name, verdict):
@@ -350,7 +357,7 @@ class Run:
                 raise Refused("its loop does not go off")
         before = self._script.laid(pair.vocal)
         takes = list(pair.takes.values())
-        verdicts = decide(pair.helper_name, takes, before, pair.ends, self._replace)
+        verdicts = decide(pair.helper_name, takes, before, pair.ends, self._replace, self._unheard)
         verdict = next(v for v in verdicts if v.take.slot == slot)
         if verdict.act == PLACE:
             # By what lies there, not by the takes before it that were left.
@@ -397,9 +404,11 @@ class Run:
         return not self._left and not self._missing
 
 
-def place(script, pairs, ends, write, say, replace=False, loudness=None, empty_silent=False):
+def place(
+    script, pairs, ends, write, say, replace=False, loudness=None, empty_silent=False, unheard=False
+):
     """The whole run over a connected script; the exit code."""
-    run = Run(script, ends, say, replace, loudness, empty_silent)
+    run = Run(script, ends, say, replace, loudness, empty_silent, unheard)
     try:
         if not script.stands():
             say("Live plays: nothing done. Stop it and start again.")
@@ -456,15 +465,16 @@ def connected(port, instance):
     return conn
 
 
-def run(config_path, write, say, logs, replace=False, copy=None, empty_silent=False):
+def run(config_path, write, say, logs, replace=False, copy=None, empty_silent=False, unheard=False):
     """``replace``: old clips may go, for which ``copy`` is the set's copy;
-    ``empty_silent``: the slots of the takes in which nobody sang are emptied."""
+    ``empty_silent``: the slots of the takes in which nobody sang are emptied;
+    ``unheard``: one of which that is not known may replace too."""
     instance, port, pairs = read_config(config_path)
     try:
-        ends, skipped = read_ends(logs)
+        log, skipped = read_log(logs)
     except OSError as e:
         raise SetupError(f"cannot read the hub's log: {e}") from e
-    say(f"{'WRITE' if write else 'DRY RUN'}: the hub's log tells the end of {len(ends)} takes")
+    say(f"{'WRITE' if write else 'DRY RUN'}: the hub's log tells the end of {len(log.ends)} takes")
     if skipped:
         say(f"{skipped} lines of the hub's log did not read")
     conn = connected(port, instance)
@@ -477,8 +487,8 @@ def run(config_path, write, say, logs, replace=False, copy=None, empty_silent=Fa
                 raise SetupError(f"Live does not say where the set's file is: {e}") from e
             check_copy(copy, set_file)
             say(f"the set {set_file!r} has its copy: {copy!r}")
-        loudness = Loudness(os.path.join(os.path.dirname(logs), "lufs"), instance)
-        return place(script, pairs, ends, write, say, replace, loudness, empty_silent)
+        loudness = Loudness(os.path.join(os.path.dirname(logs), "lufs"), instance, log)
+        return place(script, pairs, log.ends, write, say, replace, loudness, empty_silent, unheard)
     finally:
         conn.close()
 
@@ -494,9 +504,16 @@ def main(argv=None):
     parser.add_argument(
         "--empty-silent", action="store_true", help="empty the slots of takes in which nobody sang"
     )
+    parser.add_argument(
+        "--unheard-too",
+        action="store_true",
+        help="a take may replace also when it is not known whether anybody sang in it",
+    )
     args = parser.parse_args(argv)
     if args.set_copy is not None and not args.replace_old:
         parser.error("--set-copy belongs to --replace-old")
+    if args.unheard_too and not args.replace_old:
+        parser.error("--unheard-too belongs to --replace-old")
     # A track name the console's code page lacks must not end a run.
     sys.stdout.reconfigure(errors="backslashreplace")
     logs = os.path.join(os.path.dirname(os.path.abspath(args.config)), "logs")
@@ -516,6 +533,7 @@ def main(argv=None):
                 args.replace_old,
                 args.set_copy,
                 args.empty_silent,
+                args.unheard_too,
             )
         except (SetupError, ProbeError) as e:
             log.say(f"nothing done: {e}")

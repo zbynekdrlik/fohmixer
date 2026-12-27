@@ -431,8 +431,12 @@ pub fn Surface(session: RwSignal<Session>) -> impl IntoView {
         store.set_wanted(wanted_subs(&layout, &path, detail.as_ref(), sectored));
     });
 
+    let turn = expect_context::<Turn>();
     let content = move || match store.layout.get() {
-        Some(layout) => view! { <Shell layout=layout /> }.into_any(),
+        Some(layout) => {
+            turn.shown();
+            view! { <Shell layout=layout /> }.into_any()
+        }
         None => {
             let note = move || {
                 store

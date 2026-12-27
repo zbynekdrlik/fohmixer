@@ -949,7 +949,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let hub = crate::test_hub(dir.path());
         for role in Role::ALL {
-            let mut opened = Vec::new();
             // The logout is everyone's, and would end the walk's own login.
             for path in API_PATHS.iter().filter(|path| **path != LOGOUT) {
                 for request in [Request::get(*path), Request::post(*path)] {
@@ -963,9 +962,6 @@ mod tests {
                     let refused = status == StatusCode::FORBIDDEN && body["code"] == "ROLE";
                     let own = !super::role::refused(route_role(path), Some(role));
                     assert_eq!(refused, !own, "{role:?} {path}: {status}");
-                    if own && !opened.contains(path) {
-                        opened.push(*path);
-                    }
                 }
             }
         }

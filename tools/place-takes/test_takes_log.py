@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from takes_log import LOSS_MS, End, Follower, read_ends
+from takes_log import LOSS_MS, End, Follower, read_log
 
 HELPER = "Vox 1 REC take"
 SONG = "001 One"
@@ -33,6 +33,15 @@ def jump(at, to=99.0):
 def ended(beats=8.0, slot=0, why="stop", track=HELPER):
     take = {"track": track, "slot": slot, "name": "", "beats": beats, "recorded": True}
     return takes("ended", why=why, song=SONG, takes=[take])
+
+
+def tracks(*vocals):
+    return takes("tracks", switch=2, helpers=[7, 8], vocals=list(vocals))
+
+
+def showed(state, ts, target="live_set tracks 3"):
+    fields = {"instance": "band", "target": target, "label": "Vox", "tenths": -250}
+    return {"ev": "lufs", "ts": ts, "what": "state", "state": state, **fields}
 
 
 KEY = (HELPER, 0, SONG, 10.5)
@@ -116,40 +125,80 @@ class Ends(unittest.TestCase):
         later = fire() | {"ts": 2 + LOSS_MS}
         self.assertIsNone(ends(lost, later, measured(), ended())[KEY].doubt)
 
+    def test_a_take_tells_where_the_vocal_tracks_were_while_it_ran(self):
+        def vocals(*records):
+            return ends(*records)[KEY].vocals
+
+        self.assertEqual(vocals(fire(), measured(), ended()), (), "never told")
+        self.assertEqual(vocals(tracks(3, 4), fire(), measured(), ended()), (3, 4))
+        # Told again at a connect: nothing moved.
+        got = vocals(tracks(3, None), fire(), measured(), tracks(3, None), ended())
+        self.assertEqual(got, (3, None))
+        # A track put before them while it ran: it was heard at two places.
+        got = vocals(tracks(3, 4), fire(), measured(), tracks(4, 5), ended())
+        self.assertEqual(got, ())
+        got = vocals(tracks(3, 4), tracks(4, 5), fire(), measured(), ended(), tracks(9, 9))
+        self.assertEqual(got, (4, 5))
+        lost = {"ev": "dropped", "ts": 1, "n": 3}
+        self.assertEqual(vocals(tracks(3, 4), lost, fire(), measured(), ended()), ())
+
     def test_an_older_end_does_not_speak_for_a_new_take(self):
         self.assertEqual(ends(fire(), measured(), ended(), fire(), measured()), {})
 
 
 class Files(unittest.TestCase):
     def read(self, days):
-        """``read_ends`` of these files' records (a text: a line as it is)."""
+        """``read_log`` of these files' records (a text: a line as it is)."""
         with tempfile.TemporaryDirectory() as folder:
             for name, records in days.items():
                 lines = [r if isinstance(r, str) else json.dumps(r) for r in records]
                 with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
                     f.write("\n".join(lines))
-            return read_ends(folder)
+            return read_log(folder)
 
     def test_a_take_over_two_day_files(self):
-        found = self.read(
+        log, skipped = self.read(
             {
                 "events-2026-12-25.jsonl": [jump(14.0), ended()],
                 "events-2026-12-24.jsonl": [fire(), measured(), {"ev": "set", "takes": 1}],
                 "hub.out.log": ['"takes" {'],
             }
         )
-        self.assertEqual(found, ({KEY: End(14.0, 8.0, None, RAN)}, 0))
+        self.assertEqual((log.ends, skipped), ({KEY: End(14.0, 8.0, None, RAN)}, 0))
+
+    def test_what_the_loudness_points_showed_is_read_and_nothing_else_of_them(self):
+        log, skipped = self.read(
+            {
+                "events-2026-12-24.jsonl": [
+                    showed("silent", 10),
+                    showed("in", 20, target="live_set tracks 4"),
+                    {"ev": "lufs", "ts": 25, "what": "meter_peak", "state": 1, "meters": []},
+                    showed("in", 30),
+                    {"ev": "dropped", "ts": 40, "n": 3},
+                    # A meter's word that was cut: whatever came after 40.
+                    '{"ev":"lufs","what":"state","ts":5',
+                ]
+            }
+        )
+        self.assertEqual(
+            log.states,
+            {
+                ("band", "live_set tracks 3"): [(10, "silent"), (30, "in")],
+                ("band", "live_set tracks 4"): [(20, "in")],
+            },
+        )
+        self.assertEqual((log.losses, skipped), ([40, 40], 1))
 
     def test_a_line_that_does_not_read_puts_the_running_take_in_doubt(self):
         for line in ('{"ev":"takes","step":', takes("jump")):
-            found, skipped = self.read(
+            log, skipped = self.read(
                 {"events-2026-12-24.jsonl": [fire(), measured(), line, ended()]}
             )
             self.assertEqual(skipped, 1)
-            self.assertIn("lost", found[KEY].doubt)
+            self.assertIn("lost", log.ends[KEY].doubt)
         after = [fire(), measured(), ended(), '{"ev":"takes","step":']
-        found, skipped = self.read({"events-2026-12-24.jsonl": after})
-        self.assertEqual((found[KEY].doubt, skipped), (None, 1))
+        log, skipped = self.read({"events-2026-12-24.jsonl": after})
+        self.assertEqual((log.ends[KEY].doubt, skipped), (None, 1))
 
 
 if __name__ == "__main__":

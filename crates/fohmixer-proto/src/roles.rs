@@ -1,11 +1,10 @@
 //! The logins' roles (#184, spec `docs/superpowers/specs/2026-11-12-mbc-instance-design.md`
 //! §6.4): the FOH engineer reaches everything, an MBC login only the Live
-//! set `mbc`, a review login no Live set at all, only the recordings of the
-//! band's mix (#320). Every decision is pure and lives here; the hub
-//! enforces them at its three choke points (the HTTP routes, a WebSocket's
-//! inbound messages and its writer's outbound ones), the page only reads the
-//! role. A role that is added starts with nothing: each `match` here names
-//! every role, so it is given what it may do one by one.
+//! set `mbc`. Every decision is pure and lives here; the hub enforces them
+//! at its three choke points (the HTTP routes, a WebSocket's inbound
+//! messages and its writer's outbound ones), the page only reads the role. A
+//! role that is added starts with nothing: each `match` here names every
+//! role, so it is given what it may do one by one.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -180,8 +180,9 @@ body {
 }
 
 /* Right after the turn between the mixer and the recordings (#320, app.rs
-   `Turn`): a second tap must not land on what took the key's place. */
-.app[data-guard="true"] > * {
+   `Turn`): a second tap must not land on what took the key's place, the
+   faders' caps (`pointer-events: auto`) included. */
+.app[data-guard="true"] * {
     pointer-events: none;
 }
 

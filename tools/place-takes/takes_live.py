@@ -190,8 +190,9 @@ class Script:
 
 
 def _made(path):
-    """When the recording in the file ``path`` was finished: Live writes it
-    once. None without a file."""
+    """When the file ``path`` was recorded: its start as long as Live holds it
+    open (Windows sets a file's time when it is closed), its end after that.
+    None without a file."""
     try:
         return os.stat(path).st_mtime if path else None
     except OSError:

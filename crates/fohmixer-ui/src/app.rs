@@ -42,6 +42,40 @@ impl Place {
     }
 }
 
+/// The guards of the turns, one after the other: each takes the touches for
+/// a moment, and only the last one's end gives them back.
+#[derive(Debug, Default)]
+struct Guards {
+    last: u32,
+    /// The mixer has still to show its faders after a turn.
+    due: bool,
+}
+
+impl Guards {
+    /// A guard begins: its number.
+    fn begin(&mut self) -> u32 {
+        self.last = self.last.wrapping_add(1);
+        self.last
+    }
+
+    /// The page turned: its guard's number.
+    fn turned(&mut self) -> u32 {
+        self.due = true;
+        self.begin()
+    }
+
+    /// The mixer shows its faders: a guard's number the first time after a
+    /// turn, none for a new layout's.
+    fn shown(&mut self) -> Option<u32> {
+        std::mem::take(&mut self.due).then(|| self.begin())
+    }
+
+    /// Whether the touches come back as guard `n` is over.
+    fn over(&self, n: u32) -> bool {
+        self.last == n
+    }
+}
+
 /// The turn from one page to the other, with no reload: the surface leaves
 /// as at a logout. It makes no entry in the browser's history: on an iPad a
 /// swipe from the screen's edge, where faders lie, goes back.
@@ -49,20 +83,43 @@ impl Place {
 pub struct Turn {
     place: RwSignal<Place>,
     guard: RwSignal<bool>,
+    guards: StoredValue<Guards>,
 }
 
 impl Turn {
+    fn new(place: Place) -> Turn {
+        Turn {
+            place: RwSignal::new(place),
+            guard: RwSignal::new(false),
+            guards: StoredValue::new(Guards::default()),
+        }
+    }
+
     /// Shows `place`, which takes no touch for a moment (`data-guard`,
     /// `style.css`): a second tap at MIXER's spot would land on a strip.
     pub fn to(self, place: Place) {
-        let _ = self.guard.try_set(true);
+        self.hold(self.guards.try_update_value(Guards::turned));
         let _ = self.place.try_set(place);
-        set_timeout(
-            move || {
+    }
+
+    /// The mixer shows its faders now, which wait for the hub: after a turn
+    /// the moment without a touch counts from here again.
+    pub fn shown(self) {
+        self.hold(self.guards.try_update_value(Guards::shown).flatten());
+    }
+
+    /// Guard `n` begins, if there is one.
+    fn hold(self, n: Option<u32>) {
+        let Some(n) = n else {
+            return;
+        };
+        let _ = self.guard.try_set(true);
+        let over = move || {
+            if self.guards.try_with_value(|g| g.over(n)) == Some(true) {
                 let _ = self.guard.try_set(false);
-            },
-            Duration::from_millis(OPEN_GUARD_MS as u64),
-        );
+            }
+        };
+        set_timeout(over, Duration::from_millis(OPEN_GUARD_MS as u64));
     }
 }
 
@@ -106,9 +163,9 @@ fn show_path(path: &str) {
 pub fn App() -> impl IntoView {
     let session = RwSignal::new(Session::Asked);
     // Kept through the login, whose own address takes its place in the bar.
-    let place = RwSignal::new(Place::of(&path_now()));
-    let guard = RwSignal::new(false);
-    provide_context(Turn { place, guard });
+    let turn = Turn::new(Place::of(&path_now()));
+    let Turn { place, guard, .. } = turn;
+    provide_context(turn);
     auth::ask(session);
     Effect::new(move |_| {
         let session = session.get();
@@ -145,6 +202,21 @@ mod tests {
     fn version_text_is_the_shared_version_label() {
         assert_eq!(version_text(), fohmixer_proto::version_label());
         assert_eq!(version_text(), format!("v{}", fohmixer_proto::VERSION));
+    }
+
+    #[test]
+    fn the_touches_come_back_after_the_last_guard_of_a_turn() {
+        let mut guards = Guards::default();
+        assert_eq!(guards.shown(), None, "the mixer after the login");
+        let turn = guards.turned();
+        assert!(guards.over(turn));
+        let faders = guards.shown().expect("its faders came");
+        assert!(!guards.over(turn), "the turn's own end is too early now");
+        assert!(guards.over(faders));
+        assert_eq!(guards.shown(), None, "a new layout");
+        let next = guards.turned();
+        assert!(!guards.over(faders) && guards.over(next));
+        assert!(guards.shown().is_some());
     }
 
     #[test]

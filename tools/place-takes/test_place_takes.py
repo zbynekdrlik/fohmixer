@@ -33,7 +33,7 @@ from FohMixer.lom.errors import FohError  # noqa: E402
 from FohMixer.lom.registry import Registry  # noqa: E402
 from probe import ProbeError  # noqa: E402
 from takes_live import Refused, Script  # noqa: E402
-from takes_log import End  # noqa: E402
+from takes_log import End, Follower  # noqa: E402
 from takes_sung import Loudness  # noqa: E402
 
 READY_S = 20.0
@@ -159,16 +159,18 @@ class Placing(unittest.TestCase):
 
     def loop(self, *levels):
         """Rounds of a loop on both helpers, each a minute long: what the two
-        vocal tracks read in each. Gives the history of it."""
+        vocal tracks read in each (None: no meter). Gives the history of it."""
         with open(os.path.join(self.folder, "lufs-2026-12-27.jsonl"), "w", encoding="utf-8") as f:
             for i, (first, second) in enumerate(levels):
                 for helper in (self.helper, self.helper_2):
                     self.record(i, 100.0, 16.5, helper)
                     key = (helper.name, i, "001 One", 100.0)
                     ran = (TEN + i * 60_000, TEN + i * 60_000 + 50_000)
-                    self.ends[key] = self.ends[key]._replace(ran=ran)
-                f.write(heard(TEN + i * 60_000, {0: first, 2: second}))
-        return Loudness(self.folder, "band")
+                    self.ends[key] = self.ends[key]._replace(ran=ran, vocals=(0, 2))
+                    os.utime(helper.clip_slots[i].clip.file_path, (ran[0] / 1000,) * 2)
+                read = {0: first, 2: second}
+                f.write(heard(ran[0], {n: v for n, v in read.items() if v is not None}))
+        return Loudness(self.folder, "band", Follower())
 
     def spans(self, track=None):
         return [(c.start_time, c.end_time) for c in (track or self.vocal).arrangement_clips]
@@ -242,12 +244,31 @@ class Placing(unittest.TestCase):
         self.assertIn("nobody sang in it, but its slot did not empty", self.said())
         self.assertIn("not tried", self.said())
 
-    def test_without_a_history_every_take_counts_as_sung(self):
+    def test_without_a_history_a_take_is_placed_and_it_says_so(self):
         self.record(0, 100.0, 16.5)
-        empty = Loudness(self.folder, "band")
+        empty = Loudness(self.folder, "band", Follower())
         got = self.run_it(loudness=empty, empty_silent=True)
         self.assertEqual(got, place_takes.DONE, self.said())
+        self.assertIn("    whether anybody sang in it is not known", self.lines)
         self.assertIn("placed 1, already there 0, left 0", self.said())
+
+    def test_a_take_not_known_to_be_sung_goes_over_no_other_unless_asked(self):
+        loudness = self.loop((-25, -30), (None, -31))
+        files = [s.clip.file_path for s in self.helper.clip_slots if s.has_clip]
+        got = self.run_it(write=False, replace=True, loudness=loudness)
+        self.assertEqual(got, place_takes.LEFT, self.said())
+        got = self.run_it(replace=True, loudness=loudness)
+        self.assertEqual(got, place_takes.LEFT, self.said())
+        self.assertIn("whether anybody sang in this take is not known", self.said())
+        self.assertIn("placed 3, already there 0, left 1", self.said())
+        self.assertEqual([c.file_path for c in self.vocal.arrangement_clips], files[:1])
+        self.assertEqual((self.filled(), self.filled(self.helper_2)), ([1], []))
+        # Nor over a clip laid before.
+        self.assertEqual(self.run_it(replace=True, loudness=loudness), place_takes.LEFT)
+        self.assertEqual(self.filled(), [1])
+        got = self.run_it(replace=True, loudness=loudness, unheard=True)
+        self.assertEqual(got, place_takes.DONE, self.said())
+        self.assertEqual([c.file_path for c in self.vocal.arrangement_clips], files[1:])
 
     def test_a_dry_run_writes_nothing_and_shows_the_plan(self):
         self.record(0, 100.0, 16.5)
@@ -938,14 +959,27 @@ class Command(unittest.TestCase):
             records = [json.loads(line) for line in f]
         for at, record in enumerate(records):
             record["ts"] = TEN + at * 10_000
+        tracks = {"ev": "takes", "ts": TEN - 1, "step": "tracks", "vocals": [0]}
         with open(log, "w", encoding="utf-8") as f:
-            f.writelines(json.dumps(r) + "\n" for r in records)
+            f.writelines(json.dumps(r) + "\n" for r in [tracks, *records])
+        os.utime(os.path.join(self.folder, "a.wav"), (TEN / 1000 + 9,) * 2)
         path = os.path.join(self.folder, "lufs", "lufs-2026-12-27.jsonl")
         with open(path, "w", encoding="utf-8") as f:
             f.write(heard(TEN, {0: -48}))
         code, out = self.main("--write")
         self.assertEqual(code, place_takes.LEFT, out)
         self.assertIn("nobody sang in it, -48.0 LUFS at most", out)
+        # No value for its minute: silence only when the log says so.
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(heard(TEN, {1: -48}))
+        code, out = self.main("--empty-silent")
+        self.assertIn("whether anybody sang in it is not known", out)
+        shown = {"ev": "lufs", "ts": TEN - 1, "what": "state", "state": "silent"}
+        shown |= {"instance": "band", "target": "live_set tracks 0"}
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(json.dumps(shown) + "\n")
+        code, out = self.main("--empty-silent")
+        self.assertIn("nobody sang in it, -70.0 LUFS at most", out)
         code, out = self.main("--write", "--empty-silent")
         self.assertEqual(code, place_takes.DONE, out)
         self.assertIn("emptied as silent 1", out)
@@ -985,6 +1019,8 @@ class Command(unittest.TestCase):
         there = {"name": "there", "start_time": 101.0, "end_time": 102.0}
         self.serve([there | {"file": self.old[0]["file"]}, *self.old])
         code, out = self.main("--replace-old")
+        self.assertEqual((code, "is not known: listen" in out), (place_takes.LEFT, True), out)
+        code, out = self.main("--replace-old", "--unheard-too")
         self.assertEqual(code, place_takes.DONE, out)
         self.assertIn("REPLACES 'there' 101.000 to 102.000: nothing stays", out)
         copy = self.set + ".copy"
@@ -995,12 +1031,13 @@ class Command(unittest.TestCase):
             self.assertEqual((code, "is no file" in out), (place_takes.NOTHING, True), out)
         self.assertEqual(self.clips(), 121)
         shutil.copy2(self.set, copy)
-        code, out = self.main("--replace-old", "--set-copy", copy, "--write")
+        code, out = self.main("--replace-old", "--set-copy", copy, "--write", "--unheard-too")
         self.assertEqual(code, place_takes.DONE, out)
         self.assertEqual(self.clips(), 121, "one went, one came")
-        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
-            self.main("--set-copy", copy)
-        self.assertIn("belongs to --replace-old", err.getvalue())
+        for args in (("--set-copy", copy), ("--unheard-too",)):
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                self.main(*args)
+            self.assertIn(f"{args[0]} belongs to --replace-old", err.getvalue())
 
     def test_a_set_never_saved_is_not_replaced_in(self):
         with mock.patch.object(Script, "set_file", side_effect=Refused("no property")):
