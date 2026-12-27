@@ -11,7 +11,7 @@ use fohmixer_proto::roles::Role;
 use wstack_login::{PinError, Pins};
 
 use crate::login::LOGIN_DIR;
-use crate::{carry, pepper};
+use crate::pepper;
 
 /// Digits of a PIN: the login page's keypad sends the fourth by itself.
 const PIN_LEN: usize = 4;
@@ -41,12 +41,8 @@ pub fn read_pin(mut input: impl BufRead) -> Result<String, ProvisionError> {
 
 /// Makes `pin` the PIN of `role`, which ends the logins made with the one
 /// before; refused (nothing written) when it is another role's.
-///
-/// The PINs of a hub before are taken over first, or this one would be the
-/// only one from now on.
 pub fn store_pin(data_dir: &Path, pin: &str, role: Role) -> Result<(), ProvisionError> {
     let folder = data_dir.join(LOGIN_DIR);
-    carry::pins(data_dir, &folder)?;
     let pins = Pins::new(&folder, Some(pepper::load_or_create(data_dir)?));
     for other in Role::ALL.into_iter().filter(|other| *other != role) {
         if pins.is_of(other.as_str(), pin)? {

@@ -179,10 +179,3 @@ pub fn storage_set(key: &str, value: &str) {
         log(&format!("local storage: cannot store {key}"));
     }
 }
-
-/// Removes a local-storage value.
-pub fn storage_remove(key: &str) {
-    if let Some(s) = storage() {
-        let _ = s.remove_item(key);
-    }
-}

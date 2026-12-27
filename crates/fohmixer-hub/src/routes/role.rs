@@ -45,7 +45,6 @@ pub const API_PATHS: &[&str] = &[
     LOGIN,
     LOGOUT,
     SESSION,
-    "/api/auth",
     "/api/layout",
     "/api/status",
     "/api/markers/migration",
@@ -74,8 +73,6 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
     match path {
         "/api/version" | "/api/client-error" | "/api/client-report" => Some(RouteAccess::Open),
         LOGIN | LOGOUT | SESSION => Some(RouteAccess::Open),
-        // The login of before #321 (`routes::before`): it lets nobody in.
-        "/api/auth" => Some(RouteAccess::Open),
         // The LUFS history (#219) and the input trims' days (#319): the
         // handler serves a role its own Live set's. The pages' uses (#291): a
         // logged-in page's only.

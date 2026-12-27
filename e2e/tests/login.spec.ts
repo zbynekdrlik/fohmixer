@@ -65,13 +65,6 @@ test.describe("The engineer login", () => {
     await page.keyboard.type(PIN);
     await expect(page.getByTestId("stage")).toBeVisible();
   });
-
-  test("the token of an older version leaves the device", async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem("fohmixer_token", "an.old.token"));
-    await page.goto("/");
-    await expect(pinPage(page)).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem("fohmixer_token"))).toBeNull();
-  });
 });
 
 test.describe("A wrong PIN", () => {

@@ -61,15 +61,10 @@ function Get-FohInstalledRemoteToml {
     # The remote-access tables of an installed fohmixer-hub.toml's text: from
     # the line end before [tls] to the end (New-FohHubToml writes them last),
     # exactly as Get-FohRemoteToml wrote them; '' when there is no [tls].
-    # The [acme] table an install before #321 wrote is left out (a hub since
-    # then has no such settings and refuses the table), with the notes over
-    # its settings, nothing else.
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
     $m = [regex]::Match($Text, '(?s)\r?\n\[tls\]\r?\n.*\z')
     if (-not $m.Success) { return '' }
-    $setting = '(\r?\n)+[ \t]*(#[^\r\n]*(\r?\n)+[ \t]*)*(email|directory|propagation_s)[ \t]*=[^\r\n]*'
-    $acme = '\r?\n\[acme\][^\r\n]*(' + $setting + ')*(\r?\n(?=\r?\n|\z))?'
-    return [regex]::Replace($m.Value, $acme, '')
+    return $m.Value
 }
 
 function Get-FohPublicUrl {
