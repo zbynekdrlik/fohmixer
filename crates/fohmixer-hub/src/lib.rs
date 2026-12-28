@@ -2035,6 +2035,7 @@ mod tests {
                 services: Vec::new(),
                 backing: None,
                 hall,
+                unheard: Vec::new(),
             });
             let hub = Hub::start(config).unwrap();
             assert_eq!(hub.hears_clients(), on);

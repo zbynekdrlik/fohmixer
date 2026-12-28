@@ -113,10 +113,10 @@ impl Track {
 }
 
 /// What a sweep found. A clip that is still there is a failure; an empty
-/// slot, or no such track, has nothing to end.
+/// slot, or no such track, has nothing to delete.
 pub(super) fn sweep_answer(slots: &[Value]) -> Result<Found, String> {
-    let clip = flag(slots.get(1)) == Some(true);
-    if clip {
+    let clip = flag(slots.get(1));
+    if clip == Some(true) {
         all(slots, 4)?;
     }
     Ok(Found {

@@ -39,12 +39,12 @@ fn ready() -> Ready {
 }
 
 const NOTHING: Found = Found {
-    clip: false,
+    clip: Some(false),
     ran: false,
 };
 /// What a sweep finds of a song that played.
 const OURS: Found = Found {
-    clip: true,
+    clip: Some(true),
     ran: true,
 };
 
@@ -238,7 +238,7 @@ fn our_own_sound_is_no_reason_not_to_go_on() {
         hall.ask(PAGE, HallAsk::Place { at_ms: 9 }, &speech(T))[0],
         Act::Fire { turn: 2, at_ms: 9 }
     );
-    // A way back from a pause, up to 10 s.
+    // A way back from a pause, up to 12 s.
     for (after, ok) in [(OWN_MS - 1, true), (OWN_MS, false)] {
         let mut hall = playing();
         hall.ask(PAGE, HallAsk::Pause, &quiet(T + 500));
@@ -332,7 +332,7 @@ fn a_master_that_goes_ends_it_and_the_next_connection_sweeps() {
     assert_eq!(hall.connected(), [Act::Sweep]);
     // The clip ran out meanwhile, the transport did not.
     let found = Found {
-        clip: false,
+        clip: Some(false),
         ran: true,
     };
     assert_eq!(hall.swept(Some(found), T), [Act::Halt]);
@@ -373,17 +373,24 @@ fn a_hub_that_starts_ends_what_the_one_before_left() {
     for (found, acts) in [
         (OURS, vec![Act::Halt]),
         (NOTHING, vec![]),
-        // The transport somebody else started.
+        // The transport somebody else started; there may be no such track.
         (
             Found {
-                clip: false,
+                clip: Some(false),
                 ran: true,
             },
             vec![],
         ),
         (
             Found {
-                clip: true,
+                clip: None,
+                ran: true,
+            },
+            vec![],
+        ),
+        (
+            Found {
+                clip: Some(true),
                 ran: false,
             },
             vec![],
@@ -403,8 +410,39 @@ fn a_transport_that_ran_before_us_runs_on() {
     hall.fired(1, Ok(true), T);
     hall.ask(PAGE, HallAsk::Off, &quiet(T));
     assert_eq!(hall.swept(Some(OURS), T), []);
-    // Once swept nothing is known any more.
-    assert_eq!(hall.swept(Some(OURS), T), [Act::Halt]);
+    // One that nobody here fired since is not ours either.
+    assert_eq!(hall.swept(Some(OURS), T), []);
+}
+
+#[test]
+fn a_song_that_only_stood_there_stops_nobodys_transport() {
+    let mut hall = loaded(false);
+    hall.loaded(1, Ok(()), &quiet(T));
+    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    assert_eq!(hall.swept(Some(OURS), T), []);
+    // Nor one whose Live went and came back.
+    let mut hall = loaded(false);
+    hall.loaded(1, Ok(()), &quiet(T));
+    hall.offline(T);
+    hall.connected();
+    assert_eq!(hall.swept(Some(OURS), T), []);
+}
+
+#[test]
+fn a_song_whose_track_is_not_there_any_more_ends_with_the_transport() {
+    // Renamed while it played: a sweep reaches nothing of it.
+    let lost = Found {
+        clip: None,
+        ran: true,
+    };
+    for ran in [false, true] {
+        let mut hall = loaded(true);
+        hall.loaded(1, Ok(()), &quiet(T));
+        hall.fired(1, Ok(ran), T);
+        hall.ask(PAGE, HallAsk::Off, &quiet(T));
+        assert_eq!(hall.swept(Some(lost), T), [Act::Halt], "{ran}");
+        assert_eq!(hall.swept(Some(lost), T), [], "once");
+    }
 }
 
 #[test]
@@ -432,12 +470,29 @@ fn the_first_fires_answer_says_whether_the_transport_is_ours() {
 }
 
 #[test]
-fn a_fires_answer_after_the_end_is_void() {
+fn a_fires_answer_after_the_end_says_only_whose_the_transport_is() {
+    for (answer, acts) in [
+        (Some(Ok(true)), vec![]),
+        (Some(Ok(false)), vec![Act::Halt]),
+        // Live did not say: the clip that is there was fired by us.
+        (Some(Err(HallWhy::Master)), vec![Act::Halt]),
+        (None, vec![Act::Halt]),
+    ] {
+        let mut hall = loaded(true);
+        hall.loaded(1, Ok(()), &quiet(T));
+        hall.ask(PAGE, HallAsk::Off, &quiet(T));
+        if let Some(ran) = answer {
+            assert_eq!(hall.fired(1, ran, T), []);
+        }
+        assert_eq!(hall.swept(Some(OURS), T), acts, "{answer:?}");
+    }
+    // One that comes after the sweep is of no use any more.
     let mut hall = loaded(true);
     hall.loaded(1, Ok(()), &quiet(T));
     hall.ask(PAGE, HallAsk::Off, &quiet(T));
-    assert_eq!(hall.fired(1, Ok(true), T), []);
-    assert_eq!(hall.swept(Some(OURS), T), [Act::Halt]);
+    hall.swept(Some(NOTHING), T);
+    hall.fired(1, Ok(false), T);
+    assert_eq!(hall.swept(Some(OURS), T), []);
 }
 
 #[test]

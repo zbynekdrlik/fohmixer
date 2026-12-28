@@ -5,10 +5,9 @@ use fohmixer_proto::client::hub_key;
 use fohmixer_proto::happening::Happening;
 use fohmixer_proto::layout::Layout;
 use fohmixer_proto::review::hall::HallPhase;
-use fohmixer_proto::roles::Role;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::super::tests::{attach, attach_as, records};
+use super::super::tests::{attach, records};
 use super::super::{RouterIo, layout_msg};
 use super::*;
 use crate::config::{HappeningCfg, ReviewWayCfg};
@@ -45,6 +44,7 @@ fn cfg(folder: &Path, hall: Option<&str>) -> ReviewCfg {
         services: Vec::new(),
         backing: None,
         hall: hall.map(str::to_string),
+        unheard: Vec::new(),
     }
 }
 
@@ -511,15 +511,6 @@ async fn a_track_that_is_not_there_is_said_at_the_connection() {
     let missing = vec![ok(json!(false)), no("no track"), no("n"), no("n")];
     rig.answers(&track().sweep(), missing).await;
     assert_eq!(rig.step("swept")[0]["error"], "no track");
-}
-
-#[tokio::test]
-async fn an_mbc_login_is_told_nothing_of_the_hall() {
-    let mut rig = Rig::ready().await;
-    let mbc = attach_as(&mut rig.router, 7, Role::Mbc);
-    let states = told(&mbc);
-    // The socket's own filter keeps it from the page (`ws/role.rs`).
-    assert!(states.iter().all(|s| !s.mine));
 }
 
 #[tokio::test]

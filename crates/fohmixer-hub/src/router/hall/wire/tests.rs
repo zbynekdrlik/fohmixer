@@ -133,16 +133,16 @@ fn a_sweep_says_what_it_found_and_fails_on_a_clip_that_stays() {
         ok(json!(null)),
         ok(json!(null)),
     ];
-    assert_eq!(sweep_answer(&all), found(true, true));
+    assert_eq!(sweep_answer(&all), found(Some(true), true));
     assert_eq!(sweep_answer(&but(&all, 3)), Err("no".into()));
     assert_eq!(sweep_answer(&but(&all, 2)), Err("no".into()));
     assert_eq!(sweep_answer(&all[..3]).ok(), None, "an answer is missing");
     // An empty slot has nothing to delete, and Live says so.
     let empty = [ok(json!(false)), ok(json!(false)), ok(json!(null)), no("e")];
-    assert_eq!(sweep_answer(&empty), found(false, false));
+    assert_eq!(sweep_answer(&empty), found(Some(false), false));
     // No such track.
     let none = [ok(json!(true)), no("n"), no("n"), no("n")];
-    assert_eq!(sweep_answer(&none), found(false, true));
+    assert_eq!(sweep_answer(&none), found(None, true));
 }
 
 #[test]

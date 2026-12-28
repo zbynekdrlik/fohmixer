@@ -36,9 +36,10 @@ use crate::review::hall_file::Ready;
 
 /// A holding page silent this long is gone, as for the Stream Deck's keys.
 pub const SILENT_MS: u64 = 2_000;
-/// So long after our own sound the hall may still not read as quiet: #334's
-/// rule waits 8 s for the end of a pause.
-pub const OWN_MS: u64 = 10_000;
+/// So long after our own sound the hall may still not read as quiet: a
+/// loudness is of the last 3 s, and #334's rule then waits 8 s for the end of
+/// a pause.
+pub const OWN_MS: u64 = 12_000;
 /// How often the clip is looked at while it plays.
 pub const LOOK_MS: u64 = 1_000;
 /// The place is told again when Live's own is this far from it.
@@ -61,8 +62,8 @@ pub struct Facts {
 /// What a sweep found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Found {
-    /// A clip in the first slot.
-    pub clip: bool,
+    /// A clip in the first slot; none: there is no such track.
+    pub clip: Option<bool>,
     /// The master's transport ran.
     pub ran: bool,
 }
@@ -198,6 +199,18 @@ enum Sweep {
     Clean,
 }
 
+/// Who started the master's transport, as far as this hub knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Started {
+    /// Nothing yet: a clip on the track is from a hub before, and its fire
+    /// started it.
+    Unknown,
+    /// Not we: nothing was fired since the last sweep.
+    NotUs,
+    /// We fired; whether it ran before our first fire, once Live said so.
+    Fired(Option<bool>),
+}
+
 /// The rule's state.
 #[derive(Debug)]
 pub struct Hall {
@@ -207,9 +220,7 @@ pub struct Hall {
     /// The master Live is connected.
     online: bool,
     sweep: Sweep,
-    /// Whether the master's transport ran before our fire; none: nothing was
-    /// fired since the last sweep.
-    ran: Option<bool>,
+    started: Started,
     /// Until then the hall may hear us.
     ours_until: u64,
 }
@@ -222,7 +233,7 @@ impl Default for Hall {
             turn: 0,
             online: false,
             sweep: Sweep::Due(0),
-            ran: None,
+            started: Started::Unknown,
             ours_until: 0,
         }
     }
@@ -404,6 +415,9 @@ impl Hall {
             return Vec::new();
         };
         self.turn += 1;
+        if !matches!(self.started, Started::Fired(_)) {
+            self.started = Started::Fired(None);
+        }
         hold.at_ms = hold.at_ms.min(len.saturating_sub(1));
         hold.stage = Stage::Fired(len);
         let fire = Act::Fire {
@@ -483,9 +497,13 @@ impl Hall {
             };
         };
         self.sweep = Sweep::Clean;
-        // Fired by us it is ours to stop; a clip nobody here fired is from a
-        // hub before, whose fire started it.
-        let ours = self.ran.take().map_or(found.clip, |ran| !ran);
+        let ours = match std::mem::replace(&mut self.started, Started::NotUs) {
+            Started::NotUs => false,
+            // Its track has another name by now, so nothing else reaches it.
+            Started::Fired(_) if found.clip.is_none() => true,
+            Started::Fired(Some(ran)) => !ran,
+            Started::Unknown | Started::Fired(None) => found.clip == Some(true),
+        };
         let mut acts = Vec::new();
         if found.ran && ours {
             acts.push(Act::Halt);
@@ -519,11 +537,10 @@ impl Hall {
 
     /// The answer to the fire `turn`: whether the transport ran before it.
     pub fn fired(&mut self, turn: u64, ran: Result<bool, HallWhy>, now: u64) -> Vec<Act> {
-        if let Ok(ran) = ran
-            && self.hold.is_some()
-        {
-            // The first one's answer: the next ones find it running by us.
-            self.ran.get_or_insert(ran);
+        // The first one's answer, also after the end: the next ones find it
+        // running by us.
+        if let (Ok(ran), Started::Fired(before @ None)) = (&ran, &mut self.started) {
+            *before = Some(*ran);
         }
         let Some(hold) = self.hold.as_mut().filter(|_| turn == self.turn) else {
             return Vec::new();

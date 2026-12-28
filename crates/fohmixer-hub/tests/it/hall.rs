@@ -114,6 +114,7 @@ async fn hub_over(dir: &Path, band: &Host, master: &Host, lufs: u16) -> TestHub 
         services: Vec::new(),
         backing: None,
         hall: Some("Hall Play".into()),
+        unheard: Vec::new(),
     });
     config.happening = Some(HappeningCfg {
         speech: vec![HappeningStripCfg {
