@@ -247,13 +247,17 @@ test("the song's end gives the hall back, and a lost hub ends it", async ({ page
   await silent();
   expect(await live.get("master", "live_set", "is_playing")).toBe(false);
 
+  // A click is a whole pixel, so the place is up to a pixel before 0:20.
   await seek(page, 20);
+  const at = await timeOf(page);
+  expect(Math.abs(at - 20)).toBeLessThanOrEqual(1);
   await toHall(page);
   await impair.block(true);
   await impair.drop();
   await expect(said(page)).toHaveText("Stopped in the hall: the hub does not answer");
   await isBack(page);
-  await expect(page.getByTestId("time")).toHaveText(/^0:2\d$/);
+  // Loaded, never played: the page has the song where the click put it.
+  expect(await timeOf(page)).toBe(at);
   await silent();
 });
 
