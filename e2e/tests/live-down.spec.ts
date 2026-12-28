@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
 import { FIXTURE_LAYOUT, FOH_LIVES, HUB_SOCKET, MBC_MARKERS, frames, harness, hostLine, hubStatus, openSurface, selectPage, login, until } from "./support/live";
+import { openRules, pickFromMore } from "./support/column";
 
 // A Live that is down, said in words (#178; the owner's approved
 // docs/mockups/live-down-v2.html): no card or overlay anywhere. A strip of a
@@ -43,10 +44,12 @@ async function redIn(page: Page, scope: string): Promise<number> {
   return page.locator(`${scope} [data-binding="unresolved"], ${scope}[data-binding="unresolved"]`).count();
 }
 
-/** The column's room: the foot's height, the rail's rows and the stage
- * miniature's presence (#178: the foot never takes the rail's room, so the
- * miniature never goes because a Live is down). */
+/** The column's room: the foot's height, the rail's rows with the rules'
+ * buttons open (#348) and the stage miniature's presence (#178: the foot
+ * never takes the rail's room, so the miniature never goes because a Live is
+ * down). */
 async function room(page: Page) {
+  await openRules(page);
   const foot = (await page.getByTestId("column-foot").boundingBox())!.height;
   const rows = await page.locator(".rail-main").evaluate((e) => getComputedStyle(e).gridTemplateRows.split(" "));
   return { foot, rows, mini: await page.getByTestId("stage-mini").count() };
@@ -134,8 +137,7 @@ test.describe("A Live that is down (#178)", () => {
     const why = await first.getByTestId("strip-why").evaluate((e) => getComputedStyle(e).color);
     expect(why).toBe("rgb(245, 166, 35)");
     // Nothing covers the left side: an extra tab opens as usual.
-    const tab = page.getByTestId("presenter-tab");
-    await tab.click();
+    await pickFromMore(page, "presenter-tab");
     await expect(page.getByTestId("page")).toHaveAttribute("data-extra", "presenter");
     await expect(page.getByTestId("stage-mini")).toHaveCount(0);
     await page.locator('[data-testid="tab"][data-page="foh"]').click();

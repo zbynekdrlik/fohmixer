@@ -6,20 +6,6 @@
    look into its image; the page adds the held outline (a finger on it, at
    once), the red flash and the offline dimming. */
 
-.deck-tab {
-    position: relative;
-}
-
-.deck-dot {
-    position: absolute;
-    top: 3px;
-    right: 3px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--danger);
-}
-
 .deck-pane {
     display: grid;
     grid-template-rows: minmax(0, 1fr);

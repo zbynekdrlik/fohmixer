@@ -25,6 +25,7 @@ import {
   type StripRef,
   fixtureLayout,
 } from "./support/live";
+import { columnShows, markWord, more, openMore, openRules, startArrange } from "./support/column";
 import {
   DOC,
   KEYS,
@@ -175,31 +176,18 @@ async function dropMarks(page: Page): Promise<string[]> {
 }
 
 /**
- * ARRANGE's ⇄ key beside the page tab (#212, the owner's approved
- * docs/mockups/column-calm-v2.html): in the FOH tab's row, at its right,
- * about 30 px wide and as high as the tab, the tab taking the rest of the
- * row; named ARRANGE; nothing of it clipped; its centre hit-tests as the key
- * (reachable, nothing over it).
+ * ARRANGE's key behind MORE (#348; since #212 it was a small ⇄ beside the page
+ * tab), MORE open: its whole name, a finger's height or what a low screen has
+ * for it, nothing of it clipped; its centre hit-tests as the key (reachable,
+ * nothing over it).
  */
-async function arrangeKeyBesideTheTab(page: Page) {
+async function arrangeKeyBehindMore(page: Page, least: number) {
   const key = page.getByTestId("arrange");
   await expect(key).toBeVisible();
-  await expect(key).toHaveText("⇄");
-  await expect(key).toHaveAttribute("aria-label", "ARRANGE");
-  const fohTab = page.locator('[data-testid="page-row"] > [data-testid="tab"][data-page="foh"]');
-  await expect(fohTab).toHaveCount(1);
-  await expect(page.locator('[data-testid="page-row"] > [data-testid="arrange"]')).toHaveCount(1);
+  await expect(key).toHaveText("⇄ ARRANGE");
   const k = (await key.boundingBox())!;
-  const t = (await fohTab.boundingBox())!;
-  const row = (await page.getByTestId("page-row").boundingBox())!;
-  expect(Math.abs(k.width - 30), "the key about 30 px wide").toBeLessThan(1);
-  expect(Math.abs(k.y - t.y), "the key in the tab's row").toBeLessThan(0.5);
-  expect(Math.abs(k.height - t.height), "the key as high as the tab").toBeLessThan(0.5);
-  expect(k.x, "the key right of the tab").toBeGreaterThanOrEqual(t.x + t.width - 0.5);
-  expect(Math.abs(k.x + k.width - (row.x + row.width)), "the key at the row's right end").toBeLessThan(0.5);
-  expect(Math.abs(t.x - row.x), "the tab from the row's left end").toBeLessThan(0.5);
+  expect(k.height, "a finger's height").toBeGreaterThanOrEqual(least);
   expect(await clipped(key), "the key").toEqual([]);
-  expect(await clipped(fohTab), "the FOH tab").toEqual([]);
   const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid="arrange"]') != null, {
     x: k.x + k.width / 2,
     y: k.y + k.height / 2,
@@ -331,10 +319,9 @@ test.describe("The fader sectors", () => {
       await kept();
     });
 
-    test("the column's head: FOH a centred row of its own above STREAM DECK and ABLESET, the status at its foot, nothing overflowing (#148)", async ({ page }) => {
+    test("the column's head: FOH the largest key, ABLESET, DECK and MORE beside and under it, the status at its foot, nothing overflowing (#148, #348)", async ({ page }) => {
       // The site's column (the owner's report of 29.10.2026): the LAYOUTS
-      // block, ARRANGE alone on its row, the rail STAGE, REVERB, AUTOTUNE,
-      // TALKBACK and TECHALERT at its foot.
+      // block and the rail STAGE, REVERB, AUTOTUNE, TALKBACK and TECHALERT.
       const fixture = fixtureLayout();
       const rails = fixture.pages.find((p: any) => p.id === "foh").rail.length;
       const layout = structuredClone(fixture);
@@ -348,29 +335,32 @@ test.describe("The fader sectors", () => {
         await setSectors(DOC);
         await openSectors(page);
         await expect(page.getByTestId("sector-layouts")).toBeVisible();
-        await expect(page.getByTestId("reverb")).toBeVisible();
+        await expect(markWord(page, "reverb")).toBeVisible();
         await expect(page.getByTestId("deck-tab")).toBeVisible();
         await expect(page.getByTestId("sector-undo")).toHaveCount(0);
         await frames(page);
         expect(await columnHeadAndFoot(page)).toEqual([]);
         // #212 (the owner's approved docs/mockups/column-calm-v2.html): no
-        // LAYOUTS caption, and ARRANGE a small ⇄ key at the right of the FOH
-        // tab, in its row; the tab takes the rest and keeps today's size.
+        // LAYOUTS caption; since #348 ARRANGE lies behind MORE and the FOH
+        // tab keeps its size.
         await expect(page.getByTestId("sector-layouts-title")).toHaveCount(0);
         await expect(page.locator(".sector-actions, .arrange-btn")).toHaveCount(0);
         const fohTab = page.locator('[data-testid="tabbar"][data-level="0"] [data-testid="tab"][data-page="foh"]');
-        await arrangeKeyBesideTheTab(page);
+        await openMore(page);
+        await arrangeKeyBehindMore(page, 44);
+        await more(page).click();
+        await columnShows(page, "nothing");
         expect(await fohTab.evaluate((t) => getComputedStyle(t).fontSize)).toBe("19px");
         for (const id of ["deck-tab", "ableset-tab"]) {
-          expect(await page.getByTestId(id).evaluate((t) => getComputedStyle(t).fontSize), id).toBe("10px");
+          expect(await page.getByTestId(id).evaluate((t) => getComputedStyle(t).fontSize), id).toBe("11.5px");
         }
         // The selected FOH tab keeps today's mark.
         await expect(fohTab).toHaveAttribute("data-selected", "true");
         expect(await fohTab.evaluate((t) => getComputedStyle(t).boxShadow)).toMatch(/inset/);
-        // The head's freed room goes to the rail (#212): with the site's rail
-        // and every extra tab the stage miniature is the rail's whole width at
-        // 16:9 (the picture fills its box) and every rail row keeps 44 px.
-        for (const id of ["ableset-tab", "iem-tab", "presenter-tab"]) await expect(page.getByTestId(id), id).toBeVisible();
+        // With the site's rail the stage miniature is the rail's whole width at
+        // 16:9 (the picture fills its box) and every rail row keeps 44 px, the
+        // rules' buttons open too (#212, #348).
+        await openRules(page);
         const mini = page.getByTestId("stage-mini");
         await expect(mini).toBeVisible();
         await frames(page, 4);
@@ -489,8 +479,7 @@ test.describe("The fader sectors", () => {
       await tab("lu-2").click();
       await expect(tab("lu-2")).toHaveAttribute("aria-pressed", "true");
       const arrange = page.getByTestId("arrange");
-      await arrange.click();
-      await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+      await startArrange(page);
       await tab("ld-2").click();
       await expect(tab("ld-2")).toHaveAttribute("aria-pressed", "true");
       // ✕ asks on ld-2's tab; the tab's tap confirms the removal: no pick.
@@ -515,7 +504,8 @@ test.describe("The fader sectors", () => {
       const picks = await until(
         async () =>
           pageEvents(await hubEvents())
-            .filter((e) => e.ev === "tab" && e.t >= since)
+            // MORE's openings and closings are `fold` steps of their own (column-use.spec.ts).
+            .filter((e) => e.ev === "tab" && e.what !== "fold" && e.t >= since)
             .map(({ ev, t, ...rest }) => rest),
         (p) => p.length >= 9,
         "the page's tab events",
@@ -537,8 +527,9 @@ test.describe("The fader sectors", () => {
     });
   });
 
-  // Phones (#212): the ⇄ key sits in the ☰ column beside the page tab, whole
-  // and reachable, and a tap on it starts and leaves ARRANGE.
+  // Phones (#212, #348): ARRANGE's key lies behind MORE in the ☰ column, whole
+  // and reachable; a tap on it starts ARRANGE, and one on the key that then
+  // stands in the column leaves it.
   for (const size of [
     { width: 844, height: 390 },
     { width: 390, height: 844 },
@@ -553,8 +544,11 @@ test.describe("The fader sectors", () => {
         await expect(sectorsPage(page)).toHaveAttribute("data-column-open", "true");
         await expect(page.getByTestId("column")).toBeVisible();
         await frames(page);
-        await arrangeKeyBesideTheTab(page);
         expect(await columnHeadAndFoot(page)).toEqual([]);
+        await openMore(page);
+        // The fixture has six controls behind MORE: upright they share the
+        // height, and each keeps the 40 px every key of the column has.
+        await arrangeKeyBehindMore(page, size.height > 520 ? 40 : 24);
         const column = (await page.getByTestId("column").boundingBox())!;
         const key = (await page.getByTestId("arrange").boundingBox())!;
         expect(key.x).toBeGreaterThanOrEqual(column.x - 0.5);
@@ -565,7 +559,9 @@ test.describe("The fader sectors", () => {
         await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
         await expect(page.getByTestId("arrange")).toHaveAttribute("aria-pressed", "true");
         await expect(sectorsPage(page)).toHaveAttribute("data-column-open", "true");
-        await page.mouse.click(key.x + key.width / 2, key.y + key.height / 2);
+        await columnShows(page, "nothing");
+        await arrangeKeyBehindMore(page, size.height > 520 ? 44 : 24);
+        await page.getByTestId("arrange").click();
         await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "false");
       });
     });
@@ -590,8 +586,7 @@ test.describe("The fader sectors", () => {
         await frames(page);
         const width = await stripWidth(page);
 
-        await page.getByTestId("arrange").click();
-        await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+        await startArrange(page);
         // Every position ru can show is a cell: its 4 strips and 2 empty
         // ones, drawn as calm dashed outlines; lu is full, so none there.
         await expect.poll(() => cellsOf(page, "ru")).toEqual([...ru, "_", "_"]);
@@ -674,8 +669,7 @@ test.describe("The fader sectors", () => {
       await openSectors(page);
       await expect.poll(() => cellsOf(page, "ru")).toEqual(["master|Hand2 #", name(VOCAL), name(KEYS), "master|Hand4 #"]);
       const revBefore = (await hubStatus()).sectors.rev;
-      await page.getByTestId("arrange").click();
-      await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+      await startArrange(page);
       await expect.poll(async () => (await cellsOf(page, "ru")).length).toBe(6);
       // Hand2 # dropped on Keys 1: the two swap, the others stay.
       await carry(page, "ru", "Hand2 #", 2);
@@ -699,8 +693,7 @@ test.describe("The fader sectors", () => {
         const volumeBefore = await live.get("master", HAND1_VOLUME, "value");
         const since = Date.now();
         const revBefore = (await hubStatus()).sectors.rev;
-        await page.getByTestId("arrange").click();
-        await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+        await startArrange(page);
         await expect.poll(() => cellsOf(page, "ru")).toEqual([...ru, "_", "_"]);
 
         // Carried just past the slop, over its own slot: no mark (it only
@@ -773,8 +766,7 @@ test.describe("The fader sectors", () => {
         // document as it was.
         const backSince = Date.now();
         const revMoved = (await hubStatus()).sectors.rev;
-        await page.getByTestId("arrange").click();
-        await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+        await startArrange(page);
         await expect.poll(() => cellsOf(page, "lu")).toEqual(luMoved);
         await carry(page, "ru", "Hand1 #", 4, "lu");
         await expect.poll(() => cellsOf(page, "lu")).toEqual(lu);
@@ -811,8 +803,7 @@ test.describe("The fader sectors", () => {
       const ru = [name(KEYS), "master|A-Reverb #", "master|Hand1 #", "master|Hand4 #", "master|Hand2 #"];
       const since = Date.now();
       const revBefore = (await hubStatus()).sectors.rev;
-      await page.getByTestId("arrange").click();
-      await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+      await startArrange(page);
       // LU's further cells up to its 6 units (2.1 + three), RU's one.
       await expect.poll(() => cellsOf(page, "lu")).toEqual([...lu, "_", "_", "_"]);
       await expect.poll(() => cellsOf(page, "ru")).toEqual([...ru, "_"]);
@@ -888,8 +879,7 @@ test.describe("The fader sectors", () => {
         for (const id of ["lu-1", "lu-2", "ru-1", "ld-1", "ld-2", "rd-1"]) await expect(row(page, id).getByTestId("rename"), id).toBeHidden();
         await expect(row(page, "lu-1").getByTestId("remove")).toBeHidden();
 
-        await page.getByTestId("arrange").click();
-        await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+        await startArrange(page);
         await expect(page.getByTestId("arrange-note")).toHaveText(ARRANGE_NOTE);
         // ✎ on every tab; ✕ only where a sector has more than one layout.
         await expect(page.getByTestId("rename")).toHaveCount(6);
@@ -1053,8 +1043,7 @@ test.describe("The fader sectors", () => {
       await expect.poll(() => stripsOf(other, "lu")).toEqual(["band|Hand2 #"]);
 
       await openSectors(page);
-      await page.getByTestId("arrange").click();
-      await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+      await startArrange(page);
       // lu-2 removed: lu-1 is lu's last, so its ✕ goes.
       await expect(row(page, "lu-1").getByTestId("remove")).toBeVisible();
       await row(page, "lu-2").getByTestId("remove").click();
@@ -1085,29 +1074,28 @@ test.describe("The fader sectors", () => {
 
       const since = Date.now();
       const arrange = page.getByTestId("arrange");
-      await arrange.click();
-      await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+      await startArrange(page);
       await expect(arrange).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("arrange-note")).toHaveText(ARRANGE_NOTE);
-      // The ⇄ key is lit as the big button was (#212: the panel's lighter
+      // ARRANGE's key is lit as the big button was (#212: the panel's lighter
       // ground and the yellow underline) and stays live at full opacity
-      // while the rest of the head dims and takes no touch.
+      // while the head dims and takes no touch.
       const head = await page.evaluate(() => {
         const key = document.querySelector('[data-testid="arrange"]')!;
-        const tab = document.querySelector('[data-testid="page-row"] > [data-testid="tab"]')!;
-        const deck = document.querySelector('[data-testid="deck-tab"]')!;
+        const head = document.querySelector('[data-testid="tabbar"][data-level="0"]')!;
+        const mini = document.querySelector('[data-testid="stage-mini"]')!;
         const style = (e: Element) => getComputedStyle(e);
         return {
           lit: key.classList.contains("selected"),
           shadow: style(key).boxShadow,
           keyOpacity: style(key).opacity,
           keyTouch: style(key).pointerEvents,
-          tabOpacity: style(tab).opacity,
-          tabTouch: style(tab).pointerEvents,
-          deckOpacity: style(deck).opacity,
+          headOpacity: style(head).opacity,
+          tabTouch: [...head.children].map((tab) => style(tab).pointerEvents),
+          miniOpacity: style(mini).opacity,
         };
       });
-      expect(head).toEqual({ ...head, lit: true, keyOpacity: "1", keyTouch: "auto", tabOpacity: "0.3", tabTouch: "none", deckOpacity: "0.3" });
+      expect(head).toEqual({ ...head, lit: true, keyOpacity: "1", keyTouch: "auto", headOpacity: "0.3", tabTouch: Array(5).fill("none"), miniOpacity: "0.3" });
       expect(head.shadow).toMatch(/inset/);
 
       // Every strip lies under its cover: a real, hit-tested gesture on

@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Locator } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
+import { moreKeys, openMore, openRules } from "./support/column";
 import { clipped, harness, hubSubscriptions, openSurface, selectPage, strip, until } from "./support/live";
 
 // Pages, the pager, the rail, the rows of sections (the redesign, #21; spec
@@ -83,11 +85,12 @@ test.describe("Pages and tabs", () => {
     await selectPage(page, "stage");
   });
 
-  test("the global controls are on every page, at the foot of the rail", async ({ page }) => {
+  test("the global controls are on every page, behind MORE", async ({ page }) => {
     await openSurface(page);
     for (const id of ["cue", "foh"]) {
       await selectPage(page, id);
       const rail = page.getByTestId("rail");
+      await openMore(page);
       await expect(rail.getByTestId("alert-toggle")).toBeVisible();
       // REFRESH ALL is gone (#58): the hub keeps every binding current.
       await expect(rail.getByTestId("refresh")).toHaveCount(0);
@@ -99,7 +102,7 @@ test.describe("Pages and tabs", () => {
 });
 
 test.describe("The page is its rows of sections around the control column", () => {
-  test("the rail holds the page's function controls in the layout's order", async ({ page }) => {
+  test("the rail holds the page's function controls, each kind in the layout's order", async ({ page }) => {
     await openSurface(page);
     const kinds = await page
       .getByTestId("rail")
@@ -108,7 +111,10 @@ test.describe("The page is its rows of sections around the control column", () =
     const rail = layout().pages[1].rail.map((c: any) =>
       ({ stage: "stage-mics", solo: "solo", param_toggle: "param-toggle" })[c.kind as string],
     );
-    expect(kinds).toEqual([...rail, "alert-toggle"]);
+    // The rules under their marks first, the rest behind MORE (#348).
+    const rules = rail.filter((id: string) => id === "stage-mics");
+    const behind = rail.filter((id: string) => id !== "stage-mics");
+    expect(kinds).toEqual([...rules, ...behind, "alert-toggle"]);
     await expect(page.getByTestId("solo").first()).toHaveText("SOLO Vocals");
   });
 
@@ -117,12 +123,11 @@ test.describe("The page is its rows of sections around the control column", () =
     // rail's 112 px (overflow-wrap: anywhere was the only guard); a long
     // word now shrinks the button's font instead.
     await openSurface(page);
-    const broken = await page
-      .getByTestId("rail")
-      .locator(".btn")
-      .evaluateAll((buttons) =>
-        buttons.flatMap((button) => {
+    const broken = async (keys: Locator) => {
+      const seen = await keys.evaluateAll((buttons) =>
+        buttons.map((button) => {
           const out: string[] = [];
+          let words = 0;
           const box = button.getBoundingClientRect();
           const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
           for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -132,16 +137,24 @@ test.describe("The page is its rows of sections around the control column", () =
               range.setStart(node, m.index!);
               range.setEnd(node, m.index! + m[0].length);
               const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+              words += Number(rects.length > 0);
               const lines = new Set(rects.map((r) => Math.round(r.top)));
               if (lines.size > 1) out.push(`"${m[0]}" on ${lines.size} lines`);
               const r = range.getBoundingClientRect();
               if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`"${m[0]}" outside its button`);
             }
           }
+          if (words === 0) out.push(`${button.textContent}: no word drawn`);
           return out;
         }),
       );
-    expect(broken).toEqual([]);
+      expect(seen.length).toBeGreaterThan(0);
+      return seen.flat();
+    };
+    await openRules(page);
+    expect(await broken(page.getByTestId("rules").locator(".btn"))).toEqual([]);
+    await openMore(page);
+    expect(await broken(moreKeys(page).locator(".btn"))).toEqual([]);
     await expect(page.getByTestId("alert-toggle")).toHaveText("TechAlert");
   });
 

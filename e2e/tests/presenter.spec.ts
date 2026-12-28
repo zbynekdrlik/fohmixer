@@ -1,10 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
-import { HARNESS, LiveClient, dispatchPointer, dispatchSnapped, frames, harness, hubEvents, openSurface, pageEvents, rightHalfLive, until } from "./support/live";
+import { HARNESS, LiveClient, dispatchPointer, dispatchSnapped, fixtureLayout, frames, harness, hubEvents, openSurface, pageEvents, resetLayout, rightHalfLive, until } from "./support/live";
+import { columnShows, drawnBehindMore, openMore, openRules, pickFromMore } from "./support/column";
 
 // Presenter's stage tab (#90; the owner's approved
-// docs/mockups/presenter-stage-v1.html): the PRESENTER tab under IEM MIXER
-// opens over the left half: a live preview of the stage display (Presenter's
+// docs/mockups/presenter-stage-v1.html): PRESENTER's key under IEM MIXER's
+// behind MORE opens it over the left half: a live preview of the stage display (Presenter's
 // own stage page through the hub, scaled from 1920 x 1080), the layout on
 // stage named in the header, and Presenter's layouts as keys, the one on
 // stage lit. A key's 1 s hold switches the stage; a tap does
@@ -27,7 +28,7 @@ const stageFrame = (page: Page) => page.frameLocator('[data-testid="presenter-fr
 /** The tab tapped, the stage page loaded in the preview. */
 async function openPresenter(page: Page) {
   const tab = page.getByTestId("presenter-tab");
-  await tab.click();
+  await pickFromMore(page, "presenter-tab");
   await expect(tab).toHaveAttribute("data-selected", "true");
   await expect(page.getByTestId("page")).toHaveAttribute("data-extra", "presenter");
   await expect(stageFrame(page).locator("body")).toHaveAttribute("data-app", "loaded");
@@ -38,6 +39,20 @@ async function openPresenter(page: Page) {
 async function restore() {
   await harness("/presenter/up");
   await harness("/presenter/switch", { code: "worship" });
+}
+
+/**
+ * FOH's rail with STAGE and three keys that always stand in the column (a
+ * toggle whose track is not in the set, #348): the same four rows whatever
+ * the specs before left on or off.
+ */
+async function fourRows() {
+  const layout = fixtureLayout();
+  const foh = layout.pages.find((p: any) => p.id === "foh");
+  const stage = foh.rail.find((c: any) => c.kind === "stage");
+  const absent = foh.rail.find((c: any) => c.label === "AUTOTUNE");
+  foh.rail = [stage, ...["ONE", "TWO", "THREE"].map((label) => ({ ...absent, label }))];
+  await harness("/hub/layout", { layout });
 }
 
 /** The page's `rail` steps of the PRESENTER keys since `t` (page clock). */
@@ -51,14 +66,13 @@ const pageNow = (page: Page) => page.evaluate(() => performance.timeOrigin + per
 test.describe("Presenter's stage tab", () => {
   test.afterEach(restore);
 
-  test("is the tab under IEM MIXER, shows the stage over the left half, its layouts and the one on stage", async ({ page }) => {
+  test("is the key under IEM MIXER behind MORE, shows the stage over the left half, its layouts and the one on stage", async ({ page }) => {
     await restore();
     await openSurface(page);
-    const bar = page.locator('[data-testid="tabbar"][data-level="0"]');
-    const rows = await bar.evaluate((b) => [...b.children].map((c) => c.getAttribute("data-testid")));
-    // The last row; IEM MIXER's row (when the hub has [iem]) right above it.
-    expect(rows.at(-1)).toBe("presenter-tab");
-    if (rows.includes("iem-row")) expect(rows.at(-2)).toBe("iem-row");
+    // Behind MORE (#348); IEM MIXER's (when the hub has [iem]) right above it.
+    await openMore(page);
+    const behind = await drawnBehindMore(page);
+    expect(behind.indexOf("presenter-tab")).toBe(behind.includes("iem-tab") ? 1 : 0);
     const tab = page.getByTestId("presenter-tab");
     await expect(tab).toHaveText("PRESENTER");
     await expect(page.getByTestId("presenter-dot")).toHaveCount(0);
@@ -184,6 +198,9 @@ test.describe("Presenter's stage tab", () => {
     await expect(page.getByTestId("presenter-frame")).toHaveCount(0);
     await expect(page.getByTestId("presenter-now")).toHaveText("on stage: —");
     await expect(page.getByTestId("presenter-tab")).toHaveAttribute("data-offline", "true");
+    // Red on MORE, and on its key behind it.
+    await expect(page.getByTestId("more-dot")).toHaveAttribute("data-dot", "away");
+    await openMore(page);
     await expect(page.getByTestId("presenter-dot")).toBeVisible();
     const keys = page.getByTestId("presenter-key");
     await expect(keys).toHaveCount(9);
@@ -212,16 +229,20 @@ test.describe("Presenter's stage tab", () => {
 // The column's stage miniature (1.37.0; way A of the owner's approved
 // docs/mockups/presenter-stage-v2.html): the same stage frame as the
 // PRESENTER pane, scaled to the column's width, in the rail's free room
-// above TECHALERT; a dim STAGE caption with the layout on stage; a tap
+// above the column's foot; a dim STAGE caption with the layout on stage; a tap
 // opens PRESENTER, and while it is open the miniature is not there. Where
 // the rail has no free room, and on a phone, it is not there either:
 // nothing gets shorter for it.
 const mini = (page: Page) => page.getByTestId("stage-mini");
 const miniFrame = (page: Page) => page.frameLocator('[data-testid="mini-frame"]');
 
-/** The rail's rows (its resolved tracks) and the travel of every fader on the screen (px). */
-async function heights(page: Page): Promise<{ rows: string; travel: number[] }> {
-  const rows = await page.locator('[data-testid="rail"] .rail-main').evaluate((m) => getComputedStyle(m).gridTemplateRows);
+/** The rail's rows with the rules' buttons open (its resolved tracks), and the travel of every fader on the screen (px). */
+async function heights(page: Page): Promise<{ withRules: string; travel: number[] }> {
+  await openRules(page);
+  const withRules = await page.locator('[data-testid="rail"] .rail-main').evaluate((m) => getComputedStyle(m).gridTemplateRows);
+  // Open for no other look (a tap off the column closes them).
+  await dispatchPointer(page.getByTestId("page"), [{ type: "pointerdown" }, { type: "pointerup" }], 92);
+  await columnShows(page, "nothing");
   // One task inside the page (#198): a fader removed between
   // `evaluateAll`'s query and its read measures 0 px and drops out.
   const travel = await page.evaluate(() =>
@@ -229,7 +250,7 @@ async function heights(page: Page): Promise<{ rows: string; travel: number[] }> 
       .filter((f) => f.getBoundingClientRect().height > 0)
       .map((f) => f.getBoundingClientRect().height),
   );
-  return { rows, travel };
+  return { withRules, travel };
 }
 
 /** The travel of the right half's faders (px), read in one task inside the
@@ -246,7 +267,7 @@ test.describe("Presenter's stage miniature in the column", () => {
   test.describe("on the iPad's screen", () => {
     test.use({ viewport: { width: 1194, height: 834 } });
 
-    test("shows the stage above TECHALERT, a tap opens PRESENTER, hidden while it is open, nothing shorter", async ({ page }) => {
+    test("shows the stage at the rail's end, a tap opens PRESENTER, hidden while it is open, nothing shorter", async ({ page }) => {
       await restore();
       await openSurface(page);
       const box = mini(page);
@@ -270,19 +291,19 @@ test.describe("Presenter's stage miniature in the column", () => {
       expect(Math.abs(shown.height - area.height)).toBeLessThan(1.5);
       // The picture fills its box (#212): the box's width less its 10 px edges.
       expect(Math.abs(area.width - ((await box.boundingBox())!.width - 10))).toBeLessThan(0.6);
-      // In the rail, between its buttons and TECHALERT, the column's width.
+      // In the rail, under its keys and above the foot, the column's width.
       const rail = page.getByTestId("rail");
       await expect(rail.getByTestId("stage-mini")).toHaveCount(1);
       const at = (await box.boundingBox())!;
       const main = (await rail.locator(".rail-main").boundingBox())!;
-      const foot = (await rail.locator(".rail-foot").boundingBox())!;
+      const foot = (await page.getByTestId("column-foot").boundingBox())!;
       const railBox = (await rail.boundingBox())!;
       expect(at.y).toBeGreaterThanOrEqual(main.y + main.height);
       expect(at.y + at.height).toBeLessThanOrEqual(foot.y);
       expect(Math.abs(at.width - railBox.width)).toBeLessThan(1);
       // Every rail row at its full 44 px with it there.
       const withMini = await heights(page);
-      expect(withMini.rows.split(" ").every((t) => t === "44px"), withMini.rows).toBe(true);
+      expect(withMini.withRules.split(" ").every((t) => t === "44px"), withMini.withRules).toBe(true);
       // A tap opens PRESENTER; the miniature goes while it is open.
       const pageTab = page.locator('[data-testid="tabbar"][data-level="0"] [data-testid="tab"][data-selected="true"]');
       await expect(pageTab).toHaveCount(1);
@@ -295,7 +316,7 @@ test.describe("Presenter's stage miniature in the column", () => {
       await expect(page.getByTestId("mini-frame")).toHaveCount(0);
       // Nothing changed height: the rail's rows and the right half's faders.
       const open = await heights(page);
-      expect(open.rows).toBe(withMini.rows);
+      expect(open.withRules).toBe(withMini.withRules);
       const right = await rightTravel(page);
       expect(right.length).toBeGreaterThan(0);
       for (const h of right) expect(withMini.travel).toContain(h);
@@ -362,18 +383,22 @@ test.describe("Presenter's stage miniature in the column", () => {
   // showed it; Safari's bars take height, another model is smaller). Since
   // #212 (the owner: "stage preview by mal byt tak vysoky aby preview realne
   // vyplnilo ten preview") the picture is the rail's whole width at 16:9
-  // whatever the room, filling its box; the rail's rows give that room up
-  // (shorter than 44 px, never under their 24 px floor), and the faders keep
-  // their height.
+  // whatever the room, filling its box. Since #348 the rail has few rows, so
+  // on an iPad they keep their 44 px with it, the rules' buttons open too; a
+  // lower window's rows give the room up (never under their 24 px floor),
+  // and the faders keep their height.
   for (const size of [
     { width: 1180, height: 740 },
     { width: 1024, height: 700 },
+    { width: 1024, height: 540 },
   ]) {
     test.describe(`on a shorter screen, ${size.width}×${size.height}`, () => {
       test.use({ viewport: size });
+      test.afterEach(resetLayout);
 
-      test("fills its box at the rail's width, the rail's rows give up room, the faders keep their height", async ({ page }) => {
+      test("fills its box at the rail's width, the rail's rows give up room only on a low window, the faders keep their height", async ({ page }) => {
         await restore();
+        await fourRows();
         // Page times are epoch ms on the runner's one clock (performance.timeOrigin + now).
         const since = Date.now();
         await openSurface(page);
@@ -406,21 +431,22 @@ test.describe("Presenter's stage miniature in the column", () => {
         const shown = (await page.getByTestId("mini-frame").boundingBox())!;
         expect(Math.abs(shown.width - area.width)).toBeLessThan(1.5);
         expect(Math.abs(shown.height - area.height)).toBeLessThan(1.5);
-        // Between the buttons and TECHALERT; the rows shorter than 44 px for it, never under 24 px.
+        // Between the rail's keys and the foot; the rows 44 px, or shorter for it on a low window, never under 24 px.
         const main = (await rail.locator(".rail-main").boundingBox())!;
-        const foot = (await rail.locator(".rail-foot").boundingBox())!;
+        const foot = (await page.getByTestId("column-foot").boundingBox())!;
         expect(at.y).toBeGreaterThanOrEqual(main.y + main.height - 0.5);
         expect(at.y + at.height).toBeLessThanOrEqual(foot.y + 0.5);
         const withMini = await heights(page);
-        const rows = withMini.rows.split(" ").map((t) => parseFloat(t));
-        test.info().annotations.push({ type: `rows ${size.width}x${size.height}`, description: withMini.rows });
+        const rows = withMini.withRules.split(" ").map((t) => parseFloat(t));
+        test.info().annotations.push({ type: `rows ${size.width}x${size.height}`, description: withMini.withRules });
         expect(rows.length).toBeGreaterThan(0);
         for (const r of rows) {
+          if (size.height >= 700) expect(r).toBe(44);
+          else expect(r).toBeLessThan(44);
           expect(r).toBeGreaterThanOrEqual(24);
-          expect(r).toBeLessThan(44);
         }
         // The faders' height does not depend on it: PRESENTER open (the miniature gone) leaves the right half's as they were.
-        await page.getByTestId("presenter-tab").click();
+        await pickFromMore(page, "presenter-tab");
         await expect(page.getByTestId("page")).toHaveAttribute("data-extra", "presenter");
         await expect(mini(page)).toHaveCount(0);
         const right = await rightTravel(page);
@@ -441,7 +467,6 @@ test.describe("Presenter's stage miniature in the column", () => {
         const shownFit = fits.filter((e) => e.w !== undefined).at(-1)!;
         expect(Math.abs(shownFit.w - area.width)).toBeLessThan(0.6);
         expect(Math.abs(shownFit.h - area.height)).toBeLessThan(0.6);
-        expect(shownFit.rows).toBe(withMini.rows.split(" ").length);
         expect(shownFit.rail_w).toBeCloseTo(railBox.width, 0);
         expect(shownFit.w).toBeCloseTo(railBox.width - 10, 0);
         expect(shownFit.hide).toBeUndefined();
@@ -453,22 +478,24 @@ test.describe("Presenter's stage miniature in the column", () => {
   // rows shrunk for the miniature cut STAGE's second line (`STOP · open`) in
   // half (the grid squeezes the line's box under its 12 px and its own clip
   // cuts the letters). A row shorter than its second line needs hides that
-  // line whole: every visible rail row's second line is either whole inside
-  // its button or not drawn, and the row keeps its name and AUTO mark.
-  // 1024 x 640 too: shorter rows still (CI's 1024 x 700 rows are about 33 px
-  // with every extra tab in the column; a harness without some of them has
-  // taller rows there), and the iPad's 1194 x 834, whose 44 px rows draw it.
-  // Drawn exactly while the row's content box has the 28 px it needs.
+  // line whole: every rule's second line is either whole inside its button
+  // or not drawn, and the row keeps its name and AUTO mark. Since #348 the
+  // rail has few rows: they are this short only in a low window with the
+  // rules' buttons open, a little at 1024 x 560 and under the line's need at
+  // 1024 x 530; the iPad's 1194 x 834 has 44 px rows, which draw it. Drawn
+  // exactly while the row's content box has the 28 px it needs.
   for (const size of [
     { width: 1194, height: 834 },
-    { width: 1024, height: 700 },
-    { width: 1024, height: 640 },
+    { width: 1024, height: 560 },
+    { width: 1024, height: 530 },
   ]) {
     test.describe(`at ${size.width}×${size.height}, the rail's second lines`, () => {
       test.use({ viewport: size });
+      test.afterEach(resetLayout);
 
       test("are whole inside their row or not drawn, never cut", async ({ page }) => {
         await restore();
+        await fourRows();
         const live = await LiveClient.open();
         try {
           live.setHub("stage_aut", true);
@@ -476,7 +503,8 @@ test.describe("Presenter's stage miniature in the column", () => {
           await openSurface(page);
           await expect(mini(page)).toBeVisible();
           await expect(page.getByTestId("stage-mics")).toHaveAttribute("data-aut", /run|held/);
-          const rows = (await heights(page)).rows.split(" ").map((t) => parseFloat(t));
+          const rows = (await heights(page)).withRules.split(" ").map((t) => parseFloat(t));
+          await openRules(page);
           // 44 px rows on the iPad's screen; shorter ones give the miniature their room.
           if (size.height === 834) expect(Math.min(...rows)).toBe(44);
           else expect(Math.max(...rows)).toBeLessThan(44);
@@ -508,7 +536,7 @@ test.describe("Presenter's stage miniature in the column", () => {
           expect(looks.length).toBeGreaterThan(0);
           expect(looks.find((l) => l.id === "stage-mics")?.text).not.toBe("");
           if (size.height === 834) expect(looks.every((l) => l.drawn && l.whole)).toBe(true);
-          if (size.height === 640) expect(looks.some((l) => !l.drawn)).toBe(true);
+          if (size.height === 530) expect(looks.some((l) => !l.drawn)).toBe(true);
           for (const l of looks) {
             expect(!l.drawn || l.whole, `${l.id}'s second line ${JSON.stringify(l)}`).toBe(true);
             expect(l.drawn, `${l.id}'s second line drawn exactly with room for it ${JSON.stringify(l)}`).toBe(l.content >= 28 && l.text !== "");

@@ -49,10 +49,10 @@ The full text of this rule is in `.claude/rules-reference/ui-rust.md`, which is 
   - 42: The login line and LOG OUT (#184):
   - 43: STREAM LUFS (#184 PR C, mockup v3):
   - 44: A linked Live (#184 PR B):
-  - 45: The control column (#63, D15):
+  - 45: The control column (#63, D15; its parts since #348: "The column by use" below):
   - 46: The recording watch (#172; the approved `docs/mockups/rec-watch-v3.html` with the owner's correction of 2026-11-01: no box, a 6 px muted…
   - 47: The fader sectors (#148, the approved look `docs/mockups/sectors-v1.html`):
-  - 48: The calmer column (#212, the owner's approved `docs/mockups/column-calm-v2.html`):
+  - 48: The column by use (#348, the owner's approved `docs/mockups/column-use-v1.html`; it took over #212's calmer column):
   - 49: The backing-tracks fader (#58 item 4; the owner's approval 6125310190 of `docs/mockups/podklady-fader-v1.html`):
   - 50: A Live that is down (#178, the owner's mockup `docs/mockups/live-down-v2.html`):
   - 51: Paint little per frame (#21):

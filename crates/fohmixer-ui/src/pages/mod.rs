@@ -4,6 +4,7 @@
 //! recordings (#320), a page of its own.
 
 pub mod ableset;
+pub mod column;
 pub mod deck;
 pub mod iem;
 pub mod login;

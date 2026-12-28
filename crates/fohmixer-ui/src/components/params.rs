@@ -31,15 +31,29 @@ use crate::store::{LiveStore, Slot};
 /// One toggle target: its subscription (none when its path does not
 /// parse), its slot and the values it takes for on and off.
 #[derive(Clone)]
-struct Target {
+pub(super) struct Target {
     spec: Option<SubSpec>,
-    slot: RwSignal<Slot>,
+    pub(super) slot: RwSignal<Slot>,
     on: Value,
     off: Value,
 }
 
+/// A toggle's targets, each with its slot.
+pub(super) fn targets_of(store: LiveStore, targets: &[ParamTarget]) -> Vec<Target> {
+    targets
+        .iter()
+        .zip(param_subs(targets, false))
+        .map(|(t, spec)| Target {
+            slot: slot_of(store, spec.as_ref()),
+            spec,
+            on: t.on.clone().unwrap_or(Value::Null),
+            off: t.off.clone().unwrap_or(Value::Null),
+        })
+        .collect()
+}
+
 /// The state a toggle shows (reactive) from its targets' slots.
-fn toggle_state(targets: &[Target], tracked: bool) -> ToggleState {
+pub(super) fn toggle_state(targets: &[Target], tracked: bool) -> ToggleState {
     let states: Vec<Option<bool>> = targets
         .iter()
         .map(|t| {
@@ -73,16 +87,7 @@ pub fn ParamToggleView(
     color: Option<String>,
 ) -> impl IntoView {
     let store = expect_context::<LiveStore>();
-    let targets: Vec<Target> = targets
-        .iter()
-        .zip(param_subs(&targets, false))
-        .map(|(t, spec)| Target {
-            slot: slot_of(store, spec.as_ref()),
-            spec,
-            on: t.on.clone().unwrap_or(Value::Null),
-            off: t.off.clone().unwrap_or(Value::Null),
-        })
-        .collect();
+    let targets = targets_of(store, &targets);
     let slots: Vec<RwSignal<Slot>> = targets.iter().map(|t| t.slot).collect();
     let binding = Memo::new(move |_| readiness(&slots));
     let bound = move || binding.try_get().map_or("waiting", |s| s.name());

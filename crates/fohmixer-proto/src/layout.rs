@@ -27,7 +27,7 @@ pub struct Layout {
     /// The id of the page shown first.
     pub default_page: String,
     pub pages: Vec<Page>,
-    /// Controls shown on every page, in the rail's footer (TechAlert).
+    /// Controls shown on every page, among the rail's (TechAlert).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub global: Vec<Control>,
     #[serde(default)]

@@ -11,6 +11,7 @@ import {
   setSectors,
   type SectorsDoc,
 } from "./support/live";
+import { drawnBehindMore, openMore, openRules, wholeKeys } from "./support/column";
 
 // STREAM LUFS and the MBC page's column (#184 PR C; the approved mockup
 // docs/mockups/mbc-layout-v3.html): the frame's `lufs_readout` (`global`,
@@ -127,8 +128,8 @@ test.describe("STREAM LUFS (#184 PR C)", () => {
     await streamReads(-130);
     await expect(n).toHaveText("−13.0", { timeout: UP });
     await expect(n).toHaveAttribute("data-l", "in");
-    // Under the LAYOUTS block (ARRANGE is the page tab's ⇄ key since #212),
-    // inside the column, and it takes no touch.
+    // Under the LAYOUTS block (ARRANGE lies behind MORE since #348), inside
+    // the column, and it takes no touch.
     const layouts = (await page.getByTestId("sector-layouts").boundingBox())!;
     const at = (await box.boundingBox())!;
     const column = (await page.getByTestId("column").boundingBox())!;
@@ -143,6 +144,7 @@ test.describe("STREAM LUFS (#184 PR C)", () => {
     // layout each. A row with layouts but no strip takes no line (#184), so
     // the faders keep the rows page's height and ARRANGE stays.
     await openMbc(page);
+    await openMore(page);
     await expect(page.getByTestId("arrange")).toBeVisible();
     await expect.poll(async () => page.locator(`${SECTORS_LINE}`).count(), { timeout: UP }).toBe(1);
     await expect.poll(async () => (await travels(page)).length, { timeout: UP }).toBe(12);
@@ -179,6 +181,7 @@ test.describe("STREAM LUFS (#184 PR C)", () => {
     await expect(rd("rd-1")).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator('.slot[data-sector="rd"] [data-testid="strip"][data-instance="master"]')).toHaveCount(1);
     await expect(readout(page)).toHaveCount(0);
+    await openRules(page);
     const before = (await railRows(page)).map(parseFloat);
     const zone = page.locator('.slot[data-sector="lu"] [data-testid="strip"] .strip-zone').first();
     const travel = (await zone.boundingBox())!.height;
@@ -196,6 +199,7 @@ test.describe("STREAM LUFS (#184 PR C)", () => {
     // The FOH column is full (mockup v3): the readout's room comes from the
     // rail's rows (`page.css` lets them give up room down to 24 px, a rule
     // button's second line hides under its need), never from the faders.
+    await openRules(page);
     const after = (await railRows(page)).map(parseFloat);
     const took = (await box.boundingBox())!.height;
     console.log(`STREAM LUFS on the FOH column (${test.info().project.name}): ${took} px, rail rows ${before[0]} -> ${after[0]} px`);
@@ -218,16 +222,16 @@ test.describe("STREAM LUFS (#184 PR C)", () => {
   test("the MBC page's column matches the mockup", async ({ page }) => {
     await openMbc(page);
     const column = page.getByTestId("column");
-    for (const id of ["arrange", "sector-layouts", "stream-lufs-box", "login-line", "logout", "version"]) {
+    for (const id of ["more", "sector-layouts", "stream-lufs-box", "login-line", "logout", "version"]) {
       await expect(column.getByTestId(id), id).toBeVisible({ timeout: UP });
     }
     // No LAYOUTS caption since #212 (the owner's approved column-calm-v2).
     await expect(column.getByTestId("sector-layouts-title")).toHaveCount(0);
     await expect(page.getByTestId("login-line")).toHaveText("logged in: ENGINEER");
-    // Top to bottom as mockup v3 with #212's head: the page tab's row with
-    // ARRANGE's key, LAYOUTS, STREAM LUFS, the login, LOG OUT.
+    // Top to bottom as mockup v3 with #348's head: the page tab and MORE,
+    // LAYOUTS, STREAM LUFS, the login, LOG OUT.
     const ys: number[] = [];
-    for (const id of ["arrange", "sector-layouts", "stream-lufs-box", "login-line", "logout"]) {
+    for (const id of ["more", "sector-layouts", "stream-lufs-box", "login-line", "logout"]) {
       ys.push((await column.getByTestId(id).boundingBox())!.y);
     }
     expect([...ys].sort((a, b) => a - b)).toEqual(ys);
@@ -237,9 +241,14 @@ test.describe("STREAM LUFS (#184 PR C)", () => {
       await expect(page.getByTestId(id), id).toHaveCount(0);
     }
     await expect(page.locator('[data-testid="rail"] .btn')).toHaveCount(0);
-    for (const id of ["arrange", "stream-lufs-cap", "stream-lufs-goal", "login-line", "logout"]) {
+    for (const id of ["more", "stream-lufs-cap", "stream-lufs-goal", "login-line", "logout"]) {
       expect(await clipped(column.getByTestId(id)), id).toEqual([]);
     }
+    // No rules here, so no marks; behind MORE only its two tools.
+    await expect(page.getByTestId("rule-marks")).toHaveCount(0);
+    await openMore(page);
+    expect(await drawnBehindMore(page)).toEqual(["arrange", "manual-open"]);
+    expect(await wholeKeys(page, 40)).toEqual([]);
   });
 });
 

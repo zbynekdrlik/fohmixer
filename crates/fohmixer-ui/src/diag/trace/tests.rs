@@ -841,7 +841,6 @@ fn the_miniatures_decision_names_the_viewport_the_rail_and_the_picture_or_why() 
     let rail = RailRoom {
         width: 117.96,
         room: 230.04,
-        rows: 3,
     };
     assert_eq!(
         presenter(
@@ -857,7 +856,7 @@ fn the_miniatures_decision_names_the_viewport_the_rail_and_the_picture_or_why() 
             }
         ),
         json!({"ev": "presenter", "t": 10.0, "what": "mini_fit", "vw": 1180.0, "vh": 740.0,
-            "rail_w": 118.0, "room": 230.0, "rows": 3, "w": 106.7, "h": 60.0})
+            "rail_w": 118.0, "room": 230.0, "w": 106.7, "h": 60.0})
     );
     assert_eq!(
         presenter(
@@ -1000,6 +999,16 @@ fn a_column_pick_is_an_essential_event_with_what_was_picked() {
     assert_eq!(
         tab(4.0, TabStep::Arrange { act: "save" }),
         json!({"ev": "tab", "t": 4.0, "what": "arrange", "act": "save"})
+    );
+    assert_eq!(
+        tab(
+            5.0,
+            TabStep::Fold {
+                opened: "rules",
+                why: "tap",
+            }
+        ),
+        json!({"ev": "tab", "t": 5.0, "what": "fold", "opened": "rules", "why": "tap"})
     );
     assert_eq!(drop_rank("tab"), None);
     assert!(is_essential("tab"));

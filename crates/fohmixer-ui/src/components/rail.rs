@@ -34,6 +34,7 @@ use wasm_bindgen::closure::Closure;
 use super::autotune_panel::AutotunePanel;
 use super::buttons::toggle_flag;
 use super::press::HoldPress;
+use super::rule_marks::{RuleFeed, RuleFeeds};
 use super::{
     BtnText, fail_flash, intent_look, key_of, owns_touches, readiness, readiness_now, slot_of,
     trace_rail,
@@ -477,6 +478,10 @@ pub fn RuleButton(kind: RuleKind, label: String) -> impl IntoView {
                 .unwrap_or_else(|| reverb_look(None, fill)),
         }
     });
+    // What it shows is also its row of the marks (#348).
+    if let Some(feeds) = use_context::<RuleFeeds>() {
+        feeds.add(RuleFeed { rule, look, state });
+    }
     let bound = move || state.try_get().map_or("waiting", |s| s.name());
     let disabled = move || state.try_get().map_or("true", |s| s.disabled());
     let lit = move || look.try_with(|l| l.lit).unwrap_or(false);

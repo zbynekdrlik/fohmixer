@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import { BASE, dispatchPointer, openDeck, openDetail, openSurface, selectPage, strip, login } from "./support/live";
+import { openMore, openRules, pickFromMore } from "./support/column";
 
 // The per-control UI usage log (#291, the fleet rule of airuleset#1450):
 // every control the page's user touches goes to the hub, generically by its
@@ -119,8 +120,13 @@ test.describe("The UI usage log", () => {
     await openDeck(page);
     expect(await withoutId(page), "deck").toEqual([]);
     await back();
+    // What the column opens (#348): the rules' buttons and MORE's keys.
+    await openRules(page);
+    expect(await withoutId(page), "the rules").toEqual([]);
+    await openMore(page);
+    expect(await withoutId(page), "MORE").toEqual([]);
     // The tag manual, once its fetched text is in.
-    await page.getByTestId("manual-open").click();
+    await pickFromMore(page, "manual-open");
     await expect(page.getByTestId("manual")).toBeVisible();
     await expect(page.getByTestId("znacky")).toBeVisible();
     expect(await withoutId(page), "manual").toEqual([]);

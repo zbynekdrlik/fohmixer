@@ -22,6 +22,7 @@ import {
   until,
   volume,
 } from "./support/live";
+import { openMore } from "./support/column";
 
 // Several faders at once (spec §2.5 input layer, S4 design note §3): each
 // fader follows its own pointer. Chromium gets real touch input through the
@@ -562,6 +563,7 @@ test.describe("A touch whose end never came (#124)", () => {
       const zvukar = page.locator('[data-testid="param-toggle"][data-label="ZVUKAR"]');
       await ready(zvukar);
       await expect(zvukar).toHaveAttribute("data-state", "off");
+      await openMore(page);
       const from = await pageNow(page);
       // A press whose release never comes, then a hide: the pulse ends.
       await dispatchPointer(zvukar, [{ type: "pointerdown" }], 911);

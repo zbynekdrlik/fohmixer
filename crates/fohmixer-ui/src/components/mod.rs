@@ -20,17 +20,20 @@ mod detail_trim;
 pub mod eq;
 pub mod fader;
 mod fader_link;
+pub mod fold;
 pub mod hold_key;
 pub mod listen;
 pub mod lock;
 pub mod login_line;
 pub mod meter;
+pub mod more;
 pub mod overlay;
 pub mod pan;
 pub mod params;
 mod press;
 pub mod rail;
 pub mod rec;
+pub mod rule_marks;
 pub mod scene_news;
 mod sheet;
 pub mod stream_lufs;
@@ -345,7 +348,7 @@ pub fn ControlView(
         }
         // A loudness readout (#184, `STREAM LUFS`) is no rail control: the
         // sectors page draws it under ARRANGE and the rows page under the
-        // tabs (`StreamLufs`); at the rail's foot it draws nothing.
+        // tabs (`StreamLufs`); in the rail it draws nothing.
         Control::LufsReadout { .. } => ().into_any(),
     }
 }
