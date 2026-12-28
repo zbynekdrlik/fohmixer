@@ -756,6 +756,23 @@ test.describe("The recordings' page", () => {
       await expect(page.getByTestId("sound-trouble")).toHaveCount(0);
     });
 
+    // A player taken to a place while it starts can stay there for good in
+    // WebKit (2 of 303 starts), so one that is to begin at 0:00 is taken nowhere.
+    test("that fails at its beginning begins by itself, and is not taken there", async ({ page }) => {
+      await listenIn(page);
+      await page.route("**/api/review/sound*", (route) => route.abort("connectionrefused"));
+      await openRiver(page);
+      await expect(page.getByTestId("sound-trouble")).toBeVisible();
+      await page.evaluate(() => {
+        (window as any).taken = 0;
+        (window as any).player.addEventListener("seeking", () => ((window as any).taken += 1));
+      });
+      await page.unroute("**/api/review/sound*");
+      await page.getByTestId("play").click();
+      await expect.poll(() => timeOf(page)).toBeGreaterThan(0);
+      expect(await page.evaluate(() => (window as any).taken)).toBe(0);
+    });
+
     test("nor its history is not asked for for ever", async ({ page }) => {
       let asked = 0;
       await page.route("**/api/review/history*", (route) => {
