@@ -1,8 +1,10 @@
 //! The review of the recordings (#320; the owner's approved mockup
 //! `docs/mockups/service-review-v2.html`): somebody who leads the worship
 //! picks a day and a song, hears the band's mix as it went to the hall and
-//! sees where every fader stood. The page only reads: it asks the hub's
+//! sees where the faders stood. The page only reads: it asks the hub's
 //! `/api/review/*` (GET), opens no socket and has no store that could write.
+//! The one thing it sends is which strips somebody does not want to see
+//! (#344, `PUT /api/review/view`): one choice for every page and recording.
 //!
 //! One clock: `at`, the player's place, or the moment under a finger that
 //! drags on the wave. The strips, the moves, the bar and the wave all read
@@ -17,6 +19,7 @@ use std::time::Duration;
 use fohmixer_proto::VersionInfo;
 use fohmixer_proto::review::history::History;
 use fohmixer_proto::review::reads::{self, ReviewDays, ReviewLooks, ReviewSongs, ReviewTake};
+use fohmixer_proto::review::view::{ReviewView, VIEW};
 use leptos::html;
 use leptos::prelude::*;
 use serde::de::DeserializeOwned;
@@ -30,6 +33,7 @@ use crate::auth::{self, Session};
 use crate::behave::review::asks::{Answer, Asks, What};
 use crate::behave::review::show;
 use crate::behave::review::song::Song;
+use crate::behave::review::view::Choice;
 use crate::{dom, net, raf};
 
 mod notes;
@@ -54,6 +58,8 @@ struct Shown {
     note: RwSignal<Option<&'static str>>,
     /// The moment under a finger that drags along the wave.
     scrub: RwSignal<Option<u64>>,
+    /// The strips somebody hid.
+    choice: RwSignal<Choice>,
     asks: StoredValue<Asks>,
     sound: Sound,
 }
@@ -69,6 +75,7 @@ impl Shown {
             song: RwSignal::new(None),
             note: RwSignal::new(None),
             scrub: RwSignal::new(None),
+            choice: RwSignal::new(Choice::default()),
             asks: StoredValue::new(Asks::default()),
             sound: Sound::new(),
         }
@@ -211,13 +218,47 @@ impl Shown {
             };
             let looks = format!("{}?file={}", reads::LOOKS, take.file);
             let looks = self.ask(&looks, parsed::<ReviewLooks>).await;
-            let Some(looks) = self.take(nth, What::Song, looks, again) else {
+            let Some(looks) = self.take(nth, What::Song, looks, again.clone()) else {
                 return;
             };
+            let view = self.ask(VIEW, parsed::<ReviewView>).await;
+            let Some(view) = self.take(nth, What::Song, view, again) else {
+                return;
+            };
+            let _ = self.choice.try_update(|choice| choice.told(view));
             let song = Song::of(&day, &take, history, &looks);
             let play = self.asks.try_update_value(Asks::opened) == Some(true);
             self.sound.open(&take.file, song.heard.clone(), play);
             let _ = self.song.try_set(Some(Arc::new(song)));
+        });
+    }
+
+    /// FADERS and DONE: somebody begins to choose, or is done with it. What
+    /// the hub does not take stays on the page, still to be sent.
+    fn choose(self) {
+        if self.choice.try_with_untracked(Choice::choosing) != Some(true) {
+            let _ = self.choice.try_update(Choice::open);
+            return;
+        }
+        let Some(Some(sent)) = self.choice.try_update(Choice::done) else {
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            let body = serde_json::to_string(&sent).unwrap_or_default();
+            let got = net::put_json(VIEW, &body).await;
+            let kept = matches!(got, Ok((204, _)));
+            match got {
+                Ok((204, _)) => {}
+                Ok((status, body)) => {
+                    let why = net::api_message(&body);
+                    dom::log(&format!("review: the choice: HTTP {status}: {why}"));
+                    if matches!(status, 401 | 403) {
+                        auth::ask(self.session);
+                    }
+                }
+                Err(why) => dom::log(&format!("review: the choice: no answer: {why}")),
+            }
+            let _ = self.choice.try_update(|choice| choice.answered(sent, kept));
         });
     }
 
@@ -289,14 +330,16 @@ pub fn Review(session: RwSignal<Session>) -> impl IntoView {
         let (strips, notes) = (song.clone(), song.clone());
         Some(view! {
             <Player song=song sound=sound at=at scrub=scrub />
-            <Strips song=strips at=at session=session />
-            <Notes song=notes at=at />
+            <Strips song=strips at=at session=session choice=shown.choice />
+            <Notes song=notes sound=sound at=at />
         })
     };
     let note = move || {
         let days = shown.days.try_with(|days| days.as_ref().map(Vec::len));
         let empty = (days.flatten() == Some(0)).then_some("Nothing is recorded yet");
-        let words = shown.note.try_get().flatten().or(empty)?;
+        let refused = shown.choice.try_with(Choice::refused) == Some(true);
+        let refused = refused.then_some("The choice could not be kept, press DONE again");
+        let words = shown.note.try_get().flatten().or(refused).or(empty)?;
         Some(view! { <p class="rv-note" data-testid="review-note">{words}</p> })
     };
     view! {
@@ -314,7 +357,7 @@ pub fn Review(session: RwSignal<Session>) -> impl IntoView {
     }
 }
 
-/// The days, and the way back to the mixer.
+/// The days, the choice of the strips and the way back to the mixer.
 #[component]
 fn Bar(shown: Shown) -> impl IntoView {
     let turn = expect_context::<Turn>();
@@ -339,9 +382,20 @@ fn Bar(shown: Shown) -> impl IntoView {
         let day = shown.day.try_get().flatten();
         day.map_or_else(|| "—".to_string(), |day| show::day(&day))
     };
+    let choosing = Memo::new(move |_| shown.choice.try_with(Choice::choosing) == Some(true));
+    let choose = move || {
+        if choosing.try_get() == Some(true) {
+            "DONE"
+        } else {
+            "FADERS"
+        }
+    };
     view! {
         <header class="rv-bar">
-            <b>"SERVICE REVIEW"</b>
+            <b>
+                <span class="long">"SERVICE "</span>
+                "REVIEW"
+            </b>
             <button
                 type="button"
                 class="day"
@@ -364,6 +418,16 @@ fn Bar(shown: Shown) -> impl IntoView {
                 "›"
             </button>
             <span class="ro">"READ ONLY"</span>
+            <button
+                type="button"
+                class="day key"
+                class:lit=move || choosing.try_get() == Some(true)
+                data-testid="choose"
+                disabled=move || shown.song.try_with(Option::is_none) != Some(false)
+                on:click=move |_| shown.choose()
+            >
+                {choose}
+            </button>
             <button
                 type="button"
                 class="day out"

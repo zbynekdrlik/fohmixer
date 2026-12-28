@@ -17,7 +17,8 @@
 //!   (`opus_file.rs`), its loudness a value a second (`wave.rs`); what is
 //!   kept: `keep.rs`.
 //! - What a page is told of it is `read.rs`, by the clock on the wall
-//!   (`times.rs`); its addresses are `routes/review.rs`.
+//!   (`times.rs`); what that page leaves out is `view.rs`; its addresses are
+//!   `routes/review.rs`.
 //!
 //! The files' words are `fohmixer_proto::review`. `/api/status` `review`
 //! says whether it records or why not; the event log's `review` records tell
@@ -31,6 +32,7 @@ pub mod place;
 pub mod read;
 pub mod rule;
 pub mod times;
+pub mod view;
 pub mod wave;
 pub mod writer;
 

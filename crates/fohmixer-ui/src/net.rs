@@ -169,13 +169,37 @@ async fn get(url: &str) -> Result<web_sys::Response, String> {
 /// A GET of the hub: `(status, body)`, or the error of a request that never
 /// got an answer.
 pub async fn get_text(url: &str) -> Result<(u16, String), String> {
-    let response = get(url).await?;
+    text_of(&get(url).await?).await
+}
+
+/// An answer's `(status, body)`.
+async fn text_of(response: &web_sys::Response) -> Result<(u16, String), String> {
     let status = response.status();
     let text = response.text().map_err(|e| format!("{e:?}"))?;
     let text = wasm_bindgen_futures::JsFuture::from(text)
         .await
         .map_err(|e| format!("{e:?}"))?;
     Ok((status, text.as_string().unwrap_or_default()))
+}
+
+/// Sends `body`, a JSON text, with a PUT: `(status, body)` as [`get_text`].
+pub async fn put_json(url: &str, body: &str) -> Result<(u16, String), String> {
+    let said = |e: wasm_bindgen::JsValue| format!("{e:?}");
+    let init = web_sys::RequestInit::new();
+    init.set_method("PUT");
+    init.set_body(&wasm_bindgen::JsValue::from_str(body));
+    let headers = web_sys::Headers::new().map_err(said)?;
+    headers
+        .set("content-type", "application/json")
+        .map_err(said)?;
+    init.set_headers(&headers);
+    let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(said)?;
+    let window = web_sys::window().ok_or("no window")?;
+    let response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .and_then(JsCast::dyn_into)
+        .map_err(said)?;
+    text_of(&response).await
 }
 
 /// A GET of a binary answer (a Pro-Q 4 card's last picture, #71 PR E): its

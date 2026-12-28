@@ -1,13 +1,15 @@
 //! The review's page (#320, the owner's approved mockup
-//! `docs/mockups/service-review-v2.html`), decided: what the worship leader
+//! `docs/mockups/service-review-v2.html`; #344: `review-tidy-v1.html`), decided: what the worship leader
 //! sees and hears at any moment of a recording, all of it from the
 //! recording's own history (`fohmixer_proto::review::history::History`) and
 //! one time, the player's.
 //!
 //! - `heard`: how loud the recording is played, so it sounds as in the hall.
-//! - `moves`: the engineer's and the rules' moves of the faders, and who set
-//!   a fader last.
-//! - `causes`: the three cards: the mics, the backing tracks, the faders.
+//! - `view`: the strips the page has: heard on the recording, and not hidden.
+//! - `by`: who set a fader last.
+//! - `changed`: what the engineer had away from the automation, a line a
+//!   fader.
+//! - `causes`: what else made the sound: the mics, the backing tracks.
 //! - `strips`: the app's own strips made from the history, and their values.
 //! - `show`: the words, the wave, the days and the bar.
 //! - `song`: an open song, all of the above made once.
@@ -15,13 +17,15 @@
 //! - `asks`: the page's questions to the hub and its answers.
 
 pub mod asks;
+pub mod by;
 pub mod causes;
+pub mod changed;
 pub mod heard;
-pub mod moves;
 pub mod scrub;
 pub mod show;
 pub mod song;
 pub mod strips;
+pub mod view;
 
 #[cfg(test)]
 pub(crate) mod fixture {

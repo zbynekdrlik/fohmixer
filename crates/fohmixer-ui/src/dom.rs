@@ -135,6 +135,16 @@ pub fn current_element(event: &web_sys::Event) -> Option<web_sys::HtmlElement> {
     event.current_target()?.dyn_into().ok()
 }
 
+/// How far from the left edge of `root` a click fell, and `root`'s width;
+/// none: beside it, or the click is a key's.
+pub fn along(root: &web_sys::Element, click: &web_sys::MouseEvent) -> Option<(f64, f64)> {
+    let edges = root.get_bounding_client_rect();
+    let (x, y) = (f64::from(click.client_x()), f64::from(click.client_y()));
+    let inside =
+        (edges.left()..=edges.right()).contains(&x) && (edges.top()..=edges.bottom()).contains(&y);
+    (inside && click.detail() > 0).then(|| (x - edges.left(), edges.width()))
+}
+
 /// The `content` of the document's `<meta name="<name>">`, if there is one
 /// (#90: the page policy's revision the hub wrote into this page).
 pub fn meta_content(name: &str) -> Option<String> {

@@ -13,7 +13,8 @@
 //!
 //! A hub that went down in the middle leaves a last line cut off: a reader
 //! drops a line that does not parse. [`history::History`] is that reader;
-//! [`reads`] is what the hub tells the review's page.
+//! [`reads`] is what the hub tells the review's page, [`view`] what that page
+//! leaves out.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +22,7 @@ use crate::layout::StripKind;
 
 pub mod history;
 pub mod reads;
+pub mod view;
 
 /// The version of the files' words.
 pub const REVIEW_FORMAT: u32 = 1;

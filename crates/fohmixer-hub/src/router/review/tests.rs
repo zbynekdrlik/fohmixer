@@ -34,6 +34,7 @@ fn cfg() -> ReviewCfg {
         min_free_gb: 20,
         services: Vec::new(),
         backing: None,
+        unheard: Vec::new(),
     }
 }
 

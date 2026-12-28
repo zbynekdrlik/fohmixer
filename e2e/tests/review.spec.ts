@@ -24,8 +24,10 @@ import {
 // The review of the recordings (#320; the owner's approved mockup
 // docs/mockups/service-review-v2.html): the way to it from the mixer and
 // back (docs/mockups/review-entry-v1.html), the day's songs, the player, and
-// everything that stood at the moment played: the strips, the moves, the
-// bar, and how loud it was in the hall.
+// everything that stood at the moment played: the strips, the bar, and how
+// loud it was in the hall. Since #344 (docs/mockups/review-tidy-v1.html) it
+// has only the strips somebody wants to see and one overview of what the
+// engineer changed.
 // The recordings are e2e/harness/review_files.py's; the moments below are
 // `river`'s there.
 
@@ -466,7 +468,6 @@ test.describe("The recordings' page", () => {
     await expect(who(page, "REVERB")).toHaveText("RULE");
     await expect(who(page, "BACKING")).toHaveText("HAND");
     await expect(who(page, "VOX 1")).toHaveCount(0);
-    await expect(page.locator('[data-testid="move"].now')).toHaveText("1:41BACKING0.0 → +3.0HAND");
     await expect(page.getByTestId("wall")).toHaveText(/ · 10:06:(1[789]|2\d)$/);
     // A mic at its input, below and at its target; the backing after its fader.
     const loud = (label: string) => strip(page, label).getByTestId("lufs");
@@ -497,7 +498,7 @@ test.describe("The recordings' page", () => {
     await seek(page, 130);
     await expect(db(page, "VOX 3")).toHaveText("−4.0");
     await expect(who(page, "VOX 3")).toHaveCount(0);
-    await expect(page.getByTestId("move")).toHaveCount(5);
+    await expect(page.getByTestId("change").filter({ hasText: "VOX 3" })).toHaveCount(0);
     // A mute, and open again.
     const muted = strip(page, "VOX 5").getByTestId("mute");
     await seek(page, 152);
@@ -678,25 +679,141 @@ test.describe("The recordings' page", () => {
     await expect(page.getByTestId("song-title")).toHaveText("031 Morning Light");
   });
 
-  test("says what may have made the sound", async ({ page }) => {
+  test("says what the engineer changed, and plays from there", async ({ page }) => {
     await openRiver(page);
-    await expect(page.getByTestId("move")).toHaveText([
-      "0:13VOX 40.0 → −2.0HAND",
-      "0:45REVERB−∞ → −6.0RULE",
-      "1:22VOX 20.0 → −8.0HAND",
-      "1:41BACKING0.0 → +3.0HAND",
-      "2:49VOX 2−8.0 → −3.0HAND",
+    const changes = page.getByTestId("change");
+    await expect(changes).toHaveText([
+      /^VOX 2\s*8 dB quieter from 1:22 to 3:37$/,
+      /^VOX 4\s*2 dB quieter the whole song$/,
+      /^VOX 5\s*muted from 2:30 to 2:40$/,
+      /^BACKING\s*3 dB louder from 1:41 to 3:37$/,
     ]);
-    const causes = page.getByTestId("cause");
-    await expect(causes.nth(0)).toHaveText(/^MICS AT THE INPUT\s*VOX 2 5 dB LOW\s*· VOX 3 4 dB LOW\s*· VOX 5 6 dB LOW\s*VOX 1, VOX 4 on target$/);
-    await expect(causes.nth(1)).toHaveText(/^BACKING TRACKS\s*2 dB LOUDER than in the other songs\s*before the fader$/);
-    await expect(causes.nth(2)).toHaveText(/^ENGINEER'S FADERS\s*VOX 2 −8 dB\s*· BACKING \+3 dB\s*· VOX 4 −2 dB\s*the rest at 0: the automation alone$/);
-    // A day nobody measured says so.
+    await expect(page.getByTestId("said")).toHaveText([
+      "All other faders stayed where the automation has them.",
+      "Microphones of VOX 2, VOX 3 and VOX 5 came in 4 to 6 dB too quiet that day.",
+      "The backing tracks came in 2 dB louder than in the other songs.",
+    ]);
+    // Each begins at its mark over the wave.
+    await expect(page.getByTestId("dot")).toHaveCount(4);
+    // A tap on the words plays from where the change begins, one on its way
+    // through the song from the place under it.
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "false");
+    await changes.nth(3).locator("em").click();
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+    await expect(page.getByTestId("time")).toHaveText(/^1:4[1-4]$/);
+    const way = changes.nth(0).getByTestId("way");
+    const box = (await way.boundingBox())!;
+    await way.click({ position: { x: (box.width * 180) / RIVER_S, y: box.height / 2 } });
+    await expect(page.getByTestId("time")).toHaveText(/^3:0[0-3]$/);
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+    // The cursor on every way stands where the wave's does.
+    const u = (await way.locator("u").boundingBox())!;
+    expect(Math.abs(u.x - (box.x + (box.width * 181) / RIVER_S))).toBeLessThan(box.width / 40);
+    // A song nobody touched.
     await page.getByTestId("day-older").click();
     await expect(page.getByTestId("song-title")).toHaveText("072 Open Sky");
-    await expect(page.getByTestId("no-moves")).toBeVisible();
-    await expect(causes.nth(0)).toHaveText(/no mic was measured that day$/);
-    await expect(causes.nth(1)).toHaveText(/no loudness of them is known that day$/);
+    await expect(page.getByTestId("said")).toHaveText(["Nothing: the automation alone."]);
+    await expect(changes).toHaveCount(0);
+    await expect(page.getByTestId("dot")).toHaveCount(0);
+  });
+
+  test.describe("with the faders somebody wants", () => {
+    const strips = (page: Page) => page.getByTestId("review-strips").getByTestId("strip");
+    const ALL = ["VOX 1", "VOX 2", "VOX 3", "VOX 4", "VOX 5", "VOCALS", "BAND", "BACKING", "REVERB", "PA"];
+    const without = (...gone: string[]) => ALL.filter((label) => !gone.includes(label));
+    const labels = (page: Page) => strips(page).evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.label));
+    const cross = (page: Page, label: string) => page.locator(".slot").filter({ has: strip(page, label) }).getByTestId("hide");
+    const back = (page: Page) => page.getByTestId("unhide");
+
+    /** Everything is shown again, whatever a test left. */
+    test.beforeEach(async ({ page }) => {
+      await openRiver(page);
+      const all = await page.evaluate(async () => {
+        const body = JSON.stringify({ hidden: [] });
+        const headers = { "content-type": "application/json" };
+        return (await fetch("/api/review/view", { method: "PUT", headers, body })).status;
+      });
+      expect(all).toBe(204);
+      await page.reload();
+      await songOpen(page);
+      await page.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
+      await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
+      await songOpen(page);
+    });
+
+    test("hides and shows them for every page and recording", async ({ page, context }) => {
+      const key = page.getByTestId("choose");
+      await expect(key).toHaveText("FADERS");
+      // Only what can be heard on the recording is there to be chosen.
+      expect(await labels(page)).toEqual(ALL);
+      await expect(page.getByTestId("hide")).toHaveCount(0);
+      await expect(page.getByTestId("hidden")).toBeHidden();
+      await key.click();
+      await expect(key).toHaveText("DONE");
+      await expect(page.getByTestId("hide")).toHaveCount(10);
+      await expect(back(page)).toHaveCount(0);
+      for (const label of ["BAND", "REVERB", "PA"]) await cross(page, label).click();
+      expect(await labels(page)).toEqual(without("BAND", "REVERB", "PA"));
+      await expect(back(page)).toHaveText(["+BAND", "+REVERB", "+PA"]);
+      await back(page).nth(1).click();
+      expect(await labels(page)).toEqual(without("BAND", "PA"));
+      await key.click();
+      await expect(key).toHaveText("FADERS");
+      await expect(page.getByTestId("hidden")).toBeHidden();
+      await expect(page.getByTestId("hide")).toHaveCount(0);
+      // What is left stands and moves as before.
+      await seek(page, 105);
+      await expect(db(page, "VOX 2")).toHaveText("−8.0");
+      await expect(who(page, "REVERB")).toHaveText("RULE");
+      // Another song, and another page.
+      await page.getByTestId("song").nth(7).click();
+      await expect(page.getByTestId("song-title")).toHaveText("144 New Day");
+      await expect(strips(page)).toHaveCount(8);
+      const other = await context.newPage();
+      await other.goto("/review");
+      await expect(strips(other)).toHaveCount(8);
+      expect(await labels(other)).toEqual(without("BAND", "PA"));
+      // One that comes back stands where the song is.
+      await other.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
+      await expect(other.getByTestId("song-title")).toHaveText("118 River Song");
+      await expect(strips(other)).toHaveCount(8);
+      await seek(other, 64);
+      await other.getByTestId("choose").click();
+      await other.getByTestId("unhide").filter({ hasText: "PA" }).click();
+      await expect(db(other, "PA")).toHaveText("−6.0");
+      await other.getByTestId("choose").click();
+      await expect(other.getByTestId("choose")).toHaveText("FADERS");
+      await other.close();
+    });
+
+    test("a hidden fader's changes are told too", async ({ page }) => {
+      await page.getByTestId("choose").click();
+      await cross(page, "BACKING").click();
+      await page.getByTestId("choose").click();
+      await expect(strips(page)).toHaveCount(9);
+      await expect(page.getByTestId("change").filter({ hasText: "BACKING" })).toHaveCount(1);
+    });
+
+    test.describe("and a hub that does not keep the choice", () => {
+      test.use({ allowedConsole: [{ text: /^Failed to load resource: /, url: /\/api\/review\/view/ }] });
+
+      test("the page says so, and DONE sends it again", async ({ page }) => {
+        const refuse = { status: 500, json: { code: "WRITE_FAILED", message: "the choice could not be kept" } };
+        await page.route("**/api/review/view", (route) => route.fulfill(refuse));
+        const key = page.getByTestId("choose");
+        await key.click();
+        await cross(page, "BAND").click();
+        await key.click();
+        await expect(page.getByTestId("review-note")).toHaveText("The choice could not be kept, press DONE again");
+        await expect(key).toHaveText("DONE");
+        await expect(back(page)).toHaveText(["+BAND"]);
+        await page.unroute("**/api/review/view");
+        await key.click();
+        await expect(key).toHaveText("FADERS");
+        await expect(page.getByTestId("review-note")).toHaveCount(0);
+        await expect(strips(page)).toHaveCount(9);
+      });
+    });
   });
 
   test.describe("whose sound does not come", () => {

@@ -1,109 +1,75 @@
-//! Under the strips: the faders' moves in this song and the three cards of
-//! what may have made its sound.
+//! Under the strips: what the engineer changed in this song, a line a fader,
+//! and the few sentences on what else made its sound. A tap on a line plays
+//! from there.
 
 use std::sync::Arc;
 
 use leptos::html;
 use leptos::prelude::*;
 
-use crate::behave::review::causes::{Card, Off};
-use crate::behave::review::moves::current;
+use super::sound::Sound;
+use crate::behave::review::changed::{CURVE, Line};
 use crate::behave::review::show;
 use crate::behave::review::song::Song;
 use crate::dom;
 
 #[component]
-pub fn Notes(song: Arc<Song>, at: Memo<u64>) -> impl IntoView {
-    let cards = song
-        .causes
+pub fn Notes(song: Arc<Song>, sound: Sound, at: Memo<u64>) -> impl IntoView {
+    let len_ms = song.take.len_ms;
+    let lines = song
+        .changed
         .iter()
-        .map(|(title, card)| cause(title, card))
+        .map(|line| view! { <Change line=line.clone() len_ms=len_ms sound=sound at=at /> })
+        .collect_view();
+    let hint = (!song.changed.is_empty()).then(|| view! { <span>"tap = play from there"</span> });
+    let said = song
+        .said
+        .iter()
+        .map(|words| view! { <p data-testid="said">{words.clone()}</p> })
         .collect_view();
     view! {
-        <div class="lower">
-            <Moves song=song at=at />
-            <div class="why">{cards}</div>
-        </div>
+        <section class="eng" data-testid="changed">
+            <h4>"WHAT THE ENGINEER CHANGED" {hint}</h4>
+            {lines}
+            {said}
+        </section>
     }
 }
 
+/// A fader's line: its name, its way through the song against its home, and
+/// the words. On the way a tap plays from the place under it, anywhere else
+/// from where the change in words begins.
 #[component]
-fn Moves(song: Arc<Song>, at: Memo<u64>) -> impl IntoView {
-    let of = song.clone();
-    let now = Memo::new(move |_| current(&of.moves, at.try_get()?));
-    let list = NodeRef::<html::Div>::new();
-    // A list longer than its box follows the song.
-    Effect::new(move |_| {
-        let Some((Some(nth), Some(list))) = now.try_get().zip(list.try_get()) else {
-            return;
-        };
-        if let Some(row) = dom::child(&list, &format!("li:nth-child({})", nth + 1)) {
-            dom::centre(&list, &row);
-        }
-    });
-    let rows = song
-        .moves
-        .iter()
-        .enumerate()
-        .map(|(nth, one)| {
-            let lit = move || now.try_get().flatten() == Some(nth);
-            let way = format!("{} → {}", show::level(one.from), show::level(one.to));
-            view! {
-                <li class:now=lit data-testid="move">
-                    <span>{show::length(one.t)}</span>
-                    <b>{one.label.clone()}</b>
-                    <em>{way}</em>
-                    <small>{one.by.text()}</small>
-                </li>
-            }
-        })
-        .collect_view();
-    let none = song
-        .moves
-        .is_empty()
-        .then(|| view! { <p data-testid="no-moves">"nobody moved a fader"</p> });
+fn Change(line: Line, len_ms: u64, sound: Sound, at: Memo<u64>) -> impl IntoView {
+    let begins = line.at;
+    let way = NodeRef::<html::Span>::new();
+    let play = move |ev: web_sys::MouseEvent| {
+        let way = way.try_get_untracked().flatten();
+        let on_way = way.and_then(|way| dom::along(&way, &ev));
+        let there = on_way.map(|(x, width)| show::seek(x, width, len_ms));
+        sound.play_from(there.unwrap_or(begins));
+    };
+    let (wide, high) = CURVE;
+    let points = line.points();
+    let home = high / 2;
+    let area = format!("0,{home} {points} {wide},{home}");
+    let cursor = move || show::left(show::along(at.try_get().unwrap_or(0), len_ms));
     view! {
-        <div class="mvs" data-testid="moves" node_ref=list>
-            <h4>"FADER MOVES IN THIS SONG"</h4>
-            <ul>{rows}</ul>
-            {none}
-        </div>
-    }
-}
-
-fn cause(title: &'static str, card: &Card) -> impl IntoView + use<> {
-    let off = card
-        .off
-        .iter()
-        .enumerate()
-        .map(|(nth, one)| {
-            let Off {
-                before,
-                bold,
-                after,
-            } = one.clone();
-            let between = if nth == 0 { "" } else { " · " };
-            view! {
-                {between}
-                {before}
+        <button type="button" class="er" data-testid="change" on:click=play>
+            <b>{line.label}</b>
+            <span class="way" data-testid="way" node_ref=way>
+                <svg viewBox=format!("0 0 {wide} {high}") preserveAspectRatio="none">
+                    <path class="home" d=format!("M0 {home}H{wide}")></path>
+                    <polygon points=area></polygon>
+                    <polyline points=points></polyline>
+                </svg>
+                <u style=cursor></u>
+            </span>
+            <em>
+                <b>{line.what}</b>
                 " "
-                <b>{bold}</b>
-                " "
-                {after}
-            }
-        })
-        .collect_view();
-    let off = (!card.off.is_empty()).then(|| view! { <p class="off">{off}</p> });
-    let calm = card
-        .calm
-        .iter()
-        .map(|line| view! { <p>{line.clone()}</p> })
-        .collect_view();
-    view! {
-        <div data-testid="cause">
-            <h4>{title}</h4>
-            {off}
-            {calm}
-        </div>
+                {line.when}
+            </em>
+        </button>
     }
 }

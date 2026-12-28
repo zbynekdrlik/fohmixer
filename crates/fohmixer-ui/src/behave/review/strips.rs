@@ -150,6 +150,8 @@ mod tests {
         let mut other = look("VOX", Some(ColorKey::Pink));
         other.instance = "master".into();
         let looks = ReviewLooks {
+            songs: "band".into(),
+            unheard: Vec::new(),
             law: FaderLaw::Live,
             strips: vec![
                 other,
