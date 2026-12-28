@@ -19,6 +19,7 @@ import {
   type SectorsDoc,
   until,
 } from "./support/live";
+import { columnShows, drawnBehindMore, openMore, pickFromMore } from "./support/column";
 import { HTTPS } from "./support/pwa";
 
 // iemmixer's tab (#166; the owner's approved docs/mockups/iem-tab-v1.html): a
@@ -58,6 +59,7 @@ const ticks = (page: Page): Promise<number> => inside(page).evaluate(() => (wind
 /** The tab tapped, its page loaded in the frame. */
 async function openIem(page: Page) {
   const tab = page.getByTestId("iem-tab");
+  await openMore(page);
   await tab.click();
   await expect(tab).toHaveAttribute("data-selected", "true");
   await expect(frameOf(page).locator("body")).toHaveAttribute("data-app", "loaded");
@@ -79,13 +81,12 @@ const boxOf = (frame: Locator) =>
 test.describe("The IEM tab (fohmixer's own https page)", () => {
   test.use({ baseURL: HTTPS });
 
-  test("is the row under ABLESET, opens over the left half, and the column and the right half stay", async ({ page }) => {
+  test("is the first key behind MORE, opens over the left half, and the column and the right half stay", async ({ page }) => {
     await fakeIem.clear();
     await openSurface(page);
-    const bar = page.locator('[data-testid="tabbar"][data-level="0"]');
-    const rows = await bar.evaluate((b) => [...b.children].map((c) => c.getAttribute("data-testid")));
+    await openMore(page);
     // Presenter's tab (#90) comes under it since the stage tab.
-    expect(rows.slice(-4)).toEqual(["deck-tab", "ableset-tab", "iem-row", "presenter-tab"]);
+    expect((await drawnBehindMore(page)).slice(0, 2)).toEqual(["iem-tab", "presenter-tab"]);
     const tab = page.getByTestId("iem-tab");
     await expect(tab).toHaveText("IEM MIXER");
     await expect(tab).toHaveAttribute("data-alive", "false");
@@ -94,14 +95,17 @@ test.describe("The IEM tab (fohmixer's own https page)", () => {
     await expect(page.getByTestId("iem-dot")).toHaveCount(0);
     await expect(page.getByTestId("iem-close")).toHaveCount(0);
     expect((await fakeIem.state()).loads).toBe(0);
-    // The ✕'s cell is kept from the start: the tab keeps its width.
+    // The key has the row for itself until there is a ✕ (a tap on it closes
+    // MORE, so its second tap finds none).
     const width = async (l: Locator) => (await l.boundingBox())!.width;
     const before = await width(tab);
     const column = (await page.getByTestId("column").boundingBox())!;
 
     await openIem(page);
     await expect(page.getByTestId("page")).toHaveAttribute("data-extra", "iem");
-    expect(await width(tab)).toBe(before);
+    await columnShows(page, "nothing");
+    await openMore(page);
+    expect(before - (await width(tab)), "the ✕'s 40 px").toBeCloseTo(40, 0);
     const frame = page.getByTestId("iem-frame");
     await expect(frame).toHaveAttribute("src", IEM.href);
     await expect(frame).toHaveAttribute("title", "IEM MIXER");
@@ -141,8 +145,11 @@ test.describe("The IEM tab (fohmixer's own https page)", () => {
     const shown = await boxOf(frame);
 
     await backToTheMixer(page);
-    // Hidden, alive: the dot on the tab, the ✕ beside it.
+    // Hidden, alive: the dot on the tab, the ✕ beside it, and MORE tells of
+    // it while they lie behind it (#348).
     await expect(tab).toHaveAttribute("data-selected", "false");
+    await expect(page.getByTestId("more-dot")).toHaveAttribute("data-dot", "alive");
+    await openMore(page);
     await expect(page.getByTestId("iem-dot")).toBeVisible();
     await expect(page.getByTestId("iem-close")).toBeVisible();
     await expect(pane).toHaveAttribute("data-shown", "false");
@@ -167,13 +174,16 @@ test.describe("The IEM tab (fohmixer's own https page)", () => {
     await expect(page.locator('.slot[data-side="left"] [data-testid="fader"][aria-disabled="false"]').first()).toBeVisible();
     await rightHalfLive(page, '.slot[data-side="left"] [data-testid="strip"]');
 
+    await openMore(page);
     await tab.click();
     await expect(pane).toHaveAttribute("data-shown", "true");
     await expect(frame).toBeVisible();
     await expect(page.getByTestId("iem-dot")).toHaveCount(0);
+    await expect(page.getByTestId("more-dot")).toHaveCount(0);
     expect(await marked(page), "the same document after FOH and back").toBe(1);
     // Another extra tab hides it the same way.
     await openDeck(page);
+    await openMore(page);
     await expect(page.getByTestId("iem-dot")).toBeVisible();
     await expect(pane).toHaveAttribute("data-shown", "false");
     expect(await marked(page)).toBe(1);
@@ -225,6 +235,7 @@ test.describe("The IEM tab (fohmixer's own https page)", () => {
     await openIem(page);
     await mark(page);
     const close = page.getByTestId("iem-close");
+    await openMore(page);
     await close.click();
     await expect(page.getByTestId("iem-frame")).toHaveCount(0);
     await expect(close).toHaveCount(0);
@@ -254,14 +265,14 @@ test.describe("The IEM tab (fohmixer's own https page)", () => {
     await openSurface(page);
     await openIem(page);
     await backToTheMixer(page);
-    await page.getByTestId("iem-close").click();
+    await pickFromMore(page, "iem-close");
     await expect(page.getByTestId("iem-frame")).toHaveCount(0);
     await expect(page.getByTestId("iem-dot")).toHaveCount(0);
     await expect(page.getByTestId("page")).toHaveAttribute("data-extra", "none");
 
     await openIem(page);
     await openDeck(page);
-    await page.getByTestId("iem-close").click();
+    await pickFromMore(page, "iem-close");
     await expect(page.getByTestId("iem-frame")).toHaveCount(0);
     await expect(page.getByTestId("page")).toHaveAttribute("data-extra", "deck");
     await expect(page.getByTestId("deck-tab")).toHaveAttribute("data-selected", "true");

@@ -16,6 +16,7 @@ import {
   until,
   volume,
 } from "./support/live";
+import { openRules } from "./support/column";
 
 // The scene automation (#207; the owner's approved mockup
 // docs/mockups/scenes-v3.html): Companion tells the hub the service's scene
@@ -103,7 +104,9 @@ test.describe("The scene automation (#207)", () => {
     await expect(page.getByTestId("scene-flash")).toHaveCount(0);
     // This hub does not say what goes on (#334): no line and no empty place.
     await expect(page.getByTestId("now-line")).toHaveCount(0);
-    // The line costs the stage miniature's room, never the rail's rows.
+    // The line costs the stage miniature's room, never the rail's rows (the
+    // rules' buttons open).
+    await openRules(page);
     const rows = await page.locator(".rail-main").evaluate((e) => getComputedStyle(e).gridTemplateRows.split(" "));
     for (const r of rows) expect(r, "every rail row keeps 44 px").toBe("44px");
     await expect(page.getByTestId("stage-mini"), "the stage miniature stays").toHaveCount(1);

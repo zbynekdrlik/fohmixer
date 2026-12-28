@@ -24,6 +24,7 @@ import {
   type SectorsDoc,
   until,
 } from "./support/live";
+import { headKeys } from "./support/column";
 import { HTTPS } from "./support/pwa";
 
 // AbleSet's tab (#90 PR C; the owner's variant A of
@@ -228,26 +229,25 @@ async function asThroughTheTunnel(page: Page): Promise<() => number> {
 test.describe("AbleSet's tab (the LAN path, fohmixer's own https page)", () => {
   test.use({ baseURL: HTTPS });
 
-  test("is the last tab, frames AbleSet's page through the hub, and a page's tab takes it away", async ({ page }) => {
+  test("is the key beside the mixer page, frames AbleSet's page through the hub, and a page's tab takes it away", async ({ page }) => {
     const since = Date.now();
     const cookie = await login();
     const pressed = (await fakeAbleSet.state()).presses;
     await openSurface(page);
-    // The tab: from the hub's message, last, right after the Stream Deck's,
-    // both as wide as the bar (the mockup; since #148 every tab of the bar
-    // is a row of its own, the page tabs' larger), no red dot.
+    // The tab: from the hub's message, after the mixer pages, right before
+    // the Stream Deck's, both as wide as a page's tab (#348: the head's keys
+    // two by two, MORE the last), no red dot.
     const bar = page.locator('[data-testid="tabbar"][data-level="0"]');
-    const ids = await bar.locator(":scope > button").evaluateAll((tabs) => tabs.map((t) => t.getAttribute("data-testid")));
-    // Presenter's tab (#90) ends the bar since the stage tab, after IEM
-    // MIXER's row (a div, not a button).
-    expect(ids.slice(-3)).toEqual(["deck-tab", "ableset-tab", "presenter-tab"]);
+    const ids = await headKeys(page).evaluateAll((tabs) => tabs.map((t) => t.getAttribute("data-testid")));
+    expect(ids).toEqual(["tab", "tab", "ableset-tab", "deck-tab", "more"]);
     const tab = page.getByTestId("ableset-tab");
-    await expect(tab).toHaveText("AbleSet");
+    await expect(tab).toHaveText("ABLESET");
     await expect(tab).toHaveAttribute("data-offline", "false");
     await expect(page.getByTestId("ableset-dot")).toHaveCount(0);
     const width = async (l: Locator) => (await l.boundingBox())!.width;
     expect(Math.abs((await width(tab)) - (await width(page.getByTestId("deck-tab"))))).toBeLessThan(1);
-    expect(await width(tab)).toBeGreaterThan(0.9 * (await width(bar)));
+    expect(Math.abs((await width(tab)) - (await width(bar.getByTestId("tab").first())))).toBeLessThan(1);
+    expect(await width(tab)).toBeGreaterThan(0.4 * (await width(bar)));
     // The service worker controls the page when the probe runs (#90: its
     // own fetch of the probe failed under its connect-src 'self').
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
@@ -810,18 +810,17 @@ test.describe("A hub that does not tell of AbleSet", () => {
     await expect.poll(() => held).toBeGreaterThan(0);
     await expect(page.getByTestId("deck-tab")).toBeVisible();
     await expect(page.getByTestId("ableset-tab")).toHaveCount(0);
-    // Without it the deck's tab is the bar's last row (#148, the owner's
-    // ruling of 29.10.2026: every tab a row of its own, the page tabs first
-    // and larger; #90 PR C review L7's one cell beside a page's tab went
-    // with the page tabs' own rows), as wide as a page's tab.
+    // Without it the deck's and MORE take its place, two by two (#348), as
+    // wide as a page's tab: no empty cell.
     const bar = page.locator('[data-testid="tabbar"][data-level="0"]');
     const deck = (await page.getByTestId("deck-tab").boundingBox())!;
     const first = (await bar.getByTestId("tab").first().boundingBox())!;
     expect(Math.abs(deck.width - first.width)).toBeLessThan(1);
-    const boxes = await bar.locator(":scope > button").evaluateAll((tabs) =>
-      tabs.map((t) => Math.round(t.getBoundingClientRect().top)),
+    const keys = await headKeys(page).evaluateAll((tabs) =>
+      tabs.map((t) => [t.getAttribute("data-testid"), Math.round(t.getBoundingClientRect().top)] as const),
     );
-    expect(new Set(boxes).size, "one tab a row").toBe(boxes.length);
+    expect(keys.map(([id]) => id)).toEqual(["tab", "tab", "deck-tab", "more"]);
+    expect([...new Set(keys.map(([, top]) => top))].map((row) => keys.filter(([, top]) => top === row).length)).toEqual([2, 2]);
   });
 });
 

@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import type { PointerStep } from "./support/live";
+import { railKeysWhole } from "./support/column";
 import { clipped, dispatchPointer, dispatchSnapped, harness, openSurface } from "./support/live";
 
 // The key LOCK (#346, the owner's approved docs/mockups/lock-v1.html): who
@@ -154,12 +155,7 @@ test.describe("The key LOCK", () => {
       const key = lockKey(page);
       await expect(key).toHaveText(/^LOCK/);
       await expect(who(page)).toBeHidden();
-      const boxes = await page.locator('[data-testid="rail"] .btn').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON()));
-      expect(boxes.length).toBeGreaterThan(3);
-      for (const box of boxes) {
-        expect(box.height).toBeGreaterThan(20);
-        expect(box.bottom).toBeLessThanOrEqual(390);
-      }
+      expect(await railKeysWhole(page)).toEqual([]);
       await dispatchPointer(key, HOLD);
       await expect(key).toHaveCSS("border-top-color", LIT);
       expect(await lockStates()).toEqual(["person", "person"]);

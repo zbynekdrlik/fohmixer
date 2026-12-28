@@ -19,6 +19,7 @@ import {
   typePin,
   until,
 } from "./support/live";
+import { column, drawnBehindMore, openMore, pickFromMore } from "./support/column";
 import {
   RIVER_S,
   TONE_DB,
@@ -82,21 +83,16 @@ test.afterAll(async () => {
 const seenAgain = (page: Page) =>
   page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
 
-/** The column's list of pages, top to bottom. */
-const listed = (page: Page) =>
-  page
-    .locator('.column .seg[data-level="0"] > *')
-    .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.testid));
-
 test.describe("The way to the recordings", () => {
-  test("REVIEW in the mixer's list opens them and MIXER leads back", async ({ page }) => {
+  test("REVIEW behind MORE opens them and MIXER leads back", async ({ page }) => {
     await listenIn(page);
     await page.goto("/");
     await typePin(page, PIN);
     const tab = page.getByTestId("review-tab");
     await expect(tab).toHaveText("REVIEW");
     // Beside the pages of the other programs, the last of them.
-    await expect.poll(async () => (await listed(page)).slice(-2)).toEqual(["presenter-tab", "review-tab"]);
+    await openMore(page);
+    await expect.poll(async () => (await drawnBehindMore(page)).slice(0, 3)).toEqual(["iem-tab", "presenter-tab", "review-tab"]);
     let loads = 0;
     page.on("load", () => (loads += 1));
     await tab.click();
@@ -115,21 +111,25 @@ test.describe("The way to the recordings", () => {
     expect(await page.evaluate(() => (window as any).player.paused)).toBe(true);
     // The mixer hears its Lives again, and the way is there again.
     await expect(page.getByTestId("ableset-tab")).toHaveAttribute("data-offline", "false");
-    await tab.click();
+    await pickFromMore(page, "review-tab");
     await songOpen(page);
   });
 
-  test("a phone has it upright, and not on its side, where the rail needs the row", async ({ page }) => {
+  test("a phone has it behind MORE, upright and on its side", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
     await typePin(page, PIN);
     await page.getByTestId("thin-burger").click();
     const tab = page.getByTestId("review-tab");
-    await expect(tab).toBeInViewport({ ratio: 1 });
-    await page.setViewportSize({ width: 844, height: 390 });
-    await expect(page.getByTestId("presenter-tab")).toBeVisible();
     await expect(tab).toBeHidden();
-    await page.setViewportSize({ width: 390, height: 844 });
+    await openMore(page);
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    // On its side the rail had no room for its row; MORE has.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(column(page)).toBeVisible();
+    await openMore(page);
+    await expect(page.getByTestId("presenter-tab")).toBeInViewport({ ratio: 1 });
+    await expect(tab).toBeInViewport({ ratio: 1 });
     await tab.click();
     await songOpen(page);
   });
@@ -183,7 +183,7 @@ test.describe("The way to the recordings", () => {
     edited.pages.find((p: any) => p.id === "foh").rail.find((c: any) => c.label === "ZVUKAR").label = "ZVUKAR B";
     await harness("/hub/layout", { layout: edited });
     try {
-      await expect(page.locator('[data-testid="param-toggle"][data-label="ZVUKAR B"]')).toBeVisible();
+      await expect(page.locator('[data-testid="param-toggle"][data-label="ZVUKAR B"]')).toHaveCount(1);
       expect(await guarded).toBe(false);
     } finally {
       await harness("/hub/layout", { layout: reviewedLayout() });
@@ -198,7 +198,7 @@ test.describe("The way to the recordings", () => {
     await openSurface(page);
     expect(sockets.length).toBe(1);
     for (let turn = 1; turn <= 3; turn++) {
-      await page.getByTestId("review-tab").click();
+      await pickFromMore(page, "review-tab");
       await songOpen(page);
       await expect.poll(open, "none while the recordings are open").toBe(0);
       await page.getByTestId("to-mixer").click();
@@ -226,6 +226,7 @@ test.describe("The way to the recordings", () => {
       // It opens the mic while it is pressed; another finger turns the page.
       const talk = page.locator('[data-testid="param-toggle"][data-label="ZVUKAR"]');
       await ready(talk);
+      await openMore(page);
       await dispatchPointer(talk, [{ type: "pointerdown" }], 41);
       await until(() => live.get("band", HAND4, "mute"), (v) => v === false, "open while held");
       await dispatchPointer(page.getByTestId("review-tab"), [{ type: "pointerdown" }, { type: "pointerup" }], 42, false);
@@ -257,6 +258,7 @@ test.describe("The way to the recordings", () => {
     swallow = true;
     const talk = page.locator('[data-testid="param-toggle"][data-label="ZVUKAR"]');
     await ready(talk);
+    await openMore(page);
     const from = await page.evaluate(() => performance.timeOrigin + performance.now());
     await dispatchPointer(talk, [{ type: "pointerdown" }, { wait: 50 }, { type: "pointerup" }], 43);
     const touches = async () =>
@@ -265,7 +267,7 @@ test.describe("The way to the recordings", () => {
         .map((e: any) => e.what);
     await expect.poll(() => /"pointer":43[^}]*"what":"up"/.test(swallowed), { timeout: 10_000 }).toBe(true);
     expect(await touches()).toEqual([]);
-    await page.getByTestId("review-tab").click();
+    await pickFromMore(page, "review-tab");
     await songOpen(page);
     await page.getByTestId("to-mixer").click();
     await until(touches, (got) => got.length === 2, "the touch in the hub's log");

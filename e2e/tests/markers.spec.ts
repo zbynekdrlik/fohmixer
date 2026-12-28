@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "./support/fixtures";
 import { LiveClient, centre, clipped, frames, harness, hostLine, hubEvents, hubStatus, openSurface, ready, selectPage, servedLayout, until, volume, MBC_MARKERS } from "./support/live";
+import { openMore, openRules, pickFromMore } from "./support/column";
 
 // Strips from Tuner markers (#68, spec D16): a Tuner in a track's device
 // chain, renamed with the strip's quoted label and its tags, puts the strip
@@ -202,13 +203,13 @@ test("a tags group's own controls follow its marker strips", async ({ page }) =>
   await expect(own).toHaveCount(0, { timeout: 10_000 });
 });
 
-test("the TAGS chip opens the tag manual over the screen and closes it", async ({ page }) => {
+test("TAGS behind MORE opens the tag manual over the screen and closes it", async ({ page }) => {
   await openSurface(page);
   // The same page the tray opens.
   const served = await page.request.get("/znacky.html");
   expect(served.status()).toBe(200);
   expect(await served.text()).toContain("TAGS IN THE TUNER");
-  await page.getByTestId("manual-open").click();
+  await pickFromMore(page, "manual-open");
   const manual = page.getByTestId("manual");
   await expect(manual).toBeVisible();
   const text = manual.getByTestId("znacky");
@@ -228,7 +229,7 @@ test("the tag manual stays open through a new layout (a Tuner edited in Live)", 
   const tab = page.locator('[data-testid="tab"][data-page="foh"]');
   await expect(tab).toHaveText("FOH");
   try {
-    await page.getByTestId("manual-open").click();
+    await pickFromMore(page, "manual-open");
     const manual = page.getByTestId("manual");
     await expect(manual.getByTestId("znacky")).toContainText("TAGS IN THE TUNER", { timeout: 10_000 });
     await manual.evaluate((e) => e.setAttribute("data-e2e-kept", "1"));
@@ -275,7 +276,10 @@ test("a control naming a +CTRL id is red until its Tuner comes, then follows tha
     }
     // A press on a red control writes nothing (read at the end: the first
     // sets after these presses are the filled controls').
+    // STAGE's button lies behind its mark; the two of MORE stand in the
+    // column while their track is missing (#348).
     const since = Date.now();
+    await openRules(page);
     for (const button of [stage, alert, toggle]) {
       const { x, y } = await centre(button);
       await page.mouse.click(x, y);
@@ -296,12 +300,14 @@ test("a control naming a +CTRL id is red until its Tuner comes, then follows tha
     await live.set("band", mutes[2], "mute", true);
     await expect(alert).toHaveAttribute("data-on", "false");
     await ready(alert);
+    await openMore(page);
     await alert.click();
     await until(() => live.get("band", mutes[1], "mute"), (v) => v === false, "the alert reaches its track");
     await expect(alert).toHaveAttribute("data-on", "true");
     await alert.click();
     await until(() => live.get("band", mutes[1], "mute"), (v) => v === true, "the alert off");
     await ready(toggle);
+    await openMore(page);
     const { x, y } = await centre(toggle);
     await page.mouse.move(x, y);
     await page.mouse.down();
