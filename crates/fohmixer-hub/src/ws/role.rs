@@ -64,7 +64,9 @@ pub fn inbound(role: Role, msg: &ClientMsg) -> Result<(), &'static str> {
             // The Claps track is the FOH's (#220).
             | ClientMsg::ClapTap { .. }
             | ClientMsg::ClapBeat { .. }
-            | ClientMsg::ClapStop => false,
+            | ClientMsg::ClapStop
+            // The hall's sound is the FOH's (#344).
+            | ClientMsg::Hall(_) => false,
         },
     };
     if ok { Ok(()) } else { Err(REFUSED) }
@@ -208,6 +210,8 @@ pub fn outbound(role: Role, msg: ServerMsg) -> Option<ServerMsg> {
         | ServerMsg::Autotune(_)
         | ServerMsg::Rec(_)
         | ServerMsg::Happening { .. }
+        | ServerMsg::Lock(_)
+        | ServerMsg::Hall(_)
         | ServerMsg::Claps(_) => None,
     }
 }

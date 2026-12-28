@@ -66,7 +66,7 @@ use crate::client_report;
 use crate::clock::ClockSync;
 use crate::live::subs::ClientId;
 use crate::outbox::Outbox;
-use crate::router::{RouterMsg, TrimMsg};
+use crate::router::{HallMsg, RouterMsg, TrimMsg};
 
 /// How long one message may take to reach a client.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -659,6 +659,8 @@ fn handle_text(hub: &Hub, conn: &mut Conn, text: &str) {
             device,
             tenths,
         })),
+        // A recording played in the hall (#344).
+        Ok(ClientMsg::Hall(ask)) => hub.route(RouterMsg::Hall(HallMsg::Ask { client, ask })),
         // Claps from the surface (#220): a tap carries its page time, which
         // the router maps to the hub's clock by the socket's offset.
         Ok(ClientMsg::ClapTap { t }) => hub.route(RouterMsg::ClapTap {

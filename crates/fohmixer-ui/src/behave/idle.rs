@@ -116,10 +116,10 @@ pub fn meter_ms(why: Sleep, setting: Option<u32>) -> u32 {
 }
 
 /// Whether something holds the page Active (touch-idle's `held`): a finger
-/// down, an open Pro-Q 4 screen, or an input on its editor the picture does
-/// not show yet.
-pub fn holds(finger_down: bool, eq_open: bool, eq_caught_up: bool) -> bool {
-    finger_down || eq_open || !eq_caught_up
+/// down, an open Pro-Q 4 screen, an input on its editor the picture does not
+/// show yet, or a recording this page plays in the hall (#344).
+pub fn holds(finger_down: bool, eq_open: bool, eq_caught_up: bool, hall: bool) -> bool {
+    finger_down || eq_open || !eq_caught_up || hall
 }
 
 /// Whether a countdown of `after` ms that started at `last` is over at `now`.

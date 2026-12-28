@@ -135,6 +135,12 @@ pub fn current_element(event: &web_sys::Event) -> Option<web_sys::HtmlElement> {
     event.current_target()?.dyn_into().ok()
 }
 
+/// An element's left, right, top and bottom on the viewport, CSS px.
+pub fn edges(el: &web_sys::Element) -> [f64; 4] {
+    let is = el.get_bounding_client_rect();
+    [is.left(), is.right(), is.top(), is.bottom()]
+}
+
 /// The `content` of the document's `<meta name="<name>">`, if there is one
 /// (#90: the page policy's revision the hub wrote into this page).
 pub fn meta_content(name: &str) -> Option<String> {

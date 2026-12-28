@@ -1,12 +1,11 @@
 //! The review page's words, its wave, its days and its bar.
 
-use fohmixer_proto::lufs::FADER_FLOOR_TENTHS;
 use fohmixer_proto::review::history::History;
 use fohmixer_proto::review::position;
 use fohmixer_proto::review::reads::{DayPart, ReviewTake};
 
-use super::heard::Heard;
 use crate::behave::lufs_history::{SECOND_MS, day_name, day_of, hh_mm, hh_mm_ss};
+use fohmixer_proto::review::heard::Heard;
 
 /// The wave's bars.
 pub const BARS: usize = 150;
@@ -115,19 +114,6 @@ pub fn missing(take: &ReviewTake) -> Option<String> {
     Some(format!("{long:.1} s of sound missing"))
 }
 
-/// A fader in the moves' list: `0.0`, `+3.0`, `−8.0`, `−∞`.
-pub fn level(tenths: i16) -> String {
-    if tenths <= FADER_FLOOR_TENTHS {
-        return "−∞".to_string();
-    }
-    let sign = match tenths.signum() {
-        0 => "",
-        1 => "+",
-        _ => "−",
-    };
-    format!("{sign}{:.1}", f64::from(tenths).abs() / 10.0)
-}
-
 /// The wave: each bar's height, 0 to 1, of what was heard in the hall, the
 /// song's loudest bar the highest.
 pub fn wave(history: &History, heard: &Heard, len_ms: u64) -> Vec<f64> {
@@ -185,6 +171,15 @@ pub fn played(t: u64, len_ms: u64) -> usize {
 /// edge, `width` the wave's.
 pub fn seek(x: f64, width: f64, len_ms: u64) -> u64 {
     ((x / width.max(1.0)).clamp(0.0, 1.0) * len_ms as f64) as u64
+}
+
+/// Where a tap at `x`, `y` fell on what has these `edges` (left, right, top,
+/// bottom): how far from its left edge, and how wide it is. None: beside it,
+/// or the tap is a key's (`clicks` is 0), which has no place.
+pub fn tapped(edges: [f64; 4], (x, y): (f64, f64), clicks: i32) -> Option<(f64, f64)> {
+    let [left, right, top, bottom] = edges;
+    let inside = (left..=right).contains(&x) && (top..=bottom).contains(&y);
+    (inside && clicks > 0).then_some((x - left, right - left))
 }
 
 #[cfg(test)]
@@ -319,12 +314,6 @@ mod tests {
         assert_eq!(missing(&take(Service, 0)), None);
     }
 
-    #[test]
-    fn a_fader_reads_as_in_the_list() {
-        let read = [0, 30, -80, -5, -699, -700].map(level);
-        assert_eq!(read, ["0.0", "+3.0", "−8.0", "−0.5", "−69.9", "−∞"]);
-    }
-
     fn rms(levels: &[(u64, f64)]) -> Vec<Value> {
         levels
             .iter()
@@ -378,6 +367,20 @@ mod tests {
         assert!(silent(false).contains("press play again"));
         let plays = [(false, false), (true, false), (false, true)].map(|(p, f)| plays(p, f));
         assert_eq!(plays, [true, false, false]);
+    }
+
+    #[test]
+    fn a_tap_has_a_place_only_on_the_way_itself() {
+        let way = [100.0, 300.0, 40.0, 60.0];
+        let tap = |x, y| tapped(way, (x, y), 1);
+        assert_eq!(tap(150.0, 50.0), Some((50.0, 200.0)));
+        assert_eq!(tap(100.0, 40.0), Some((0.0, 200.0)));
+        assert_eq!(tap(300.0, 60.0), Some((200.0, 200.0)));
+        for (x, y) in [(99.0, 50.0), (301.0, 50.0), (150.0, 39.0), (150.0, 61.0)] {
+            assert_eq!(tap(x, y), None, "{x} {y}");
+        }
+        assert_eq!(tapped(way, (150.0, 50.0), 0), None, "a key's");
+        assert_eq!(tapped(way, (150.0, 50.0), 2), Some((50.0, 200.0)));
     }
 
     #[test]

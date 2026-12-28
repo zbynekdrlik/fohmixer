@@ -13,9 +13,10 @@ use std::collections::BTreeMap;
 
 use fohmixer_proto::client::{LufsItem, ServerMsg};
 use fohmixer_proto::happening::{
-    Happening, HappeningBand, HappeningScene, HappeningSource, HappeningStatus,
+    Happening, HappeningBand, HappeningKind, HappeningScene, HappeningSource, HappeningStatus,
 };
 use fohmixer_proto::layout::{LufsPoint, LufsSpec};
+use fohmixer_proto::review::hall::HallWhy;
 use fohmixer_proto::songmap::{SongMap, song_at};
 use serde_json::json;
 use tokio::sync::watch;
@@ -23,7 +24,7 @@ use tokio::sync::watch;
 use super::Router;
 use crate::config::{HappeningCfg, HappeningStripCfg};
 use crate::outbox::Outbox;
-use crate::rules::happening::{Rule, sounds};
+use crate::rules::happening::{PAUSE_MS, Rule, sounds};
 use crate::rules::lufs::{Fader, reading_of};
 
 /// How often readers are told although nothing is new.
@@ -34,15 +35,21 @@ pub(super) struct HappeningIo {
     cfg: HappeningCfg,
     to: watch::Sender<Happening>,
     rule: Rule,
+    /// When it was judged first (the ticks' clock).
+    from: Option<u64>,
     last: Happening,
 }
 
 /// The state of a hub that starts at `utc`: nothing was heard yet.
 fn beginning(utc: i64) -> Happening {
     Happening {
+        kind: HappeningKind::default(),
         since_ms: utc,
         at_ms: utc,
-        ..Happening::default()
+        speech: Vec::new(),
+        music: Vec::new(),
+        band: HappeningBand::default(),
+        scene: None,
     }
 }
 
@@ -56,6 +63,17 @@ fn message(state: &Happening) -> ServerMsg {
     ServerMsg::Happening {
         kind: state.kind,
         since_ms: state.since_ms,
+    }
+}
+
+/// Whether the hall is quiet with `kind`, judged for `judged` ms (none: not
+/// yet); not a pause's length after the hub's start: somebody may just pause.
+fn quiet(kind: HappeningKind, judged: Option<u64>) -> Result<(), HallWhy> {
+    match kind {
+        HappeningKind::Speech => Err(HallWhy::Speech),
+        HappeningKind::Music => Err(HallWhy::Music),
+        HappeningKind::None if judged.is_some_and(|ms| ms >= PAUSE_MS) => Ok(()),
+        HappeningKind::None => Err(HallWhy::Unheard),
     }
 }
 
@@ -125,6 +143,7 @@ impl Router {
             cfg,
             to,
             rule: Rule::default(),
+            from: None,
             last,
         });
         self
@@ -135,6 +154,13 @@ impl Router {
         if let Some(io) = &self.happening {
             outbox.reply(message(&io.last));
         }
+    }
+
+    /// Whether the hall is quiet, or why not (#344).
+    pub(super) fn happening_quiet(&self) -> Result<(), HallWhy> {
+        let io = self.happening.as_ref().ok_or(HallWhy::Unheard)?;
+        let now = self.lufs_now();
+        quiet(io.last.kind, io.from.map(|from| now.saturating_sub(from)))
     }
 
     /// The band's set as AUTOTUNE follows it.
@@ -169,6 +195,7 @@ impl Router {
             return;
         };
         let any = |list: &[HappeningSource]| list.iter().any(|s| s.sounds);
+        io.from.get_or_insert(now);
         let kind = io.rule.step(any(&speech), any(&music), now);
         let was = (io.last.kind, io.last.since_ms);
         let state = Happening {

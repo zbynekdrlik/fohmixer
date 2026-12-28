@@ -1,0 +1,669 @@
+use super::*;
+
+const SONG: &str = "song-2026-12-27-091500123";
+const PAGE: ClientId = 7;
+const OTHER: ClientId = 8;
+/// Five minutes.
+const LEN: u64 = 300_000;
+const T: u64 = 100_000;
+
+fn quiet(now: u64) -> Facts {
+    Facts {
+        now,
+        band: Some(false),
+        quiet: Ok(()),
+    }
+}
+
+fn busy(now: u64, why: HallWhy) -> Facts {
+    Facts {
+        now,
+        band: Some(false),
+        quiet: Err(why),
+    }
+}
+
+fn open(at_ms: u64, play: bool) -> HallAsk {
+    HallAsk::Open {
+        file: SONG.into(),
+        at_ms,
+        play,
+    }
+}
+
+fn ready() -> Ready {
+    Ready {
+        path: PathBuf::from("/data/hall/hall-1.wav"),
+        len_ms: LEN,
+    }
+}
+
+const NOTHING: Found = Found {
+    clip: Some(false),
+    ran: false,
+};
+/// What a sweep finds of a song that played.
+const OURS: Found = Found {
+    clip: Some(true),
+    ran: true,
+};
+
+fn plays(at_ms: u64) -> Option<Look> {
+    Some(Look { plays: true, at_ms })
+}
+
+/// The master connected, its track clean.
+fn clean() -> Hall {
+    let mut hall = Hall::default();
+    assert_eq!(hall.connected(), [Act::Sweep]);
+    assert_eq!(hall.swept(Some(NOTHING), T), []);
+    hall
+}
+
+/// [`PAGE`] opened the song at 1 minute at `T`, and Live has it.
+fn loaded(play: bool) -> Hall {
+    let mut hall = clean();
+    let acts = hall.ask(PAGE, open(60_000, play), &quiet(T));
+    let make = Act::Make {
+        run: 1,
+        file: SONG.into(),
+    };
+    assert_eq!(acts, [make, Act::Tell(None)]);
+    let load = Act::Load {
+        run: 1,
+        path: ready().path,
+    };
+    assert_eq!(hall.made(1, Ok(ready()), T), [load]);
+    hall
+}
+
+/// It plays since `T`.
+fn playing() -> Hall {
+    let mut hall = loaded(true);
+    let acts = hall.loaded(1, Ok(()), &quiet(T));
+    let fire = Act::Fire {
+        turn: 1,
+        at_ms: 60_000,
+    };
+    assert_eq!(acts, [fire, Act::Tell(None)]);
+    assert_eq!(hall.fired(1, Ok(false), T), [Act::Tell(None)]);
+    hall
+}
+
+/// It stands at 1 minute since `T`, with nothing played.
+fn paused() -> Hall {
+    let mut hall = loaded(false);
+    assert_eq!(hall.loaded(1, Ok(()), &quiet(T)), [Act::Tell(None)]);
+    hall
+}
+
+/// What an end of a clip that is in Live asks for.
+fn ended(why: Option<HallWhy>) -> [Act; 3] {
+    [
+        Act::Forget,
+        Act::Sweep,
+        Act::Tell(why.map(|why| (PAGE, why))),
+    ]
+}
+
+fn phase(hall: &Hall) -> HallPhase {
+    hall.state(PAGE, T).phase
+}
+
+#[test]
+fn a_song_is_made_loaded_and_played_from_its_place() {
+    let hall = playing();
+    assert_eq!(
+        hall.state(PAGE, T + 1_500),
+        HallState {
+            phase: HallPhase::Playing,
+            file: Some(SONG.into()),
+            at_ms: 61_500,
+            mine: true,
+            strip: None,
+            why: None,
+        }
+    );
+    assert!(!hall.state(OTHER, T).mine);
+    assert_eq!(hall.state(PAGE, T + LEN).at_ms, LEN, "never past its end");
+    assert_eq!(clean().state(PAGE, T), HallState::default());
+}
+
+#[test]
+fn it_is_loading_until_live_has_it() {
+    let mut hall = clean();
+    hall.ask(PAGE, open(5, true), &quiet(T));
+    assert_eq!(phase(&hall), HallPhase::Loading);
+    assert_eq!(hall.state(PAGE, T + 900).at_ms, 5);
+    hall.made(1, Ok(ready()), T);
+    assert_eq!(phase(&hall), HallPhase::Loading);
+    hall.loaded(1, Ok(()), &quiet(T));
+    assert_eq!(phase(&hall), HallPhase::Playing, "fired");
+    assert_eq!(hall.state(PAGE, T + 900).at_ms, 5, "not running yet");
+}
+
+#[test]
+fn opened_paused_it_waits_for_play() {
+    let mut hall = paused();
+    assert_eq!(phase(&hall), HallPhase::Paused);
+    assert_eq!(hall.state(PAGE, T + 900).at_ms, 60_000);
+    let fire = Act::Fire {
+        turn: 1,
+        at_ms: 60_000,
+    };
+    assert_eq!(
+        hall.ask(PAGE, HallAsk::Play, &quiet(T)),
+        [fire, Act::Tell(None)]
+    );
+    assert_eq!(hall.ask(PAGE, HallAsk::Play, &quiet(T)), [], "it plays");
+}
+
+#[test]
+fn play_and_pause_while_it_loads_say_how_it_begins() {
+    let mut hall = loaded(false);
+    assert_eq!(hall.ask(PAGE, HallAsk::Play, &quiet(T)), []);
+    assert_eq!(hall.loaded(1, Ok(()), &quiet(T)).len(), 2);
+    assert_eq!(phase(&hall), HallPhase::Playing);
+    let mut hall = loaded(true);
+    assert_eq!(hall.ask(PAGE, HallAsk::Pause, &quiet(T)), []);
+    assert_eq!(hall.loaded(1, Ok(()), &quiet(T)), [Act::Tell(None)]);
+    assert_eq!(phase(&hall), HallPhase::Paused);
+}
+
+#[test]
+fn every_reason_not_to_start_is_said_to_who_asked_and_nothing_else_happens() {
+    let refused = |hall: &mut Hall, facts: Facts, why: HallWhy| {
+        assert_eq!(
+            hall.ask(OTHER, open(0, true), &facts),
+            [Act::Refuse(OTHER, why)]
+        );
+        assert_eq!(hall.state(OTHER, facts.now).phase, HallPhase::Off);
+    };
+    let mut hall = clean();
+    let band = |band| Facts { band, ..quiet(T) };
+    refused(&mut hall, band(Some(true)), HallWhy::Band);
+    refused(&mut hall, band(None), HallWhy::BandUnknown);
+    for why in [HallWhy::Speech, HallWhy::Music, HallWhy::Unheard] {
+        refused(&mut hall, busy(T, why), why);
+    }
+    refused(&mut Hall::default(), quiet(T), HallWhy::Master);
+    hall.offline(T);
+    refused(&mut hall, quiet(T), HallWhy::Master);
+}
+
+#[test]
+fn a_resume_is_a_start() {
+    for (facts, why) in [
+        (busy(T, HallWhy::Speech), HallWhy::Speech),
+        (
+            Facts {
+                band: Some(true),
+                ..quiet(T)
+            },
+            HallWhy::Band,
+        ),
+    ] {
+        let mut hall = paused();
+        assert_eq!(
+            hall.ask(PAGE, HallAsk::Play, &facts),
+            [Act::Refuse(PAGE, why)]
+        );
+        assert_eq!(phase(&hall), HallPhase::Paused, "the page still holds it");
+        assert_eq!(hall.ask(PAGE, HallAsk::Play, &quiet(T)).len(), 2);
+    }
+}
+
+#[test]
+fn a_hall_in_use_by_the_time_it_is_loaded_gives_it_back() {
+    let mut hall = loaded(true);
+    assert_eq!(
+        hall.loaded(1, Ok(()), &busy(T, HallWhy::Speech)),
+        ended(Some(HallWhy::Speech))
+    );
+    assert_eq!(phase(&hall), HallPhase::Off);
+    // Not to be played yet: it is asked at the start.
+    let mut hall = loaded(false);
+    assert_eq!(
+        hall.loaded(1, Ok(()), &busy(T, HallWhy::Speech)),
+        [Act::Tell(None)]
+    );
+}
+
+#[test]
+fn our_own_sound_is_no_reason_not_to_go_on() {
+    let speech = |now| busy(now, HallWhy::Speech);
+    // A jump while it plays asks nothing.
+    let mut hall = playing();
+    assert_eq!(
+        hall.ask(PAGE, HallAsk::Place { at_ms: 9 }, &speech(T))[0],
+        Act::Fire { turn: 2, at_ms: 9 }
+    );
+    // A way back from a pause, up to 12 s.
+    for (after, ok) in [(OWN_MS - 1, true), (OWN_MS, false)] {
+        let mut hall = playing();
+        hall.ask(PAGE, HallAsk::Pause, &quiet(T + 500));
+        let acts = hall.ask(PAGE, HallAsk::Play, &speech(T + 500 + after));
+        assert_eq!(acts.len() == 2, ok, "{acts:?}");
+    }
+    // The next song, while one plays and after its end.
+    let mut hall = playing();
+    assert_eq!(hall.ask(PAGE, open(0, true), &speech(T)).len(), 4);
+    for (after, ok) in [(OWN_MS - 1, true), (OWN_MS, false)] {
+        let mut hall = playing();
+        hall.ask(PAGE, HallAsk::Off, &quiet(T + 500));
+        hall.ask(PAGE, open(0, true), &speech(T + 500 + after));
+        let phase = phase(&hall);
+        assert_eq!(phase == HallPhase::Loading, ok, "{phase:?}");
+    }
+    // What never sounded gives no such time.
+    let mut hall = paused();
+    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    assert_eq!(
+        hall.ask(PAGE, open(0, true), &speech(T)),
+        [Act::Refuse(PAGE, HallWhy::Speech)]
+    );
+    // The band ends it all the same.
+    let facts = Facts {
+        band: Some(true),
+        ..quiet(T)
+    };
+    let mut hall = playing();
+    assert_eq!(
+        hall.ask(OTHER, open(0, true), &facts),
+        [Act::Refuse(OTHER, HallWhy::Band)]
+    );
+}
+
+#[test]
+fn every_reason_to_stop_ends_it_and_is_said() {
+    type End = fn(&mut Hall) -> Vec<Act>;
+    let ends: [(End, Option<HallWhy>); 9] = [
+        (|h| h.band(Some(true), T), Some(HallWhy::Band)),
+        (|h| h.band(None, T), Some(HallWhy::BandUnknown)),
+        (|h| h.gone(PAGE, T), Some(HallWhy::Gone)),
+        (|h| h.tick(T + SILENT_MS), Some(HallWhy::Gone)),
+        (|h| h.ask(PAGE, HallAsk::Off, &quiet(T)), None),
+        (
+            |h| {
+                let look = Look {
+                    plays: false,
+                    at_ms: LEN,
+                };
+                h.looked(1, Some(look), T)
+            },
+            None,
+        ),
+        (
+            |h| {
+                h.ask(PAGE, HallAsk::Place { at_ms: 0 }, &quiet(T));
+                h.fired(2, Err(HallWhy::Refused), T)
+            },
+            Some(HallWhy::Refused),
+        ),
+        (
+            |h| {
+                h.ask(PAGE, HallAsk::Pause, &quiet(T));
+                h.paused(2, Err(HallWhy::Master), T)
+            },
+            Some(HallWhy::Master),
+        ),
+        (
+            |h| {
+                h.heard(PAGE, T + 60 * LEN);
+                h.tick(T + LEN - 60_000 + END_MS)
+            },
+            None,
+        ),
+    ];
+    for (n, (end, why)) in ends.into_iter().enumerate() {
+        let mut hall = playing();
+        assert_eq!(end(&mut hall), ended(why), "{n}");
+        assert_eq!(phase(&hall), HallPhase::Off, "{n}");
+        assert_eq!(hall.swept(Some(OURS), T), [Act::Halt], "{n}");
+    }
+}
+
+#[test]
+fn a_master_that_goes_ends_it_and_the_next_connection_sweeps() {
+    let mut hall = playing();
+    let told = Act::Tell(Some((PAGE, HallWhy::Master)));
+    assert_eq!(hall.offline(T), [Act::Forget, told]);
+    assert_eq!(hall.tick(T), [], "nobody to ask");
+    assert_eq!(hall.connected(), [Act::Sweep]);
+    // The clip ran out meanwhile, the transport did not.
+    let found = Found {
+        clip: Some(false),
+        ran: true,
+    };
+    assert_eq!(hall.swept(Some(found), T), [Act::Halt]);
+    assert_eq!(clean().offline(T), []);
+}
+
+#[test]
+fn a_band_that_stands_or_a_page_that_holds_nothing_ends_nothing() {
+    let mut hall = playing();
+    assert_eq!(hall.band(Some(false), T), []);
+    assert_eq!(hall.gone(OTHER, T), []);
+    for ask in [
+        HallAsk::Off,
+        HallAsk::Pause,
+        HallAsk::Play,
+        HallAsk::Place { at_ms: 0 },
+    ] {
+        assert_eq!(hall.ask(OTHER, ask, &quiet(T)), []);
+    }
+    assert_eq!(phase(&hall), HallPhase::Playing);
+    assert_eq!(clean().band(Some(true), T), []);
+    assert_eq!(clean().band(None, T), []);
+}
+
+#[test]
+fn a_page_is_silent_after_two_seconds_without_a_word() {
+    let mut hall = paused();
+    assert_eq!(hall.tick(T + SILENT_MS - 1), []);
+    hall.heard(OTHER, T + SILENT_MS);
+    hall.heard(PAGE, T + 500);
+    assert_eq!(hall.tick(T + 500 + SILENT_MS - 1), []);
+    assert_eq!(hall.tick(T + 500 + SILENT_MS), ended(Some(HallWhy::Gone)));
+    assert_eq!(SILENT_MS as f64, crate::deck::SILENT_MS);
+}
+
+#[test]
+fn a_hub_that_starts_ends_what_the_one_before_left() {
+    for (found, acts) in [
+        (OURS, vec![Act::Halt]),
+        (NOTHING, vec![]),
+        // The transport somebody else started; there may be no such track.
+        (
+            Found {
+                clip: Some(false),
+                ran: true,
+            },
+            vec![],
+        ),
+        (
+            Found {
+                clip: None,
+                ran: true,
+            },
+            vec![],
+        ),
+        (
+            Found {
+                clip: Some(true),
+                ran: false,
+            },
+            vec![],
+        ),
+    ] {
+        let mut hall = Hall::default();
+        assert_eq!(hall.tick(T), [], "not connected");
+        assert_eq!(hall.connected(), [Act::Sweep]);
+        assert_eq!(hall.swept(Some(found), T), acts, "{found:?}");
+    }
+}
+
+#[test]
+fn a_transport_that_ran_before_us_runs_on() {
+    let mut hall = loaded(true);
+    hall.loaded(1, Ok(()), &quiet(T));
+    hall.fired(1, Ok(true), T);
+    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    assert_eq!(hall.swept(Some(OURS), T), []);
+    // One that nobody here fired since is not ours either.
+    assert_eq!(hall.swept(Some(OURS), T), []);
+}
+
+#[test]
+fn a_song_that_only_stood_there_stops_nobodys_transport() {
+    let mut hall = loaded(false);
+    hall.loaded(1, Ok(()), &quiet(T));
+    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    assert_eq!(hall.swept(Some(OURS), T), []);
+    // Nor one whose Live went and came back.
+    let mut hall = loaded(false);
+    hall.loaded(1, Ok(()), &quiet(T));
+    hall.offline(T);
+    hall.connected();
+    assert_eq!(hall.swept(Some(OURS), T), []);
+}
+
+#[test]
+fn a_song_whose_track_is_not_there_any_more_ends_with_the_transport() {
+    // Renamed while it played: a sweep reaches nothing of it.
+    let lost = Found {
+        clip: None,
+        ran: true,
+    };
+    for ran in [false, true] {
+        let mut hall = loaded(true);
+        hall.loaded(1, Ok(()), &quiet(T));
+        hall.fired(1, Ok(ran), T);
+        hall.ask(PAGE, HallAsk::Off, &quiet(T));
+        assert_eq!(hall.swept(Some(lost), T), [Act::Halt], "{ran}");
+        assert_eq!(hall.swept(Some(lost), T), [], "once");
+    }
+}
+
+#[test]
+fn the_first_fires_answer_says_whether_the_transport_is_ours() {
+    let mut hall = loaded(true);
+    hall.loaded(1, Ok(()), &quiet(T));
+    // A jump before the first answer: that one is void for the place.
+    let acts = hall.ask(PAGE, HallAsk::Place { at_ms: 9_000 }, &quiet(T));
+    assert_eq!(
+        acts,
+        [
+            Act::Fire {
+                turn: 2,
+                at_ms: 9_000
+            },
+            Act::Tell(None)
+        ]
+    );
+    assert_eq!(hall.fired(1, Ok(false), T + 30), []);
+    assert_eq!(hall.state(PAGE, T + 100).at_ms, 9_000);
+    assert_eq!(hall.fired(2, Ok(true), T + 60), [Act::Tell(None)]);
+    assert_eq!(hall.state(PAGE, T + 100).at_ms, 9_040);
+    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    assert_eq!(hall.swept(Some(OURS), T), [Act::Halt]);
+}
+
+#[test]
+fn a_fires_answer_after_the_end_says_only_whose_the_transport_is() {
+    for (answer, acts) in [
+        (Some(Ok(true)), vec![]),
+        (Some(Ok(false)), vec![Act::Halt]),
+        // Live did not say: the clip that is there was fired by us.
+        (Some(Err(HallWhy::Master)), vec![Act::Halt]),
+        (None, vec![Act::Halt]),
+    ] {
+        let mut hall = loaded(true);
+        hall.loaded(1, Ok(()), &quiet(T));
+        hall.ask(PAGE, HallAsk::Off, &quiet(T));
+        if let Some(ran) = answer {
+            assert_eq!(hall.fired(1, ran, T), []);
+        }
+        assert_eq!(hall.swept(Some(OURS), T), acts, "{answer:?}");
+    }
+    // One that comes after the sweep is of no use any more.
+    let mut hall = loaded(true);
+    hall.loaded(1, Ok(()), &quiet(T));
+    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    hall.swept(Some(NOTHING), T);
+    hall.fired(1, Ok(false), T);
+    assert_eq!(hall.swept(Some(OURS), T), []);
+}
+
+#[test]
+fn a_pause_keeps_the_place_and_play_goes_on_from_it() {
+    let mut hall = playing();
+    assert_eq!(
+        hall.ask(PAGE, HallAsk::Pause, &quiet(T + 2_500)),
+        [Act::Pause { turn: 2 }, Act::Tell(None)]
+    );
+    assert_eq!(hall.paused(2, Ok(()), T), []);
+    assert_eq!(hall.state(PAGE, T + 9_000).at_ms, 62_500);
+    assert_eq!(hall.ask(PAGE, HallAsk::Pause, &quiet(T)), [], "it stands");
+    assert_eq!(
+        hall.ask(PAGE, HallAsk::Play, &quiet(T + 9_000))[0],
+        Act::Fire {
+            turn: 3,
+            at_ms: 62_500
+        }
+    );
+    // The answer of a pause that is over by then says nothing.
+    assert_eq!(hall.paused(2, Err(HallWhy::Master), T), []);
+}
+
+#[test]
+fn a_place_set_while_it_stands_or_loads_is_where_it_begins() {
+    let mut hall = paused();
+    let place = HallAsk::Place { at_ms: 90_000 };
+    assert_eq!(hall.ask(PAGE, place, &quiet(T)), [Act::Tell(None)]);
+    assert_eq!(hall.state(PAGE, T).at_ms, 90_000);
+    let mut hall = loaded(true);
+    let past = HallAsk::Place { at_ms: LEN + 5 };
+    assert_eq!(hall.ask(PAGE, past, &quiet(T)), [Act::Tell(None)]);
+    // At most its last moment: Live takes no start at a clip's end.
+    assert_eq!(
+        hall.loaded(1, Ok(()), &quiet(T))[0],
+        Act::Fire {
+            turn: 1,
+            at_ms: LEN - 1
+        }
+    );
+}
+
+#[test]
+fn a_second_page_takes_it_over_and_the_first_is_told() {
+    let mut hall = playing();
+    let acts = hall.ask(OTHER, open(0, true), &quiet(T));
+    let make = Act::Make {
+        run: 2,
+        file: SONG.into(),
+    };
+    let told = Act::Tell(Some((PAGE, HallWhy::Taken)));
+    assert_eq!(acts, [Act::Forget, Act::Sweep, make, told]);
+    assert!(hall.state(OTHER, T).mine);
+    assert_eq!(hall.gone(PAGE, T), [], "it holds nothing any more");
+    // The first song's answers are void.
+    assert_eq!(hall.made(1, Ok(ready()), T), []);
+    assert_eq!(hall.looked(1, plays(0), T), []);
+    // The file waits for the sweep, which stops what still ran.
+    assert_eq!(hall.made(2, Ok(ready()), T), []);
+    let load = Act::Load {
+        run: 2,
+        path: ready().path,
+    };
+    assert_eq!(hall.swept(Some(OURS), T), [Act::Halt, load]);
+    assert_eq!(hall.loaded(1, Ok(()), &quiet(T)), []);
+    assert_eq!(hall.loaded(2, Ok(()), &quiet(T)).len(), 2);
+}
+
+#[test]
+fn the_same_page_opens_the_next_song() {
+    let mut hall = playing();
+    let acts = hall.ask(PAGE, open(0, true), &quiet(T));
+    assert_eq!(acts[3], Act::Tell(None), "nobody took it from it");
+    // Refused, it holds nothing: the page shows the new song already.
+    let mut hall = paused();
+    assert_eq!(
+        hall.ask(PAGE, open(0, true), &busy(T, HallWhy::Speech)),
+        ended(Some(HallWhy::Speech))
+    );
+    // Before the file is made Live has nothing to be cleaned of.
+    let mut hall = clean();
+    hall.ask(PAGE, open(0, true), &quiet(T));
+    let acts = hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    assert_eq!(acts, [Act::Forget, Act::Tell(None)]);
+}
+
+#[test]
+fn a_refused_pause_of_the_song_before_leaves_the_next_one_alone() {
+    let mut hall = playing();
+    let acts = hall.ask(PAGE, HallAsk::Pause, &quiet(T));
+    assert_eq!(acts, [Act::Pause { turn: 2 }, Act::Tell(None)]);
+    hall.ask(PAGE, open(0, true), &quiet(T));
+    assert_eq!(hall.paused(2, Err(HallWhy::Refused), T), []);
+    assert_eq!(phase(&hall), HallPhase::Loading);
+}
+
+#[test]
+fn a_file_that_cannot_be_made_or_loaded_gives_the_hall_back() {
+    let mut hall = clean();
+    hall.ask(PAGE, open(0, true), &quiet(T));
+    assert_eq!(
+        hall.made(1, Err(HallWhy::File), T),
+        [Act::Forget, Act::Tell(Some((PAGE, HallWhy::File)))]
+    );
+    let mut hall = loaded(true);
+    assert_eq!(
+        hall.loaded(1, Err(HallWhy::Refused), &quiet(T)),
+        ended(Some(HallWhy::Refused))
+    );
+    // A second answer finds nothing that loads.
+    let mut hall = playing();
+    assert_eq!(hall.loaded(1, Err(HallWhy::Refused), &quiet(T)), []);
+}
+
+#[test]
+fn a_sweep_that_failed_comes_again_and_nothing_is_loaded_before_it() {
+    let mut hall = Hall::default();
+    hall.connected();
+    hall.ask(PAGE, open(0, true), &quiet(T));
+    assert_eq!(hall.swept(None, T), [], "the file is being made");
+    hall.heard(PAGE, T + RETRY_MS);
+    assert_eq!(hall.tick(T + RETRY_MS - 1), []);
+    assert_eq!(hall.tick(T + RETRY_MS), [Act::Sweep]);
+    assert_eq!(hall.tick(T + RETRY_MS), [], "asked already");
+    assert_eq!(hall.made(1, Ok(ready()), T), []);
+    // The file waits and Live does not answer again: the page is told.
+    assert_eq!(
+        hall.swept(None, T + 1_000),
+        [Act::Forget, Act::Tell(Some((PAGE, HallWhy::Master)))]
+    );
+    assert_eq!(hall.tick(T + 1_000 + RETRY_MS), [Act::Sweep]);
+}
+
+#[test]
+fn it_is_looked_at_every_second_and_at_its_end() {
+    let mut hall = playing();
+    let look = |turn| [Act::Look { turn }];
+    let tick = |hall: &mut Hall, now| {
+        hall.heard(PAGE, now);
+        hall.tick(now)
+    };
+    assert_eq!(tick(&mut hall, T + LOOK_MS - 1), []);
+    assert_eq!(tick(&mut hall, T + LOOK_MS), look(1));
+    assert_eq!(tick(&mut hall, T + LOOK_MS + 100), [], "asked already");
+    // No answer: it is asked again a second later.
+    assert_eq!(hall.looked(1, None, T + 4_000), []);
+    assert_eq!(tick(&mut hall, T + 4_000 + LOOK_MS - 1), []);
+    assert_eq!(tick(&mut hall, T + 4_000 + LOOK_MS), look(1));
+    // At the end it does not wait for the second: 4 minutes after `T`.
+    let end = T + 240_000;
+    assert_eq!(hall.looked(1, plays(299_500), end - 500), []);
+    assert_eq!(tick(&mut hall, end - 1), []);
+    assert_eq!(tick(&mut hall, end), look(1));
+    assert_eq!(hall.looked(1, plays(299_990), end + 10), []);
+    assert_eq!(tick(&mut hall, end + 100), look(1));
+    assert_eq!(tick(&mut hall, end + END_MS - 1), []);
+    assert_eq!(tick(&mut hall, end + END_MS), ended(None));
+}
+
+#[test]
+fn a_place_live_tells_otherwise_is_told_again() {
+    let mut hall = playing();
+    // 61,000 is where the hub thinks it is.
+    assert_eq!(hall.looked(1, plays(60_801), T + 1_000), []);
+    assert_eq!(hall.state(PAGE, T + 1_000).at_ms, 61_000);
+    assert_eq!(hall.looked(1, plays(60_800), T + 1_000), [Act::Tell(None)]);
+    assert_eq!(hall.state(PAGE, T + 1_500).at_ms, 61_300);
+    assert_eq!(hall.looked(1, plays(61_500), T + 1_500), [Act::Tell(None)]);
+    // A look asked before a pause says nothing after it.
+    hall.ask(PAGE, HallAsk::Pause, &quiet(T + 1_500));
+    assert_eq!(hall.looked(1, plays(0), T + 1_500), []);
+    assert_eq!(hall.looked(2, plays(0), T + 1_500), []);
+    assert_eq!(hall.state(PAGE, T).at_ms, 61_500);
+}

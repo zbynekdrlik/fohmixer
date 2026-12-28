@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """A localhost probe of a FohMixer script: Live's main-thread timing (#5, K1/K2).
 
-    python probe.py --port PORT [--seconds 300] [--probe-ms 100] [--label NAME]
-                    [--raw FILE]
+    python probe.py --config <data folder>/fohmixer-hub.toml --instance band
+                    [--seconds 300] [--probe-ms 100] [--label NAME] [--raw FILE]
 
-It connects to the script's WebSocket on 127.0.0.1:PORT (``PORT`` from the
-Live user's ``Remote Scripts/FohMixer/Config.py``) as one more client, next
-to the hub, for ``--seconds``:
+It connects to the script's WebSocket on 127.0.0.1 (the instance's port in the
+hub's config) as one more client, next to the hub, for ``--seconds``. It loads
+the Live it measures, so it holds the set's lock (#346, ``[lock]`` in the
+config) and ends when somebody else takes the set:
 
 - it records every heartbeat (every 100 ms; made by a thread of the script
   before #5, in its main-thread tick since): ``main_tick_age_ms`` (how long
@@ -42,16 +43,17 @@ to the hub, for ``--seconds``:
 
 The probe writes nothing to Live but its reads. Exit 1 with one
 ``live-probe: ...`` line on stderr when it cannot measure (no connection, a
-refused handshake, the script gone, a ``--raw`` path it cannot write, checked
-before connecting), and also when only the raw file failed after the run: the
+refused handshake, the script gone, a set that is not ours to work in, a
+``--raw`` path it cannot write, checked before connecting), and also when only the raw file failed after the run: the
 summary is then still printed, and written samples stay in ``<raw>.tmp``.
-Python 3.11 standard library only: it is
-copied to the Ableton PC as this single file and run with the PC's Python.
+Python 3.11 standard library only: it is copied to the Ableton PC with
+``live_lock.py`` beside it and run with the PC's Python.
 """
 
 import argparse
 import base64
 import collections
+import contextlib
 import datetime
 import hashlib
 import itertools
@@ -63,7 +65,16 @@ import socket
 import statistics
 import struct
 import sys
+import threading
 import time
+import tomllib
+
+# The set's lock: beside this file on the PC, a tool of its own in the repo.
+_LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "live-lock")
+if os.path.isdir(_LOCK):
+    sys.path.append(_LOCK)
+
+from live_lock import Held, NotOurs, of_config  # noqa: E402
 
 HOST = "127.0.0.1"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -86,6 +97,8 @@ MAX_PENDING = 50
 # less than one.
 SAME_TICK_MS = 3.0
 HANDSHAKE_MAX_BYTES = 16384
+# The lock is looked at this often during a run.
+LOOK_S = 5.0
 RECV_SIZE = 65536
 READ_COMMAND = {"target": "live_set", "name": "get_prop", "args": {"prop": "tempo"}}
 DIGITS = 3
@@ -512,11 +525,48 @@ def await_connect(conn):
     raise ProbeError(f"no connect from the script in {CONNECT_TIMEOUT_S} s")
 
 
-def record(conn, seconds, probe_ms, max_pending=MAX_PENDING, result_wait_s=RESULT_WAIT_S):
+@contextlib.contextmanager
+def watched(check, every_s=LOOK_S):
+    """``check`` every ``every_s`` on a thread of its own: its request must not
+    stand between the reads that are timed. Gives a call that raises what the
+    check raised."""
+    lost = []
+    over = threading.Event()
+
+    def look():
+        while not over.wait(every_s):
+            try:
+                check()
+            except NotOurs as e:
+                lost.append(e)
+                return
+
+    def ours():
+        if lost:
+            raise lost[0]
+
+    thread = threading.Thread(target=look)
+    thread.start()
+    try:
+        yield ours
+    finally:
+        over.set()
+        thread.join()
+
+
+def record(
+    conn,
+    seconds,
+    probe_ms,
+    max_pending=MAX_PENDING,
+    result_wait_s=RESULT_WAIT_S,
+    ours=lambda: None,
+):
     """Heartbeats and timed reads for ``seconds`` (a read slot is skipped while
     ``max_pending`` reads are unanswered); then up to ``result_wait_s`` for the
-    last reads' results. Returns the ``Recorder``; its times are seconds since
-    the start of the run (``time.perf_counter``)."""
+    last reads' results. ``ours`` raises when the set is somebody else's by
+    now. Returns the ``Recorder``; its times are seconds since the start of the
+    run (``time.perf_counter``)."""
     recorder = Recorder(await_connect(conn))
     uuids = itertools.count(1)
     interval = probe_ms / 1000.0
@@ -525,6 +575,7 @@ def record(conn, seconds, probe_ms, max_pending=MAX_PENDING, result_wait_s=RESUL
     end = start + seconds
     next_read = start
     while True:
+        ours()
         now = clock()
         if now >= end:
             if not recorder.pending or now >= end + result_wait_s:
@@ -620,6 +671,7 @@ def run(
     host=HOST,
     max_pending=MAX_PENDING,
     result_wait_s=RESULT_WAIT_S,
+    ours=lambda: None,
 ):
     """Connect, record, close; the summary. With ``raw_path`` every sample goes
     there too; a failure to write it after the run is a ``RawWriteError``
@@ -629,7 +681,7 @@ def run(
     wall_step = wall_clock_step_ms()
     conn = Connection(port, host)
     try:
-        recorder = record(conn, seconds, probe_ms, max_pending, result_wait_s)
+        recorder = record(conn, seconds, probe_ms, max_pending, result_wait_s, ours)
     finally:
         conn.close()
     summary = summarize(
@@ -652,7 +704,8 @@ def run(
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Probe a FohMixer script's timing (#5).")
-    parser.add_argument("--port", type=int, required=True, help="the script's PORT (Config.py)")
+    parser.add_argument("--config", required=True, help="the hub's fohmixer-hub.toml")
+    parser.add_argument("--instance", required=True, help="the Live in it: band, master")
     parser.add_argument("--seconds", type=float, default=300.0, help="run length (300)")
     parser.add_argument("--probe-ms", type=int, default=100, help="a read every N ms (100)")
     parser.add_argument("--label", default=None, help="a name for the run, in the summary")
@@ -661,6 +714,27 @@ def parse_args(argv):
     if args.seconds <= 0 or args.probe_ms <= 0:
         parser.error("--seconds and --probe-ms must be positive")
     return args
+
+
+def measured(args):
+    """The run of ``args`` with the set's lock held; its summary."""
+    try:
+        with open(args.config, encoding="utf-8-sig") as f:
+            config = tomllib.loads(f.read())
+        ports = [of.get("port") for of in config["instances"] if of["name"] == args.instance]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ProbeError(f"cannot read the config: {e!r}") from e
+    if len(ports) != 1 or not ports[0]:
+        raise ProbeError(f"the config gives no port of the instance {args.instance!r}")
+    minutes = math.ceil(args.seconds / 60) + 1
+    lock = Held(
+        *of_config(config, args.instance),
+        reason="Live's timing measured",
+        minutes=minutes,
+        say=lambda line: print(f"live-probe: {line}", file=sys.stderr),
+    )
+    with lock as held, watched(held.check) as ours:
+        return run(ports[0], args.seconds, args.probe_ms, raw_path=args.raw, ours=ours)
 
 
 def main(argv=None):
@@ -673,13 +747,13 @@ def main(argv=None):
         "wall_clock": time.get_clock_info("time").implementation,
     }
     try:
-        summary = run(args.port, args.seconds, args.probe_ms, raw_path=args.raw)
+        summary = measured(args)
     except RawWriteError as e:
         # The run itself was recorded: its summary still goes out.
         print(json.dumps({**about, **e.summary}, indent=2))
         print(f"live-probe: {e}", file=sys.stderr)
         return 1
-    except ProbeError as e:
+    except (ProbeError, NotOurs) as e:
         print(f"live-probe: {e}", file=sys.stderr)
         return 1
     print(json.dumps({**about, **summary}, indent=2))

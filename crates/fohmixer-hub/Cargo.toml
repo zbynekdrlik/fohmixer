@@ -81,6 +81,9 @@ wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.13.0"
 # The recording of the band's mix (#320): the same packets in an Ogg file (pure Rust),
 # and the free space of the disk they go to
 ogg = "0.9"
+# A recording as the master Live plays it in the hall (#344): decoded by the
+# library that encoded it
+opus = "0.4"
 fs4 = { version = "1", default-features = false }
 
 # The Pro-Q 4 screen's window backend (#71 PR E): the windows, their capture
@@ -118,8 +121,6 @@ windows = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-# What a page or a player hears of the hub's packets (#210, #320)
-opus = "0.4"
 # Test doubles of #17: a test CA signs certificates (rcgen); ring reads the
 # public half of the test RSA keys (made by `openssl genrsa`: the RSA crate
 # carries an unfixed advisory) that sign test Access JWTs

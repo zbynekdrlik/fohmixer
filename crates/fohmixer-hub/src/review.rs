@@ -16,14 +16,17 @@
 //!   it. A file's time is wall time (`place.rs`), its sound Ogg Opus
 //!   (`opus_file.rs`), its loudness a value a second (`wave.rs`); what is
 //!   kept: `keep.rs`.
+//! - A recording for the hall (#344) is made by `hall_file.rs`.
 //! - What a page is told of it is `read.rs`, by the clock on the wall
-//!   (`times.rs`); its addresses are `routes/review.rs`.
+//!   (`times.rs`); what that page leaves out is `view.rs`; its addresses are
+//!   `routes/review.rs`.
 //!
 //! The files' words are `fohmixer_proto::review`. `/api/status` `review`
 //! says whether it records or why not; the event log's `review` records tell
 //! each start, end, refusal and trouble with the disk.
 
 pub mod faders;
+pub mod hall_file;
 pub mod keep;
 pub mod marks;
 pub mod opus_file;
@@ -31,6 +34,7 @@ pub mod place;
 pub mod read;
 pub mod rule;
 pub mod times;
+pub mod view;
 pub mod wave;
 pub mod writer;
 

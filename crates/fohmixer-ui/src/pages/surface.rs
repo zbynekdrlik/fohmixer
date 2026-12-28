@@ -46,6 +46,7 @@ use crate::binding::{
 use crate::components::detail::{DetailStrip, DetailView};
 use crate::components::detail_lufs::DetailMiddle;
 use crate::components::eq::{EqNav, EqScreen, EqTarget};
+use crate::components::lock::LockKey;
 use crate::components::rec::RecKey;
 use crate::components::stream_lufs::page_readouts;
 use crate::components::{ControlView, Settings, fail_flash, key_of, owns_surface, owns_touches};
@@ -503,11 +504,7 @@ pub(crate) struct Head {
 #[component]
 fn Shell(layout: Arc<Layout>) -> impl IntoView {
     let nav = expect_context::<Nav>();
-    provide_context(Settings {
-        shaping: layout.config.fader_shaping.unwrap_or(true),
-        meter_source: layout.config.meter_source.unwrap_or_default(),
-        law: layout.config.fader_law.unwrap_or_default().into(),
-    });
+    provide_context(Settings::of(&layout));
     let page = Memo::new(move |_| nav.path.with(|p| p.first().copied()));
     let sub = Memo::new(move |_| nav.path.with(|p| p.get(1).copied()));
     let sectored = {
@@ -1297,7 +1294,7 @@ fn PageView(page: Page, global: Vec<Control>, sub: Memo<Option<usize>>) -> impl 
                     />
                 </div>
                 <div class="rail" data-testid="rail" node_ref=rail_ref>
-                    <div class="rail-main">{rail}</div>
+                    <div class="rail-main">{rail} <LockKey /></div>
                     <StageMini rail=rail_ref />
                     <div class="rail-foot">{global}</div>
                 </div>

@@ -30,10 +30,13 @@ Two branches: `master` (production) and `dev`. Work on `dev`; open a PR `dev` �
 - The mics' input trims (#319: the verdict against the target, the change through a warning, the kept services, `trim-day` for past ones) → `.claude/rules/trim.md` (auto-loads on its files)
 - What goes on in the hall: speech, music or neither, told to other programs (#334: the rule by loudness, `[happening]`, `GET /api/happening` and its token) → `.claude/rules/happening.md` (auto-loads on its files)
 - smixer in the MBC Live's place (#314: the switch, its command, both hubs' versions) → `.claude/rules/smixer.md` (auto-loads on its files)
+- Who works in the Ableton sets (#346: dcontroller's locks, `[lock]`, the page's key LOCK, `tools/live-lock` that our tools and a session take them with) → `.claude/rules/live-lock.md` (auto-loads on its files)
 - The per-control UI usage log (#291: the generic capture by `data-testid`, automation's uses marked, `/api/ui-usage` and its summary, the day files) → `.claude/rules/ui-usage.md` (auto-loads on its files)
 - A plug-in's editor on the surface (#71: Live's `is_editor_open`, the window, capture, injected touch, the isolated Carla host, never in a running Live first; PR E's Pro-Q 4 screen: the protocol and binary frames, the close guard and its inert spot, the window backends, `eq-probe`) → `.claude/rules/plugin-window.md` (auto-loads on the hub's, proto's and UI's eq and plug-in-window files)
 
 ## Always-apply rules
+
+**The Ableton sets have one worker (#346).** Before you play, change, measure or restart anything in the band's or the master's Live (AbleSet included), take its lock (`.claude/rules/live-lock.md`); a person's hold means hands off.
 
 **Versions.** One version for the workspace: `[workspace.package].version` in `Cargo.toml`, mirrored in `live-script/FohMixer/version.py` and the devices' `version.txt` (`live-device/FohMixer-LUFS/`, `live-device/FohMixer-Meter/`, `live-device/FohMixer-Listen/`, `live-device/FohMixer-Claps/`, `live-device/FohMixer-Pilot/`; the `v<version>` on each face and in each `pack`, which `scripts/check_lufs_device.py`, `scripts/check_listen_device.py`, `scripts/check_claps_device.py` and `scripts/check_pilot_device.py` check). SemVer releases from 1.0.0 (owner, 2026-10-13, #3): a fix +0.0.1, a feature +0.1.0, no `-dev` suffix, and `master` is tagged `v<version>` at each merge. `scripts/check_version.py` enforces consistency (crates, `Cargo.lock`, `version.py`) and, on PRs to `master`, head > base. Bump it as the first commit after every merge to `master`.
 

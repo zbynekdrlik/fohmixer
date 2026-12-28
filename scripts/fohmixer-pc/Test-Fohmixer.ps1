@@ -634,6 +634,17 @@ try {
     $badHappening = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Happening $wantHappening.Replace('songs = "band"', 'songs = "nobody"')
     $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badHappening -Dir $checkDir }
     Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[happening]')) 'hub-toml-check-refuses-happening-of-an-unknown-live-set'
+    # ---- who works in the Ableton sets (#346): an installed [lock] table is kept after [happening] ----
+    $wantLock = "`r`n[lock]`r`nurl = `"https://locks.example.org/api/locks`"`r`nwho = `"band/mixer`"`r`nsets = [`r`n  { instance = `"band`", id = `"band-live`" },`r`n  { instance = `"master`", id = `"master-live`" },`r`n]`r`n"
+    $withLock = New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3 -Review $wantReview -Happening $wantHappening -Lock $wantLock -Remote $gotRemote
+    Assert ($withLock -ceq ($baseToml + $wantReview + $wantHappening + $wantLock + $gotRemote)) 'lock-table-after-happening-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withLock -Name 'lock') -ceq $wantLock) 'installed-lock-table-read-back-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withLock -Name 'happening') -ceq $wantHappening) 'installed-happening-table-unchanged-by-lock'
+    $lockToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Lock $wantLock
+    Assert ((Test-FohHubToml -Exe $HubExe -Text $lockToml -Dir $checkDir) -like '*: OK*') 'hub-toml-check-accepts-the-lock-table'
+    $badLock = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Lock $wantLock.Replace('instance = "master"', 'instance = "nobody"')
+    $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badLock -Dir $checkDir }
+    Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[lock]')) 'hub-toml-check-refuses-the-lock-of-an-unknown-live-set'
     Assert (@(Get-ChildItem -LiteralPath $checkDir -Force).Count -eq 0) 'hub-toml-check-of-the-eq-table-leaves-no-file'
     # The hosts file keeps its encoding: ANSI (a non-ASCII byte in a comment), UTF-8 with a byte order mark.
     $ansiHosts = Join-Path $base 'hosts-ansi'

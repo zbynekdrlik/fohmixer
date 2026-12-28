@@ -41,9 +41,10 @@ use crate::rules::takes::{Act, Checked, Shot, Takes, WATCH_MS, find_track, same_
 #[path = "takes/wire.rs"]
 mod wire;
 
+pub(super) use wire::unquantized;
 use wire::{
-    empty_of, fire_answers, fire_commands, input_of, look_answers, look_commands, pair_reads,
-    slot_target, stop_command, track_target,
+    arm_answers, arm_commands, empty_of, fire_answers, fire_commands, input_of, look_answers,
+    look_commands, pair_reads, slot_target, stop_command, track_target,
 };
 
 /// The rule's own subscriber.
@@ -89,6 +90,13 @@ pub enum TakesMsg {
     Checked {
         no: u64,
         outcome: Result<Vec<Checked>, String>,
+    },
+    /// The answer of an arm; `epoch` is the track list's its paths are of.
+    Armed {
+        on: bool,
+        tracks: Vec<(usize, u32)>,
+        epoch: u64,
+        outcome: Result<Vec<Value>, String>,
     },
     /// A name's answer; `tries` counts its writes, `epoch` is the track
     /// list's its path is of.
@@ -171,6 +179,8 @@ fn step_words(fields: &Value) -> &'static str {
         Some("switch") => "takes: the switch track",
         Some("tracks") => "takes: the tracks found",
         Some("checked") => "takes: the helper tracks read",
+        Some("arm") => "takes: the helper tracks' arm follows the switch",
+        Some("arm_refused") => "takes: a helper track's arm did not change",
         Some("idle") => "takes: nothing records",
         Some("fire") => "takes: a song's takes fired",
         Some("fired") => "takes: Live answered the fire",
@@ -591,6 +601,17 @@ impl Router {
                     }
                     self.takes_check_later(after_ms);
                 }
+                Act::Arm { on, tracks } => {
+                    let epoch = self.takes.as_ref().map_or(0, |io| io.rule.epoch());
+                    self.takes_call(arm_commands(&tracks, on), move |_, outcome| {
+                        TakesMsg::Armed {
+                            on,
+                            tracks,
+                            epoch,
+                            outcome,
+                        }
+                    });
+                }
                 Act::Name { track, slot, name } => {
                     let target = format!("{} clip", slot_target(track, slot));
                     let epoch = self.takes.as_ref().map_or(0, |io| io.rule.epoch());
@@ -753,6 +774,18 @@ impl Router {
                 return;
             }
             TakesMsg::Checked { no, outcome } => return self.takes_checked(no, outcome),
+            TakesMsg::Armed {
+                on,
+                tracks,
+                epoch,
+                outcome,
+            } => {
+                let answers = match outcome {
+                    Ok(slots) => arm_answers(tracks.len(), &slots),
+                    Err(why) => vec![Err(why); tracks.len()],
+                };
+                io.rule.armed(on, epoch, &tracks, &answers)
+            }
             TakesMsg::Named {
                 target,
                 name,

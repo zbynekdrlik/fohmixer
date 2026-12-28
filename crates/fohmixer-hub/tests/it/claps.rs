@@ -68,7 +68,9 @@ async fn transport(c: &mut Client, verb: &str) {
     assert_eq!(slots[0]["ok"], json!(true), "{slots:?}");
 }
 
-/// Reads the device's words until `check` takes one (5 s at most).
+/// Reads the device's words until `check` takes one (5 s at most). What is
+/// no word of the claps is another test's: its hub asks a port that was its
+/// own device's before.
 async fn word_until(device: &UdpSocket, what: &str, check: impl Fn(&Word) -> bool) -> Word {
     let deadline = Instant::now() + SECS_5;
     let mut buf = [0u8; 512];
@@ -78,8 +80,9 @@ async fn word_until(device: &UdpSocket, what: &str, check: impl Fn(&Word) -> boo
             .await
             .unwrap_or_else(|_| panic!("the device never got {what}"))
             .unwrap();
-        let word = parse(&buf[..got]).expect("a word that reads");
-        if check(&word) {
+        if let Ok(word) = parse(&buf[..got])
+            && check(&word)
+        {
             return word;
         }
     }

@@ -82,6 +82,8 @@ fn mbc_may_not_touch_hub_values_deck_presenter_or_eq() {
         json!({"type": "clap_tap", "t": 1_790_000_000_123.5}),
         json!({"type": "clap_beat", "beat": 1, "on": true}),
         json!({"type": "clap_stop"}),
+        // #344: so is the hall.
+        json!({"type": "hall", "ask": "off"}),
     ] {
         let msg = client(wire.clone());
         assert_eq!(inbound(Role::Mbc, &msg), Err(REFUSED), "{wire}");
@@ -156,6 +158,8 @@ fn samples() -> Vec<ServerMsg> {
             "tenths": -253}]}),
         json!({"type": "trims", "items": [trim_item("band")]}),
         json!({"type": "happening", "kind": "speech", "since_ms": 1000}),
+        json!({"type": "lock", "sets": []}),
+        json!({"type": "hall", "phase": "playing", "file": "song-1", "at_ms": 5}),
         json!({"type": "sectors", "doc": {"rev": 2, "sectors": {"lu": [
             {"id": "lu-1", "title": "VOX", "strips": [{"instance": "band", "label": "Vox 1"}]}]}}}),
         json!({"type": "colors", "doc": {"colors": {"band": {"Vox 1": "teal"}}}}),

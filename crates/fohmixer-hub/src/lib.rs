@@ -79,6 +79,7 @@ pub mod layout;
 pub mod link;
 pub mod listen;
 pub mod live;
+pub mod lock;
 pub mod login;
 pub mod lufs_history;
 pub mod lufs_udp;
@@ -235,6 +236,8 @@ pub struct HubInner {
     pub lufs_history: lufs_history::LufsHistory,
     /// What is kept of the mics' input trims (#319).
     pub trims: trims::TrimStore,
+    /// What the review's page leaves out (#344).
+    pub review_view: Arc<review::view::ViewStore>,
     /// The per-control UI usage log (#291, `<data>/usage/`): the pages'
     /// uses, `POST /api/ui-usage`, and their summary.
     pub usage: usage::UsageLog,
@@ -261,6 +264,8 @@ pub struct HubInner {
     /// What goes on in the hall, as the router tells it (#334); none
     /// without `[happening]`.
     pub happening: Option<tokio::sync::watch::Receiver<fohmixer_proto::happening::Happening>>,
+    /// Who works in the Ableton sets (#346); none without `[lock]`.
+    pub lock: Option<Arc<lock::Lock>>,
     /// The ration of its refusals.
     pub happening_refusals: Mutex<ration::Ration>,
     /// The ration of the scene requests' refusal lines and records.
@@ -318,10 +323,10 @@ impl HubInner {
     }
 
     /// Whether every client message tells the router the page was heard:
-    /// a silent page's Stream Deck keys are released (#52) and its Pro-Q
-    /// contact ends (#71 PR E).
+    /// a silent page's Stream Deck keys are released (#52), its Pro-Q
+    /// contact ends (#71 PR E) and what it plays in the hall too (#344).
     pub fn hears_clients(&self) -> bool {
-        self.companion.is_some() || self.eq
+        self.companion.is_some() || self.eq || self.config.hall()
     }
 
     /// Sends a message to the router.
@@ -561,6 +566,8 @@ impl HubInner {
             takes: router.takes,
             review: self.review.as_ref().map(|r| r.status()),
             follow: self.follow.status(),
+            lock: self.lock.as_ref().map(|lock| lock.view()),
+            hall: router.hall,
             happening: router.happening.map(|mut happening| {
                 happening.token = self.happening_token.is_some();
                 happening
@@ -587,6 +594,7 @@ impl Hub {
         let login = HubLogin::open(&config.data_dir, &events);
         let lufs_history = lufs_history::LufsHistory::start(&config.data_dir, events.clone())
             .context("starting the LUFS history")?;
+        let review_view = Arc::new(review::view::ViewStore::open(&config.data_dir));
         let trims =
             trims::TrimStore::start(&config.data_dir).context("starting the trims' store")?;
         let usage =
@@ -696,7 +704,7 @@ impl Hub {
             }
             None => None,
         };
-        if config.companion.is_some() || plugwin.is_some() {
+        if config.companion.is_some() || plugwin.is_some() || config.hall() {
             tasks.push(tokio::spawn(deck_ticks(router_tx.clone(), deck::TICK)));
         }
         let names: Vec<String> = config.instances.iter().map(|i| i.name.clone()).collect();
@@ -799,7 +807,10 @@ impl Hub {
         let mut review_heard = None;
         if let Some(cfg) = &config.review {
             let (tx, rx) = mpsc::unbounded_channel();
-            router = router.with_review(cfg.clone(), tx);
+            router = router
+                .with_review(cfg.clone(), tx)
+                .with_hall(cfg, &config.data_dir)
+                .context("the hall's folder")?;
             review_heard = Some((cfg.clone(), rx));
         }
         // What goes on in the hall (#334), for whoever reads it.
@@ -808,6 +819,16 @@ impl Hub {
             let (tx, rx) = tokio::sync::watch::channel(Default::default());
             router = router.with_happening(cfg.clone(), tx);
             happening = Some(rx);
+        }
+        // Who works in the Ableton sets (#346): read for as long as the hub
+        // runs, told to every page.
+        let mut lock = None;
+        if let Some(cfg) = &config.lock {
+            let http = remote_http()?.with_timeout(lock::LIMIT);
+            let locks = lock::Lock::new(cfg, http, events.clone(), router_tx.clone());
+            router = router.with_lock();
+            tasks.push(tokio::spawn(Arc::clone(&locks).watch(lock::EVERY)));
+            lock = Some(locks);
         }
         tokio::spawn(router.run(router_rx));
         // The instance link (#184, `[link]`): its LUFS tap and its server,
@@ -949,6 +970,7 @@ impl Hub {
             events,
             lufs_history,
             trims,
+            review_view,
             usage,
             companion,
             companion_task: Mutex::new(companion_task),
@@ -967,6 +989,7 @@ impl Hub {
             stream_proof_token,
             happening_token,
             happening,
+            lock,
             happening_refusals: Mutex::new(ration::Ration::default()),
             scene_refusals: Mutex::new(ration::Ration::default()),
             stream_proofs: stream_proof::StreamProofs::default(),
@@ -2001,6 +2024,39 @@ mod tests {
         assert!(!status.instances[0].online);
         assert!(status.instances[0].script_missing);
         hub.stop();
+    }
+
+    #[tokio::test]
+    async fn a_hub_that_can_play_in_the_hall_hears_its_clients_and_says_so() {
+        for hall in [None, Some("Hall Play".to_string())] {
+            let on = hall.is_some();
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = Config::defaults(dir.path());
+            config.instances.clear();
+            config.companion = None;
+            config.eq = Some(config::EqCfg {
+                backend: Some(config::EqBackend::Off),
+                capture: None,
+            });
+            config.review = Some(config::ReviewCfg {
+                instance: "master".into(),
+                track: "Band In".into(),
+                path: Vec::new(),
+                songs: "band".into(),
+                folder: dir.path().join("review"),
+                keep_days: 365,
+                max_gb: 60,
+                min_free_gb: 0,
+                services: Vec::new(),
+                backing: None,
+                hall,
+                unheard: Vec::new(),
+            });
+            let hub = Hub::start(config).unwrap();
+            assert_eq!(hub.hears_clients(), on);
+            assert_eq!(hub.status().await.hall.is_some(), on);
+            hub.stop();
+        }
     }
 
     #[tokio::test]

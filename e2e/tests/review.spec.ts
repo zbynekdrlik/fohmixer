@@ -1,4 +1,4 @@
-import type { Locator, WebSocket, WebSocketRoute } from "@playwright/test";
+import type { WebSocket, WebSocketRoute } from "@playwright/test";
 import { test, expect, type Page } from "./support/fixtures";
 import {
   BASE,
@@ -6,7 +6,6 @@ import {
   LiveClient,
   PIN,
   dispatchPointer,
-  fixtureLayout,
   harness,
   hubEvents,
   hubStatus,
@@ -20,17 +19,34 @@ import {
   typePin,
   until,
 } from "./support/live";
+import {
+  RIVER_S,
+  TONE_DB,
+  db,
+  heard,
+  listenIn,
+  onWave,
+  openRiver,
+  reviewedLayout,
+  seek,
+  showAll,
+  songOpen,
+  strip,
+  timeOf,
+  who,
+} from "./support/review";
 
 // The review of the recordings (#320; the owner's approved mockup
 // docs/mockups/service-review-v2.html): the way to it from the mixer and
 // back (docs/mockups/review-entry-v1.html), the day's songs, the player, and
-// everything that stood at the moment played: the strips, the moves, the
-// bar, and how loud it was in the hall.
+// everything that stood at the moment played: the strips, the bar, and how
+// loud it was in the hall. Since #344 (docs/mockups/review-tidy-v1.html) it
+// has only the strips somebody wants to see and one overview of what the
+// engineer changed.
 // The recordings are e2e/harness/review_files.py's; the moments below are
 // `river`'s there.
 
 const MBC_PIN = process.env.E2E_MBC_PIN || "";
-const RIVER_S = 217;
 const COLORS = {
   band: {
     "VOX 1": "orange",
@@ -48,27 +64,6 @@ const COLORS = {
 /** The recordings' days, the newest first (`2026-12-20`). */
 let days: string[] = [];
 
-/** The strips of the recordings as today's layout has them: their loudness points and colours. */
-function reviewedLayout(): any {
-  const layout = fixtureLayout();
-  const strip = (name: string, instance: string, more: object = {}) => ({
-    kind: "strip",
-    strip_kind: "standard",
-    ...more,
-    binding: { instance, anchor: { kind: "track", name } },
-  });
-  const controls = [
-    // Named: the number at a track's name is no part of its strip's label.
-    ...[1, 2, 3, 4, 5].map((n) => strip(`VOX ${n}`, "band", { label: `VOX ${n}`, lufs: { target: -25 } })),
-    ...["VOCALS", "BAND", "REVERB"].map((name) => strip(name, "band")),
-    strip("BACKING", "band", { lufs: {} }),
-    strip("PA", "master"),
-  ];
-  const foh = layout.pages.find((p: any) => p.id === "foh");
-  foh.rows[1].sections.push({ kind: "group", id: "reviewed", title: "REVIEWED", controls });
-  return layout;
-}
-
 test.beforeAll(async () => {
   days = (await harness("/hub/review", { on: true })).days;
   await harness("/hub/layout", { layout: reviewedLayout() });
@@ -83,87 +78,9 @@ test.afterAll(async () => {
   await until(hubStatus, (s) => s.instances.every((i: any) => i.online), "the Lives back at the restarted hub");
 });
 
-/**
- * Listens in on the page: its gain's value and the sound behind it, and where
- * in the file its player played.
- */
-async function listenIn(page: Page) {
-  await page.addInitScript(() => {
-    const Player = window.Audio;
-    const places: number[] = ((window as any).places = []);
-    window.Audio = function () {
-      const player = ((window as any).player = new Player());
-      for (const event of ["playing", "timeupdate"])
-        player.addEventListener(event, () => player.paused || places.push(player.currentTime));
-      return player;
-    } as any;
-    const Real = window.AudioContext;
-    window.AudioContext = class extends Real {
-      createGain() {
-        const gain = super.createGain();
-        const ear = super.createAnalyser();
-        gain.connect(ear);
-        (window as any).heard = () => {
-          const wave = new Float32Array(ear.fftSize);
-          ear.getFloatTimeDomainData(wave);
-          const power = wave.reduce((sum, x) => sum + x * x, 0) / wave.length;
-          return { gain: gain.gain.value, db: 10 * Math.log10(power + 1e-12) };
-        };
-        return gain;
-      }
-    };
-  });
-}
-
-const heard = (page: Page): Promise<{ gain: number; db: number }> => page.evaluate(() => (window as any).heard());
-
-/** The level of the tone in the test's recordings, once it has built up (the first 0.2 s of a file are quieter). */
-const TONE_DB = -25.3;
-
-/**
- * Waits until a day's first song is open, with nothing of it on its way any
- * more: WebKit reports a read that leaving the page ends as a page error.
- */
-async function songOpen(page: Page) {
-  await expect(page.getByTestId("review-strips").getByTestId("strip")).toHaveCount(10);
-}
-
-/** Opens the page by its address and the service's River Song on it. */
-async function openRiver(page: Page) {
-  await listenIn(page);
-  await page.goto("/review");
-  await typePin(page, PIN);
-  await expect(page.getByTestId("review")).toBeVisible();
-  await page.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
-  await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
-  await songOpen(page);
-}
-
 /** What a page hears when it comes back from the background. */
 const seenAgain = (page: Page) =>
   page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
-
-/** Where a second of River Song is on the wave. */
-async function onWave(page: Page, second: number) {
-  const box = (await page.getByTestId("wave").boundingBox())!;
-  return { x: box.x + (box.width * second) / RIVER_S, y: box.y + box.height / 2 };
-}
-
-async function seek(page: Page, second: number) {
-  const { x, y } = await onWave(page, second);
-  await page.mouse.click(x, y);
-}
-
-const strip = (page: Page, label: string): Locator => page.locator(`[data-testid="strip"][data-label="${label}"]`);
-/** What a strip's fader stands at, as its readout says it. */
-const db = (page: Page, label: string): Locator => strip(page, label).getByTestId("db");
-const who = (page: Page, label: string): Locator => page.locator(".slot").filter({ has: strip(page, label) }).getByTestId("who");
-
-/** The seconds a text of the page says (`1:45`). */
-async function timeOf(page: Page): Promise<number> {
-  const [min, sec] = ((await page.getByTestId("time").textContent()) ?? "").split(":").map(Number);
-  return min * 60 + sec;
-}
 
 /** The column's list of pages, top to bottom. */
 const listed = (page: Page) =>
@@ -427,6 +344,8 @@ test.describe("The recordings' page", () => {
     // The service's first song is open.
     await expect(page.getByTestId("song-title")).toHaveText("031 Morning Light");
     await expect(page.getByTestId("wall")).toHaveText("Band mix to the PA · 10:01:02");
+    // This hub plays nothing in the hall (review-hall.spec.ts).
+    await expect(page.getByTestId("pa-key")).toHaveCount(0);
     await expect(page.getByTestId("day-newer")).toBeDisabled();
     await page.getByTestId("day-older").click();
     await expect(page.getByTestId("day")).toHaveText(dayText(days[1]));
@@ -466,7 +385,6 @@ test.describe("The recordings' page", () => {
     await expect(who(page, "REVERB")).toHaveText("RULE");
     await expect(who(page, "BACKING")).toHaveText("HAND");
     await expect(who(page, "VOX 1")).toHaveCount(0);
-    await expect(page.locator('[data-testid="move"].now')).toHaveText("1:41BACKING0.0 → +3.0HAND");
     await expect(page.getByTestId("wall")).toHaveText(/ · 10:06:(1[789]|2\d)$/);
     // A mic at its input, below and at its target; the backing after its fader.
     const loud = (label: string) => strip(page, label).getByTestId("lufs");
@@ -497,7 +415,7 @@ test.describe("The recordings' page", () => {
     await seek(page, 130);
     await expect(db(page, "VOX 3")).toHaveText("−4.0");
     await expect(who(page, "VOX 3")).toHaveCount(0);
-    await expect(page.getByTestId("move")).toHaveCount(5);
+    await expect(page.getByTestId("change").filter({ hasText: "VOX 3" })).toHaveCount(0);
     // A mute, and open again.
     const muted = strip(page, "VOX 5").getByTestId("mute");
     await seek(page, 152);
@@ -678,25 +596,130 @@ test.describe("The recordings' page", () => {
     await expect(page.getByTestId("song-title")).toHaveText("031 Morning Light");
   });
 
-  test("says what may have made the sound", async ({ page }) => {
+  test("says what the engineer changed, and plays from there", async ({ page }) => {
     await openRiver(page);
-    await expect(page.getByTestId("move")).toHaveText([
-      "0:13VOX 40.0 → −2.0HAND",
-      "0:45REVERB−∞ → −6.0RULE",
-      "1:22VOX 20.0 → −8.0HAND",
-      "1:41BACKING0.0 → +3.0HAND",
-      "2:49VOX 2−8.0 → −3.0HAND",
+    const changes = page.getByTestId("change");
+    await expect(changes).toHaveText([
+      /^VOX 2\s*8 dB quieter from 1:22 to 3:37$/,
+      /^VOX 4\s*2 dB quieter the whole song$/,
+      /^VOX 5\s*muted from 2:30 to 2:40$/,
+      /^BACKING\s*3 dB louder from 1:41 to 3:37$/,
     ]);
-    const causes = page.getByTestId("cause");
-    await expect(causes.nth(0)).toHaveText(/^MICS AT THE INPUT\s*VOX 2 5 dB LOW\s*· VOX 3 4 dB LOW\s*· VOX 5 6 dB LOW\s*VOX 1, VOX 4 on target$/);
-    await expect(causes.nth(1)).toHaveText(/^BACKING TRACKS\s*2 dB LOUDER than in the other songs\s*before the fader$/);
-    await expect(causes.nth(2)).toHaveText(/^ENGINEER'S FADERS\s*VOX 2 −8 dB\s*· BACKING \+3 dB\s*· VOX 4 −2 dB\s*the rest at 0: the automation alone$/);
-    // A day nobody measured says so.
+    await expect(page.getByTestId("said")).toHaveText([
+      "All other faders stayed where the automation has them.",
+      "Microphones of VOX 2, VOX 3 and VOX 5 came in 4 to 6 dB too quiet that day.",
+      "The backing tracks came in 2 dB louder than in the other songs.",
+    ]);
+    // Each begins at its mark over the wave.
+    await expect(page.getByTestId("dot")).toHaveCount(4);
+    // A tap on the words plays from where the change begins, one on its way
+    // through the song from the place under it.
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "false");
+    await changes.nth(3).locator("em").click();
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+    await expect(page.getByTestId("time")).toHaveText(/^1:4[1-4]$/);
+    const way = changes.nth(0).getByTestId("way");
+    const box = (await way.boundingBox())!;
+    await way.click({ position: { x: (box.width * 180) / RIVER_S, y: box.height / 2 } });
+    await expect(page.getByTestId("time")).toHaveText(/^3:0[0-3]$/);
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+    // The cursor on every way stands where the wave's does.
+    const u = (await way.locator("u").boundingBox())!;
+    expect(Math.abs(u.x - (box.x + (box.width * 181) / RIVER_S))).toBeLessThan(box.width / 40);
+    // A song nobody touched.
     await page.getByTestId("day-older").click();
     await expect(page.getByTestId("song-title")).toHaveText("072 Open Sky");
-    await expect(page.getByTestId("no-moves")).toBeVisible();
-    await expect(causes.nth(0)).toHaveText(/no mic was measured that day$/);
-    await expect(causes.nth(1)).toHaveText(/no loudness of them is known that day$/);
+    await expect(page.getByTestId("said")).toHaveText(["Nothing: the automation alone."]);
+    await expect(changes).toHaveCount(0);
+    await expect(page.getByTestId("dot")).toHaveCount(0);
+  });
+
+  test.describe("with the faders somebody wants", () => {
+    const strips = (page: Page) => page.getByTestId("review-strips").getByTestId("strip");
+    const ALL = ["VOX 1", "VOX 2", "VOX 3", "VOX 4", "VOX 5", "VOCALS", "BAND", "BACKING", "REVERB", "PA"];
+    const without = (...gone: string[]) => ALL.filter((label) => !gone.includes(label));
+    const labels = (page: Page) => strips(page).evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.label));
+    const cross = (page: Page, label: string) => page.locator(".slot").filter({ has: strip(page, label) }).getByTestId("hide");
+    const back = (page: Page) => page.getByTestId("unhide");
+
+    test.beforeEach(({ page }) => openRiver(page));
+
+    /** The hub keeps the choice for everybody: the tests after these want every fader, whatever one left. */
+    test.afterEach(showAll);
+
+    test("hides and shows them for every page and recording", async ({ page, context }) => {
+      const key = page.getByTestId("choose");
+      await expect(key).toHaveText("FADERS");
+      // Only what can be heard on the recording is there to be chosen.
+      expect(await labels(page)).toEqual(ALL);
+      await expect(page.getByTestId("hide")).toHaveCount(0);
+      await expect(page.getByTestId("hidden")).toBeHidden();
+      await key.click();
+      await expect(key).toHaveText("DONE");
+      await expect(page.getByTestId("hide")).toHaveCount(10);
+      await expect(back(page)).toHaveCount(0);
+      for (const label of ["BAND", "REVERB", "PA"]) await cross(page, label).click();
+      expect(await labels(page)).toEqual(without("BAND", "REVERB", "PA"));
+      await expect(back(page)).toHaveText(["+BAND", "+REVERB", "+PA"]);
+      await back(page).nth(1).click();
+      expect(await labels(page)).toEqual(without("BAND", "PA"));
+      await key.click();
+      await expect(key).toHaveText("FADERS");
+      await expect(page.getByTestId("hidden")).toBeHidden();
+      await expect(page.getByTestId("hide")).toHaveCount(0);
+      // What is left stands and moves as before.
+      await seek(page, 105);
+      await expect(db(page, "VOX 2")).toHaveText("−8.0");
+      await expect(who(page, "REVERB")).toHaveText("RULE");
+      // Another song, and another page.
+      await page.getByTestId("song").nth(7).click();
+      await expect(page.getByTestId("song-title")).toHaveText("144 New Day");
+      await expect(strips(page)).toHaveCount(8);
+      const other = await context.newPage();
+      await other.goto("/review");
+      await expect(strips(other)).toHaveCount(8);
+      expect(await labels(other)).toEqual(without("BAND", "PA"));
+      // One that comes back stands where the song is.
+      await other.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
+      await expect(other.getByTestId("song-title")).toHaveText("118 River Song");
+      await expect(strips(other)).toHaveCount(8);
+      await seek(other, 64);
+      await other.getByTestId("choose").click();
+      await other.getByTestId("unhide").filter({ hasText: "PA" }).click();
+      await expect(db(other, "PA")).toHaveText("−6.0");
+      await other.getByTestId("choose").click();
+      await expect(other.getByTestId("choose")).toHaveText("FADERS");
+      await other.close();
+    });
+
+    test("a hidden fader's changes are told too", async ({ page }) => {
+      await page.getByTestId("choose").click();
+      await cross(page, "BACKING").click();
+      await page.getByTestId("choose").click();
+      await expect(strips(page)).toHaveCount(9);
+      await expect(page.getByTestId("change").filter({ hasText: "BACKING" })).toHaveCount(1);
+    });
+
+    test.describe("and a hub that does not keep the choice", () => {
+      test.use({ allowedConsole: [{ text: /^Failed to load resource: /, url: /\/api\/review\/view/ }] });
+
+      test("the page says so, and DONE sends it again", async ({ page }) => {
+        const refuse = { status: 500, json: { code: "WRITE_FAILED", message: "the choice could not be kept" } };
+        await page.route("**/api/review/view", (route) => route.fulfill(refuse));
+        const key = page.getByTestId("choose");
+        await key.click();
+        await cross(page, "BAND").click();
+        await key.click();
+        await expect(page.getByTestId("review-note")).toHaveText("The choice could not be kept, press DONE again");
+        await expect(key).toHaveText("DONE");
+        await expect(back(page)).toHaveText(["+BAND"]);
+        await page.unroute("**/api/review/view");
+        await key.click();
+        await expect(key).toHaveText("FADERS");
+        await expect(page.getByTestId("review-note")).toHaveCount(0);
+        await expect(strips(page)).toHaveCount(9);
+      });
+    });
   });
 
   test.describe("whose sound does not come", () => {
@@ -768,7 +791,7 @@ test.describe("The recordings' page", () => {
       const page_ = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
       expect(page_[0]).toBeLessThanOrEqual(page_[1]);
       const tops = [];
-      for (const id of ["songs", "play", "wave", "review-strips", "moves"]) {
+      for (const id of ["songs", "play", "wave", "review-strips", "changed"]) {
         const box = (await page.getByTestId(id).boundingBox())!;
         expect(box.x, id).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width, id).toBeLessThanOrEqual(390);
@@ -787,7 +810,7 @@ test.describe("The recordings' page", () => {
       // The page scrolls to its end.
       await page.getByTestId("version").scrollIntoViewIfNeeded();
       await expect(page.getByTestId("version")).toBeInViewport();
-      await expect(page.getByTestId("cause").nth(2)).toBeInViewport();
+      await expect(page.getByTestId("said").last()).toBeInViewport();
     });
   });
 });

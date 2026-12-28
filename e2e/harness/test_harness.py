@@ -212,13 +212,18 @@ class HarnessTest(unittest.TestCase):
             self.assertEqual((status, told["review"], len(told["days"])), (200, True, 2))
             with open(config, encoding="utf-8") as f:
                 self.assertEqual(f.read(), whole + review_files.config(self.data))
+            # #344: the hall comes with what tells whether it is quiet.
+            self.post("/hub/review", {"on": True, "hall": True})
+            with open(config, encoding="utf-8") as f:
+                hall = review_files.config(self.data, True)
+                self.assertEqual(f.read(), whole + hall + harness.HAPPENING_TABLE)
             with self.assertRaises(harness.BadRequest):
                 self.post("/hub/review", {})
         finally:
             told = self.post("/hub/review", {"on": False})
             self.harness.hub = None
         self.assertEqual(told, (200, {"review": False, "days": []}))
-        self.assertEqual(wrote, [True, False])
+        self.assertEqual(wrote, [True, True, False])
         with open(config, encoding="utf-8") as f:
             self.assertEqual(f.read(), whole)
         self.assertEqual(self.post("/hub/review", {"on": True})[0], 404, "no hub in this test")
@@ -693,12 +698,30 @@ class HarnessTest(unittest.TestCase):
         wanted = [takes["switch"], *(name for p in takes["pairs"] for name in p.values())]
         self.assertEqual(sorted(wanted), sorted(names))
 
+    def test_the_halls_track_is_one_of_the_hall_site(self):
+        # #344: else the hub has nowhere to put a recording.
+        review = tomllib.loads(review_files.config("/data", True))["review"]
+        with open(harness.SITES["hall"], encoding="utf-8") as f:
+            names = [t["name"] for t in json.load(f)["tracks"]]
+        self.assertEqual(names.count(review["hall"]), 1)
+        # And the tap's Live is not the one of the songs: the hub refuses that.
+        self.assertEqual((review["instance"], review["songs"]), ("master", "band"))
+
     def test_the_happening_table_comes_last(self):
         # #334.
         base = harness.hub_config(8480, 1, 2)
         text = harness.hub_config(8480, 1, 2, happening=True)
         self.assertEqual(text, base + harness.HAPPENING_TABLE)
         self.assertEqual(tomllib.loads(text)["happening"]["songs"], "band")
+
+    def test_the_lock_table_names_both_sets_locks(self):
+        # #346.
+        base = harness.hub_config(8480, 1, 2)
+        text = harness.hub_config(8480, 1, 2, lock="http://127.0.0.1:5/api/locks")
+        lock = tomllib.loads(text.removeprefix(base))["lock"]
+        self.assertEqual(lock["url"], "http://127.0.0.1:5/api/locks")
+        ids = {s["instance"]: s["id"] for s in lock["sets"]}
+        self.assertEqual(ids, {"band": "band-live", "master": "master-live"})
 
     def test_a_switch_names_a_layout_code(self):
         self.assertEqual(harness.code_of({"code": "api-video"}), "api-video")
@@ -1101,6 +1124,22 @@ class FakeIemRoutes(unittest.TestCase):
         finally:
             self.assertEqual(self.harness.set_happening(False), False)
         self.assertEqual(self.config(), whole)
+
+    def test_the_lock_table_comes_with_its_server_and_goes_with_it(self):
+        # #346: off until a test asks for it (here no hub runs).
+        whole = self.config()
+        self.assertNotIn("[lock]", whole)
+        try:
+            url = self.harness.set_lock(True)
+            self.assertEqual(self.config(), whole + harness.lock_table(url))
+            with urllib.request.urlopen(url, timeout=5) as answer:
+                states = [lock["state"] for lock in json.load(answer)["locks"]]
+            self.assertEqual(states, ["free", "free"])
+        finally:
+            self.assertEqual(self.harness.set_lock(False), None)
+        self.assertEqual(self.config(), whole)
+        with self.assertRaises(OSError):
+            urllib.request.urlopen(url, timeout=5)
 
     def test_the_iem_table_goes_and_comes_back_with_the_rest_kept(self):
         whole = self.config()

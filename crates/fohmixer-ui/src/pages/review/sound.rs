@@ -9,9 +9,9 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AudioContext, GainNode, HtmlAudioElement, HtmlMediaElement, MediaError};
 
-use crate::behave::review::heard::Heard;
 use crate::behave::review::show;
 use crate::dom;
+use fohmixer_proto::review::heard::Heard;
 
 /// How fast the gain follows, seconds: a mute without a click.
 const FOLLOW_S: f64 = 0.015;
@@ -186,6 +186,17 @@ impl Sound {
                 inner.goes_to_begin();
             }
         });
+    }
+
+    /// Plays from `t`, in the press itself.
+    pub fn play_from(self, t: u64) {
+        self.seek(t);
+        let plays = self
+            .inner
+            .try_with_value(|inner| inner.as_ref().is_some_and(Inner::plays));
+        if plays == Some(false) {
+            self.toggle();
+        }
     }
 
     /// As loud as it was in the hall at the player's place.

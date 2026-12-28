@@ -79,11 +79,15 @@ mod claps;
 #[path = "router/deck.rs"]
 mod deck;
 mod eq;
+#[path = "router/hall.rs"]
+mod hall;
 #[path = "router/happening.rs"]
 mod happening;
 mod iem;
 #[path = "router/links.rs"]
 mod links;
+#[path = "router/lock.rs"]
+mod lock;
 #[path = "router/lufs.rs"]
 mod lufs;
 mod markers;
@@ -127,6 +131,7 @@ mod stop_tests;
 mod unfold;
 
 pub use claps::{CLAPS_CLIENT, ClapsSetup};
+pub use hall::HallMsg;
 pub use lufs::LUFS_TICK;
 pub(crate) use lufs::lufs_ticks;
 pub use review::REVIEW_CLIENT;
@@ -420,6 +425,10 @@ pub enum RouterMsg {
     AbleSetLink {
         online: bool,
     },
+    /// Who works in the Ableton sets changed (#346).
+    Lock {
+        view: fohmixer_proto::lock::LockView,
+    },
     /// News of the hub's link to Presenter (#90, the stage tab).
     PresenterLink {
         event: crate::presenter::link::LinkEvent,
@@ -711,6 +720,9 @@ pub enum RouterMsg {
     Takes(takes::TakesMsg),
     /// The recording of the band's mix is told what is new (#320).
     ReviewTick,
+    /// A recording played in the hall (#344): its own messages, a page's
+    /// `hall` too.
+    Hall(hall::HallMsg),
     /// The input trims' own messages (#319), a page's `set_trim` too.
     Trim(trim::TrimMsg),
     /// The claps' tick (#220): the device's words again.
@@ -772,6 +784,9 @@ pub struct RouterStatus {
     pub takes: Option<fohmixer_proto::takes::TakesStatus>,
     /// What goes on in the hall (#334); none without `[happening]`.
     pub happening: Option<fohmixer_proto::happening::HappeningStatus>,
+    /// The recording played in the hall (#344); none without `[review]`
+    /// `hall`.
+    pub hall: Option<fohmixer_proto::review::hall::HallState>,
     pub clients: usize,
     pub unresolved: Vec<Unresolved>,
 }
@@ -865,6 +880,11 @@ pub struct Router {
     review: Option<review::ReviewIo>,
     /// What goes on in the hall (#334); none without `[happening]`.
     happening: Option<happening::HappeningIo>,
+    /// Who works in the Ableton sets (#346); none without `[lock]`.
+    lock: Option<fohmixer_proto::lock::LockView>,
+    /// A recording played in the hall (#344); none without `[review]`
+    /// `hall`.
+    hall: Option<hall::HallIo>,
     /// The mics' input trims and their verdicts (#319).
     trim: trim::TrimIo,
     /// Every instance's transport (#104, D18), by instance.
@@ -1003,6 +1023,8 @@ impl Router {
             takes: None,
             review: None,
             happening: None,
+            lock: None,
+            hall: None,
             trim: trim::TrimIo::default(),
             state,
             transport,
@@ -1101,6 +1123,8 @@ impl Router {
                 self.marks_attach::<fohmixer_proto::mute_guards::MuteGuardsDoc>(&outbox);
                 self.scenes_attach(&outbox);
                 self.happening_attach(&outbox);
+                self.lock_attach(&outbox);
+                self.hall_attach(client, &outbox);
                 self.claps_attach(&outbox);
                 if self.layout_rev > 0 {
                     outbox.layout(self.layout_rev);
@@ -1256,6 +1280,7 @@ impl Router {
                 self.lan.remove(&client);
                 self.roles.remove(&client);
                 self.places.left(client);
+                self.hall_gone(client);
                 for setter in self.setters.values_mut() {
                     setter.drop_client(client);
                 }
@@ -1290,6 +1315,7 @@ impl Router {
                 self.scenes_watch();
                 self.claps_layout(claps);
                 self.review_layout(review);
+                self.hall_strip();
                 let actions = self.unfold.set_strips(strips);
                 self.unfold_apply(actions);
                 self.names.set_targets(targets);
@@ -1345,6 +1371,7 @@ impl Router {
                     claps: self.claps_status(std::time::Instant::now()),
                     takes: self.takes_status(),
                     happening: self.happening_status(),
+                    hall: self.hall_status(),
                     clients: self.clients.len(),
                     unresolved: self.names.unresolved(),
                 });
@@ -1375,11 +1402,13 @@ impl Router {
             RouterMsg::Heard { client } => {
                 self.deck_heard(client);
                 self.eq_heard(client);
+                self.hall_heard(client);
             }
             RouterMsg::Deck { event } => self.deck_event(event),
             RouterMsg::Tick => {
                 self.deck_tick();
                 self.eq_tick();
+                self.hall_tick();
             }
             RouterMsg::EqList { client, binding } => self.eq_list(client, binding),
             RouterMsg::EqListed {
@@ -1422,6 +1451,7 @@ impl Router {
             } => self.eq_closed(&key, session, outcome),
             RouterMsg::EqWorker { event } => self.eq_worker(event),
             RouterMsg::AbleSetLink { online } => self.ableset_link(online),
+            RouterMsg::Lock { view } => self.lock_told(view),
             RouterMsg::PresenterLink { event } => self.presenter_link(event),
             RouterMsg::PresenterSwitch { client, code, seq } => {
                 self.presenter_switch(client, code, seq);
@@ -1598,6 +1628,7 @@ impl Router {
             RouterMsg::ClapsHello { hello } => self.claps_hello(hello, std::time::Instant::now()),
             RouterMsg::Takes(msg) => self.takes_msg(msg),
             RouterMsg::ReviewTick => self.review_tick(),
+            RouterMsg::Hall(msg) => self.hall_msg(msg),
             RouterMsg::Trim(msg) => self.trim_msg(msg),
             RouterMsg::ClapsTick => self.claps_tick(std::time::Instant::now()),
             RouterMsg::ClapsListen { addr, error } => self.claps_listen(&addr, error),
@@ -1635,6 +1666,8 @@ impl Router {
                 self.rec_connected(instance);
                 // The vocal takes follow their set (#299).
                 self.takes_connected(instance);
+                // What a hub before left playing in the hall ends (#344).
+                self.hall_connected(instance);
                 // The mics' input trims are found in the set (#319).
                 self.trim_connected(instance);
                 // The pages wait for the strips' places (#329).
@@ -1688,6 +1721,7 @@ impl Router {
                 self.takes_offline(instance);
                 self.trim_offline(instance);
                 self.review_offline(instance);
+                self.hall_offline(instance);
                 // The recording watch reads the takes: after them.
                 self.rec_offline(instance);
                 self.places.end(instance);
@@ -1897,6 +1931,7 @@ impl Router {
         fields["instance"] = json!(instance);
         tracing::info!(instance = %instance, playing, "the transport {}", if playing { "started" } else { "stopped" });
         self.io.events.record("transport", fields);
+        self.hall_transport(&instance, Some(playing));
         if self
             .stage_target
             .as_ref()
@@ -1925,6 +1960,7 @@ impl Router {
         self.io
             .events
             .record("transport", json!({"instance": instance, "error": error}));
+        self.hall_transport(&instance, None);
         self.reverb_transport_lost(&instance);
         self.autotune_transport_lost(&instance);
         self.claps_transport(&instance, None);
@@ -2180,6 +2216,7 @@ impl Router {
             self.takes_lists();
             // The recording's tracks found and its strips named again (#320).
             self.review_lists();
+            self.hall_strip();
         }
         self.review_values(review_items);
         for item in lufs_items {

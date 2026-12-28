@@ -100,6 +100,11 @@
 //! backing = "BACKING"    # the backing tracks' strip by its label, with a
 //!                        # LUFS device on its track; without it the review
 //!                        # does not say how loud they were
+//! hall = "Hall Play"     # a track of `instance` that plays a recording in
+//!                        # the hall (#344): made by hand, it goes where the
+//!                        # band comes in, and only the hub uses its first
+//!                        # slot; without it the review has no PA key; needs
+//!                        # [happening]
 //!
 //! # What goes on in the hall (#334), optional, written by hand: it tells
 //! # who mixes the stream whether somebody speaks or the band plays
@@ -108,6 +113,13 @@
 //! speech = [{ instance = "mbc", label = "Hand1" }]
 //! music = [{ instance = "band", label = "PA BAND" }]
 //! songs = "band"         # the Live set with the transport and the songs
+//!
+//! # Who works in the Ableton sets (#346), optional: dcontroller's locks. The
+//! # page gets its LOCK key; our own tools take the lock by this table too.
+//! [lock]
+//! url = "https://rig.example.org/api/locks"
+//! who = "owner/repo"     # our tools' name there
+//! sets = [{ instance = "band", id = "band-live" }]  # a set and its lock
 //! ```
 //!
 //! Every key is optional; a missing file is the defaults. `allowed_hosts`
@@ -579,6 +591,16 @@ pub struct ReviewCfg {
     /// were before their fader. None: it says nothing of them.
     #[serde(default)]
     pub backing: Option<String>,
+    /// The track of `instance` that plays a recording in the hall (#344),
+    /// by its name: silent when idle, sent where the band comes in, its
+    /// first slot the hub's own. None: the review's page has no PA key.
+    #[serde(default)]
+    pub hall: Option<String>,
+    /// The strips of the songs' Live set that never reach the hall (the
+    /// stream's own reverb), by their labels: the review's page has none of
+    /// them, for nobody hears them on a recording (#344).
+    #[serde(default)]
+    pub unheard: Vec<String>,
 }
 
 /// A track of `[review]` `path`: its Live instance and its name.
@@ -608,6 +630,47 @@ pub struct HappeningCfg {
 pub struct HappeningStripCfg {
     pub instance: String,
     pub label: String,
+}
+
+/// `[lock]` (#346): the locks of the Ableton sets, which dcontroller keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LockCfg {
+    /// Its address, up to `/api/locks`.
+    pub url: String,
+    /// The name our tools take a lock with (`tools/live-lock` reads it): the
+    /// hub presses only for a person.
+    pub who: String,
+    pub sets: Vec<LockSetCfg>,
+}
+
+/// A set of `[lock]`: its Live instance and dcontroller's id of its lock.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LockSetCfg {
+    pub instance: String,
+    pub id: String,
+}
+
+impl LockCfg {
+    fn validate(&self, instances: &[InstanceCfg]) -> anyhow::Result<()> {
+        if !url_allowed(&self.url) {
+            bail!("[lock] url {:?}: an https URL", self.url);
+        }
+        if self.who.is_empty() || self.sets.is_empty() {
+            bail!("[lock] needs who and at least one of sets");
+        }
+        let mut seen = HashSet::new();
+        for set in &self.sets {
+            if !instances.iter().any(|i| i.name == set.instance) {
+                bail!("[lock] {:?} is none of the instances", set.instance);
+            }
+            if set.id.is_empty() || !seen.insert(&set.id) || !seen.insert(&set.instance) {
+                bail!("[lock] {:?}: one id for each set", set.id);
+            }
+        }
+        Ok(())
+    }
 }
 
 impl HappeningCfg {
@@ -667,6 +730,30 @@ impl ReviewCfg {
             max_bytes: u64::from(self.max_gb) * GB,
             min_free_bytes: u64::from(self.min_free_gb) * GB,
         }
+    }
+
+    /// The hall's track; `happening`: the hub knows whether the hall is
+    /// quiet.
+    fn validate_hall(&self, happening: bool) -> anyhow::Result<()> {
+        let Some(hall) = &self.hall else {
+            return Ok(());
+        };
+        if hall.trim().is_empty() {
+            bail!("[review] hall: a track's name is needed");
+        }
+        // Its clips are stopped and deleted.
+        let in_way = |way: &ReviewWayCfg| way.instance == self.instance && way.track == *hall;
+        if self.path.iter().any(in_way) {
+            bail!("[review] hall: {hall:?} is on the mix's own way, it needs a track of its own");
+        }
+        // Playing it starts its set's transport, and the band's ends it.
+        if self.instance == self.songs {
+            bail!("[review] hall: the songs' Live set cannot play it");
+        }
+        if !happening {
+            bail!("[review] hall needs [happening], which tells whether the hall is quiet");
+        }
+        Ok(())
     }
 
     fn validate(&self, instances: &[InstanceCfg], listen: &ListenCfg) -> anyhow::Result<()> {
@@ -1024,6 +1111,9 @@ pub struct Config {
     /// What goes on in the hall (#334); none: nobody is told.
     #[serde(default)]
     pub happening: Option<HappeningCfg>,
+    /// The locks of the Ableton sets (#346).
+    #[serde(default)]
+    pub lock: Option<LockCfg>,
     /// AUTOTUNE's wait at a play start (#190); none without the table.
     #[serde(default)]
     pub autotune: AutotuneCfg,
@@ -1063,6 +1153,7 @@ impl Config {
             takes: None,
             review: None,
             happening: None,
+            lock: None,
             autotune: AutotuneCfg::default(),
             link: None,
             tray: None,
@@ -1152,9 +1243,13 @@ impl Config {
         }
         if let Some(review) = &self.review {
             review.validate(&self.instances, &self.listen)?;
+            review.validate_hall(self.happening.is_some())?;
         }
         if let Some(happening) = &self.happening {
             happening.validate(&self.instances, &self.lufs)?;
+        }
+        if let Some(lock) = &self.lock {
+            lock.validate(&self.instances)?;
         }
         if self.autotune.engage_delay_ms > MAX_ENGAGE_DELAY_MS {
             bail!(
@@ -1166,6 +1261,11 @@ impl Config {
             bail!("[eq] backend \"windows\" runs on Windows only");
         }
         self.validate_remote()
+    }
+
+    /// Whether a recording can be played in the hall (#344).
+    pub fn hall(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.hall.is_some())
     }
 
     /// The Pro-Q 4 screen's backend (#71 PR E): `[eq]`'s, else the
@@ -2461,6 +2561,8 @@ folder = '{}'
                 ServiceTime::new(Weekday::Thursday, 19, 0),
             ],
             backing: None,
+            hall: None,
+            unheard: Vec::new(),
         };
         assert_eq!(review(""), Some(plain.clone()));
         assert_eq!(plain.tap(), Some(1));
@@ -2474,10 +2576,12 @@ folder = '{}'
             (other.keep_days, other.max_gb, other.min_free_gb),
             (30, 5, 0)
         );
-        let named = review("services = [\"sat 18:30\"]\nbacking = \"BACKING\"").unwrap();
+        let named = "services = [\"sat 18:30\"]\nbacking = \"BACKING\"\nunheard = [\"AIR\"]";
+        let named = review(named).unwrap();
         let saturday = ServiceTime::new(Weekday::Saturday, 18, 30);
         assert_eq!(named.services, [saturday]);
         assert_eq!(named.backing.as_deref(), Some("BACKING"));
+        assert_eq!(named.unheard, ["AIR"]);
         assert_eq!(review("services = []").unwrap().services, []);
     }
 
@@ -2552,12 +2656,75 @@ folder = '{}'
         }
     }
 
+    const LOCK: &str = r#"[lock]
+url = "https://rig.example.org/api/locks"
+who = "band/mixer"
+sets = [{ instance = "band", id = "band-live" }, { instance = "master", id = "master-live" }]
+"#;
+
+    #[test]
+    fn the_sets_locks_by_their_instance() {
+        let lock = Config::parse(LOCK, &data()).unwrap().lock.unwrap();
+        assert_eq!(lock.url, "https://rig.example.org/api/locks");
+        assert_eq!(lock.who, "band/mixer");
+        let sets: Vec<(&str, &str)> = lock
+            .sets
+            .iter()
+            .map(|set| (set.instance.as_str(), set.id.as_str()))
+            .collect();
+        assert_eq!(sets, [("band", "band-live"), ("master", "master-live")]);
+        assert_eq!(Config::parse("", &data()).unwrap().lock, None);
+        for (was, new, says) in [
+            ("https://", "http://", "[lock] url"),
+            ("band/mixer", "", "[lock] needs who"),
+            ("\"band\"", "\"x\"", "[lock] \"x\" is none"),
+            ("\"master\"", "\"band\"", "one id for each set"),
+            ("master-live", "band-live", "one id for each set"),
+            ("master-live", "", "one id for each set"),
+            ("who =", "name =", "unknown field `name`"),
+            (
+                "sets = [{ instance = \"band\", id = \"band-live\" }, { instance = \"master\", id = \"master-live\" }]",
+                "sets = []",
+                "at least one of sets",
+            ),
+        ] {
+            let error = Config::parse(&LOCK.replace(was, new), &data()).unwrap_err();
+            let error = format!("{error:#}");
+            assert!(error.contains(says), "{new}: {error}");
+        }
+    }
+
     /// `[happening]` (#334) on the default instances.
     const HAPPENING: &str = r#"[happening]
 speech = [{ instance = "master", label = "Hand1" }]
 music = [{ instance = "band", label = "PA BAND" }]
 songs = "band"
 "#;
+
+    #[test]
+    fn a_recording_is_played_in_the_hall_from_a_track_of_its_own() {
+        let parse = |text: String| Config::parse(&text, &data());
+        let hall = |name: &str| format!("{}{HAPPENING}", review_text(&format!("hall = {name:?}")));
+        let config = parse(hall("Hall Play")).unwrap();
+        assert!(config.hall());
+        let review = config.review.unwrap();
+        assert_eq!(review.hall.as_deref(), Some("Hall Play"));
+        assert!(!parse(review_text("")).unwrap().hall());
+        assert!(!Config::defaults(&data()).hall());
+        // A track of the band's Live may have the same name.
+        assert!(parse(hall("To Hall")).unwrap().hall());
+        let one_live =
+            hall("Hall Play").replace("songs = \"band\"\nfolder", "songs = \"master\"\nfolder");
+        for (text, says) in [
+            (hall(" "), "[review] hall: a track's name"),
+            (hall("Band In"), "is on the mix's own way"),
+            (one_live, "the songs' Live set cannot play it"),
+            (review_text("hall = \"Hall Play\""), "needs [happening]"),
+        ] {
+            let error = format!("{:#}", parse(text).unwrap_err());
+            assert!(error.contains(says), "{error}");
+        }
+    }
 
     #[test]
     fn what_goes_on_is_told_from_the_strips_named() {

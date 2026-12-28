@@ -12,15 +12,20 @@
 //! or UTC ms (`started_ms`), places are beats of the arrangement.
 //!
 //! A hub that went down in the middle leaves a last line cut off: a reader
-//! drops a line that does not parse. [`history::History`] is that reader;
-//! [`reads`] is what the hub tells the review's page.
+//! drops a line that does not parse. [`history::History`] is that reader,
+//! [`heard`] how loud its sound was in the hall; [`reads`] is what the hub
+//! tells the review's page, [`view`] what that page leaves out, [`hall`] the
+//! words of playing one in the hall.
 
 use serde::{Deserialize, Serialize};
 
 use crate::layout::StripKind;
 
+pub mod hall;
+pub mod heard;
 pub mod history;
 pub mod reads;
+pub mod view;
 
 /// The version of the files' words.
 pub const REVIEW_FORMAT: u32 = 1;

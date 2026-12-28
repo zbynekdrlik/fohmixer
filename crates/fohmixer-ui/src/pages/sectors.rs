@@ -41,6 +41,7 @@ use crate::arrange::sectors::{SectorArrangement, SectorCell, WindowKey, arrange_
 use crate::arrange::{Arrangement, LineKey, METRICS, Shift, Sides, narrow};
 use crate::behave::arrange_drag::{Arrange, ArrangeEnd, arrange_note};
 use crate::binding::sectors::{Picks, pool_controls, sector_instances, sector_side};
+use crate::components::lock::LockKey;
 use crate::components::stream_lufs::stream_readouts;
 use crate::components::{ControlView, owns_touches};
 use crate::dom;
@@ -328,7 +329,7 @@ pub(crate) fn SectorsView(page: Page, global: Vec<Control>) -> impl IntoView {
                     />
                 </div>
                 <div class="rail" data-testid="rail" node_ref=rail_ref>
-                    <div class="rail-main">{rail}</div>
+                    <div class="rail-main">{rail} <LockKey /></div>
                     <StageMini rail=rail_ref />
                     <div class="rail-foot">{global}</div>
                 </div>

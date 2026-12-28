@@ -31,6 +31,10 @@ pub const LISTED_MS: u64 = 20_000;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewDays {
     pub days: Vec<String>,
+    /// The hub can play a recording in the hall (#344, `[review]` `hall`):
+    /// the page has its PA key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hall: bool,
 }
 
 /// Which part of its day a song belongs to.
@@ -98,5 +102,9 @@ pub struct ReviewLook {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReviewLooks {
     pub law: FaderLaw,
+    /// The songs' Live set: its strips are heard on a recording, but for
+    /// those labelled in `unheard` (`[review]`).
+    pub songs: String,
+    pub unheard: Vec<String>,
     pub strips: Vec<ReviewLook>,
 }

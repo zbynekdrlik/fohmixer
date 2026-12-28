@@ -8,8 +8,9 @@
 //!
 //! Touch-idle (PR 2b): the link's tick makes a page left untouched for the
 //! layout's `idle_after_s` Idle (`tick_idle`; absent or 0: never, the
-//! default), unless a finger is down, the Pro-Q 4 screen is open or an
-//! input on its editor is not shown yet (`behave::idle::holds`). A
+//! default), unless a finger is down, the Pro-Q 4 screen is open, an input
+//! on its editor is not shown yet or the page plays a recording in the hall
+//! (`behave::idle::holds`). A
 //! capture-phase, passive `pointerdown` listener on the window (`touched`)
 //! wakes it before any control sees the touch: the control's own handler
 //! then runs on a page already awake, its frame loop at full rate.
@@ -118,7 +119,8 @@ impl LiveStore {
     /// Touch-idle's tick (from the link's tick): the layout's
     /// `idle_after_s`, read untracked so a new layout counts from the next
     /// tick, and whether something holds the page Active (a finger down,
-    /// the open Pro-Q 4 screen, an input on its editor not shown yet).
+    /// the open Pro-Q 4 screen, an input on its editor not shown yet, a
+    /// recording in the hall).
     pub(super) fn tick_idle(self) {
         let setting = self
             .layout
@@ -128,7 +130,12 @@ impl LiveStore {
             .inner
             .try_with_value(|i| i.eq_frames.is_some())
             .unwrap_or(false);
-        let held = idle::holds(diag::finger_down(), eq_open, self.eq_caught_up());
+        let held = idle::holds(
+            diag::finger_down(),
+            eq_open,
+            self.eq_caught_up(),
+            self.holds_hall(),
+        );
         let now = dom::epoch_now();
         let turn = self
             .inner

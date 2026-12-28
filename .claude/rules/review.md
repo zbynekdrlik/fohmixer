@@ -4,9 +4,14 @@ paths:
   - "crates/fohmixer-hub/src/review/**"
   - "crates/fohmixer-hub/src/router/review.rs"
   - "crates/fohmixer-hub/src/router/review/**"
+  - "crates/fohmixer-hub/src/router/hall.rs"
+  - "crates/fohmixer-hub/src/router/hall/**"
+  - "crates/fohmixer-hub/src/rules/hall.rs"
+  - "crates/fohmixer-hub/src/rules/hall/**"
   - "crates/fohmixer-hub/src/routes/review.rs"
   - "crates/fohmixer-hub/src/listen/slots.rs"
   - "crates/fohmixer-hub/src/listen/slots/**"
+  - "crates/fohmixer-hub/tests/it/hall.rs"
   - "crates/fohmixer-hub/tests/it/review.rs"
   - "crates/fohmixer-hub/tests/it/review_reads.rs"
   - "crates/fohmixer-proto/src/review.rs"
@@ -17,6 +22,7 @@ paths:
   - "crates/fohmixer-ui/src/behave/review/**"
   - "crates/fohmixer-ui/src/pages/review.rs"
   - "crates/fohmixer-ui/src/pages/review/**"
+  - "crates/fohmixer-ui/src/store/live/hall.rs"
   - "crates/fohmixer-ui/src/store/live/review.rs"
   - "e2e/harness/review_files.py"
   - "e2e/tests/review.spec.ts"
@@ -38,16 +44,30 @@ What is recorded and when is in the ticket's ROZHODNUTÉ comments of 25.12.2026 
 
 ## The page
 
-`/review`, the owner's approved `docs/mockups/service-review-v2.html`: the same bundle, the hub's `GET /api/review/*` and nothing else. What is not in the code:
+`/review`, the owner's approved `docs/mockups/service-review-v2.html` and, for what it shows of a song, `docs/mockups/review-tidy-v1.html` (#344: the worship leader had far too many faders in view and boxes nobody could read): the same bundle, the hub's `GET /api/review/*` and one `PUT`, the choice of faders; the mixer's socket only while its PA key is on. What is not in the code:
 
+- **One choice of faders for everybody** (#344): `review-view.json` in the hub's data folder names the strips the page leaves out, by Live and label, so it holds for every page, day and song, and a new strip shows until somebody hides it. FADERS opens the choice, DONE sends it.
+- **`unheard = ["<label>"]` of `[review]`** names strips that are on the mix's way but not to be heard on the recording, the reverb that goes to the stream alone: they are never offered, nor told in the overview. The page finds by itself what else is not to be heard: every strip of the band's set counts, of the other Lives only the tracks the mix goes through.
+- **The overview says only what a hand did** and what the band can do something about: a fader away from its 0 dB by 2 dB or more for 5 s or longer (`behave/review/changed.rs`), a hand's mutes, the microphones that came in off their target that day, the backing tracks against the other songs. The automation's own moves and the rules' are not told; a hidden fader's are.
 - **Two keys of `[review]` are the page's:** `services = ["sun 10:00", "thu 19:00"]` (the default; the PC's own local time) tells the rehearsal's songs from the service's: a song that starts more than five minutes before it is the rehearsal's, and a day without a service is one block. `backing = "<label>"` names the strip of the backing tracks; without it, or without a LUFS device on that track, the page says that no loudness of them is known.
 - **It is reached from the mixer** (the owner, 27.12.2026: no PIN of its own): `REVIEW` in the column's list of pages, where the hub has `[review]`, `MIXER` back, both with no reload; or by its address. The engineer's login, no other: 2.4.0 to 2.8.1 had a third one, for which no PIN was ever set. The turn writes no history entry on purpose (`app.rs` `Turn`): on an iPad a swipe from the edge goes back, and faders lie there. It leaves the surface with no reload, so what a page keeps for itself outlives it (the flight recorder, the reports, a key held down): whatever a new store needs clean goes into `LiveStore::stop` or the control's `on_cleanup`.
 - **Nothing it shows is made up.** A recording has no strip's level, so the meters stay empty (the mockup drew them); it has no time signature, so a bar is four beats from the song's locator, and a song in 3/4 or 6/8 counts bars Live does not. A fader whose Live went away stands where it stood, dimmed. The loudness history keeps a year of days (`KEEP_DAYS`), as `[review] keep_days` by default: a recording kept longer loses the numbers beside its faders and the backing tracks' card, the mics' verdict stays. The graph's list of days looks through the newest 15 files only (`LISTED_DAYS`): each is read whole.
 - **Who set a fader is told only since the song began:** the history says nothing of who had set what it starts with.
-- **The strip is the surface's own** (`StripView` with `read_only`), fed by a `LiveStore` that is never started. A new thing on a strip that asks Live for a value shows as waiting here, or needs `read_only`.
+- **The strip is the surface's own** (`StripView` with `read_only`), fed by a `LiveStore` that is never started. A new thing on a strip that asks Live for a value shows as waiting here, or needs `read_only`. The one exception is `NOW`, the PA's own strip while the key is on (`pages/review/hall.rs`): a store of its own, started and stopped with the key, and everything on that strip works.
 - **The gain is on a WebAudio node,** never the player's `volume`, which iPadOS ignores; it follows every fader and mute from the tapped track on. A way above 0 dB is played at 0 dB at its loudest place and everything else by as much lower.
 - **Ogg Opus plays on iOS and iPadOS from 18.4 on.** An older one gets a sentence that says so, no decoder of ours.
 - **Its tests** make their recordings with `e2e/harness/review_files.py` (`POST /hub/review {"on": true}`; the mockup's own service, one steady tone as the sound, so a change of what is heard is the page's gain).
+
+## In the hall (#344)
+
+The PA key of the page, the owner's approved `docs/mockups/review-pa-v1.html`: the open song from the master Live instead of from the page. Who may start it and what ends it: the module doc of `rules/hall.rs`. What is not in the code:
+
+- **The track is made by hand on the PC, once, and saved with the master set:** the name in `[review] hall`, output `Sends Only`, its send to the PA at 0 dB, no device, nothing in its first slot (the hub deletes what it finds there at every connection of that Live). A new track of Live's goes to the main output with that send closed. The key needs `[happening]` too: without it nobody can say that the hall is quiet, and the hub does not start.
+- **How Live's own clip behaves** (measured on the real set, 28.12.2026; SimLive does the same): `create_audio_clip` of a minute of WAV takes 21 ms and gives an unwarped clip whose times are seconds; a fire starts it within 30 ms and starts the set's transport; a jump is `loop_start`, then a fire (33 to 50 ms), while `start_marker` or `move_playing_pos` alone moves nothing; at the file's end the clip stops by itself and the transport runs on; Live writes an `.asd` beside the sound.
+- **The file is 32-bit float** and as loud as the day was, a fader over 0 dB included; the page's own player lowers such a song instead. At the same PA fader the song is as loud as it was then.
+- **Quiet is asked before a start only.** Our own song in the mics is music by #334's rule, so the hub does not ask again while it plays, nor for twelve seconds after it. A mic with no reading counts as silent there as in that rule.
+- **The page must be heard all the time:** a page in the background, a locked iPad or a lost Wi-Fi ends the sound within about two seconds. That is meant.
+- **Its tests:** `POST /hub/review {"on": true, "hall": true}` with the master host on the site `hall`; the hub needs 8 s after its start before it calls the hall quiet.
 
 ## The files
 
@@ -81,3 +101,5 @@ The types are `fohmixer_proto::review`; read and write them through serde, never
 ## On the PC (the main session's)
 
 The proof of the design: dasio's missed and late blocks with the recording off and on over both Lives, a file of 30 minutes within 0.1 s of the clock, a fader moved and heard at the same moment, the place of a known bar against the band's Live, 🎧 on and off without a hole, `/api/status` `review` after it.
+
+Of the hall (#344), first silent (the PA's way muted): the `hall` records of a song played, paused, jumped and ended, the clip's `playing_position` after a jump against the page's time, the slot and the hub's hall folder empty afterwards, dasio's blocks over a long song; then aloud.

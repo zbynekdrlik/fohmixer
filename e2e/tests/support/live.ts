@@ -540,6 +540,9 @@ export class LiveClient {
   rec: any = null;
   /** The hub's last fader sectors (#148: `ServerMsg::Sectors`, `{doc}`, told to every client). */
   sectors: any = null;
+  /** What hears the hub's next words on the hall (#344: `ServerMsg::Hall`). */
+  private hears: ((state: any) => void)[] = [];
+  private holds: ReturnType<typeof setInterval> | undefined;
 
   private constructor(ws: WebSocket) {
     this.ws = ws;
@@ -550,6 +553,7 @@ export class LiveClient {
       if (msg.type === "autotune") this.autotune = msg;
       if (msg.type === "rec") this.rec = msg;
       if (msg.type === "sectors") this.sectors = msg;
+      if (msg.type === "hall") for (const hear of this.hears.splice(0)) hear(msg);
       if ((msg.type === "result" || msg.type === "error") && msg.id && this.waiting.has(msg.id)) {
         this.waiting.get(msg.id)!(msg);
         this.waiting.delete(msg.id);
@@ -631,6 +635,32 @@ export class LiveClient {
 
   setHub(key: string, value: unknown) {
     this.ws.send(JSON.stringify({ type: "set_hub", key, value }));
+  }
+
+  /** Asks for the hall (#344: `HallAsk`); what the hub then says of it. */
+  hall(ask: object): Promise<any> {
+    const said = new Promise((resolve) => this.hears.push(resolve));
+    this.ws.send(JSON.stringify({ type: "hall", ...ask }));
+    return said;
+  }
+
+  /**
+   * The newest recording loaded in the hall for this client, not played. It
+   * holds the hall until `leaveHall`: it keeps telling the hub it is there.
+   */
+  async playInHall(): Promise<any> {
+    const cookie = await login();
+    const read = async (url: string) => (await fetch(`${BASE}/api/review/${url}`, { headers: { cookie } })).json();
+    const { days } = await read("days");
+    const { songs } = await read(`songs?day=${days[0]}`);
+    clearInterval(this.holds);
+    this.holds = setInterval(() => this.ws.send(JSON.stringify({ type: "ping", n: 0, t: 0 })), 500);
+    return this.hall({ ask: "open", file: songs[songs.length - 1].file, at_ms: 0, play: false });
+  }
+
+  async leaveHall() {
+    clearInterval(this.holds);
+    await this.hall({ ask: "off" });
   }
 }
 

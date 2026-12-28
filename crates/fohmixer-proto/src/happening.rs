@@ -78,13 +78,11 @@ impl Happening {
     /// Whether `self` tells more than `old` did: anything but the time and
     /// the playhead's place, which always move.
     pub fn is_news(&self, old: &Happening) -> bool {
-        let still = |h: &Happening| Happening {
-            at_ms: 0,
-            band: HappeningBand {
-                beat: None,
-                ..h.band.clone()
-            },
-            ..h.clone()
+        let still = |h: &Happening| {
+            let mut still = h.clone();
+            still.at_ms = 0;
+            still.band.beat = None;
+            still
         };
         still(self) != still(old)
     }

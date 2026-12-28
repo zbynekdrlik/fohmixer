@@ -14,7 +14,7 @@
 //! #203), both sets of marks one logic ([`strip_marks`]), and the scene
 //! automation's rules ([`scenes`], #207), and the proof of the MBC stream
 //! mix ([`stream_proof`], #267), and the per-control UI usage log
-//! ([`usage`], #291).
+//! ([`usage`], #291), and who works in the Ableton sets ([`lock`], #346).
 
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,7 @@ pub mod eq;
 pub mod happening;
 pub mod layout;
 pub mod listen;
+pub mod lock;
 pub mod lufs;
 pub mod markers;
 pub mod meter;

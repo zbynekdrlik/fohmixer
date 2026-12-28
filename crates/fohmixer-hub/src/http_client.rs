@@ -1,5 +1,5 @@
-//! The hub's own HTTP client (#17): it reads the Access signing keys and
-//! cloudflared's readiness. HTTPS checks the server against the platform's
+//! The hub's own HTTP client (#17): it reads the Access signing keys,
+//! cloudflared's readiness and dcontroller's answers (#314, #346). HTTPS checks the server against the platform's
 //! roots (the Windows certificate store on the PC); plain http is only ever
 //! used for a loopback URL (`config::url_allowed` decides what a config may
 //! name). Every exchange is bounded in time and in size, and an error names
@@ -9,9 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
+use axum::http::request::Builder;
 use axum::http::{Request, header};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Empty, Limited};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -53,7 +54,7 @@ impl Reply {
 /// A client, cheap to clone.
 #[derive(Clone)]
 pub struct HttpClient {
-    client: Client<HttpsConnector<HttpConnector>, Empty<Bytes>>,
+    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     timeout: Duration,
 }
 
@@ -102,10 +103,20 @@ impl HttpClient {
     /// `GET url`. Any status is an answer; a failed connection, a timeout or
     /// an answer over [`MAX_BODY`] is an error naming the URL.
     pub async fn get(&self, url: &str) -> anyhow::Result<Reply> {
-        let request = Request::get(url)
+        self.exchange(url, Request::get(url), Bytes::new()).await
+    }
+
+    /// `POST url` with `body` as JSON, otherwise as [`Self::get`].
+    pub async fn post_json(&self, url: &str, body: &serde_json::Value) -> anyhow::Result<Reply> {
+        let request = Request::post(url).header(header::CONTENT_TYPE, "application/json");
+        self.exchange(url, request, body.to_string().into()).await
+    }
+
+    async fn exchange(&self, url: &str, request: Builder, body: Bytes) -> anyhow::Result<Reply> {
+        let request = request
             .header(header::USER_AGENT, user_agent())
             .header(header::ACCEPT, "application/json")
-            .body(Empty::new())
+            .body(Full::new(body))
             .with_context(|| format!("a request to {url}"))?;
         let exchange = async {
             let response = self.client.request(request).await?;
@@ -147,6 +158,7 @@ mod tests {
                 "method": method.as_str(),
                 "user_agent": h(header::USER_AGENT),
                 "accept": h(header::ACCEPT),
+                "content_type": h(header::CONTENT_TYPE),
                 "body": String::from_utf8(body.to_vec()).unwrap(),
             }))
         }
@@ -181,6 +193,19 @@ mod tests {
         );
         assert_eq!(seen["accept"], "application/json");
         assert_eq!(seen["body"], "");
+        assert_eq!(seen["content_type"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_post_carries_its_json() {
+        let base = server().await;
+        let client = HttpClient::new().unwrap();
+        let body = serde_json::json!({"held": true});
+        let reply = client.post_json(&format!("{base}/echo"), &body).await;
+        let seen: serde_json::Value = reply.unwrap().json().unwrap();
+        assert_eq!(seen["method"], "POST");
+        assert_eq!(seen["content_type"], "application/json");
+        assert_eq!(seen["body"], r#"{"held":true}"#);
     }
 
     #[tokio::test]

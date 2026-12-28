@@ -14,6 +14,7 @@ use fohmixer_hub::rules::lufs::history::{MinuteLine, PointMinute, encode};
 use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::layout::FaderLaw;
 use fohmixer_proto::review::reads::{DayPart, ReviewDays, ReviewLooks, ReviewSongs};
+use fohmixer_proto::review::view::VIEW;
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewSong};
 use fohmixer_proto::roles::Role;
 use serde_json::{Value, json};
@@ -98,6 +99,8 @@ async fn hub(dir: &Path, review: bool) -> TestHub {
         min_free_gb: 0,
         services: vec![ServiceTime::try_from(format!("{day} 00:00")).unwrap()],
         backing: Some("BACKING".into()),
+        hall: None,
+        unheard: vec!["AIR".into()],
     });
     let hub = TestHub::start_config(config).await;
     hub.status_until(std::time::Duration::from_secs(5), |s| s.layout.rev > 0)
@@ -222,6 +225,11 @@ async fn the_engineers_login_reads_the_day_its_songs_and_a_recording() {
     assert_eq!(vox.readings, [Some(-250); 60]);
     assert_eq!((backing.color, backing.readings[0]), (None, Some(-200)));
     assert_eq!(looks.law, FaderLaw::Touchosc);
+    // Which strips can be heard on it at all.
+    assert_eq!(
+        (looks.songs.as_str(), &looks.unheard[..]),
+        ("band", &["AIR".to_string()][..])
+    );
 
     // The sound, whole and in parts, as a player asks for it.
     let sound =
@@ -299,6 +307,41 @@ async fn a_hub_that_records_nothing_has_no_days() {
     let (code, _) = hub.get(&format!("/api/review/sound?file={file}")).await;
     assert_eq!(code, 404);
     hub.stop().await;
+}
+
+#[tokio::test]
+async fn what_the_page_leaves_out_is_one_choice_and_outlives_the_hub() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = hub(dir.path(), true).await;
+    let login = first.login_as(Role::Engineer).await;
+    let ask = |method: &'static str, login: Option<String>, body: Option<Value>| {
+        let addr = first.addr;
+        async move { http(addr, method, VIEW, login.as_deref(), body.as_ref()).await }
+    };
+    let choice = json!({"hidden": [{"instance": "band", "label": "KEYS"}]});
+    let engineer = || Some(login.clone());
+    let none = json!({"hidden": []});
+    assert_eq!(ask("GET", engineer(), None).await, (200, none.clone()));
+    let (code, _) = ask("PUT", engineer(), Some(choice.clone())).await;
+    assert_eq!(code, 204);
+    assert_eq!(ask("GET", engineer(), None).await, (200, choice.clone()));
+
+    // What is no choice changes nothing.
+    let nameless = json!({"hidden": [{"instance": "band", "label": " "}]});
+    for wrong in [json!({"hidden": 1}), json!({"shown": []}), nameless] {
+        let (code, body) = ask("PUT", engineer(), Some(wrong)).await;
+        assert_eq!((code, &body["code"]), (400, &json!("BAD_VIEW")), "{body}");
+    }
+    let (code, _) = ask("PUT", None, Some(none.clone())).await;
+    assert_eq!(code, 401, "without a login");
+    let mbc = first.login_as(Role::Mbc).await;
+    let (code, body) = ask("PUT", Some(mbc), Some(none)).await;
+    assert_eq!((code, &body["code"]), (403, &json!("ROLE")));
+    first.stop().await;
+
+    let again = hub(dir.path(), true).await;
+    assert_eq!(again.get(VIEW).await, (200, choice));
+    again.stop().await;
 }
 
 /// Whether a page of `role` is told that there are recordings to look over.

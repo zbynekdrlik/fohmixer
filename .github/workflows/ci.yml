@@ -89,6 +89,11 @@ jobs:
         run: |
           set -euo pipefail
           python -m unittest discover -s tools/import-tosc -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/import-tests.log"
+      - name: Live lock tests (who may work in a set, against a server of its contract, #346)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tools/live-lock -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/lock-tests.log"
       - name: Live probe tests (summary math + runs against sim/host.py)
         if: ${{ !cancelled() }}
         run: |

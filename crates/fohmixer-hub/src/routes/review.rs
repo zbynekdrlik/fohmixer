@@ -1,5 +1,6 @@
 //! The recordings of the band's mix for the review's page (#320), to read
-//! only, for the engineer's login; the addresses and the answers are
+//! only, and what that page leaves out (#344, [`VIEW`]: the one thing it
+//! writes), for the engineer's login; the addresses and the answers are
 //! `fohmixer_proto::review::reads`. What is told is `review/read.rs`; every
 //! file is read on the blocking pool, a recording's own two as they are
 //! sent, never whole in memory, with byte ranges (`206`, `416`).
@@ -11,13 +12,16 @@
 use std::io;
 use std::path::PathBuf;
 
-use axum::extract::{Query, Request, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use fohmixer_proto::layout::FaderLaw;
 use fohmixer_proto::review::Recording;
 use fohmixer_proto::review::reads::{ReviewDays, ReviewLook, ReviewLooks, ReviewSongs};
+use fohmixer_proto::review::view::ReviewView;
 use fohmixer_proto::sectors::StripRef;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -37,6 +41,10 @@ use crate::review::read::{self, Take};
 use crate::review::times::day_named;
 
 pub use fohmixer_proto::review::reads::{DAYS, HISTORY, LOOKS, SONGS, SOUND};
+pub use fohmixer_proto::review::view::VIEW;
+
+/// The most a page's choice takes.
+const VIEW_BYTES: usize = 65_536;
 
 /// The reads. Nothing of them is kept by a browser: they are a login's.
 pub fn routes() -> Router<Hub> {
@@ -47,6 +55,12 @@ pub fn routes() -> Router<Hub> {
         .route(HISTORY, get(get_history))
         .route(SOUND, get(get_sound))
         .route(LOOKS, get(get_looks))
+        .route(
+            VIEW,
+            get(get_view)
+                .put(put_view)
+                .layer(DefaultBodyLimit::max(VIEW_BYTES)),
+        )
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             no_store,
@@ -86,8 +100,12 @@ async fn get_days(
     let Some(cfg) = hub.config.review.clone() else {
         return Ok(Json(ReviewDays::default()));
     };
+    let hall = cfg.hall.is_some();
     let days = off_runtime(move || read::days(&cfg.folder, &TimeZone::system()));
-    Ok(Json(days.await?))
+    Ok(Json(ReviewDays {
+        days: days.await?,
+        hall,
+    }))
 }
 
 async fn get_songs(
@@ -199,9 +217,53 @@ async fn get_looks(
     Ok(Json(looks.await?))
 }
 
+async fn get_view(
+    State(hub): State<Hub>,
+    headers: HeaderMap,
+) -> Result<Json<ReviewView>, Rejection> {
+    hub.login.require(&headers)?;
+    let store = hub.review_view.clone();
+    Ok(Json(off_runtime(move || Ok(store.get())).await?))
+}
+
+async fn put_view(
+    State(hub): State<Hub>,
+    headers: HeaderMap,
+    body: Result<Json<ReviewView>, JsonRejection>,
+) -> Result<StatusCode, Rejection> {
+    hub.login.require(&headers)?;
+    let refused =
+        |why: &str| Rejection::from(error_response(StatusCode::BAD_REQUEST, "BAD_VIEW", why));
+    let Json(view) = body.map_err(|why| refused(&why.body_text()))?;
+    if let Some(why) = view.problems().first() {
+        return Err(refused(why));
+    }
+    let hidden = view.hidden.len();
+    let store = hub.review_view.clone();
+    let done = tokio::task::spawn_blocking(move || store.put(view)).await;
+    done.map_err(io::Error::other).flatten().map_err(|error| {
+        tracing::warn!(error = %error, "review: the page's choice cannot be kept");
+        Rejection::from(error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "WRITE_FAILED",
+            "the choice could not be kept",
+        ))
+    })?;
+    tracing::info!(hidden, "review: the page's strips chosen");
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn looks_of(hub: &Hub, recording: &Recording) -> ReviewLooks {
+    let cfg = hub.config.review.as_ref();
+    let songs = cfg.map(|cfg| cfg.songs.clone()).unwrap_or_default();
+    let unheard = cfg.map(|cfg| cfg.unheard.clone()).unwrap_or_default();
     let Some(layout) = hub.layout.current().1 else {
-        return ReviewLooks::default();
+        return ReviewLooks {
+            law: FaderLaw::default(),
+            songs,
+            unheard,
+            strips: Vec::new(),
+        };
     };
     let colors = ColorStore::open(&hub.config.data_dir).doc().clone();
     let strips = layout.strips_by_track();
@@ -233,6 +295,8 @@ fn looks_of(hub: &Hub, recording: &Recording) -> ReviewLooks {
     let seconds = hub.lufs_history.seconds(&points, from, to);
     ReviewLooks {
         law: layout.config.fader_law.unwrap_or_default(),
+        songs,
+        unheard,
         strips: read::looks(looks, seconds.unwrap_or_default()),
     }
 }
