@@ -48,10 +48,10 @@
     }
 }
 
-/* The column's head (the tabs, SOLO ✕) is no box of its own: its parts
-   are the column's (surface.rs ColumnHead). The status is its foot
-   (ColumnFoot, #148: the owner's ruling of 29.10.2026), the column's last
-   part, under the global controls. */
+/* The column's head (the keys, the pager's tabs, SOLO ✕) is no box of its
+   own: its parts are the column's (pages/column.rs). The status is its foot
+   (#148: the owner's ruling of 29.10.2026), the column's last part. What is
+   between them, and what opens over it: column.css. */
 .column-head {
     display: contents;
 }
@@ -155,11 +155,6 @@
     font-size: 9px;
 }
 
-.column .status-cluster .manual-chip {
-    font-size: 8.5px;
-    line-height: 12px;
-}
-
 .column .seg {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
@@ -171,62 +166,6 @@
     letter-spacing: 0.4px;
     text-align: center;
     white-space: normal;
-}
-
-/* The pages' bar (#148, the owner's ruling of 29.10.2026): one tab a row.
-   A mixer page's tab (FOH) first, centred, in the display face, larger
-   and bolder than the extra tabs; STREAM DECK and ABLESET under it,
-   smaller and calmer. The selected tab keeps its mark (.tab.selected). */
-.column .seg[data-level="0"] {
-    grid-template-columns: minmax(0, 1fr);
-}
-
-.column .tab.page-tab {
-    padding: 6px 3px;
-    color: var(--text);
-    font: 700 19px/1.05 var(--display);
-    letter-spacing: 0.08em;
-}
-
-/* The page tab's row on the sectors page (#212, the owner's approved
-   docs/mockups/column-calm-v2.html): the page tab takes the row, ARRANGE
-   is a small icon key (⇄, about 30 px) at its right. The tab keeps its
-   size; the key is as high as the row. */
-.column .page-row {
-    display: flex;
-    gap: 4px;
-    min-width: 0;
-}
-
-.column .page-row > .page-tab {
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-/* No tab of the bar is the sectors page's (#212 review): the key ends the
-   bar in a row of its own, at its right. */
-.column .page-row.key-row {
-    justify-content: flex-end;
-    min-height: 30px;
-}
-
-.column .tab.extra-tab {
-    padding: 5px 3px;
-    font: 600 10px/1.1 var(--ui);
-    letter-spacing: 0.06em;
-}
-
-.column .tab.extra-tab:not(.selected) {
-    color: var(--faint);
-}
-
-/* A low screen (a phone on its side) has no row left for the recordings'
-   (#320): a fourth one took the rail's last button (presenter.css). They are
-   there with the phone upright. */
-@media (max-height: 520px) {
-    .column .review-tab {
-        display: none;
-    }
 }
 
 .column .solo-clear.on {
@@ -261,18 +200,8 @@
     pointer-events: none;
 }
 
-/* The tag manual's chip on the status line (#68), and the manual over the
-   screen (the hub's znacky.html, its own style). */
-.manual-chip {
-    padding: 0 4px;
-    border: 1px dashed var(--line-soft);
-    border-radius: 4px;
-    background: none;
-    color: var(--muted);
-    font: 700 9.5px/14px var(--ui);
-    letter-spacing: 0.06em;
-}
-
+/* The tag manual over the screen (#68; MORE's key TAGS): the hub's
+   znacky.html, its own style. */
 .manual-overlay {
     position: fixed;
     inset: 0;
@@ -346,13 +275,13 @@
     white-space: nowrap;
 }
 
-/* The rail: the page's function controls, shrinking to the column's room;
-   TechAlert, at its foot, never leaves the screen. */
+/* The rail: the marks, LOCK and what stands with it, shrinking to the
+   column's room; the stage miniature at its foot. */
 .rail {
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     min-height: 0;
 }
 
@@ -362,16 +291,9 @@
     grid-template-columns: repeat(var(--rail-cols), minmax(0, 1fr));
     grid-auto-rows: minmax(24px, 44px);
     align-content: start;
-    gap: 4px;
+    gap: 8px;
     min-height: 0;
     overflow-y: auto;
-}
-
-.rail-foot {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: 6px;
 }
 
 .column .btn {
@@ -383,11 +305,7 @@
     left: 5px;
 }
 
-.rail-foot .btn {
-    min-height: 36px;
-}
-
-/* An extra tab (STREAM DECK, ABLESET: #148, the owner's ruling of
+/* An extra tab (DECK, ABLESET: #148, the owner's ruling of
    29.10.2026) over the page's left half: the left sectors, or the rows'
    left halves, from the screen's left edge to the column; the column stays
    in the middle and the right half keeps working. The pane is `.mixer`'s,
@@ -526,44 +444,16 @@
         padding: 4px 2px;
     }
 
-    /* The pages' bar in the three rows it had before the IEM tab (#166):
-       FOH, STREAM DECK beside ABLESET, IEM with its ✕. One row more would
-       take the rail's last button. */
-    .column .seg[data-level="0"] {
-        display: flex;
-        flex-wrap: wrap;
-    }
-
-    .column .tab.page-tab,
-    .column .page-row,
-    .column .iem-row {
-        flex: 0 0 100%;
-    }
-
-    .column .page-row > .page-tab {
-        flex: 1 1 auto;
-    }
-
-    .column .tab.extra-tab {
-        flex: 1 1 0;
-        min-width: 0;
-        font-size: 9px;
-        letter-spacing: 0;
-    }
-
     /* The foot (#148) in two 9 px rows, 18 px in all, 3 px under the
-       rail: the counter and TAGS each span both rows at its ends, the
-       badges over the version between them. So the rail keeps the room it
-       had with the status at the column's head (145 px for the fixture's
-       FOH rail at 844 x 390; the two lines of before took 32 px and left it
-       129). Only sizes change: the counter's and a down badge's red stay. */
+       rail: the counter spans both rows, the badges over the version beside
+       it. Only sizes change: the counter's and a down badge's red stay. */
     .column-foot {
         margin-top: -2px;
     }
 
     .column .status-cluster {
         display: grid;
-        grid-template-columns: repeat(4, auto);
+        grid-template-columns: repeat(3, auto);
         grid-template-rows: minmax(9px, auto) 9px;
         justify-content: center;
         align-items: center;
@@ -581,7 +471,7 @@
 
     /* The badges share the middle columns over the version and wrap
        there (a third Live set's badge goes under the others, the row
-       grows): never an implicit column past the counter and TAGS. */
+       grows): never an implicit column past the counter. */
     .column .status-cluster .badges {
         display: flex;
         flex-wrap: wrap;
@@ -627,26 +517,13 @@
         line-height: 9px;
     }
 
-    .column .status-cluster .manual-chip {
-        grid-row: 1 / 3;
-        grid-column: 4;
-        padding: 0 3px;
-        letter-spacing: 0.04em;
-        line-height: 16px;
-    }
-
-    .column .tab.page-tab {
-        padding: 3px 2px;
-        font-size: 16px;
-    }
-
-    .column .tab.extra-tab {
-        padding: 3px 2px;
-    }
-
-    .column .btn.shift-btn,
-    .rail-foot .btn {
+    .column .btn.shift-btn {
         min-height: 28px;
+    }
+
+    .rail,
+    .rail-main {
+        gap: 5px;
     }
 
     /* A rail button's words on two lines in its 24 px: at most 9.5 px. */
@@ -702,7 +579,7 @@
 
     /* A low screen holds one line, whose ◀ ▶ are the thin strip's: the
        open column leaves them out, so its ✕ costs the rail nothing. */
-    .body > .column > .shifts {
+    .column .shifts {
         display: none;
     }
 }

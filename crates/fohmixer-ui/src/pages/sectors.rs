@@ -9,8 +9,8 @@
 //! sector's strips that change; the strip width depends on the document and
 //! the screen only, never on the picks. The column holds the LAYOUTS block
 //! (a 2 × 2 grid of the sectors' layout tabs, no caption since #212: a tap
-//! pages that sector, on this device only), ARRANGE (since #212 a small
-//! `⇄` key at the right of the page tab; the reorder mode, `behave::arrange_drag`:
+//! pages that sector, on this device only) and, behind MORE (#348), ARRANGE
+//! (the reorder mode, `behave::arrange_drag`:
 //! while it is on every strip lies under a cover with a ⠿ handle that owns
 //! its touches, the faders, MUTE, SEL and the column's other controls are
 //! dimmed and inert, every position a sector can show is a cell, the empty
@@ -21,7 +21,7 @@
 //! block stays live and renames, adds and removes layouts, mockup v2,
 //! `behave::arrange_edit`, saved with the same tap; no undo, the owner's
 //! ruling of 29.10.2026), then the arrows of a side
-//! that does not fit, the rail and the global controls. A strip says its
+//! that does not fit and the rail (`pages::column`). A strip says its
 //! Live set in its info column (#211); a layout that mixes Live
 //! sets names each strip's set where the group's name sits on the classic
 //! page (`binding::sectors::sector_side`), following the shown layout. A
@@ -41,14 +41,11 @@ use crate::arrange::sectors::{SectorArrangement, SectorCell, WindowKey, arrange_
 use crate::arrange::{Arrangement, LineKey, METRICS, Shift, Sides, narrow};
 use crate::behave::arrange_drag::{Arrange, ArrangeEnd, arrange_note};
 use crate::binding::sectors::{Picks, pool_controls, sector_instances, sector_side};
-use crate::components::lock::LockKey;
 use crate::components::stream_lufs::stream_readouts;
 use crate::components::{ControlView, owns_touches};
 use crate::dom;
-use crate::pages::presenter::StageMini;
-use crate::pages::surface::{
-    ColumnFoot, ColumnHead, Head, Nav, ThinStrip, extra_attr, measure_page,
-};
+use crate::pages::column::{Column, ColumnShade};
+use crate::pages::surface::{Head, Nav, ThinStrip, extra_attr, measure_page};
 
 mod arrange;
 mod column;
@@ -132,9 +129,9 @@ fn step_sector_window(
     });
 }
 
-/// The default page with sectors: its lines, the column (its head with the
-/// ARRANGE key beside the page tab, #212; the LAYOUTS block, the arrows of a
-/// side that does not fit, the rail and the global controls). Measured as `PageView` is
+/// The default page with sectors: its lines and the column (`Column`) with
+/// the LAYOUTS block and the arrows of a side that does not fit over its
+/// rail, and ARRANGE behind MORE. Measured as `PageView` is
 /// (`surface::measure_page`); `--strip-w` and `data-narrow` as there.
 #[component]
 pub(crate) fn SectorsView(page: Page, global: Vec<Control>) -> impl IntoView {
@@ -144,7 +141,6 @@ pub(crate) fn SectorsView(page: Page, global: Vec<Control>) -> impl IntoView {
     let body_ref = NodeRef::<html::Div>::new();
     let column_ref = NodeRef::<html::Nav>::new();
     let thin_ref = NodeRef::<html::Div>::new();
-    let rail_ref = NodeRef::<html::Div>::new();
     let measured = measure_page(nav.viewport, body_ref, column_ref, thin_ref);
     let doc = Memo::new(move |_| {
         store
@@ -235,15 +231,6 @@ pub(crate) fn SectorsView(page: Page, global: Vec<Control>) -> impl IntoView {
     let narrow_flags = move || floored().map(|width| narrow(width, &METRICS));
     let narrow_attr = move || narrow_flags().is_some_and(|n| n.normal).to_string();
     let narrow_wide_attr = move || narrow_flags().is_some_and(|n| n.wide).to_string();
-    let rail = page
-        .rail
-        .into_iter()
-        .map(|control| view! { <ControlView control=control /> })
-        .collect_view();
-    let global = global
-        .into_iter()
-        .map(|control| view! { <ControlView control=control /> })
-        .collect_view();
     let line_view = move |line: usize| {
         view! {
             <SectorLineView
@@ -262,34 +249,24 @@ pub(crate) fn SectorsView(page: Page, global: Vec<Control>) -> impl IntoView {
     // column holds each side's arrows; the phone design follows on #148).
     let no_lines = Memo::new(move |_| None::<Arrangement>);
     let no_offsets = RwSignal::new(BTreeMap::<LineKey, usize>::new());
-    // The phone's column over the faders (#63), as on every page.
-    let close = move |ev: web_sys::PointerEvent| {
-        ev.prevent_default();
-        nav.open_column(false);
-    };
-    let close_keys: Vec<String> = Vec::new();
-    let open = move || nav.column_open.try_get().unwrap_or(false);
-    let shade = move || {
-        open().then(|| {
-            let shade_keys: Vec<String> = Vec::new();
-            view! {
-                <div
-                    class="column-shade"
-                    use:owns_touches=shade_keys
-                    data-testid="column-shade"
-                    on:pointerdown=close
-                ></div>
-            }
-        })
-    };
     let arranging = move || mode.try_with(Arrange::is_on).unwrap_or(false).to_string();
     let stream = stream_readouts(&head.layout, shown_doc, nav.picks);
-    // ARRANGE's key beside the page tab (#212, the owner's approved
-    // `docs/mockups/column-calm-v2.html`).
-    let arrange_key = (
-        page.id.clone(),
-        ViewFnOnce::from(move || view! { <ArrangeButton carrier=carrier refused=refused /> }),
-    );
+    let arrange_key = view! { <ArrangeButton carrier=carrier refused=refused /> }.into_any();
+    let above = view! {
+        <LayoutsBlock shown=shown_doc />
+        <div class="saved-note" data-testid="arrange-note">
+            {note}
+        </div>
+        {stream}
+        <div class="shifts">
+            <For
+                each=move || windows.try_get().unwrap_or_default()
+                key=|key: &WindowKey| key.clone()
+                children=shift_view
+            />
+        </div>
+    }
+    .into_any();
     view! {
         <div
             class="body"
@@ -297,7 +274,7 @@ pub(crate) fn SectorsView(page: Page, global: Vec<Control>) -> impl IntoView {
             data-page=page.id
             data-sectors="true"
             data-arrange=arranging
-            data-column-open=move || open().to_string()
+            data-column-open=move || nav.column_open.try_get().unwrap_or(false).to_string()
             data-extra=extra_attr(nav)
             node_ref=body_ref
             style=body_style
@@ -306,35 +283,14 @@ pub(crate) fn SectorsView(page: Page, global: Vec<Control>) -> impl IntoView {
         >
             <For each=move || 0..count.try_get().unwrap_or(0) key=|line| *line children=line_view />
             <ThinStrip arranged=no_lines offsets=no_offsets node=thin_ref />
-            {shade}
-            <nav class="column" data-testid="column" node_ref=column_ref>
-                <button
-                    type="button"
-                    class="column-close"
-                    use:owns_touches=close_keys
-                    data-testid="column-close"
-                    on:pointerdown=close
-                >
-                    "✕ CLOSE"
-                </button>
-                <ColumnHead beside=arrange_key />
-                <LayoutsBlock shown=shown_doc />
-                <div class="saved-note" data-testid="arrange-note">{note}</div>
-                {stream}
-                <div class="shifts">
-                    <For
-                        each=move || windows.try_get().unwrap_or_default()
-                        key=|key: &WindowKey| key.clone()
-                        children=shift_view
-                    />
-                </div>
-                <div class="rail" data-testid="rail" node_ref=rail_ref>
-                    <div class="rail-main">{rail} <LockKey /></div>
-                    <StageMini rail=rail_ref />
-                    <div class="rail-foot">{global}</div>
-                </div>
-                <ColumnFoot />
-            </nav>
+            <ColumnShade />
+            <Column
+                rail=page.rail
+                global=global
+                node=column_ref
+                above=above
+                arrange=arrange_key
+            />
         </div>
     }
 }

@@ -78,9 +78,9 @@ pub(crate) fn IemPane() -> impl IntoView {
     }
 }
 
-/// iemmixer's tab, under AbleSet's in the column: its title from the hub, a
-/// dot while its frame lives behind another tab, and the ✕ beside it while the
-/// frame lives.
+/// iemmixer's key, the first behind MORE (#348): its title from the hub, a
+/// dot while its frame lives behind another page, and the ✕ beside it while
+/// the frame lives.
 #[component]
 pub(crate) fn IemTab() -> impl IntoView {
     let nav = expect_context::<Nav>();
@@ -98,10 +98,10 @@ pub(crate) fn IemTab() -> impl IntoView {
     // A tab owns its touches (#43 PR G); it writes no key.
     let no_keys: Vec<String> = Vec::new();
     view! {
-        <div class="iem-row" data-testid="iem-row">
+        <div class="iem-row" data-testid="iem-row" data-alive=move || alive().to_string()>
             <button
                 type="button"
-                class="tab extra-tab iem-tab"
+                class="tab iem-tab"
                 use:owns_touches=no_keys
                 class:selected=lit
                 data-testid="iem-tab"

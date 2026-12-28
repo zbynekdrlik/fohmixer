@@ -30,9 +30,8 @@ use wasm_bindgen::closure::Closure;
 
 use crate::behave::presenter::{
     CAPTION, DOWN_TEXT, DOWN_TITLE, FRAME_URL, HEAD, KeyLook, MINI_HEAD, MiniFit, Place, Preview,
-    RAIL_GAP, RailRoom, STAGE_H, STAGE_W, can_switch, key_look, key_note, key_of, mini_fit,
-    mini_fit_noted, mini_note, name_of, on_stage, phone, preview, rows, scale, switch_to,
-    track_count,
+    RailRoom, STAGE_H, STAGE_W, can_switch, key_look, key_note, key_of, mini_fit, mini_fit_noted,
+    mini_note, name_of, on_stage, phone, preview, rows, scale, switch_to,
 };
 use crate::components::hold_key::{Flash, HoldKey};
 use crate::components::owns_touches;
@@ -188,28 +187,20 @@ pub(crate) fn StageFrame(#[prop(into)] width: Signal<f64>, place: Place) -> impl
 /// while the miniature's place lives.
 type RailObserver = (web_sys::ResizeObserver, Closure<dyn FnMut()>);
 
-/// The rail as it is laid out (`behave::presenter::RailRoom`): its width,
-/// the buttons' room without the miniature (the rail less its foot and the
-/// gap) and `.rail-main`'s resolved rows. The boxes are read unrounded
-/// (`getBoundingClientRect`): a whole-px `clientHeight` rounded up could fit
-/// a miniature half a px too tall.
-fn measure_rail(rail: &web_sys::HtmlDivElement) -> Option<RailRoom> {
-    let main = rail.query_selector(".rail-main").ok()??;
-    let foot = rail.query_selector(".rail-foot").ok()??;
-    let (box_, foot) = (
-        rail.get_bounding_client_rect(),
-        foot.get_bounding_client_rect(),
-    );
-    Some(RailRoom {
+/// The rail as it is laid out (`behave::presenter::RailRoom`): its width and
+/// height, read unrounded (`getBoundingClientRect`): a whole-px
+/// `clientHeight` rounded up could fit a miniature half a px too tall.
+fn measure_rail(rail: &web_sys::HtmlDivElement) -> RailRoom {
+    let box_ = rail.get_bounding_client_rect();
+    RailRoom {
         width: box_.width(),
-        room: box_.height() - foot.height() - RAIL_GAP,
-        rows: track_count(&dom::computed(&main, "grid-template-rows").unwrap_or_default()),
-    })
+        room: box_.height(),
+    }
 }
 
 /// The column's stage miniature (1.37.0; way A of the owner's approved
 /// `docs/mockups/presenter-stage-v2.html`): the same stage frame as the
-/// PRESENTER pane, in the rail above TECHALERT (`rail`: the `.rail` it lies
+/// PRESENTER pane, at the rail's foot (`rail`: the `.rail` it lies
 /// in, measured on every resize), since #212 always as wide as the rail at
 /// 16:9, the picture filling its box: the rail's rows give it the room, the
 /// faders never (`behave::presenter::mini_fit`). A dim `STAGE` caption with the layout on
@@ -231,18 +222,13 @@ pub(crate) fn StageMini(rail: NodeRef<html::Div>) -> impl IntoView {
         };
         let observed = el.clone();
         let callback = Closure::wrap(Box::new(move || {
-            let now = measure_rail(&observed);
+            let now = Some(measure_rail(&observed));
             if measured.try_get_untracked() != Some(now) {
                 let _ = measured.try_set(now);
             }
         }) as Box<dyn FnMut()>);
         if let Ok(watch) = web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref()) {
-            // The rail, and its foot: a foot that grows (TECHALERT's words, a
-            // late font) leaves the rail's size as it was.
             watch.observe(&el);
-            if let Ok(Some(foot)) = el.query_selector(".rail-foot") {
-                watch.observe(&foot);
-            }
             if let Some(Some((old, _))) =
                 observer.try_update_value(|o| o.replace((watch, callback)))
             {

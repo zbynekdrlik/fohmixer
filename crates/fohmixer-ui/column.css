@@ -1,0 +1,351 @@
+/* fohmixer: the control column by use (#348, the owner's approved
+   docs/mockups/column-use-v1.html; pages/column.rs, components/rule_marks.rs,
+   components/more.rs): the head's keys two by two, the rules' marks, MORE's
+   keys. What is open is the column's `data-opened` (nothing, rules, more:
+   behave/column.rs). Linked after lock.css. */
+
+/* --- the head: the mixer pages, ABLESET, DECK, MORE --- */
+
+.column .col-pages {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 3px;
+    padding: 4px;
+}
+
+.column .col-pages .tab {
+    position: relative;
+    min-width: 0;
+    min-height: 42px;
+    padding: 0;
+    overflow: hidden;
+    font: 700 11.5px/1 var(--ui);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+
+.column .col-pages .tab.page-tab {
+    color: var(--text);
+    font: 700 19px/1 var(--display);
+    letter-spacing: 0.08em;
+}
+
+/* A long title, or a key that would stand alone in its row. */
+.column .col-pages .tab.whole {
+    grid-column: 1 / -1;
+}
+
+/* The pager's tabs, as high as the layouts' (sectors.css). */
+.column .seg[data-level="1"] .tab {
+    min-height: 40px;
+    padding: 0 3px;
+}
+
+/* A page that is away: a small red dot, no words. On MORE it tells of the
+   pages behind it, in green of iemmixer's frame that goes on out of sight. */
+.tab-dot,
+.more-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--danger);
+}
+
+.more-dot[data-dot="alive"] {
+    background: #2fc79a;
+}
+
+/* --- the middle: all between the head and the foot --- */
+
+.column-mid {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+}
+
+.column-mid > .shifts:empty {
+    display: none;
+}
+
+/* Right after other keys came under a finger (`data-guard`,
+   OPEN_GUARD_MS): the second tap of a double tap reaches none of them. */
+.column[data-guard="true"] .column-mid,
+.column[data-guard="true"] .column-mid * {
+    pointer-events: none;
+}
+
+/* --- the rules' marks --- */
+
+.rule-marks {
+    display: grid;
+    flex: none;
+    align-content: center;
+    gap: 5px;
+    min-height: 40px;
+    padding: 8px 9px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: none;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.mark {
+    display: grid;
+    grid-template-columns: 9px minmax(0, 1fr) auto;
+    align-items: center;
+    color: var(--muted);
+    font: 600 11px/12px var(--ui);
+    text-align: left;
+    white-space: nowrap;
+}
+
+.mark b {
+    color: var(--text);
+    font: inherit;
+}
+
+.mark-light {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--faint);
+}
+
+.mark[data-lit="true"] .mark-light {
+    background: var(--c, #4fa3ff);
+}
+
+.mark[data-rule="reverb"] {
+    --c: var(--aut);
+}
+
+.mark[data-rule="autotune"] {
+    --c: var(--tune);
+}
+
+/* A row's word in the colour its button has for it. */
+.mark[data-tone="dim"] b {
+    color: var(--faint);
+}
+
+.mark[data-tone="low"] b {
+    color: var(--aut-hi);
+}
+
+.mark[data-tone="mixed"] b {
+    color: var(--tune-hi);
+}
+
+.mark[data-tone="warn"] b {
+    color: var(--warn);
+}
+
+.mark[data-tone="broken"] b {
+    color: var(--danger);
+}
+
+/* A tap on the marks: the rules' buttons in their place. */
+.rules {
+    display: none;
+}
+
+.column[data-opened="rules"] .rules {
+    display: contents;
+}
+
+.column[data-opened="rules"] .rule-marks {
+    display: none;
+}
+
+/* --- MORE's keys --- */
+
+/* Closed, a key of MORE's is drawn only while it stands in the column by
+   itself (`data-up`): then it is a row of the rail, under LOCK. */
+.more-keys,
+.more-group {
+    display: contents;
+}
+
+.more-keys hr,
+.more-item {
+    display: none;
+}
+
+.more-item[data-up="true"] {
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* Open, they lie over the middle. What is under them keeps its place and its
+   size unseen (the stage miniature's picture with it), and none of it takes a
+   touch. */
+.column[data-opened="more"] .column-mid {
+    visibility: hidden;
+}
+
+.column[data-opened="more"] .more-keys {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+    visibility: visible;
+}
+
+.column[data-opened="more"] .more-item {
+    display: grid;
+    flex: 0 1 44px;
+    min-width: 0;
+    min-height: 24px;
+}
+
+.column[data-opened="more"] .more-keys hr {
+    display: block;
+    flex: none;
+    width: 100%;
+    margin: 4px 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+}
+
+/* No line under a group with no key (a hub without the pages, a layout
+   without the controls). */
+.column[data-opened="more"] .more-group:not(:has(> .more-item)) + hr {
+    display: none;
+}
+
+.column .more-item .tab {
+    position: relative;
+    min-width: 0;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    color: var(--text);
+    font: 700 11.5px/1 var(--ui);
+    letter-spacing: 0.06em;
+}
+
+/* A control of a Live among them wears their look while it is off. */
+.column[data-opened="more"] .more-item .btn {
+    padding: 0 4px;
+    text-align: center;
+}
+
+.column[data-opened="more"] .more-item .btn::before {
+    display: none;
+}
+
+.column[data-opened="more"] .more-item .btn:not(.on, [data-state="on"], [data-state="mixed"], [data-binding="unresolved"]) {
+    background: none;
+    color: var(--text);
+}
+
+/* --- ARRANGE --- */
+
+/* The mode's key (it stands in the column while the mode is on) takes the
+   marks' place, a finger high. The layouts, higher by their ✎ ✕ + keys, get
+   their room from the rail's other rows first and scroll before they push
+   the key (or the stage miniature under it) off the screen. */
+.body[data-arrange="true"] .rule-marks,
+.body[data-arrange="true"] .rules {
+    display: none;
+}
+
+.body[data-arrange="true"] .rail {
+    flex: 1 1000 auto;
+    min-height: 44px;
+}
+
+/* The key, the gap and the miniature (its picture is the rail's width at
+   16:9, 118 px on a tablet). */
+.body[data-arrange="true"] .rail:has(.stage-mini) {
+    min-height: 140px;
+}
+
+.body[data-arrange="true"] .rail-main {
+    grid-template-rows: 44px;
+}
+
+.body[data-arrange="true"] .more-item:has(.arrange-key) {
+    order: -1;
+}
+
+/* --- phones --- */
+
+/* The column lies behind ☰: nothing of it shows while it is closed. */
+@media (max-height: 520px), (max-width: 520px) {
+    .body:not([data-column-open="true"]) .column .more-keys {
+        visibility: hidden;
+    }
+}
+
+/* A low screen (a phone on its side): everything lower, and what lies in the
+   rail and behind MORE two by two. */
+@media (max-height: 520px) {
+    .column .col-pages {
+        padding: 2px;
+    }
+
+    .column .col-pages .tab {
+        min-height: 26px;
+        font-size: 10px;
+    }
+
+    .column .col-pages .tab.page-tab {
+        font-size: 16px;
+    }
+
+    .column .seg[data-level="1"] .tab {
+        min-height: 0;
+        padding: 4px 2px;
+    }
+
+    .column-mid {
+        gap: 5px;
+    }
+
+    .rule-marks {
+        gap: 1px;
+        min-height: 24px;
+        padding: 2px 7px;
+    }
+
+    .mark {
+        font: 600 10px/11px var(--ui);
+    }
+
+    /* The rules' buttons need the height the layouts and the arrows take:
+       these stand aside while the buttons are open. */
+    .column[data-opened="rules"] .column-mid > :not(.rail) {
+        display: none;
+    }
+
+    .column[data-opened="more"] .more-keys {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-auto-rows: minmax(24px, 40px);
+        align-content: start;
+        gap: 5px;
+    }
+
+    .column[data-opened="more"] .more-keys hr {
+        display: none;
+    }
+
+    .body[data-arrange="true"] .rail-main {
+        grid-template-rows: none;
+    }
+
+    .column .more-item .tab {
+        font-size: 9.5px;
+        letter-spacing: 0;
+    }
+}
