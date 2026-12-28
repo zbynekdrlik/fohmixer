@@ -1091,7 +1091,7 @@ export async function columnHeadAndFoot(page: Page): Promise<string[]> {
     const rail = column.querySelector('[data-testid="rail"]');
     if (!foot || !rail) return [...out, "no status foot or no rail"];
     if (column.lastElementChild !== foot) out.push("the status is not the column's last part");
-    if (box(foot).top < box(rail).bottom - 0.5) out.push("the status above the rail's foot");
+    if (box(foot).top < box(rail).bottom - 0.5) out.push("the status above the rail's end");
     for (const id of ["dropouts", "version"]) {
       if (!foot.querySelector(`[data-testid="${id}"]`)) out.push(`${id} not in the status`);
     }

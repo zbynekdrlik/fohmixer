@@ -322,6 +322,12 @@
         font: 600 10px/11px var(--ui);
     }
 
+    /* TALKBACK and TECHALERT both on take a second row beside LOCK: with
+       three layouts a sector the layouts give it the height. */
+    .column:has(.more-item[data-up="true"] ~ .more-item[data-up="true"]) .sec-cell .tab {
+        min-height: 19px;
+    }
+
     /* The rules' buttons need the height the layouts and the arrows take:
        these stand aside while the buttons are open. */
     .column[data-opened="rules"] .column-mid > :not(.rail) {

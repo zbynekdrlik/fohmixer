@@ -1,4 +1,4 @@
-//! The global control (spec F16; the rail's footer on every page, #21):
+//! The global control (spec F16; behind the column's MORE on every page, in the column while on, #348):
 //! TechAlert, the mute of its track with the full-screen blink while it is
 //! unmuted.
 

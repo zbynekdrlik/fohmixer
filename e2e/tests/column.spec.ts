@@ -342,7 +342,7 @@ test.describe("On a phone on its side", () => {
   });
 
   test("TechAlert's wash blinks over the whole screen from the column", async ({ page }) => {
-    // The wash lives in the rail's foot (AlertView), inside the column: no
+    // The wash lives with its button behind MORE (AlertView), inside the column: no
     // ancestor may clip it or put it under the strips.
     const alert = track("TechAlert #");
     const live = await LiveClient.open();

@@ -122,6 +122,7 @@ test.describe("The site's column", () => {
   });
 
   test.afterEach(async () => {
+    for (const name of LOUD) await live.set("band", track(name), "mute", true);
     for (const name of ["stage_aut", "reverb_aut", "reverb_low", "autotune_aut"]) live.setHub(name, false);
     await until(async () => (await hubStatus()).reverb.low ?? null, (low) => low === null, "REVERB at the song level");
     for (const at of [1, 0]) await hostLine("band", `cue remove ${at}`);
@@ -131,6 +132,9 @@ test.describe("The site's column", () => {
     await until(async () => (await hubStatus()).layout.markers.found, (n: number) => n === MBC_MARKERS, "the markers gone", 10_000);
     for (const target of [PA, STREAM]) await live.set("band", target, "value", 0);
   });
+
+  /** The tracks of TECHALERT and of the site's TALKBACK: heard, their key is on. */
+  const LOUD = ["TechAlert #", "Hand4 #"];
 
   // Each fader's zone on the page before #348 (2.10.0), in both engines.
   const FADERS: Record<string, Record<string, number[]>> = {
@@ -211,6 +215,17 @@ test.describe("The site's column", () => {
       expect(await wholeKeys(page, least)).toEqual([]);
       expect(await drawnBehindMore(page)).toEqual([]);
       await expect(page.getByTestId("rules").locator(".btn:visible")).toHaveCount(0);
+
+      // Both of MORE's controls on: they stand under LOCK, whole. On a phone
+      // on its side the layouts give them the height of a row.
+      for (const name of LOUD) await live.set("band", track(name), "mute", false);
+      await expect.poll(() => drawnBehindMore(page)).toEqual(["TALKBACK", "alert-toggle"]);
+      await frames(page);
+      expect(await wholeKeys(page, least, ".rail")).toEqual([]);
+      expect(await wholeKeys(page, height > 520 ? least : 19, ".column-mid")).toEqual([]);
+      expect(await fadersMoved(page, size)).toEqual([]);
+      for (const name of LOUD) await live.set("band", track(name), "mute", true);
+      await expect.poll(() => drawnBehindMore(page)).toEqual([]);
 
       await openRules(page);
       await expect(marks(page)).toBeHidden();

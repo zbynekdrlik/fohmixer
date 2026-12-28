@@ -348,7 +348,7 @@ pub fn ControlView(
         }
         // A loudness readout (#184, `STREAM LUFS`) is no rail control: the
         // sectors page draws it under ARRANGE and the rows page under the
-        // tabs (`StreamLufs`); at the rail's foot it draws nothing.
+        // tabs (`StreamLufs`); in the rail it draws nothing.
         Control::LufsReadout { .. } => ().into_any(),
     }
 }
