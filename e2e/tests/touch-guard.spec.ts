@@ -94,7 +94,7 @@ async function namedAtEachRun(page: Page, id: string, title: string) {
     .toBe("each run");
 }
 
-/** Every tap target of the foh page and the rail's foot, as the user touches them. */
+/** Every tap target of the foh page, those behind MORE too, as the user touches them. */
 function controls(page: Page): [string, Locator][] {
   const hand2 = strip(page, "Hand2 #");
   return [
@@ -112,6 +112,10 @@ function controls(page: Page): [string, Locator][] {
     ["param toggle", page.getByTestId("param-toggle").first()],
     ["param fader", page.getByTestId("param-fader").first().getByTestId("fader")],
     ["TechAlert", page.getByTestId("alert-toggle")],
+    ["the rules' marks (#348)", page.getByTestId("rule-marks")],
+    ["a rule's row", page.getByTestId("rule-mark").first()],
+    ["MORE", page.getByTestId("more")],
+    ["TAGS", page.getByTestId("manual-open")],
     ["tab", page.getByTestId("tab").first()],
     ["SOLO clear", page.getByTestId("solo-clear")],
     ["dropout counter", page.getByTestId("dropouts")],

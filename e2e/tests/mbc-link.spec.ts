@@ -14,6 +14,7 @@ import {
   until,
   type SectorsDoc,
 } from "./support/live";
+import { openRules } from "./support/column";
 
 // The MBC hub and its instance link (#184, spec §6.1, §6.3; mockup v3): the
 // harness runs a second hub on the MBC set (SimLive `mbc`, twelve Tuner
@@ -438,6 +439,7 @@ test.describe("The MBC hub and its instance link (#184)", () => {
       const foot = (await page.getByTestId("column-foot").boundingBox())!.height;
       expect(foot, "the foot keeps its two rows").toBeLessThanOrEqual(34);
       if (size === IPAD) {
+        await openRules(page);
         const rows = await page.locator(".rail-main").evaluate((e) => getComputedStyle(e).gridTemplateRows.split(" "));
         for (const row of rows) expect(row, "every rail row keeps 44 px").toBe("44px");
       }

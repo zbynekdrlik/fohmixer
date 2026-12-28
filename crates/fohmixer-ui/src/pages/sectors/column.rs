@@ -1,8 +1,8 @@
 //! The sectors page's own parts of the column (#213, split from
 //! `pages/sectors.rs`): the LAYOUTS block (a 2 × 2 grid of the sectors'
 //! layout tabs; in ARRANGE it renames, adds and removes layouts,
-//! `behave::arrange_edit`) and ARRANGE's `⇄` key beside the page tab
-//! (#212), with the refused save's note. The page itself, its lines, the
+//! `behave::arrange_edit`) and ARRANGE's key (behind MORE, #348), with the
+//! refused save's note. The page itself, its lines, the
 //! drag and the sides' arrows stay in `pages/sectors.rs`.
 
 use fohmixer_proto::sectors::{SectorId, SectorsDoc};
@@ -429,10 +429,10 @@ fn LayoutTab(sector: SectorId, layout: String, rows: Memo<Vec<TabRow>>) -> impl 
 /// and leaves once the hub's new document arrives (a refusal: at once, the
 /// hub's document shows again with a short note), or just leaves with
 /// nothing changed (`Arrange::tap`). Lit while on; it stays live, and so
-/// does the LAYOUTS block, while the rest of the column is inert. Since
-/// #212 a small `⇄` key at the right of the page tab (`ColumnHead`'s
-/// `beside`), named ARRANGE for assistive tech; each press goes to the
-/// recorder (`tab` `arrange` with `tap_act`).
+/// does the LAYOUTS block, while the rest of the column is inert. It lies
+/// behind MORE (#348), which its press closes, and stands in the column
+/// while the mode is on (`pages::column`); each press goes to the recorder
+/// (`tab` `arrange` with `tap_act`).
 #[component]
 pub(super) fn ArrangeButton(
     carrier: Carrier,
@@ -458,6 +458,7 @@ pub(super) fn ArrangeButton(
             return;
         };
         let _ = refused.try_set(None);
+        nav.fold.close();
         // A disposed mode (`change_mode`'s outer none) is no press to
         // record; a save on its way is `busy`.
         let tapped = change_mode(mode, |m| m.tap(&doc));
@@ -491,13 +492,11 @@ pub(super) fn ArrangeButton(
             use:owns_touches=no_keys
             class:selected=lit
             data-testid="arrange"
-            aria-label="ARRANGE"
-            title="ARRANGE"
             aria-pressed=move || lit().to_string()
             aria-disabled=move || nav.left_covered().to_string()
             on:pointerdown=on_down
         >
-            "⇄"
+            "⇄ ARRANGE"
         </button>
     }
 }

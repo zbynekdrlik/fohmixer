@@ -20,6 +20,7 @@ import {
   until,
   MBC_MARKERS,
 } from "./support/live";
+import { openRules, railKeysWhole } from "./support/column";
 
 // AUTOTUNE and its singers' panel (#140 PR 3c; the approved mockup
 // docs/mockups/autotune-v2.html): the AUTOTUNE rail button (where the former
@@ -198,6 +199,7 @@ function watchedLines(page: Page): Promise<string[]> {
 
 /** A 1 s hold of the button, lifted 0.2 s after it acted: its look at 0.3 s. */
 async function hold(button: Locator) {
+  await openRules(button.page());
   const press = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 300 }, { snap: true }, { wait: 900 }, { type: "pointerup" }]);
   return press.snaps[0];
 }
@@ -268,11 +270,12 @@ test.describe("AUTOTUNE and its singers' panel", () => {
 
   test("the button reads AUT, the state and the key; 118 × 44, no fader height lost; a 1 s hold turns AUT on and off", async ({ page }) => {
     const button = await setUp(page);
-    // Where the AUTOTUNE toggle stood, its touches its own (#43 PR G).
-    const rail = page.getByTestId("rail").locator(".rail-main > *");
-    const at = withAutotuneButton().pages.find((p: any) => p.id === "foh").rail.findIndex((c: any) => c.kind === "autotune");
-    expect(await rail.nth(at).getAttribute("data-testid")).toBe("autotune");
+    // Among the rules' buttons in the layout's order (#348), its touches its
+    // own (#43 PR G).
+    const rules = page.getByTestId("rules").locator(":scope > *");
+    expect(await rules.evaluateAll((all) => all.map((one) => one.getAttribute("data-testid")))).toEqual(["stage-mics", "autotune"]);
     await expect(button.locator(".btn-text")).toHaveText("AUTOTUNE");
+    await openRules(page);
     const size = (await button.boundingBox())!;
     console.log(`autotune button (${test.info().project.name}): ${size.width} × ${size.height} px`);
     expect(Math.abs(size.width - 118), `118 px wide: ${size.width}`).toBeLessThanOrEqual(1);
@@ -295,6 +298,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     await expect(button).toHaveAttribute("data-open", "false");
     await expect(button.getByTestId("aut-badge")).toHaveCount(0);
     await expect(button.getByTestId("btn-sub")).toHaveText("off · —");
+    await openRules(page);
     expect(await clipped(button)).toEqual([]);
     // A 1 s hold turns AUT on.
     const since = Date.now();
@@ -305,6 +309,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     await expect(button).toHaveAttribute("data-aut", "run");
     await expect(button.getByTestId("aut-badge")).toHaveText("AUTO");
     await expect(button.getByTestId("btn-sub")).toHaveText("stopped · —");
+    await openRules(page);
     expect(await clipped(button)).toEqual([]);
     const status = await hubStatus();
     expect(status.autotune.aut).toBe(true);
@@ -387,6 +392,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
       { on: true, why: "play" },
     ]);
     // The singer off by hand from the panel: both tracks DRY.
+    await openRules(page);
     await button.click();
     const panel = page.getByTestId("autotune-panel");
     await expect(panel).toBeVisible();
@@ -422,6 +428,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
       ["VOX1", false],
     ]);
     // AUTOTUNE again closes the panel.
+    await openRules(page);
     await button.click();
     await expect(panel).toHaveCount(0);
     // A stop in the middle of the song: DRY at once.
@@ -443,6 +450,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     await addSong();
     const since = Date.now();
     const sincePage = await pageNow(page);
+    await openRules(page);
     await button.click();
     const panel = page.getByTestId("autotune-panel");
     await expect(panel).toBeVisible();
@@ -496,8 +504,10 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     await expect(panel).toHaveCount(0);
     await expect(button).toHaveAttribute("data-open", "false");
     // Open again, then AUTOTUNE again closes it.
+    await openRules(page);
     await button.click();
     await expect(panel).toBeVisible();
+    await openRules(page);
     await button.click();
     await expect(panel).toHaveCount(0);
     expect(await railSteps(sincePage, (s) => s.filter((w) => w === "tap").length >= 3)).toEqual(["press", "tap", "close", "press", "tap", "press", "tap"]);
@@ -519,6 +529,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     const since = Date.now();
     const sincePage = await pageNow(page);
     try {
+      await openRules(page);
       await button.click();
       const panel = page.getByTestId("autotune-panel");
       await expect(panel).toBeVisible();
@@ -547,6 +558,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
 
   test("a singer's switch acts on a tap, never on its down or a slide (M1)", async ({ page }) => {
     const button = await setUp(page);
+    await openRules(page);
     await button.click();
     const panel = page.getByTestId("autotune-panel");
     const sw = panel.getByTestId("autotune-singer-switch");
@@ -573,6 +585,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
 
   test("a singer's switch held past 1 s acts only at its lift, once: it is a tap, not a hold (#298)", async ({ page }) => {
     const button = await setUp(page);
+    await openRules(page);
     await button.click();
     const sw = page.getByTestId("autotune-panel").getByTestId("autotune-singer-switch");
     await expect(sw).toHaveText("OFF");
@@ -599,6 +612,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     // No tagged track (I5): red.
     await expect(button).toHaveAttribute("data-binding", "unresolved", { timeout: 10_000 });
     const since = Date.now();
+    await openRules(page);
     const press = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 400 }, { snap: true }, { wait: 800 }, { snap: true }]);
     await dispatchPointer(button, [{ type: "pointerup" }]);
     expect(press.snaps[0]).toMatchObject({ holding: "false" });
@@ -608,6 +622,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     expect((await hubStatus()).autotune.aut).toBe(false);
     expect((await autotuneRecords(since)).filter((r) => r.step === "flag")).toEqual([]);
     // A tap on it opens nothing either.
+    await openRules(page);
     await button.click();
     await expect(page.getByTestId("autotune-panel")).toHaveCount(0);
   });
@@ -633,6 +648,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
         10_000,
       );
       await keysStand("C", ["confirmed", "confirmed"]);
+      await openRules(page);
       await button.click();
       const panel = page.getByTestId("autotune-panel");
       await expect(panel.getByTestId("autotune-panel-song")).toHaveText("song 001 · C → G at Key {G}");
@@ -670,6 +686,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     const flag = button.getByTestId("rule-flag");
     await expect(flag).toHaveText("!");
     // The corner inside the button, left of the label: it takes no width.
+    await openRules(page);
     const place = await button.evaluate((el) => {
       const range = document.createRange();
       range.selectNodeContents(el.querySelector(".btn-text")!);
@@ -683,6 +700,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     expect(place.flag.left).toBeGreaterThanOrEqual(place.box.left);
     expect(place.flag.top).toBeGreaterThanOrEqual(place.box.top);
     expect(place.flag.right, "the corner left of the label").toBeLessThanOrEqual(place.text.left);
+    await openRules(page);
     expect(await clipped(button)).toEqual([]);
     // AUT on and Live playing in the song: the PA tunes, the stream stays DRY.
     live.setHub("autotune_aut", true);
@@ -692,7 +710,9 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     await expect(button.getByTestId("btn-sub")).toHaveText("tuning · C · 1 !");
     await expect(button).toHaveAttribute("data-state", "mixed");
     await expect(button).toHaveAttribute("data-mixed", "true");
+    await openRules(page);
     expect(await clipped(button)).toEqual([]);
+    await openRules(page);
     await button.click();
     const panel = page.getByTestId("autotune-panel");
     const row = panel.getByTestId("autotune-singer");
@@ -729,6 +749,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
         await expect(page.getByTestId("column")).toBeVisible();
         await expect(button).toHaveAttribute("data-aut", "run");
         await expect(button).toHaveAttribute("data-problem", "true");
+        await openRules(page);
         const place = await button.evaluate((el) => {
           const range = document.createRange();
           range.selectNodeContents(el.querySelector(".btn-text")!);
@@ -753,21 +774,11 @@ test.describe("AUTOTUNE and its singers' panel", () => {
         expect(place.flag.right, "the corner left of the label's text").toBeLessThanOrEqual(place.text.left);
         expect(place.dot.left, "the dot right of the label's text").toBeGreaterThanOrEqual(place.text.right);
         await expect(button.getByTestId("btn-sub")).toBeHidden();
-        // Every rail button whole, inside the rail's part that holds it, on screen.
-        const rail = page.getByTestId("rail");
-        for (const part of [".rail-main", ".rail-foot"]) {
-          const area = (await rail.locator(part).boundingBox())!;
-          for (const each of await rail.locator(`${part} .btn`).all()) {
-            const name = await each.textContent();
-            expect(await clipped(each), `rail button ${name}`).toEqual([]);
-            const box = (await each.boundingBox())!;
-            expect(box.y, `rail button ${name}: top inside ${part}`).toBeGreaterThanOrEqual(area.y - 0.5);
-            expect(box.y + box.height, `rail button ${name}: bottom inside ${part}`).toBeLessThanOrEqual(area.y + area.height + 0.5);
-            expect(box.y + box.height, `rail button ${name} on screen`).toBeLessThanOrEqual(height);
-          }
-        }
+        // Every rail button whole, on the screen, those behind MORE too.
+        expect(await railKeysWhole(page)).toEqual([]);
         // The panel: upright at the screen's full width, on its side beside
         // the column; inside the screen, nothing wider than it.
+        await openRules(page);
         await button.click();
         const panel = page.getByTestId("autotune-panel");
         await expect(panel).toBeVisible();
@@ -820,6 +831,7 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     });
     const button = await setUp(page);
     // The panel open before the drop closes with it (no stale singer).
+    await openRules(page);
     await button.click();
     await expect(page.getByTestId("autotune-panel")).toBeVisible();
     // The socket drops (a Wi-Fi blip): the page reconnects.
@@ -846,10 +858,12 @@ test.describe("AUTOTUNE and its singers' panel", () => {
       w.tuneWatch.observe(el, { attributes: true, attributeFilter: ["class"] });
     });
     // A tap: refused with a flash, no panel.
+    await openRules(page);
     await button.click();
     await expect.poll(() => page.evaluate(() => (window as any).tuneFlashes)).toBe(1);
     await expect(page.getByTestId("autotune-panel")).toHaveCount(0);
     // A hold: no fill, refused at the 1 s mark, its lift does nothing.
+    await openRules(page);
     const press = await dispatchSnapped(button, [
       { type: "pointerdown" },
       { wait: 400 },

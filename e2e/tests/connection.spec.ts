@@ -17,6 +17,7 @@ import {
   until,
   withoutHubValuesAfterTheFirst,
 } from "./support/live";
+import { openRules } from "./support/column";
 
 // The hub connection (S4 design note §4, §6; #8 review): the handshake
 // reload is bounded across page loads, and a reconnect keeps the hub's
@@ -154,6 +155,7 @@ test.describe("A reconnect", () => {
       // lift at 1.5 s, both read in the page's timer order around the 1 s
       // mark, and the refusal's 400 ms flash observed (PR #133's review, M1).
       await watchLook(stage);
+      await openRules(page);
       const press = await dispatchSnapped(stage, [
         { type: "pointerdown" },
         { wait: 400 },
@@ -199,6 +201,7 @@ test.describe("A reconnect", () => {
       const since = await page.evaluate(() => performance.timeOrigin + performance.now());
       await watchLook(stage);
       // The down, then the socket drops: from then on the press cannot act.
+      await openRules(page);
       const press = await dispatchSnapped(stage, [{ type: "pointerdown" }, { snap: true }]);
       await sockets[0].close({ code: 4000, reason: "gone" });
       await page.waitForTimeout(1500);

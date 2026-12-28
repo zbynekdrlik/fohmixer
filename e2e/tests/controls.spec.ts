@@ -24,6 +24,7 @@ import {
   track,
   until,
 } from "./support/live";
+import { openMore, openRules } from "./support/column";
 
 // Solo, the merged STAGE button (the stage mics and STAGE AUT, #104, D18),
 // TechAlert, bindings that stay current with no REFRESH ALL and the hub's
@@ -49,12 +50,14 @@ test.describe("Solo buttons", () => {
     await expect(solo).toHaveText("SOLO Stems");
     await expect(solo).toHaveAttribute("data-on", "false");
     await expect(solo).not.toHaveClass(/\bon\b/);
+    await openMore(page);
     await solo.click();
     await until(() => live.get("band", stems, "solo"), (v) => v === true, "Stems soloed");
     await expect(solo).toHaveAttribute("data-on", "true");
     await expect(solo).toHaveClass(/\bon\b/);
     // Independent: the other solo stays as it was.
     expect(await live.get("band", vocals, "solo")).toBe(true);
+    await openMore(page);
     await solo.click();
     await until(() => live.get("band", stems, "solo"), (v) => v === false, "Stems unsoloed");
     await live.set("band", vocals, "solo", false);
@@ -151,11 +154,13 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     ).toBe(true);
 
     // A tap on the lift: nothing while the finger is down.
+    await openRules(page);
     await dispatchPointer(button, [{ type: "pointerdown" }, { wait: 400 }]);
     expect(await live.get("band", mics, "mute")).toBe(false);
     await dispatchPointer(button, [{ type: "pointerup" }]);
     await until(() => live.get("band", mics, "mute"), (v) => v === true, "muted by the tap");
     await expect(button).not.toHaveClass(/\bon\b/);
+    await openRules(page);
     await button.click();
     await until(() => live.get("band", mics, "mute"), (v) => v === false, "live by the tap");
     await expect(button).toHaveClass(/\bon\b/);
@@ -163,6 +168,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     // A 1 s hold (the owner's rulings on #104 and #298) turns AUT on with the
     // finger down: the fill (over RAIL_HOLD_MS, its CSS time from
     // `--hold-ms`) and its line before that.
+    await openRules(page);
     const on = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 300 }, { snap: true }]);
     expect(on.snaps[0]).toMatchObject({ holding: "true", sub: "hold… AUTO on" });
     expect(await button.locator(".hold").evaluate((el) => getComputedStyle(el).getPropertyValue("--hold-ms"))).toBe("1000ms");
@@ -181,6 +187,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     await expect(button).toHaveAttribute("data-aut", "run");
     await expect(button).not.toHaveClass(/\bon\b/);
     // A tap during the song overrides it until the next stop: outlined AUT.
+    await openRules(page);
     await button.click();
     await until(() => live.get("band", mics, "mute"), (v) => v === false, "live by hand during the song");
     await expect(button).toHaveAttribute("data-aut", "held");
@@ -207,6 +214,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     await expect(button.getByTestId("btn-sub")).toHaveText("STOP · open");
 
     // A slide past 10 px ends the press: no hold, no tap.
+    await openRules(page);
     await dispatchPointer(button, [
       { type: "pointerdown" },
       { type: "pointermove", dx: 0, dy: 0 },
@@ -218,6 +226,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     expect(live.hub.get("stage_aut")).toBe(true);
     expect(await live.get("band", mics, "mute")).toBe(false);
     // A hidden page ends a press too.
+    await openRules(page);
     await dispatchPointer(button, [{ type: "pointerdown" }, { wait: 300 }]);
     await expect(button).toHaveAttribute("data-holding", "true");
     await setHidden(page, true);
@@ -229,6 +238,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     await expect(button).toHaveAttribute("data-aut", "run");
 
     // A second 1 s hold turns AUT off; the mics stay as they are.
+    await openRules(page);
     const off = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 300 }, { snap: true }]);
     expect(off.snaps[0]).toMatchObject({ holding: "true", sub: "hold… AUTO off" });
     await until(async () => live.hub.get("stage_aut"), (v) => v === false, "STAGE AUT off");
@@ -259,6 +269,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
       await ready(fader);
       // A finger on STAGE whose end never comes: a dispatched pointer
       // captures nothing, as a finger the system took (#124).
+      await openRules(page);
       await dispatchPointer(button, [{ type: "pointerdown" }], 21);
       await expect(button).toHaveAttribute("data-holding", "true");
       // The next primary finger, on a fader's cap, ends it at once.
@@ -292,6 +303,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
         w.stageLineWatch = new MutationObserver(() => w.stageLines.push(el.textContent ?? ""));
         w.stageLineWatch.observe(el, { childList: true, characterData: true, subtree: true });
       });
+      await openRules(page);
       const held = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 400 }, { snap: true }]);
       expect(held.snaps[0]).toMatchObject({ holding: "true", sub: `hold… AUTO ${on ? "on" : "off"}` });
       expect(live.hub.get("stage_aut"), "nothing before 1 s").toBe(!on);
@@ -330,6 +342,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
     for (const on of [true, false]) {
       await expect(button).toHaveAttribute("data-aut", on ? "off" : "run");
       await holdCheck(page, 1020);
+      await openRules(page);
       await dispatchPointer(button, [{ type: "pointerdown" }]);
       live.setHub("stage_aut", on);
       await expect(button).toHaveAttribute("data-aut", on ? "run" : "off");
@@ -356,6 +369,7 @@ test.describe("The merged STAGE button (#104, D18)", () => {
       const fits = async (text: string, aut: string) => {
         await expect(sub).toHaveText(text);
         await expect(button).toHaveAttribute("data-aut", aut);
+        await openRules(page);
         expect(await clipped(button), `the button with "${text}"`).toEqual([]);
         expect(await clipped(sub), `its line "${text}"`).toEqual([]);
         // The label and the pill side by side within the row (a row is no
@@ -365,12 +379,14 @@ test.describe("The merged STAGE button (#104, D18)", () => {
       };
       await fits("STOP · open", "run");
       // A tap mutes the mics while Live stands: the override until the start.
+      await openRules(page);
       await button.click();
       await until(() => live.get("band", mics, "mute"), (v) => v === true, "muted by the tap");
       await fits("MAN · until PLAY", "held");
       await live.call("band", "live_set", "start_playing");
       await fits("PLAY · muted", "run");
       // A tap opens them during the song: the override until the stop.
+      await openRules(page);
       await button.click();
       await until(() => live.get("band", mics, "mute"), (v) => v === false, "live by the tap");
       await fits("MAN · until STOP", "held");
@@ -435,10 +451,12 @@ test.describe("TechAlert", () => {
     const overlay = page.getByTestId("alert");
     await ready(button);
     try {
+      await openMore(page);
       await button.click();
       await until(() => live.get("band", alert, "mute"), (v) => v === false, "TechAlert on");
       await expect(button).toHaveAttribute("data-on", "true");
       await expect(overlay).toHaveAttribute("data-active", "true");
+      await openMore(page);
       await button.click();
       await until(() => live.get("band", alert, "mute"), (v) => v === true, "TechAlert off");
       await expect(button).toHaveAttribute("data-on", "false");
@@ -464,11 +482,13 @@ test.describe("A guarded TechAlert", () => {
       const button = page.getByTestId("rail").getByTestId("alert-toggle");
       await page.waitForTimeout(500);
       await ready(button);
+      await openMore(page);
       await button.click();
       await expect(button).toHaveClass(/\barmed\b/);
       await page.waitForTimeout(700);
       expect(await live.get("band", alert, "mute")).toBe(true);
       await expect(button).not.toHaveClass(/\barmed\b/);
+      await openMore(page);
       await doubleTap(button, 150);
       await until(() => live.get("band", alert, "mute"), (v) => v === false, "TechAlert on after the confirming tap");
     } finally {

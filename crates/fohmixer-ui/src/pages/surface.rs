@@ -1,11 +1,7 @@
 //! The mixer surface (the redesign, #21; spec §4.2; the control column,
-//! #63): every page is its two sides and the control column between them.
-//! The column holds the dropout counter (#43), the connection badges and
-//! the version, the pages' tabs (the Stream Deck tab, #52, and AbleSet's,
-//! #90, last, each only from a hub with one), the pager's tabs, the SOLO ✕
-//! pill, the arrows of a line that does not fit, the page's rail and the
-//! global controls at its foot; nothing sits above the faders. Where the
-//! controls go is `arrange` (pure);
+//! #63): every page is its two sides and the control column between them
+//! (`pages::column`); nothing sits above the faders. Where the controls go is
+//! `arrange` (pure);
 //! this file measures a side and the height and renders the arrangement
 //! with keyed lists, so a sub-page switch or a shift remounts only the
 //! controls that change. Only the controls on screen are mounted, and the
@@ -19,48 +15,42 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fohmixer_proto::layout::{Binding, Control, Layout, Page, Strip};
+use fohmixer_proto::layout::{Control, Layout, Page, Strip};
 use fohmixer_proto::sectors::SectorId;
 use leptos::html;
 use leptos::prelude::*;
-use serde_json::json;
 
-use crate::app::{Place, Turn, version_text};
+use crate::app::{Turn, version_text};
 use crate::arrange::{
     Arrangement, Cell, GroupLabel, Item, LineKey, METRICS, PageModel, Shift, Side, Sides,
     arrange_in, items, narrow, pager_on_right, px_value, rooms, thin_line,
 };
 use crate::auth::Session;
-use crate::behave::ableset::tab_dot;
 use crate::behave::arrange_drag::Arrange;
-use crate::behave::column::{KeyPlace, key_place, page_pick_same};
 use crate::behave::iem::alive_after;
-use crate::behave::live_down::{LiveWord, foot_lives};
-use crate::behave::presenter::{TAB_TITLE as PRESENTER_TAB, tab_dot as presenter_tab_dot};
-use crate::behave::solo::soloed;
 use crate::binding::sectors::{PICKS_KEY, Picks, Sectored, parse_picks, sectors_on};
 use crate::binding::{
-    DetailChange, SubSpec, choose, detail_strip, detail_update, group_title, page_solos,
-    selected_path, solo_sub, stored_pages, view_tap, wanted_subs,
+    DetailChange, choose, detail_strip, detail_update, group_title, selected_path, stored_pages,
+    view_tap, wanted_subs,
 };
 use crate::components::detail::{DetailStrip, DetailView};
 use crate::components::detail_lufs::DetailMiddle;
 use crate::components::eq::{EqNav, EqScreen, EqTarget};
-use crate::components::lock::LockKey;
-use crate::components::rec::RecKey;
+use crate::components::fold::ColumnFold;
 use crate::components::stream_lufs::page_readouts;
-use crate::components::{ControlView, Settings, fail_flash, key_of, owns_surface, owns_touches};
+use crate::components::{ControlView, Settings, owns_surface, owns_touches};
 use crate::diag;
-use crate::diag::trace::{self, IemStep, TabStep};
+use crate::diag::trace::{self, IemStep};
 use crate::dom;
 use crate::flow::{is_column, shared_instance};
 use crate::manual::manual_parts;
 use crate::pages::ableset::{AbleSetView, take_return};
+use crate::pages::column::{Column, ColumnShade};
 use crate::pages::deck::DeckView;
-use crate::pages::iem::{IemPane, IemTab};
-use crate::pages::presenter::{PresenterView, StageMini};
+use crate::pages::iem::IemPane;
+use crate::pages::presenter::PresenterView;
 use crate::pages::sectors::SectorsView;
-use crate::store::{Badge, LiveStore, Slot};
+use crate::store::LiveStore;
 
 /// Where the selected pages are remembered (a JSON map: `""` for the pages,
 /// a page's id for its pager → the selected page's id).
@@ -160,10 +150,10 @@ pub(crate) struct Nav {
     shown: Memo<Extra>,
     /// The page shown before a view (#68): a second tap on the view's
     /// button goes back to it.
-    before_view: RwSignal<Option<String>>,
-    /// The tag manual's overlay is open (#68: the column's TAGS chip
-    /// opens it). Here, not in a layout's shell: a Tuner edit in Live is a
-    /// new layout, and it must not close the manual explaining it.
+    pub(crate) before_view: RwSignal<Option<String>>,
+    /// The tag manual's overlay is open (#68: MORE's key TAGS opens it).
+    /// Here, not in a layout's shell: a Tuner edit in Live is a new layout,
+    /// and it must not close the manual explaining it.
     manual: RwSignal<bool>,
     /// iemmixer's frame lives (#166): from the tab's first open until the
     /// ✕, whatever tab shows meanwhile (`behave::iem::alive_after`). Here,
@@ -180,11 +170,18 @@ pub(crate) struct Nav {
     /// strip opens it; the tablet's column is always there and this does
     /// nothing to it). Written only on a change.
     pub(crate) column_open: RwSignal<bool>,
+    /// What is open over the column (#348: the rules' buttons, MORE's keys).
+    pub(crate) fold: ColumnFold,
 }
 
 impl Nav {
-    /// The phone's column opens over the faders, or closes (#63).
+    /// The phone's column opens over the faders, or closes (#63); what is
+    /// open over the column closes with it, on a tablet too: a page was
+    /// chosen (#348).
     pub(crate) fn open_column(self, open: bool) {
+        if !open {
+            self.fold.close();
+        }
         if self.column_open.try_get_untracked() == Some(!open) {
             let _ = self.column_open.try_set(open);
         }
@@ -192,7 +189,7 @@ impl Nav {
 
     /// The page `index` of level `level` was tapped: on a phone the column
     /// closes too (#63, the approved mockup).
-    fn select(self, level: usize, index: usize) {
+    pub(crate) fn select(self, level: usize, index: usize) {
         self.open_column(false);
         // A page's tab leaves an extra tab; the page shown is selected as
         // before. A sub-page's tab keeps it (#148 review: it switches the
@@ -222,9 +219,14 @@ impl Nav {
         let _ = self.path.try_set(selected_path(&layout, &remembered));
     }
 
+    /// The tag manual opens (#68).
+    pub(crate) fn open_manual(self) {
+        let _ = self.manual.try_set(true);
+    }
+
     /// A view's button was tapped (#68): the view, or back to the page shown
     /// before it (`binding::view_tap`).
-    fn tap_view(self, view: usize) {
+    pub(crate) fn tap_view(self, view: usize) {
         let Some(Some(layout)) = self.store.layout.try_get_untracked() else {
             return;
         };
@@ -366,8 +368,10 @@ pub fn Surface(session: RwSignal<Session>) -> impl IntoView {
         detail: RwSignal::new(None),
         detail_opened: StoredValue::new(f64::NEG_INFINITY),
         column_open: RwSignal::new(false),
+        fold: ColumnFold::start(),
     };
     provide_context(nav);
+    provide_context(nav.fold);
     // A strip's SEL opens the channel detail, its exit closes it (#71).
     provide_context(DetailStrip {
         strip: nav.detail,
@@ -491,8 +495,8 @@ pub fn Surface(session: RwSignal<Session>) -> impl IntoView {
 #[derive(Clone)]
 pub(crate) struct Head {
     pub(crate) layout: Arc<Layout>,
-    page: Memo<Option<usize>>,
-    sub: Memo<Option<usize>>,
+    pub(crate) page: Memo<Option<usize>>,
+    pub(crate) sub: Memo<Option<usize>>,
     /// The page shown is the sectors page (#148, `binding::sectors::
     /// sectors_on`): the column shows the LAYOUTS block, not the pager's
     /// tabs.
@@ -602,273 +606,6 @@ fn Shell(layout: Arc<Layout>) -> impl IntoView {
     }
 }
 
-/// A page as the column lists it: its layout index, id and title.
-pub type PageEntry = (usize, String, String);
-
-/// The column's page tabs and its VIEWS (#68), each `(index, id, title)`
-/// in the layout's order: a page is a tab, a view a VIEWS button, and a
-/// pool-only view (#184: a linked Live's tag group, its faders only in
-/// ARRANGE's pool) neither.
-pub fn column_pages(layout: &Layout) -> (Vec<PageEntry>, Vec<PageEntry>) {
-    let entry = |(i, p): (usize, &Page)| (i, p.id.clone(), p.title.clone());
-    let tabs = layout
-        .pages
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| !p.view)
-        .map(entry)
-        .collect();
-    let views = layout
-        .pages
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.view && !p.pool_only)
-        .map(entry)
-        .collect();
-    (tabs, views)
-}
-
-/// The head of a page's column: the pages' tabs first (each mixer page's
-/// tab a row of its own, larger; STREAM DECK and ABLESET under them,
-/// smaller: the owner's ruling of 29.10.2026 on #148), the pager's tabs
-/// (none on an extra tab) and SOLO ✕. The status is the column's foot
-/// ([`ColumnFoot`]). `beside` is a page's id and a key drawn at the right
-/// of that page's tab, in its row (#212: the sectors page's ARRANGE key,
-/// `⇄`, beside its own page's tab).
-#[component]
-pub fn ColumnHead(
-    /// A page's id and a key beside its tab (#212), none on the rows pages.
-    #[prop(optional)]
-    beside: Option<(String, ViewFnOnce)>,
-) -> impl IntoView {
-    let nav = expect_context::<Nav>();
-    let Head {
-        layout,
-        page,
-        sub,
-        sectored,
-    } = expect_context::<Head>();
-    // A view (#68) is no page tab: the column's VIEWS shows it; a
-    // pool-only view (#184) is neither.
-    let (tabs, views) = column_pages(&layout);
-    let for_pager = layout.clone();
-    // Every read tolerates a disposed value: a layout change disposes the
-    // selection while the old column's effects may still run once.
-    // While a view is shown (#68), the pager's tabs of the page before it
-    // stay, dimmed.
-    // The sectors page (#148) has the LAYOUTS block in their place. Under
-    // an extra tab they show only while the pager's region lies in the
-    // live right half (#148 review, `Extra::pager_tabs`).
-    let pager_right = use_context::<PagerRight>();
-    let pager_tabs = move || {
-        let index = page.try_get().flatten()?;
-        let right = pager_right.is_some_and(|p| p.0.try_get().unwrap_or(false));
-        if !nav.shown.try_get().unwrap_or_default().pager_tabs(right) {
-            return None;
-        }
-        if sectored.try_get().unwrap_or(false) {
-            return None;
-        }
-        let shown = for_pager.pages.get(index)?;
-        let (holder, dim) = if shown.view {
-            let before = nav.before_view.try_get().flatten()?;
-            (for_pager.pages.iter().find(|p| p.id == before)?, true)
-        } else {
-            (shown, false)
-        };
-        let pager = holder.pager()?;
-        let tabs: Vec<(usize, String, String)> = pager
-            .pages
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (i, s.id.clone(), s.title.clone()))
-            .collect();
-        Some(view! { <TabBar tabs=tabs level=1 selected=sub dim=dim /> })
-    };
-    // The views (#68): a button for each tag group the frame does not show.
-    let views_bar = (!views.is_empty()).then(|| {
-        let buttons = views
-            .into_iter()
-            .map(|(index, id, title)| {
-                let lit = move || {
-                    page.try_get().flatten() == Some(index)
-                        && nav.shown.try_get().unwrap_or_default() == Extra::None
-                };
-                // A view's button owns its touches (#43 PR G); it writes no key.
-                let no_keys: Vec<String> = Vec::new();
-                view! {
-                    <button
-                        type="button"
-                        class="tab view"
-                        use:owns_touches=no_keys
-                        class:selected=lit
-                        data-testid="view"
-                        data-page=id
-                        data-selected=move || lit().to_string()
-                        on:pointerdown=move |_| nav.tap_view(index)
-                    >
-                        {title}
-                    </button>
-                }
-            })
-            .collect_view();
-        view! {
-            <div class="cap-title" data-testid="views-title">"Views"</div>
-            <div class="seg views" data-testid="views">
-                {buttons}
-            </div>
-        }
-    });
-    let solo = move || {
-        let solos = page
-            .try_get()
-            .flatten()
-            .and_then(|i| layout.pages.get(i))
-            .map(page_solos)
-            .unwrap_or_default();
-        view! { <SoloClear bindings=solos /> }
-    };
-    // `.column-head` draws no box of its own (`display: contents`): it marks
-    // the head for the Stream Deck page, whose capture listener lifts no
-    // hold on a down there (a tab: outside its page before the column).
-    view! {
-        <div class="column-head">
-            <TabBar tabs=tabs level=0 selected=page beside=beside />
-            {pager_tabs}
-            {views_bar}
-            {solo}
-        </div>
-    }
-}
-
-/// A tab bar (a segmented control): one tab per page, the selected one lit.
-#[component]
-fn TabBar(
-    tabs: Vec<(usize, String, String)>,
-    level: usize,
-    selected: Memo<Option<usize>>,
-    /// Dimmed and inert (#68: the pager's tabs while a view is shown).
-    #[prop(optional)]
-    dim: bool,
-    /// A page's id and a key at the right of its tab, in its row (#212:
-    /// ARRANGE beside the sectors page's own tab).
-    #[prop(optional_no_strip)]
-    beside: Option<(String, ViewFnOnce)>,
-) -> impl IntoView {
-    let nav = expect_context::<Nav>();
-    // Where the key goes (#212, `behave::column::key_place`): beside its
-    // page's tab, else at the bar's end.
-    let (place, mut key) = match beside {
-        Some((page, key)) => {
-            let ids: Vec<&str> = tabs.iter().map(|(_, id, _)| id.as_str()).collect();
-            (Some(key_place(&ids, &page)), Some(key))
-        }
-        None => (None, None),
-    };
-    let buttons = tabs
-        .into_iter()
-        .enumerate()
-        .map(|(at, (index, id, title))| {
-            let lit = move || {
-                // A disposed selection (a layout change) lights nothing.
-                selected.try_get().flatten() == Some(index)
-                    && !(level == 0 && nav.shown.try_get().unwrap_or_default() != Extra::None)
-            };
-            // A tab owns its touches (#43 PR G); it writes no key. A mixer
-            // page's tab (level 0) is the column's first, larger row (#148).
-            let no_keys: Vec<String> = Vec::new();
-            let page_tab = level == 0;
-            // A mixer page's pick goes to the recorder (#212: the column's
-            // use counted from the event log).
-            let picked = StoredValue::new(id.clone());
-            let on_down = move |_| {
-                if page_tab {
-                    // Whether it changes anything (`page_pick_same`), read
-                    // before the select.
-                    let shown = selected.try_get_untracked().flatten();
-                    let extra_open =
-                        nav.shown.try_get_untracked().unwrap_or_default() != Extra::None;
-                    let same = page_pick_same(shown, extra_open, index);
-                    let _ = picked.try_with_value(|id| {
-                        diag::record(&trace::tab(dom::epoch_now(), TabStep::Page { id, same }));
-                    });
-                }
-                nav.select(level, index);
-            };
-            let tab = view! {
-                <button
-                    type="button"
-                    class="tab"
-                    use:owns_touches=no_keys
-                    class:page-tab=page_tab
-                    class:selected=lit
-                    data-testid="tab"
-                    data-page=id
-                    data-selected=move || lit().to_string()
-                    on:pointerdown=on_down
-                >
-                    {title}
-                </button>
-            };
-            // The tab the key goes beside takes it into its row (#212); the
-            // tab takes the row's rest.
-            match (place == Some(KeyPlace::Beside(at)))
-                .then(|| key.take())
-                .flatten()
-            {
-                Some(key) => view! {
-                    <div class="page-row" data-testid="page-row">
-                        {tab}
-                        {key.run()}
-                    </div>
-                }
-                .into_any(),
-                None => tab.into_any(),
-            }
-        })
-        .collect_view();
-    // The Stream Deck's tab (#52), AbleSet's (#90), iemmixer's (#166),
-    // Presenter's (#90), then the recordings' (#320) end the pages' bar, each
-    // from a hub with one.
-    let extra_tabs = (level == 0).then(|| {
-        let has_deck = move || nav.store.deck.with(Option::is_some);
-        let has_ableset = move || nav.store.ableset.with(Option::is_some);
-        let has_iem = move || nav.store.iem.try_with(Option::is_some).unwrap_or(false);
-        let has_presenter = move || {
-            nav.store
-                .presenter
-                .try_with(Option::is_some)
-                .unwrap_or(false)
-        };
-        let has_recordings = move || nav.store.review.try_get().unwrap_or(false);
-        view! {
-            <Show when=has_deck><DeckTab /></Show>
-            <Show when=has_ableset><AbleSetTab /></Show>
-            <Show when=has_iem><IemTab /></Show>
-            <Show when=has_presenter><PresenterTab /></Show>
-            <Show when=has_recordings><ReviewTab /></Show>
-        }
-    });
-    // No tab takes the key: it ends the bar in a row of its own (#212).
-    let key_row = (place == Some(KeyPlace::End))
-        .then(|| key.take())
-        .flatten()
-        .map(|key| {
-            view! {
-                <div class="page-row key-row" data-testid="key-row">
-                    {key.run()}
-                </div>
-            }
-        });
-    view! {
-        <div class="seg" class:dim=dim data-testid="tabbar" data-level={level.to_string()}>
-            {buttons}
-            {extra_tabs}
-            {key_row}
-        </div>
-    }
-}
-
 /// An extra tab's content over the left half of the page shown (#148, the
 /// owner's ruling of 29.10.2026: STREAM DECK and ABLESET open in the left
 /// sectors; the column stays in the screen's middle and the right half
@@ -893,47 +630,6 @@ pub(crate) fn ExtraPane() -> impl IntoView {
 /// The page's `data-extra` (#148): the extra tab over its left half.
 pub(crate) fn extra_attr(nav: Nav) -> impl Fn() -> &'static str + Copy {
     move || nav.shown.try_get().unwrap_or_default().name()
-}
-
-/// The column's foot (#148, the owner's ruling of 29.10.2026): the login
-/// line and LOG OUT where the login is worth a line (#184), then the status
-/// (the dropout counter, the badges, the version, the tag manual's chip)
-/// under the global controls, smaller and dimmer; a red state stays red.
-/// The Stream Deck's capture listener lifts no hold on a down there, as in
-/// the head (`.column-foot`).
-#[component]
-pub fn ColumnFoot() -> impl IntoView {
-    view! {
-        <div class="column-foot" data-testid="column-foot">
-            <crate::components::login_line::LoginLine />
-            <crate::components::scene_news::SceneLine />
-            <crate::components::scene_news::NowLine />
-            <crate::components::listen::ListenLine />
-            <StatusCluster />
-        </div>
-    }
-}
-
-/// The tag manual's chip on the column's status line (#68): opens the
-/// manual's overlay.
-#[component]
-fn ManualChip() -> impl IntoView {
-    let open = expect_context::<Nav>().manual;
-    // The chip owns its touches (#43 PR G); it writes no key.
-    let no_keys: Vec<String> = Vec::new();
-    view! {
-        <button
-            type="button"
-            class="manual-chip"
-            use:owns_touches=no_keys
-            data-testid="manual-open"
-            on:pointerdown=move |_| {
-                let _ = open.try_set(true);
-            }
-        >
-            "TAGS"
-        </button>
-    }
 }
 
 /// The tag manual over the screen (#68): `znacky.html`, fetched from the
@@ -987,135 +683,6 @@ fn ManualView() -> impl IntoView {
     }
 }
 
-/// The Stream Deck's tab (#52): its title from the hub; a small red dot
-/// while Companion (or the hub) is unreachable, no words. A row of the bar
-/// of its own under the mixer pages' tabs, smaller (#148).
-#[component]
-fn DeckTab() -> impl IntoView {
-    let nav = expect_context::<Nav>();
-    let store = nav.store;
-    let title = move || {
-        store
-            .deck
-            .with(|d| d.as_ref().map(|d| d.title.clone()).unwrap_or_default())
-    };
-    let offline = move || store.deck.with(|d| d.as_ref().is_some_and(|d| !d.online));
-    let lit = move || nav.shown.get() == Extra::Deck;
-    // A tab owns its touches (#43 PR G); it writes no key.
-    let no_keys: Vec<String> = Vec::new();
-    view! {
-        <button
-            type="button"
-            class="tab extra-tab deck-tab"
-            use:owns_touches=no_keys
-            class:selected=lit
-            data-testid="deck-tab"
-            data-selected=move || lit().to_string()
-            data-offline=move || offline().to_string()
-            on:pointerdown=move |_| nav.show_extra(Extra::Deck)
-        >
-            {title}
-            <Show when=offline>
-                <i class="deck-dot" data-testid="deck-dot"></i>
-            </Show>
-        </button>
-    }
-}
-
-/// AbleSet's tab (#90, the owner's variant A: the last tab, right after the
-/// Stream Deck's): its title from the hub; a small red dot while AbleSet
-/// (or the hub) is unreachable, no words.
-#[component]
-fn AbleSetTab() -> impl IntoView {
-    let nav = expect_context::<Nav>();
-    let store = nav.store;
-    let title = move || {
-        store
-            .ableset
-            .with(|a| a.as_ref().map(|a| a.title.clone()).unwrap_or_default())
-    };
-    let offline = move || {
-        let online = store.ableset.with(|a| a.as_ref().and_then(|a| a.online));
-        tab_dot(online, store.connected.get())
-    };
-    let lit = move || nav.shown.get() == Extra::AbleSet;
-    // A tab owns its touches (#43 PR G); it writes no key.
-    let no_keys: Vec<String> = Vec::new();
-    view! {
-        <button
-            type="button"
-            class="tab extra-tab ableset-tab"
-            use:owns_touches=no_keys
-            class:selected=lit
-            data-testid="ableset-tab"
-            data-selected=move || lit().to_string()
-            data-offline=move || offline().to_string()
-            on:pointerdown=move |_| nav.show_extra(Extra::AbleSet)
-        >
-            {title}
-            <Show when=offline>
-                <i class="ableset-dot" data-testid="ableset-dot"></i>
-            </Show>
-        </button>
-    }
-}
-
-/// Presenter's tab, under IEM MIXER's in the column (the mockup's): a small
-/// red dot while Presenter (or the hub) is unreachable, no words.
-#[component]
-fn PresenterTab() -> impl IntoView {
-    let nav = expect_context::<Nav>();
-    let store = nav.store;
-    let offline = move || {
-        let online = store
-            .presenter
-            .try_with(|p| p.as_ref().and_then(|p| p.online))
-            .flatten();
-        presenter_tab_dot(online, store.connected.try_get().unwrap_or(false))
-    };
-    let lit = move || nav.shown.try_get().unwrap_or_default() == Extra::Presenter;
-    // A tab owns its touches (#43 PR G); it writes no key.
-    let no_keys: Vec<String> = Vec::new();
-    view! {
-        <button
-            type="button"
-            class="tab extra-tab presenter-tab"
-            use:owns_touches=no_keys
-            class:selected=lit
-            data-testid="presenter-tab"
-            data-selected=move || lit().to_string()
-            data-offline=move || offline().to_string()
-            on:pointerdown=move |_| nav.show_extra(Extra::Presenter)
-        >
-            {PRESENTER_TAB}
-            <Show when=offline>
-                <i class="presenter-dot" data-testid="presenter-dot"></i>
-            </Show>
-        </button>
-    }
-}
-
-/// The way to the recordings of the band's mix (#320), the list's last row:
-/// a page in the mixer's place, not a pane beside its faders, so it is never
-/// the one lit.
-#[component]
-fn ReviewTab() -> impl IntoView {
-    let turn = expect_context::<Turn>();
-    // A tab owns its touches (#43 PR G); it writes no key.
-    let no_keys: Vec<String> = Vec::new();
-    view! {
-        <button
-            type="button"
-            class="tab extra-tab review-tab"
-            use:owns_touches=no_keys
-            data-testid="review-tab"
-            on:pointerdown=move |_| turn.to(Place::Review)
-        >
-            "REVIEW"
-        </button>
-    }
-}
-
 /// A page: its lines, each cut in two by the column (the column: its head,
 /// the arrows of the lines that do not fit, the rail and the global controls
 /// at its foot).
@@ -1127,7 +694,6 @@ fn PageView(page: Page, global: Vec<Control>, sub: Memo<Option<usize>>) -> impl 
     let body_ref = NodeRef::<html::Div>::new();
     let column_ref = NodeRef::<html::Nav>::new();
     let thin_ref = NodeRef::<html::Div>::new();
-    let rail_ref = NodeRef::<html::Div>::new();
     let measured = measure_page(nav.viewport, body_ref, column_ref, thin_ref);
     // Each line's window (a line that does not fit), from the column's
     // arrows, kept by the line's key (`PageModel::line_key`: its rows, and
@@ -1223,48 +789,25 @@ fn PageView(page: Page, global: Vec<Control>, sub: Memo<Option<usize>>) -> impl 
     // STREAM LUFS (#184) under the tabs on a page of one Live set's faders
     // without sectors (the MBC hub's), as the sectors page draws it.
     let stream = page_readouts(&expect_context::<Head>().layout);
-    let rail = page
-        .rail
-        .into_iter()
-        .map(|control| view! { <ControlView control=control /> })
-        .collect_view();
-    let global = global
-        .into_iter()
-        .map(|control| view! { <ControlView control=control /> })
-        .collect_view();
     let line_view = move |line: usize| {
         let model = model.clone();
         view! { <LineView arranged=arranged line_rooms=line_rooms model=model line=line /> }
     };
     let shift =
         move |line: usize| view! { <ShiftView arranged=arranged offsets=offsets line=line /> };
-    // The phone's column over the faders (#63): its ✕ and the shade under
-    // it close it; the faders under the shade take no touch meanwhile.
-    let close = move |ev: web_sys::PointerEvent| {
-        ev.prevent_default();
-        nav.open_column(false);
-    };
-    let close_keys: Vec<String> = Vec::new();
-    let open = move || nav.column_open.try_get().unwrap_or(false);
-    let shade = move || {
-        open().then(|| {
-            let shade_keys: Vec<String> = Vec::new();
-            view! {
-                <div
-                    class="column-shade"
-                    use:owns_touches=shade_keys
-                    data-testid="column-shade"
-                    on:pointerdown=close
-                ></div>
-            }
-        })
-    };
+    let above = view! {
+        {stream}
+        <div class="shifts">
+            <For each=move || shifted.try_get().unwrap_or_default() key=|line| *line children=shift />
+        </div>
+    }
+    .into_any();
     view! {
         <div
             class="body"
             data-testid="page"
             data-page=page.id
-            data-column-open=move || open().to_string()
+            data-column-open=move || nav.column_open.try_get().unwrap_or(false).to_string()
             data-extra=extra_attr(nav)
             node_ref=body_ref
             style=body_style
@@ -1273,33 +816,8 @@ fn PageView(page: Page, global: Vec<Control>, sub: Memo<Option<usize>>) -> impl 
         >
             <For each=move || 0..count.try_get().unwrap_or(0) key=|line| *line children=line_view />
             <ThinStrip arranged=arranged offsets=offsets node=thin_ref />
-            {shade}
-            <nav class="column" data-testid="column" node_ref=column_ref>
-                <button
-                    type="button"
-                    class="column-close"
-                    use:owns_touches=close_keys
-                    data-testid="column-close"
-                    on:pointerdown=close
-                >
-                    "✕ CLOSE"
-                </button>
-                <ColumnHead />
-                {stream}
-                <div class="shifts">
-                    <For
-                        each=move || shifted.try_get().unwrap_or_default()
-                        key=|line| *line
-                        children=shift
-                    />
-                </div>
-                <div class="rail" data-testid="rail" node_ref=rail_ref>
-                    <div class="rail-main">{rail} <LockKey /></div>
-                    <StageMini rail=rail_ref />
-                    <div class="rail-foot">{global}</div>
-                </div>
-                <ColumnFoot />
-            </nav>
+            <ColumnShade />
+            <Column rail=page.rail global=global node=column_ref above=above />
         </div>
     }
 }
@@ -1751,184 +1269,13 @@ pub(crate) fn ThinStrip(
     }
 }
 
-/// SOLO ✕ (#21): shown while any solo of the page is on; a tap turns them
-/// off (owning instance only, X4: each solo's own binding).
-#[component]
-fn SoloClear(bindings: Vec<Binding>) -> impl IntoView {
-    let store = expect_context::<LiveStore>();
-    let solos: Vec<(SubSpec, RwSignal<Slot>)> = bindings
-        .iter()
-        .filter_map(solo_sub)
-        .map(|spec| {
-            let slot = store.slot(&spec);
-            (spec, slot)
-        })
-        .collect();
-    let slots: Vec<RwSignal<Slot>> = solos.iter().map(|(_, s)| *s).collect();
-    // The pill owns its touches (#43 PR G) and names the solos it clears.
-    let touch_keys: Vec<String> = solos.iter().map(|(spec, _)| key_of(spec)).collect();
-    let any = Memo::new(move |_| {
-        let states: Vec<Option<bool>> = slots
-            .iter()
-            .map(|s| s.try_with(Slot::flag).flatten())
-            .collect();
-        !soloed(&states).is_empty()
-    });
-    let solos = StoredValue::new(solos);
-    let failed = RwSignal::new(false);
-    let on_down = move |ev: web_sys::PointerEvent| {
-        ev.prevent_default();
-        let _ = solos.try_with_value(|all| {
-            let states: Vec<Option<bool>> = all
-                .iter()
-                .map(|(_, s)| s.try_with_untracked(Slot::flag).flatten())
-                .collect();
-            for i in soloed(&states) {
-                let (spec, _) = &all[i];
-                // A tap: a final `set` per solo (#43).
-                store.set(
-                    &spec.instance,
-                    &spec.target,
-                    &spec.prop,
-                    json!(false),
-                    true,
-                    Some(fail_flash(failed)),
-                );
-            }
-        });
-    };
-    view! {
-        <button
-            type="button"
-            class="solo-clear"
-            use:owns_touches=touch_keys
-            class:on=move || any.try_get().unwrap_or(false)
-            class:failed=move || failed.try_get().unwrap_or(false)
-            data-testid="solo-clear"
-            data-on=move || any.try_get().unwrap_or(false).to_string()
-            on:pointerdown=on_down
-        >
-            "SOLO ✕"
-        </button>
-    }
-}
-
-/// The dropout counter (#43, §4.4; the owner's ruling of 2026-10-03): a
-/// small number, the link's dropouts since the last tap, red while one
-/// lasts; a tap resets it to 0. No words, no sound, no blinking: space on
-/// the tablet is scarce and live mixing must not be disturbed.
-#[component]
-fn DropoutCounter() -> impl IntoView {
-    let store = expect_context::<LiveStore>();
-    let counter = store.dropouts;
-    let on_down = move |ev: web_sys::PointerEvent| {
-        ev.prevent_default();
-        store.reset_dropouts();
-    };
-    let active = move || counter.get().active;
-    // The counter is a tap target: it owns its touches (#43 PR G).
-    let no_keys: Vec<String> = Vec::new();
-    view! {
-        <button
-            type="button"
-            class="dropouts"
-            use:owns_touches=no_keys
-            class:active=active
-            data-testid="dropouts"
-            data-active=move || active().to_string()
-            on:pointerdown=on_down
-        >
-            {move || counter.get().count.to_string()}
-        </button>
-    }
-}
-
-/// The dropout counter, one short line per Live in words (#178, the owner's
-/// approved mockup live-down-v2 with the main session's ruling: `BAND not
-/// running` / `no set` / `on`; `—` while the page has no hub connection,
-/// which the counter shows; a busy Live's word in the warning colour), and
-/// the version, at the column's foot. The foot keeps its height in every
-/// state, so the rail and the stage miniature never lose room to it; the
-/// hint lives on the down strips.
-#[component]
-fn StatusCluster() -> impl IntoView {
-    let store = expect_context::<LiveStore>();
-    let badges = move || {
-        let words = store.live.try_get().unwrap_or_default();
-        let instances = store.instances.try_get().unwrap_or_default();
-        // Another hub's Live (#184) is left out while this hub holds its own.
-        let shown = foot_lives(&instances);
-        instances
-            .into_iter()
-            .filter(|(name, _)| shown.contains(name))
-            .map(|(name, instance)| {
-                let state = Badge::of(&instance).name();
-                let word = words.get(&name).copied();
-                let live = word.map(LiveWord::name);
-                let text = word.map_or("—", LiveWord::word);
-                let instance_name = name.clone();
-                view! {
-                    <span
-                        class={format!("badge {state}")}
-                        data-testid="badge"
-                        data-instance=instance_name
-                        data-state=state
-                        data-live=live
-                    >
-                        <span class="badge-name">{name}</span>
-                        <span class="badge-word" data-testid="badge-word">{text}</span>
-                    </span>
-                }
-            })
-            .collect_view()
-    };
-    view! {
-        <div class="status-cluster">
-            <DropoutCounter />
-            // The badges in a box of their own (no box on a tablet:
-            // `display: contents`), so a low phone's foot wraps a third
-            // instance's badge under the others (#148 review).
-            <span class="badges">{badges}</span>
-            <RecKey />
-            <span class="version" data-testid="version">{version_text()}</span>
-            <ManualChip />
-        </div>
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::*;
+    use serde_json::json;
 
-    #[test]
-    fn a_pool_only_page_is_neither_a_tab_nor_a_view() {
-        // #184: a linked Live's tag group (the FOH hub's MBC faders) is in
-        // ARRANGE's pool only.
-        let layout: Layout = serde_json::from_value(json!({
-            "schema": 2, "default_page": "foh",
-            "pages": [
-                {"id": "foh", "title": "FOH"},
-                {"id": "view-TALKSHOW", "title": "TALKSHOW", "view": true},
-                {"id": "view-MBC", "title": "MBC", "view": true, "pool_only": true},
-                {"id": "cue", "title": "CUE"}
-            ]
-        }))
-        .unwrap();
-        let (tabs, views) = column_pages(&layout);
-        assert_eq!(
-            tabs,
-            vec![
-                (0, "foh".to_string(), "FOH".to_string()),
-                (3, "cue".to_string(), "CUE".to_string())
-            ]
-        );
-        assert_eq!(
-            views,
-            vec![(1, "view-TALKSHOW".to_string(), "TALKSHOW".to_string())]
-        );
-    }
+    use super::*;
 
     #[test]
     fn an_extra_tab_covers_the_left_half_and_keeps_the_pager_tabs_of_a_right_region() {

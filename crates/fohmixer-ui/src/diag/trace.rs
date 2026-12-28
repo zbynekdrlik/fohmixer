@@ -280,6 +280,13 @@ pub enum TabStep<'a> {
     /// The ⇄ key (ARRANGE): what its press did
     /// (`behave::arrange_drag::tap_act`).
     Arrange { act: &'a str },
+    /// What is open over the column now (#348, `behave::column::Opened`):
+    /// `nothing`, the `rules` or `more`, and `why` it changed: `tap` (its
+    /// own key), `down` (a touch beside the rules), `done` (a key behind
+    /// MORE, a page) or `idle` (its time without a touch; `up`, `moved` or
+    /// `hidden` when a lift, a key that came or went, or the page going out
+    /// of sight found that time over before the timer did).
+    Fold { opened: &'a str, why: &'a str },
 }
 
 /// A column pick's event at `t` (#212). Essential: a few an hour, and a
@@ -298,6 +305,9 @@ pub fn tab(t: f64, step: TabStep<'_>) -> Value {
         } => json!({"ev": "tab", "t": t, "what": "layout", "sector": sector, "id": id,
                     "title": title, "arrange": arranging, "same": same}),
         TabStep::Arrange { act } => json!({"ev": "tab", "t": t, "what": "arrange", "act": act}),
+        TabStep::Fold { opened, why } => {
+            json!({"ev": "tab", "t": t, "what": "fold", "opened": opened, "why": why})
+        }
     }
 }
 
@@ -425,7 +435,6 @@ pub fn presenter(t: f64, step: PresenterStep<'_>) -> Value {
             if let Some(rail) = rail {
                 e["rail_w"] = json!(tenth(rail.width));
                 e["room"] = json!(tenth(rail.room));
-                e["rows"] = json!(rail.rows);
             }
             match fit {
                 MiniFit::Shown { width, height } => {
