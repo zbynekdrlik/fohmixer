@@ -704,6 +704,8 @@ class HarnessTest(unittest.TestCase):
         with open(harness.SITES["hall"], encoding="utf-8") as f:
             names = [t["name"] for t in json.load(f)["tracks"]]
         self.assertEqual(names.count(review["hall"]), 1)
+        # And the tap's Live is not the one of the songs: the hub refuses that.
+        self.assertEqual((review["instance"], review["songs"]), ("master", "band"))
 
     def test_the_happening_table_comes_last(self):
         # #334.

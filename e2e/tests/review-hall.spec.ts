@@ -256,7 +256,8 @@ test("the song's end gives the hall back, and a lost hub ends it", async ({ page
 test("the mixer says while it plays, whoever plays it", async ({ page }) => {
   await page.setViewportSize({ width: 1194, height: 834 });
   await openSurface(page);
-  const line = page.getByTestId("column-foot").getByTestId("hall-line");
+  const foot = page.getByTestId("column-foot");
+  const line = foot.getByTestId("hall-line");
   await expect(line).toHaveCount(0);
   const file = await live.playInHall();
   expect(file.mine).toBe(true);
@@ -266,6 +267,14 @@ test("the mixer says while it plays, whoever plays it", async ({ page }) => {
   await live.hall({ ask: "play" });
   await expect(line).toHaveText("review plays in PA");
   expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth), "not cut").toBe(true);
+  // Between the scene's line and the one of what goes on.
+  const under = await line.evaluate((el) => (el.nextElementSibling as HTMLElement).dataset.testid);
+  expect(under).toBe("now-line");
+  // A phone on its side has no room for it: its rail keeps every pixel.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.getByTestId("thin-burger").click();
+  await expect(foot).toBeVisible();
+  await expect(line).toBeHidden();
   await live.leaveHall();
   await expect(line).toHaveCount(0);
 });
@@ -296,6 +305,8 @@ for (const [what, width, height] of [
       expect(pa.x + pa.width).toBeLessThan(title.x);
       expect(title.x + title.width).toBeLessThanOrEqual(time.x);
       expect(Math.min(play.width, pa.width)).toBeGreaterThanOrEqual(44);
+      await key(page).click();
+      await isBack(page);
     });
   });
 }

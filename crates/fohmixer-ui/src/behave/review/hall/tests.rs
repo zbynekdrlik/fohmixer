@@ -179,7 +179,8 @@ fn an_end_is_said_until_the_next_press() {
     // The song's end is no news, and the key's own release none either.
     let mut pa = held();
     pa.told(&not_mine(None), 3_000.0);
-    assert_eq!(pa, Pa::default());
+    assert!(!pa.on() && !pa.plays() && !pa.refused());
+    assert_eq!((pa.said(), pa.place(3_000.0)), (None, None));
     let mut pa = held();
     assert_eq!(pa.release(), HallAsk::Off);
     assert_eq!(pa, Pa::default());
@@ -217,6 +218,28 @@ fn a_hub_that_goes_ends_it_and_one_that_never_answers_too() {
     }
     // A song may play for long.
     assert!(!held().due(1e9));
+}
+
+#[test]
+fn the_page_goes_on_where_the_hall_left_the_song() {
+    let before = held();
+    assert_eq!(before.left(&before, 3_000.0), None, "it is on");
+    let mut pa = before.clone();
+    pa.release();
+    assert_eq!(pa.left(&before, 3_000.0), Some(61_100));
+    assert_eq!(pa.left(&pa, 3_000.0), None, "it was off");
+    let mut pa = before.clone();
+    pa.told(&not_mine(Some(HallWhy::Band)), 3_000.0);
+    assert_eq!(pa.left(&before, 3_000.0), Some(61_100));
+    // The hub's word of its end comes a little early or late.
+    let mut pa = before.clone();
+    pa.told(&not_mine(None), 3_000.0);
+    assert_eq!(pa.left(&before, 3_000.0), Some(LEN));
+    // The next one is not over.
+    pa.press(&song(NEXT), 5, true, 4_000.0);
+    let before = pa.clone();
+    pa.release();
+    assert_eq!(pa.left(&before, 4_000.0), Some(5));
 }
 
 #[test]

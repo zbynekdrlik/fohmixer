@@ -63,8 +63,8 @@ GOAL = -25
 # the site ``hall`` (``sim/fixtures/hall-site.json``).
 HALL = "Hall Play"
 CONFIG = """[review]
-instance = "band"
-track = "BAND MIX"
+instance = "{tap[0]}"
+track = "{tap[1]}"
 path = [{path}]
 songs = "band"
 folder = "{folder}"
@@ -79,9 +79,11 @@ def config(data, hall=False):
     """The hub's ``[review]`` table on the recordings in ``data``; ``hall``:
     they can be played in the hall too (#344)."""
     path = ", ".join(f'{{ instance = "{i}", track = "{t}" }}' for i, t in PATH)
-    text = CONFIG.format(path=path, folder=os.path.join(data, "review"), unheard=UNHEARD)
-    return text + (f'hall = "{HALL}"
-' if hall else "")
+    # The hall's track is in the tap's Live, which is not the songs'.
+    tap = PATH[2] if hall else PATH[1]
+    folder = os.path.join(data, "review")
+    text = CONFIG.format(tap=tap, path=path, folder=folder, unheard=UNHEARD)
+    return text + (f'hall = "{HALL}"\n' if hall else "")
 
 
 def volume(db):

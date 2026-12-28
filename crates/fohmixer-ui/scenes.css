@@ -224,6 +224,7 @@
 
 /* A phone on its side: the rail keeps every pixel (page.css). */
 @media (max-height: 520px) {
+    .column-foot .hall-line,
     .column-foot .now-line {
         display: none;
     }

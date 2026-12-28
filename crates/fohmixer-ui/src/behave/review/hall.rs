@@ -55,6 +55,8 @@ pub struct Pa {
     /// The song plays, or will as soon as it can.
     plays: bool,
     said: Option<Said>,
+    /// The song came to its end in the hall: its length.
+    over: Option<u64>,
 }
 
 /// Whether `ms` or more passed from `since` to `now`.
@@ -130,6 +132,16 @@ impl Pa {
         Some((self.at_ms + gone).min(self.len_ms))
     }
 
+    /// Where the page's own player goes on: the key was on `before` and is
+    /// off now. At the song's end, it stands where it ends here too.
+    pub fn left(&self, before: &Self, now: f64) -> Option<u64> {
+        if self.on() {
+            return None;
+        }
+        let place = before.place(now)?;
+        Some(self.over.unwrap_or(place))
+    }
+
     /// The key is pressed while it is off: `song` goes to the hall from
     /// `at_ms` on, playing if it `plays` here.
     pub fn press(&mut self, song: &ReviewTake, at_ms: u64, plays: bool, now: f64) {
@@ -143,6 +155,7 @@ impl Pa {
         self.at_ms = at_ms;
         self.plays = plays;
         self.said = None;
+        self.over = None;
     }
 
     /// The key is given back: what to tell the hub.
@@ -223,8 +236,11 @@ impl Pa {
             }
             Stage::Held(..) if !state.mine => match state.why {
                 Some(why) => self.ends(ending(why), None),
-                // The song's end.
-                None => *self = Self::default(),
+                None => {
+                    let len_ms = self.len_ms;
+                    *self = Self::default();
+                    self.over = Some(len_ms);
+                }
             },
             // The hub's last word of the song before it.
             Stage::Asked(_) if state.file.as_ref() != Some(&self.file) => {}

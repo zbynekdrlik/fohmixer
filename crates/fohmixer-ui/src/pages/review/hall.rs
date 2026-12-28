@@ -143,7 +143,7 @@ impl Hall {
         };
         let mut pa = before.clone();
         let ask = make(&mut pa, now);
-        if let (false, Some(at)) = (pa.on(), before.place(now)) {
+        if let Some(at) = pa.left(&before, now) {
             self.sound.seek(at);
         }
         if let (Some(ask), Some(Some(store))) = (ask, self.store.try_get_value()) {
