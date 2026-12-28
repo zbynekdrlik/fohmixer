@@ -31,6 +31,7 @@ import site_builder  # noqa: E402
 from FohMixer.lom import ops  # noqa: E402
 from FohMixer.lom.errors import FohError  # noqa: E402
 from FohMixer.lom.registry import Registry  # noqa: E402
+from locks_server import serving  # noqa: E402
 from probe import ProbeError  # noqa: E402
 from takes_live import Refused, Script  # noqa: E402
 from takes_log import End, Follower  # noqa: E402
@@ -784,7 +785,7 @@ class Config(unittest.TestCase):
             path = os.path.join(folder, "fohmixer-hub.toml")
             with open(path, "w", encoding="utf-8-sig") as f:
                 f.write(text)
-            return place_takes.read_config(path)
+            return place_takes.read_config(place_takes.load_config(path))
 
     TAKES = (
         '[takes]\ninstance = "band"\nswitch = "TAKES #"\n'
@@ -911,6 +912,7 @@ class Command(unittest.TestCase):
             f.write("set")
         self.take = take
         self.config = os.path.join(self.folder, "fohmixer-hub.toml")
+        self.locks = self.enterContext(serving())
         self.serve(self.old)
         records = [
             {"step": "fire"},
@@ -941,6 +943,9 @@ class Command(unittest.TestCase):
         with open(self.config, "w", encoding="utf-8") as f:
             f.write(f'[[instances]]\nname = "{instance}"\nport = {port}\n')
             f.write(Config.TAKES.replace("band", instance))
+            f.write(f'[lock]\nurl = "{self.locks.url}"\nwho = "band/mixer"\n')
+            f.write('sets = [{ instance = "band", id = "band-live" },\n')
+            f.write('        { instance = "master", id = "master-live" }]\n')
 
     def main(self, *args):
         out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
@@ -990,6 +995,7 @@ class Command(unittest.TestCase):
         self.assertEqual(code, place_takes.DONE, out)
         self.assertIn("PLACE: slot 3 '001 One @100.5': 100.500 to 116.750", out)
         self.assertEqual(self.clips(), 120)
+        self.assertEqual(self.locks.asked, [], "a dry run only reads")
         code, out = self.main("--write")
         self.assertEqual(code, place_takes.DONE, out)
         self.assertIn("placed 1, already there 0, left 0", out)
@@ -1013,6 +1019,36 @@ class Command(unittest.TestCase):
         code, out = self.main("--write")
         self.assertEqual((code, "cannot connect" in out), (place_takes.NOTHING, True), out)
         self.assertEqual(self.clips(), 120)
+
+    def test_with_a_person_at_work_nothing_is_done(self):
+        self.locks.press("band-live")
+        code, out = self.main("--write")
+        self.assertEqual((code, "held by sound engineer" in out), (place_takes.NOTHING, True), out)
+        self.assertEqual(self.clips(), 120)
+        self.assertEqual(self.main()[0], place_takes.DONE, "the plan is only read")
+
+    def test_a_config_without_a_lock_writes_nothing(self):
+        with open(self.config, encoding="utf-8") as f:
+            text = f.read()
+        with open(self.config, "w", encoding="utf-8") as f:
+            f.write(text[: text.index("[lock]")])
+        code, out = self.main("--write")
+        self.assertEqual((code, "no [lock] table" in out), (place_takes.NOTHING, True), out)
+        self.assertEqual(self.clips(), 120)
+
+    def test_a_person_who_comes_ends_the_run_before_its_next_write(self):
+        stands = Script.stands
+
+        def pressed(script):
+            """The engineer's press comes between the plan and the write."""
+            self.locks.press("band-live")
+            return stands(script)
+
+        with mock.patch.object(Script, "stands", pressed):
+            code, out = self.main("--write")
+        self.assertEqual((code, "not ours any more" in out), (place_takes.ENDED, True), out)
+        self.assertEqual(self.clips(), 120)
+        self.assertEqual(self.locks.program, {}, "given back")
 
     def test_replacing_asks_for_a_copy_of_the_set_before_it_writes(self):
         self.host.stop()
