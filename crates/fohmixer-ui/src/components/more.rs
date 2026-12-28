@@ -78,25 +78,14 @@ pub fn MoreKeys(pages: AnyView, controls: Vec<Control>, tools: AnyView) -> impl 
 }
 
 /// A place for one of MORE's keys: drawn while MORE is open, and in the
-/// column while `up`.
+/// column while `up`. As it comes to stand there or leaves it, the keys after
+/// it move.
 #[component]
 pub fn MoreItem(
     #[prop(into, default = Signal::from(false))] up: Signal<bool>,
     children: Children,
 ) -> impl IntoView {
-    view! {
-        <div class="more-item" data-up=move || up.try_get().unwrap_or(false).to_string()>
-            {children()}
-        </div>
-    }
-}
-
-/// One of the rail's controls behind MORE. As it comes to stand in the column
-/// or leaves it, the keys after it move.
-#[component]
-fn MoreControl(control: Control) -> impl IntoView {
     let fold = expect_context::<ColumnFold>();
-    let up = control_stands(expect_context::<LiveStore>(), &control);
     Effect::new(move |before: Option<bool>| {
         let now = up.try_get().unwrap_or(false);
         if before.is_some_and(|before| before != now) {
@@ -104,6 +93,17 @@ fn MoreControl(control: Control) -> impl IntoView {
         }
         now
     });
+    view! {
+        <div class="more-item" data-up=move || up.try_get().unwrap_or(false).to_string()>
+            {children()}
+        </div>
+    }
+}
+
+/// One of the rail's controls behind MORE.
+#[component]
+fn MoreControl(control: Control) -> impl IntoView {
+    let up = control_stands(expect_context::<LiveStore>(), &control);
     view! {
         <MoreItem up=up>
             <ControlView control=control />

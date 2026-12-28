@@ -225,7 +225,7 @@ impl Fold {
             (Opened::Rules, Spot::Column) if self.guard(now).is_some() => {}
             (Opened::Rules, Spot::Column | Spot::Outside) => {
                 if self.presses.is_empty() {
-                    self.opened = Opened::Nothing;
+                    self.close(now);
                 }
             }
             (Opened::Rules, Spot::Rail) | (Opened::More, Spot::Rail | Spot::Column) => {
@@ -569,6 +569,9 @@ mod tests {
             let mut fold = rules_open(0.0);
             fold.down(finger(1), spot, 100.0);
             assert_eq!(fold.opened, Opened::Nothing, "{spot:?}");
+            // The keys that came back under the finger take no second tap.
+            assert_eq!(fold.settle(200.0, false).again, Some(300.0), "{spot:?}");
+            assert!(fold.settle(200.0, false).guarded, "{spot:?}");
             // No press of the column's: MORE opened next closes in its time.
             fold.tap_more(200.0);
             assert_eq!(fold.settle(15200.0, false), OVER, "{spot:?}");

@@ -70,6 +70,47 @@ const SITE_DOC: SectorsDoc = {
   },
 };
 
+/** The most layouts a sector can have, in an upper and a lower one. */
+const FULL_LAYOUTS: SectorsDoc = {
+  rev: 0,
+  sectors: {
+    ...SITE_DOC.sectors,
+    lu: [...SITE_DOC.sectors.lu!, { id: "lu-4", title: "MORE1", strips: [band("Hand2 #")] }],
+    ld: [...SITE_DOC.sectors.ld!, { id: "ld-4", title: "MORE2", strips: [master("A-Echo")] }],
+  },
+};
+
+/**
+ * What a finger at the middle of `key` meets once `key` left the column and
+ * `next` moved: whether `next` is there, whether it takes a touch at once (the
+ * second tap of a double tap), and whether it does later. Watches from now.
+ */
+async function watchPlace(page: Page, key: Locator, next: string): Promise<{ x: number; y: number }> {
+  await columnTakesTouches(page);
+  const box = (await key.boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await key.evaluate(
+    (el, { x, y, next }) => {
+      const item = el.closest(".more-item")!;
+      const meets = () => document.elementFromPoint(x, y)?.closest(`[data-testid="${next}"]`) != null;
+      new MutationObserver((_, watch) => {
+        if (item.getAttribute("data-up") !== "false") return;
+        watch.disconnect();
+        // The page's own work of this change first: no finger comes before it.
+        setTimeout(() => {
+          const there = document.querySelector(`[data-testid="${next}"]`)!.getBoundingClientRect();
+          (window as any).place = { there: there.top <= y && there.bottom >= y, atOnce: meets() };
+          setTimeout(() => ((window as any).place.later = meets()), 600);
+        }, 0);
+      }).observe(item, { attributes: true, attributeFilter: ["data-up"] });
+    },
+    { ...at, next },
+  );
+  return at;
+}
+const ONLY_LATER = { there: true, atOnce: false, later: true };
+const place = (page: Page) => page.evaluate(() => (window as any).place);
+
 const talkback = (page: Page): Locator => page.locator('[data-testid="param-toggle"][data-label="TALKBACK"]');
 const TALKBACK_ON = async (live: LiveClient) => (await live.get("band", track("Hand4 #"), "mute")) === false;
 
@@ -262,23 +303,28 @@ test.describe("The site's column", () => {
 
   // An iPad under Safari's bars; the last leaves as much room as 1024 x 700
   // with the scene's line and the hall's in the foot.
-  for (const [width, height] of [
-    [1180, 740],
-    [1024, 700],
-    [1024, 672],
+  for (const [width, height, layouts] of [
+    [1180, 740, 3],
+    [1024, 700, 3],
+    [1024, 672, 3],
+    [1024, 672, 4],
   ] as const) {
-    test(`at ${width} x ${height} TALKBACK and TECHALERT that are on are whole, the rules' buttons open too`, async ({ page }) => {
+    test(`at ${width} x ${height}, ${layouts} layouts a sector, TALKBACK and TECHALERT that are on are whole, the rules' buttons open too`, async ({ page }) => {
       await page.setViewportSize({ width, height });
+      if (layouts === 4) await setSectors(FULL_LAYOUTS);
       for (const name of LOUD) await live.set("band", track(name), "mute", false);
       await openSectors(page);
       await expect(page.getByTestId("lock-who")).toHaveText("Ableton free");
       await expect(page.getByTestId("stage-mini")).toBeVisible();
       await expect.poll(() => drawnBehindMore(page)).toEqual(["TALKBACK", "alert-toggle"]);
       await frames(page);
-      expect(await wholeKeys(page, 24)).toEqual([]);
+      const least = layouts === 4 ? 20 : 24;
+      expect(await wholeKeys(page, 24, ".rail")).toEqual([]);
+      expect(await wholeKeys(page, least)).toEqual([]);
       await openRules(page);
       await frames(page);
-      expect(await wholeKeys(page, 24)).toEqual([]);
+      expect(await wholeKeys(page, 24, ".rail")).toEqual([]);
+      expect(await wholeKeys(page, least)).toEqual([]);
       await openMore(page);
       expect(await wholeKeys(page, 40)).toEqual([]);
     });
@@ -446,6 +492,19 @@ test.describe("The site's column", () => {
       expect(await drawnBehindMore(page)).toEqual([]);
       await expect(marks(page)).toBeVisible();
     });
+
+    test("the second tap on ARRANGE that ends the mode reaches nothing that came to its place", async ({ page }) => {
+      await live.set("band", track("TechAlert #"), "mute", false);
+      await openSectors(page);
+      await expect.poll(() => drawnBehindMore(page)).toEqual(["alert-toggle"]);
+      await pickFromMore(page, "arrange");
+      await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "true");
+      const at = await watchPlace(page, page.getByTestId("arrange"), "rail");
+      await page.mouse.click(at.x, at.y);
+      await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "false");
+      await expect.poll(() => place(page)).toEqual(ONLY_LATER);
+      expect(await live.get("band", track("TechAlert #"), "mute")).toBe(false);
+    });
   });
 });
 
@@ -592,27 +651,10 @@ test.describe("TALKBACK and TECHALERT", () => {
     await selectPage(page, "foh");
     await expect.poll(() => drawnBehindMore(page)).toEqual(["TALKBACK", "alert-toggle"]);
     await ready(talkback(page));
-    await columnTakesTouches(page);
-    const box = (await talkback(page).boundingBox())!;
-    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    // What a finger there meets as soon as TALKBACK's place is TECHALERT's.
-    await page.evaluate(({ x, y }) => {
-      const item = document.querySelector('[data-testid="param-toggle"][data-label="TALKBACK"]')!.closest(".more-item")!;
-      const meets = () => document.elementFromPoint(x, y)?.closest('[data-testid="alert-toggle"]') != null;
-      new MutationObserver((_, watch) => {
-        if (item.getAttribute("data-up") !== "false") return;
-        watch.disconnect();
-        // The page's own work of this change first: no finger comes before it.
-        setTimeout(() => {
-          const alert = document.querySelector('[data-testid="alert-toggle"]')!.getBoundingClientRect();
-          (window as any).moved = { there: alert.top <= y && alert.bottom >= y, met: meets() };
-          setTimeout(() => ((window as any).moved.later = meets()), 600);
-        }, 0);
-      }).observe(item, { attributes: true, attributeFilter: ["data-up"] });
-    }, at);
+    const at = await watchPlace(page, talkback(page), "alert-toggle");
     await page.mouse.click(at.x, at.y);
     await until(() => TALKBACK_ON(live), (on) => !on, "TALKBACK off");
-    await expect.poll(() => page.evaluate(() => (window as any).moved)).toEqual({ there: true, met: false, later: true });
+    await expect.poll(() => place(page)).toEqual(ONLY_LATER);
     expect(await live.get("band", track("TechAlert #"), "mute")).toBe(false);
   });
 });

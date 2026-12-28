@@ -291,6 +291,11 @@
     .body:not([data-arrange="true"]) .column[data-opened="rules"]:has(.more-item[data-up="true"]) .sec-cell .tab {
         min-height: 24px;
     }
+
+    /* Four layouts in a sector, the most there can be. */
+    .body:not([data-arrange="true"]) .column:has(.more-item[data-up="true"]):has(.lay-ed:nth-of-type(4)) .sec-cell .tab {
+        min-height: 20px;
+    }
 }
 
 /* --- phones --- */
