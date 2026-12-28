@@ -207,6 +207,41 @@ fn a_file_cut_off_by_a_crash_plays_to_its_last_whole_page() {
     }
 }
 
+/// A file on a disk that fails once `left` bytes were read.
+struct Worn {
+    file: Cursor<Vec<u8>>,
+    left: usize,
+}
+
+impl Read for Worn {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            return Err(io::Error::other("the disk"));
+        }
+        let most = buf.len().min(self.left);
+        let read = self.file.read(&mut buf[..most])?;
+        self.left -= read;
+        Ok(read)
+    }
+}
+
+impl Seek for Worn {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+#[test]
+fn a_disk_that_fails_in_the_middle_is_no_end_of_the_song() {
+    let sound = opus(2_500);
+    let left = sound.len() / 2;
+    let file = Cursor::new(sound);
+    let heard = Heard::stood(&History::read(&history(&[])).unwrap());
+    let mut wav = Wav::new(Cursor::new(Vec::new()), u64::MAX).unwrap();
+    let error = decode(Worn { file, left }, &heard, &mut wav, || true).unwrap_err();
+    assert_eq!(error.to_string(), "its sound is broken");
+}
+
 #[test]
 fn the_file_before_goes_and_nothing_that_is_not_ours() {
     let rig = Rig::new(&opus(100), &history(&[]));
