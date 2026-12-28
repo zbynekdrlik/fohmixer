@@ -15,7 +15,7 @@ import {
   until,
   volume,
 } from "./support/live";
-import { db, openRiver, reviewedLayout, seek, showAll, songOpen, timeOf } from "./support/review";
+import { RIVER_S, db, openRiver, reviewedLayout, seek, showAll, songOpen, timeOf } from "./support/review";
 
 // A recording played in the hall (#344; the owner's approved mockup
 // docs/mockups/review-pa-v1.html): the PA key of the review's page, the real
@@ -235,30 +235,39 @@ test("a second page takes the hall over, and leaving for the mixer gives it back
   expect(errors).toEqual([]);
 });
 
-test("the song's end gives the hall back, and a lost hub ends it", async ({ page }) => {
+test("the song's end gives the hall back", async ({ page }) => {
   await openRiver(page);
   await page.getByTestId("play").click();
   await toHall(page);
   await until(plays, (s) => s > 0, "the clip in the master Live");
   await seek(page, 214);
   await isBack(page);
-  await expect(page.getByTestId("time")).toHaveText("3:37");
+  // The page's own player stands at the end too; WebKit's says a moment less.
+  await expect.poll(() => timeOf(page)).toBeGreaterThanOrEqual(RIVER_S - 1);
   await expect(said(page)).toHaveCount(0);
   await silent();
   expect(await live.get("master", "live_set", "is_playing")).toBe(false);
+});
 
-  // A click is a whole pixel, so the place is up to a pixel before 0:20.
-  await seek(page, 20);
-  const at = await timeOf(page);
-  expect(Math.abs(at - 20)).toBeLessThanOrEqual(1);
-  await toHall(page);
-  await impair.block(true);
-  await impair.drop();
-  await expect(said(page)).toHaveText("Stopped in the hall: the hub does not answer");
-  await isBack(page);
-  // Loaded, never played: the page has the song where the click put it.
-  expect(await timeOf(page)).toBe(at);
-  await silent();
+test.describe("the hub is lost", () => {
+  // A reset of an open socket is a console error in WebKit only (e2e.md).
+  test.use({ allowedConsole: [/^WebSocket connection to '.*' failed/] });
+
+  test("the sound ends, and the page keeps the song's place", async ({ page }) => {
+    await openRiver(page);
+    // A click is a whole pixel, so the place is up to a pixel before 0:20.
+    await seek(page, 20);
+    await expect.poll(async () => Math.abs((await timeOf(page)) - 20)).toBeLessThanOrEqual(1);
+    const at = await timeOf(page);
+    await toHall(page);
+    await impair.block(true);
+    await impair.drop();
+    await expect(said(page)).toHaveText("Stopped in the hall: the hub does not answer");
+    await isBack(page);
+    // Loaded, never played: the page has the song where the click put it.
+    expect(await timeOf(page)).toBe(at);
+    await silent();
+  });
 });
 
 test("the mixer says while it plays, whoever plays it", async ({ page }) => {
