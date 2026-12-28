@@ -262,6 +262,21 @@ async fn without_a_hall_nothing_is_told_and_nothing_asked() {
     rig.no_call();
 }
 
+/// The master Live may run as an account that the hub's own data is shut to;
+/// the recordings' folder is open to both.
+#[tokio::test]
+async fn the_master_live_gets_the_file_from_the_recordings_folder() {
+    let mut rig = Rig::ready().await;
+    let _page = attach(&mut rig.router, PAGE);
+    rig.open(PAGE, 0);
+    rig.turn().await;
+    let folder = rig.dir.path().join("review").join("hall");
+    let mut files = std::fs::read_dir(&folder).expect("the hall's folder beside the recordings");
+    let path = files.next().expect("a file").unwrap().path();
+    rig.next(&track().load(&path));
+    assert!(!rig.dir.path().join("hall").exists(), "in the hub's data");
+}
+
 #[tokio::test]
 async fn a_hub_that_starts_ends_what_the_one_before_left_playing() {
     let dir = tempfile::tempdir().unwrap();
