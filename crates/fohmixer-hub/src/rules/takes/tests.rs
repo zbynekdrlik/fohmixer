@@ -897,11 +897,13 @@ fn the_same_switch_heard_again_says_nothing() {
     let mut takes = ready();
     assert!(takes.set_switch(Ok(false)).is_empty());
     let acts = takes.set_switch(Ok(true));
-    assert_eq!(
-        acts,
-        vec![log(json!({"step": "switch", "on": false, "error": null}))]
-    );
+    let told = log(json!({"step": "switch", "on": false, "error": null}));
+    assert_eq!(acts[0], told);
+    // It takes the arms along, once (#347).
+    assert_eq!(arms(&acts), [(false, vec![184, 185])]);
+    assert!(takes.set_switch(Ok(true)).is_empty());
     let acts = takes.set_switch(Err("no listener".into()));
+    assert!(arms(&acts).is_empty());
     let (fields, warn) = logged(&acts, "switch").unwrap();
     assert!(warn);
     assert_eq!(fields["error"], "no listener");
@@ -924,4 +926,164 @@ fn offline_forgets_everything_but_the_numbers() {
     );
     assert!(takes.offline().is_empty(), "nothing ran");
     assert_eq!(takes.runs, 1, "an answer still out never meets a new run");
+}
+
+/// What was asked of the helpers' arms: on or off, and the tracks.
+fn arms(acts: &[Act]) -> Vec<(bool, Vec<u32>)> {
+    acts.iter()
+        .filter_map(|act| match act {
+            Act::Arm { on, tracks } => Some((*on, tracks.iter().map(|(_, t)| *t).collect())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Live's answer for both tracks of [`ready`] to the last arm asked.
+fn arm_answer(takes: &mut Takes, on: bool, answers: [Result<bool, String>; 2]) -> Vec<Act> {
+    let epoch = takes.epoch();
+    takes.armed(on, epoch, &[(0, 184), (1, 185)], &answers)
+}
+
+/// [`ready`] with the switch off and both tracks disarmed.
+fn off() -> Takes {
+    let mut takes = ready();
+    assert_eq!(arms(&takes.set_switch(Ok(true))), [(false, vec![184, 185])]);
+    arm_answer(&mut takes, false, [Ok(false), Ok(false)]);
+    takes
+}
+
+#[test]
+fn the_switch_arms_the_helper_tracks_and_disarms_them() {
+    let mut takes = ready();
+    let acts = takes.set_switch(Ok(true));
+    assert_eq!(arms(&acts), [(false, vec![184, 185])]);
+    let (fields, warn) = logged(&acts, "arm").unwrap();
+    assert!(!warn);
+    assert_eq!(fields["on"], json!(false));
+    assert_eq!(
+        fields["tracks"],
+        json!(["Vox 1 REC take", "Vox 2 REC take"])
+    );
+    assert!(arm_answer(&mut takes, false, [Ok(false), Ok(false)]).is_empty());
+    // Heard from Live too: nothing more to do, and no problem.
+    assert!(takes.set_arm(0, Ok(false)).is_empty());
+    let problems = |takes: &Takes| {
+        let tracks = takes.status("band").tracks;
+        tracks.into_iter().map(|t| t.problem).collect::<Vec<_>>()
+    };
+    assert_eq!(problems(&takes), [None, None], "off is as it should be");
+    let acts = takes.set_switch(Ok(false));
+    assert_eq!(arms(&acts), [(true, vec![184, 185])]);
+    assert_eq!(problems(&takes), [None, None], "on their way");
+    arm_answer(&mut takes, true, [Ok(true), Ok(true)]);
+    assert_eq!(fires(&takes.transport(Some(true), 1000.0)).len(), 1);
+}
+
+#[test]
+fn a_song_waits_for_the_arms_on_their_way() {
+    let mut takes = off();
+    takes.transport(Some(true), 1000.0);
+    let acts = takes.set_switch(Ok(false));
+    assert_eq!(arms(&acts).len(), 1);
+    assert!(fires(&acts).is_empty());
+    assert_eq!(why(&acts, "idle"), "the helper tracks are not read yet");
+    // One of them heard before the answer: still no take of one alone.
+    assert!(fires(&takes.set_arm(0, Ok(true))).is_empty());
+    let acts = arm_answer(&mut takes, true, [Ok(true), Ok(true)]);
+    assert_eq!(fires(&acts), [(1, vec![(184, 0), (185, 0)])]);
+}
+
+#[test]
+fn an_arm_first_heard_is_made_the_switchs_and_one_changed_by_hand_stays() {
+    let mut takes = off();
+    // A set opened with them on, or a hub that went before it disarmed them.
+    takes.offline();
+    takes.set_switch(Ok(true));
+    assert!(takes.set_arm(0, Ok(true)).is_empty(), "no track yet");
+    takes.set_tracks(vec![Ok(184), Ok(185)], Ok(()));
+    assert_eq!(arms(&takes.set_arm(0, Ok(true))), [(false, vec![184])]);
+    assert!(arms(&takes.set_arm(1, Ok(false))).is_empty(), "off already");
+    // Armed by hand later: it is left alone, in both ways.
+    assert!(arms(&takes.set_arm(1, Ok(true))).is_empty());
+    let mut takes = ready();
+    assert!(arms(&takes.set_arm(1, Ok(false))).is_empty());
+    let tracks = takes.status("band").tracks;
+    assert_eq!(tracks[1].problem.as_deref(), Some("not armed"));
+    // A switch nobody can hear changes nothing.
+    assert!(arms(&takes.set_switch(Err("gone".into()))).is_empty());
+}
+
+#[test]
+fn a_running_take_is_over_before_its_track_is_disarmed() {
+    let mut takes = playing();
+    measured(&mut takes);
+    assert!(arms(&takes.set_switch(Ok(true))).is_empty());
+    let acts = takes.transport(Some(false), 9000.0);
+    assert_eq!(stops(&acts), [vec![184, 185]]);
+    assert!(arms(&acts).is_empty(), "the stop is not proved");
+    // The first track still holds its clip.
+    let acts = takes.checked(Ok(vec![read(0, None), read(-2, None)]));
+    assert_eq!(arms(&acts), [(false, vec![185])]);
+    let acts = takes.checked(Ok(vec![read(-2, None), read(-2, None)]));
+    assert_eq!(arms(&acts), [(false, vec![184])]);
+}
+
+#[test]
+fn an_arm_live_refuses_is_said_and_asked_for_three_times() {
+    let mut takes = off();
+    takes.set_switch(Ok(false));
+    for no in 1..=ARMS {
+        let acts = arm_answer(&mut takes, true, [Err("busy".into()), Ok(true)]);
+        let again = no < ARMS;
+        let (fields, warn) = logged(&acts, "arm_refused").unwrap();
+        assert!(warn);
+        assert_eq!(fields["again"], json!(again), "{no}");
+        assert_eq!(
+            fields["tracks"],
+            json!([{"track": "Vox 1 REC take", "why": "busy"}])
+        );
+        assert_eq!(acts.contains(&Act::Check { after_ms: ARM_MS }), again);
+        // The others record meanwhile.
+        let tracks = takes.status("band").tracks;
+        assert_eq!(tracks[0].problem.as_deref(), Some("not armed"));
+        assert_eq!(tracks[1].problem, None);
+        let acts = takes.checked(Ok(vec![read(-2, None), read(-2, None)]));
+        let asked: &[(bool, Vec<u32>)] = &[(true, vec![184])];
+        assert_eq!(arms(&acts), if again { asked } else { &[] }, "{no}");
+    }
+    // The switch, or another list, begins anew.
+    takes.set_switch(Ok(true));
+    assert_eq!(arms(&takes.set_switch(Ok(false))), [(true, vec![184, 185])]);
+    let acts = arm_answer(&mut takes, true, [Ok(false), Ok(true)]);
+    let (fields, _) = logged(&acts, "arm_refused").unwrap();
+    assert_eq!(fields["tracks"][0]["why"], "Live left it as it was");
+    assert_eq!(fields["again"], json!(true));
+}
+
+#[test]
+fn the_switch_turned_back_at_once_ends_as_it_stands() {
+    let mut takes = ready();
+    assert_eq!(arms(&takes.set_switch(Ok(true))), [(false, vec![184, 185])]);
+    // The first answer has not come, and Live still tells them armed.
+    assert_eq!(arms(&takes.set_switch(Ok(false))), [(true, vec![184, 185])]);
+    let acts = arm_answer(&mut takes, false, [Err("busy".into()), Ok(false)]);
+    assert!(
+        logged(&acts, "arm_refused").is_none(),
+        "the later one counts"
+    );
+    takes.transport(Some(true), 1000.0);
+    let acts = arm_answer(&mut takes, true, [Ok(true), Ok(true)]);
+    assert_eq!(fires(&acts).len(), 1);
+}
+
+#[test]
+fn an_answer_of_another_list_is_void() {
+    let mut takes = off();
+    takes.set_switch(Ok(false));
+    let epoch = takes.epoch();
+    takes.set_tracks(vec![Ok(190), Ok(191)], Ok(()));
+    let both = [(0, 184), (1, 185)];
+    let acts = takes.armed(true, epoch, &both, &[Ok(true), Ok(true)]);
+    assert!(acts.is_empty());
+    assert_eq!(arms(&takes.set_arm(0, Ok(false))), [(true, vec![190])]);
 }

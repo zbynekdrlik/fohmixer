@@ -229,6 +229,35 @@ fn the_commands_are_lives_own_calls_without_quantization() {
 }
 
 #[test]
+fn an_arm_is_set_and_read_back_track_by_track() {
+    assert_eq!(
+        arm_commands(&[(0, 184), (1, 185)], true),
+        [184, 185]
+            .map(|track| format!("live_set tracks {track}"))
+            .iter()
+            .flat_map(|track| [
+                json!({"target": track, "name": "set_prop",
+                    "args": {"prop": "arm", "value": true}}),
+                json!({"target": track, "name": "get_prop", "args": {"prop": "arm"}}),
+            ])
+            .collect::<Vec<_>>()
+    );
+    let answers = [
+        ok(Value::Null),
+        ok(json!(true)),
+        no("cannot be armed"),
+        ok(json!(false)),
+        ok(Value::Null),
+        ok(json!("?")),
+    ];
+    let read = arm_answers(4, &answers);
+    assert_eq!(read[0], Ok(true));
+    assert!(read[1].as_ref().unwrap_err().contains("cannot be armed"));
+    assert_eq!(read[2], Err("its arm did not read".to_string()));
+    assert_eq!(read[3], Err("no answer".to_string()));
+}
+
+#[test]
 fn a_fires_answers_are_read_slot_by_slot() {
     let shot = |plays: Value, has: Value, fire: Value| [plays, has, fire];
     let on = || ok(json!(true));
@@ -660,6 +689,44 @@ async fn a_fire_that_started_live_stops_it() {
     assert_eq!(rig.steps("halt").len(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_switch_off_disarms_the_helper_track_and_a_refusal_is_asked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path());
+    rig.ready().await;
+    rig.heard("live_set tracks 0", "mute", Some(json!(true)), None);
+    let arm = rig.script.try_call().expect("the arm");
+    assert_eq!(arm.commands, arm_commands(&[(0, 2)], false));
+    arm.answer(vec![no("busy"), ok(json!(true))]);
+    rig.turn().await;
+    let refused = rig.steps("arm_refused");
+    assert_eq!(refused[0]["tracks"][0]["track"], "Vox 1 REC take");
+    assert!(
+        refused[0]["tracks"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("busy")
+    );
+    // The check a while later asks again.
+    rig.turn().await;
+    rig.asked()
+        .await
+        .answer(checked_slots("3", 2)[..5].to_vec());
+    rig.turn().await;
+    let arm = rig.script.try_call().expect("the arm again");
+    assert_eq!(arm.commands, arm_commands(&[(0, 2)], false));
+    // No answer at all is a refusal too.
+    drop(arm);
+    rig.turn().await;
+    let told: Vec<Value> = records(&rig.records)
+        .into_iter()
+        .filter(|r| r["step"] == "arm" || r["step"] == "arm_refused")
+        .collect();
+    let steps: Vec<&Value> = told.iter().map(|r| &r["step"]).collect();
+    assert_eq!(steps, ["arm", "arm_refused"], "since the first refusal");
+    assert_eq!(told[1]["again"], true);
+}
+
 #[test]
 fn without_the_table_there_is_no_rule() {
     let dir = tempfile::tempdir().unwrap();
@@ -679,6 +746,8 @@ fn every_step_has_its_words() {
     let steps = [
         "switch",
         "tracks",
+        "arm",
+        "arm_refused",
         "checked",
         "idle",
         "fire",
