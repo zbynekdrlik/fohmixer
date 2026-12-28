@@ -100,6 +100,11 @@
 //! backing = "BACKING"    # the backing tracks' strip by its label, with a
 //!                        # LUFS device on its track; without it the review
 //!                        # does not say how loud they were
+//! hall = "Hall Play"     # a track of `instance` that plays a recording in
+//!                        # the hall (#344): made by hand, it goes where the
+//!                        # band comes in, and only the hub uses its first
+//!                        # slot; without it the review has no PA key; needs
+//!                        # [happening]
 //!
 //! # What goes on in the hall (#334), optional, written by hand: it tells
 //! # who mixes the stream whether somebody speaks or the band plays
@@ -586,6 +591,11 @@ pub struct ReviewCfg {
     /// were before their fader. None: it says nothing of them.
     #[serde(default)]
     pub backing: Option<String>,
+    /// The track of `instance` that plays a recording in the hall (#344),
+    /// by its name: silent when idle, sent where the band comes in, its
+    /// first slot the hub's own. None: the review's page has no PA key.
+    #[serde(default)]
+    pub hall: Option<String>,
     /// The strips of the songs' Live set that never reach the hall (the
     /// stream's own reverb), by their labels: the review's page has none of
     /// them, for nobody hears them on a recording (#344).
@@ -720,6 +730,30 @@ impl ReviewCfg {
             max_bytes: u64::from(self.max_gb) * GB,
             min_free_bytes: u64::from(self.min_free_gb) * GB,
         }
+    }
+
+    /// The hall's track; `happening`: the hub knows whether the hall is
+    /// quiet.
+    fn validate_hall(&self, happening: bool) -> anyhow::Result<()> {
+        let Some(hall) = &self.hall else {
+            return Ok(());
+        };
+        if hall.trim().is_empty() {
+            bail!("[review] hall: a track's name is needed");
+        }
+        // Its clips are stopped and deleted.
+        let in_way = |way: &ReviewWayCfg| way.instance == self.instance && way.track == *hall;
+        if self.path.iter().any(in_way) {
+            bail!("[review] hall: {hall:?} is on the mix's own way, it needs a track of its own");
+        }
+        // Playing it starts its set's transport, and the band's ends it.
+        if self.instance == self.songs {
+            bail!("[review] hall: the songs' Live set cannot play it");
+        }
+        if !happening {
+            bail!("[review] hall needs [happening], which tells whether the hall is quiet");
+        }
+        Ok(())
     }
 
     fn validate(&self, instances: &[InstanceCfg], listen: &ListenCfg) -> anyhow::Result<()> {
@@ -1209,6 +1243,7 @@ impl Config {
         }
         if let Some(review) = &self.review {
             review.validate(&self.instances, &self.listen)?;
+            review.validate_hall(self.happening.is_some())?;
         }
         if let Some(happening) = &self.happening {
             happening.validate(&self.instances, &self.lufs)?;
@@ -1226,6 +1261,11 @@ impl Config {
             bail!("[eq] backend \"windows\" runs on Windows only");
         }
         self.validate_remote()
+    }
+
+    /// Whether a recording can be played in the hall (#344).
+    pub fn hall(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.hall.is_some())
     }
 
     /// The Pro-Q 4 screen's backend (#71 PR E): `[eq]`'s, else the
@@ -2521,6 +2561,7 @@ folder = '{}'
                 ServiceTime::new(Weekday::Thursday, 19, 0),
             ],
             backing: None,
+            hall: None,
             unheard: Vec::new(),
         };
         assert_eq!(review(""), Some(plain.clone()));
@@ -2659,6 +2700,31 @@ speech = [{ instance = "master", label = "Hand1" }]
 music = [{ instance = "band", label = "PA BAND" }]
 songs = "band"
 "#;
+
+    #[test]
+    fn a_recording_is_played_in_the_hall_from_a_track_of_its_own() {
+        let parse = |text: String| Config::parse(&text, &data());
+        let hall = |name: &str| format!("{}{HAPPENING}", review_text(&format!("hall = {name:?}")));
+        let config = parse(hall("Hall Play")).unwrap();
+        assert!(config.hall());
+        let review = config.review.unwrap();
+        assert_eq!(review.hall.as_deref(), Some("Hall Play"));
+        assert!(!parse(review_text("")).unwrap().hall());
+        assert!(!Config::defaults(&data()).hall());
+        // A track of the band's Live may have the same name.
+        assert!(parse(hall("To Hall")).unwrap().hall());
+        let one_live =
+            hall("Hall Play").replace("songs = \"band\"\nfolder", "songs = \"master\"\nfolder");
+        for (text, says) in [
+            (hall(" "), "[review] hall: a track's name"),
+            (hall("Band In"), "is on the mix's own way"),
+            (one_live, "the songs' Live set cannot play it"),
+            (review_text("hall = \"Hall Play\""), "needs [happening]"),
+        ] {
+            let error = format!("{:#}", parse(text).unwrap_err());
+            assert!(error.contains(says), "{error}");
+        }
+    }
 
     #[test]
     fn what_goes_on_is_told_from_the_strips_named() {

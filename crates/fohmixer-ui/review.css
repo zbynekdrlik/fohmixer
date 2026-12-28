@@ -3,9 +3,12 @@
    docs/mockups/review-tidy-v1.html). A page of its own, no mixing surface:
    its lists scroll and its keys are plain buttons. Everything here
    stands under `.rv`: the app has one bundle of styles. The strips are
-   strip.css's, at a fixed size, with nobody to touch them. */
+   strip.css's, at a fixed size, with nobody to touch them; the hall's colour
+   (#344, docs/mockups/review-pa-v1.html) is what tells the one that is
+   live. */
 
 .rv {
+    --hall: #d9b24a;
     position: absolute;
     inset: 0;
     display: flex;
@@ -205,6 +208,30 @@
     color: var(--accent);
 }
 
+/* The song in the hall (#344): grey here, yellow there. */
+.rv .pakey {
+    flex: none;
+    width: 52px;
+    height: 52px;
+    margin-left: -6px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: transparent;
+    color: #7a7a92;
+    font: 700 20px/1 var(--display);
+    letter-spacing: 0.05em;
+}
+
+.rv .pakey.on {
+    border-color: var(--hall);
+    background: rgb(217 178 74 / 16%);
+    color: #f0cf74;
+}
+
+.rv .pakey.no {
+    opacity: 0.45;
+}
+
 .rv .ti {
     min-width: 0;
 }
@@ -223,6 +250,10 @@
     color: #7a7a92;
     font: 600 13px/1.4 var(--ui);
     white-space: nowrap;
+}
+
+.rv .ti span.hall {
+    color: var(--hall);
 }
 
 .rv .bar {
@@ -246,6 +277,11 @@
     margin: 8px 0 0;
     color: #c9a35a;
     font: 600 13px/1.4 var(--ui);
+}
+
+.rv-note.said {
+    font-size: 14px;
+    line-height: 1.3;
 }
 
 /* --- the wave --- */
@@ -294,10 +330,17 @@
 
 /* --- the strips --- */
 
+/* The recording's strips, and beside them the live one. */
+.rv .desk,
 .rv .row {
     display: flex;
     flex: none;
     gap: 10px;
+}
+
+.rv .desk > .row {
+    flex: 1;
+    min-width: 0;
 }
 
 .rv .st {
@@ -310,8 +353,22 @@
     touch-action: pan-x pan-y;
 }
 
-.rv .mix {
+/* The PA as it stands now: the one strip here that is live. */
+.rv .nowp {
+    flex: none;
+    margin-left: auto;
+    padding: 5px;
+    border: 1px solid #6b5a2a;
+    border-radius: 10px;
+    background: #12121c;
+}
+
+.rv .mix,
+.rv .nowp {
     --strip-w: 83.16px;
+}
+
+.rv .mix {
     display: flex;
     gap: 4px;
     width: max-content;
@@ -342,6 +399,11 @@
 
 .rv .who.hand {
     color: #c9a35a;
+}
+
+.rv .nowp .who {
+    color: var(--hall);
+    pointer-events: none;
 }
 
 /* While somebody chooses, × stands where the strip's dB is. */
@@ -571,6 +633,11 @@
         gap: 10px;
     }
 
+    .rv .play,
+    .rv .pakey {
+        width: 44px;
+    }
+
     .rv .bar span,
     .rv .ti span {
         display: none;
@@ -578,6 +645,15 @@
 
     .rv .bar b {
         font-size: 18px;
+    }
+
+    /* The PA key takes the bar's place. */
+    .rv .pakey ~ .bar {
+        display: none;
+    }
+
+    .rv .pakey ~ .cl {
+        margin-left: auto;
     }
 
     .rv .cl {
@@ -596,6 +672,7 @@
         padding: 0 9px;
     }
 
+    .rv .desk,
     .rv .row {
         gap: 6px;
     }

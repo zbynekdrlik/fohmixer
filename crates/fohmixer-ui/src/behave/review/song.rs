@@ -9,10 +9,10 @@ use fohmixer_proto::review::reads::{ReviewLook, ReviewLooks, ReviewSongs, Review
 
 use super::by::Setters;
 use super::changed::{self, Line};
-use super::heard::Heard;
 use super::{causes, show, strips, view};
 use crate::behave::fader::VolumeLaw;
 use crate::behave::lufs::point_key;
+use fohmixer_proto::review::heard::Heard;
 
 /// An open song.
 #[derive(Debug, Clone, PartialEq)]

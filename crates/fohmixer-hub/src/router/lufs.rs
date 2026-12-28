@@ -311,7 +311,7 @@ async fn confirm_walk(live: LiveHandle, key: &Key, track: &str) -> Answer {
 }
 
 impl Router {
-    fn lufs_now(&self) -> u64 {
+    pub(super) fn lufs_now(&self) -> u64 {
         self.now_ms() as u64
     }
 

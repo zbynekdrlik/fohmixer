@@ -38,6 +38,7 @@ class ReviewFiles(unittest.TestCase):
         head, _ = review_files.river(0)
         self.assertEqual(head["path"][head["tap"]]["track"], review["track"])
         self.assertIn(review["backing"], [label for label, _ in review_files.STRIPS])
+        self.assertNotIn("hall", review)
 
     def test_a_sound_is_a_page_a_second(self):
         sound = review_files.ogg(3)

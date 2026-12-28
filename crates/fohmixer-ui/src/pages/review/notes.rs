@@ -7,19 +7,19 @@ use std::sync::Arc;
 use leptos::html;
 use leptos::prelude::*;
 
-use super::sound::Sound;
+use super::hall::Hall;
 use crate::behave::review::changed::{CURVE, Line};
 use crate::behave::review::show;
 use crate::behave::review::song::Song;
 use crate::dom;
 
 #[component]
-pub fn Notes(song: Arc<Song>, sound: Sound, at: Memo<u64>) -> impl IntoView {
+pub fn Notes(song: Arc<Song>, hall: Hall, at: Memo<u64>) -> impl IntoView {
     let len_ms = song.take.len_ms;
     let lines = song
         .changed
         .iter()
-        .map(|line| view! { <Change line=line.clone() len_ms=len_ms sound=sound at=at /> })
+        .map(|line| view! { <Change line=line.clone() len_ms=len_ms hall=hall at=at /> })
         .collect_view();
     let hint = (!song.changed.is_empty()).then(|| view! { <span>"tap = play from there"</span> });
     let said = song
@@ -40,14 +40,14 @@ pub fn Notes(song: Arc<Song>, sound: Sound, at: Memo<u64>) -> impl IntoView {
 /// the words. On the way a tap plays from the place under it, anywhere else
 /// from where the change in words begins.
 #[component]
-fn Change(line: Line, len_ms: u64, sound: Sound, at: Memo<u64>) -> impl IntoView {
+fn Change(line: Line, len_ms: u64, hall: Hall, at: Memo<u64>) -> impl IntoView {
     let begins = line.at;
     let way = NodeRef::<html::Span>::new();
     let play = move |ev: web_sys::MouseEvent| {
         let way = way.try_get_untracked().flatten();
         let on_way = way.and_then(|way| dom::along(&way, &ev));
         let there = on_way.map(|(x, width)| show::seek(x, width, len_ms));
-        sound.play_from(there.unwrap_or(begins));
+        hall.play_from(there.unwrap_or(begins));
     };
     let (wide, high) = CURVE;
     let points = line.points();

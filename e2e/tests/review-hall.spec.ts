@@ -1,0 +1,323 @@
+import type { WebSocket } from "@playwright/test";
+import { test, expect, type Page } from "./support/fixtures";
+import {
+  HUB_SOCKET,
+  LiveClient,
+  centre,
+  harness,
+  hubStatus,
+  impair,
+  openSurface,
+  resetLayout,
+  ret,
+  servedLayout,
+  track,
+  until,
+  volume,
+} from "./support/live";
+import { db, openRiver, reviewedLayout, seek, showAll, songOpen, timeOf } from "./support/review";
+
+// A recording played in the hall (#344; the owner's approved mockup
+// docs/mockups/review-pa-v1.html): the PA key of the review's page, the real
+// PA's strip beside the recorded ones, what refuses the hall and what ends
+// the sound, and the mixer's line. The master Live is
+// sim/fixtures/hall-site.json: its track `Hall Play`, its return `PA`.
+
+const PA = ret("PA");
+const PLAYER = track("Hall Play");
+const CLIP = `${PLAYER} clip_slots 0 clip`;
+
+let live: LiveClient;
+
+test.beforeAll(async () => {
+  await harness("/host/master/start", { site: "hall" });
+  await harness("/hub/review", { on: true, hall: true });
+  await harness("/hub/layout", { layout: reviewedLayout({ kind: "return", name: "PA" }) });
+  await until(servedLayout, (l) => JSON.stringify(l).includes("REVIEWED"), "the hub serving the recordings' strips");
+  await showAll();
+  live = await LiveClient.open();
+  await until(() => live.playInHall(), (hall) => hall.mine, "a hall that is known to be quiet", 20_000);
+  await live.leaveHall();
+});
+
+test.afterAll(async () => {
+  live?.close();
+  await resetLayout();
+  await harness("/hub/review", { on: false });
+  await harness("/host/master/start", { site: "test" });
+  await until(hubStatus, (s) => s.instances.every((i: any) => i.online), "the Lives back at the restarted hub");
+});
+
+test.beforeEach(async () => {
+  await live.set("master", volume(PA), "value", 0.5);
+});
+
+test.afterEach(async () => {
+  await impair.block(false);
+  await live.call("band", "live_set", "stop_playing");
+  await silent();
+});
+
+const inHall = async () => (await hubStatus()).hall;
+/** Nobody holds the hall, and nothing of it is left in the master Live. */
+async function silent() {
+  await until(inHall, (hall) => hall.phase === "off", "nobody in the hall");
+  await until(clip, (is) => !is, "the clip gone from the master Live");
+}
+const clip = () => live.get("master", `${PLAYER} clip_slots 0`, "has_clip");
+/** Where in the file the master Live plays, seconds. */
+const plays = async (): Promise<number> => ((await live.get("master", CLIP, "is_playing")) ? live.get("master", CLIP, "playing_position") : -1);
+
+const key = (page: Page) => page.getByTestId("pa-key");
+const wall = (page: Page) => page.getByTestId("wall");
+const said = (page: Page) => page.getByTestId("pa-said");
+const here = (page: Page): Promise<{ paused: boolean; at: number }> =>
+  page.evaluate(() => ({ paused: (window as any).player.paused, at: (window as any).player.currentTime }));
+
+/** Presses PA on a page and waits until its song is the hall's. */
+async function toHall(page: Page) {
+  await key(page).click();
+  await expect(wall(page)).toHaveText(/^In the hall now, not here · /);
+  await expect(key(page)).toHaveAttribute("aria-pressed", "true");
+}
+
+/** The key is off, and the page has the song again, still, where it was. */
+async function isBack(page: Page) {
+  await expect(key(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(wall(page)).toHaveText(/^Band mix to the PA · /);
+  await expect(page.getByTestId("pa-strip")).toHaveCount(0);
+  await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "false");
+}
+
+test("PA plays the open song in the hall instead of here, from where it is", async ({ page }) => {
+  const sockets: WebSocket[] = [];
+  page.on("websocket", (ws) => void (HUB_SOCKET.test(ws.url()) && sockets.push(ws)));
+  await openRiver(page);
+  await page.getByTestId("play").click();
+  await seek(page, 105);
+  await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+  expect(sockets, "no socket before the key").toEqual([]);
+
+  await toHall(page);
+  expect((await here(page)).paused).toBe(true);
+  await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+  const at = await until(plays, (s) => s > 0, "the clip in the master Live");
+  expect(at).toBeGreaterThan(104);
+  expect(at).toBeLessThan(112);
+  // The page follows the hall: its time, and everything that stood there.
+  await expect.poll(() => timeOf(page)).toBeGreaterThan(at);
+  const [there, shown] = [await plays(), await timeOf(page)];
+  expect(Math.abs(there - shown)).toBeLessThan(2);
+  await expect(db(page, "BACKING")).toHaveText("3.0");
+
+  // A jump, a pause and the way on are the hall's.
+  await seek(page, 30);
+  await until(plays, (s) => s >= 29 && s < 36, "the hall at 0:30");
+  await expect(page.getByTestId("time")).toHaveText(/^0:3\d$/);
+  // The overview's too: a tap on a line plays from where its change begins.
+  await page.getByTestId("change").filter({ hasText: "BACKING" }).locator("em").click();
+  await until(plays, (s) => s >= 100 && s < 107, "the hall at 1:41");
+  await page.getByTestId("play").click();
+  await until(plays, (s) => s < 0, "a pause in the hall");
+  await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "false");
+  const still = await timeOf(page);
+  await page.waitForTimeout(1200);
+  expect(await timeOf(page)).toBe(still);
+  await page.getByTestId("play").click();
+  await until(plays, (s) => s >= still && s < still + 4, "the hall going on");
+
+  // PA again: silence, and the song is here, still, where it was.
+  await key(page).click();
+  await isBack(page);
+  await silent();
+  expect(await live.get("master", "live_set", "is_playing"), "the transport as before").toBe(false);
+  const back = await here(page);
+  expect(back.paused).toBe(true);
+  expect(back.at).toBeGreaterThanOrEqual(still);
+  expect(back.at).toBeLessThan(still + 8);
+  await expect(said(page)).toHaveCount(0);
+  expect(sockets.length).toBe(1);
+  await expect.poll(() => sockets[0].isClosed()).toBe(true);
+  await page.getByTestId("play").click();
+  await expect.poll(async () => (await here(page)).at).toBeGreaterThan(back.at);
+});
+
+test("the real PA stands beside the recorded one, and is the only one a hand moves", async ({ page }) => {
+  await openRiver(page);
+  await expect(page.getByTestId("pa-strip")).toHaveCount(0);
+  await toHall(page);
+  const now = page.getByTestId("pa-strip");
+  await expect(now.locator(".who")).toHaveText("NOW");
+  const fader = now.getByTestId("fader");
+  await expect(fader).toHaveAttribute("aria-disabled", "false");
+  // Closed as it was: nothing of the page opens it.
+  const mute = now.getByTestId("mute");
+  await expect(mute).toHaveAttribute("data-muted", "true");
+  // Nor does a finger that only touches it: the page scrolls on a phone.
+  await expect(mute).toHaveAttribute("data-guarded", "true");
+  await mute.click();
+  // No channel detail here, so no SEL.
+  await expect(now.getByTestId("detail-key")).toHaveCount(0);
+  const readout = await now.getByTestId("db").textContent();
+  const recorded = page.getByTestId("review-strips").locator('[data-label="PA"]').getByTestId("db");
+  await expect(recorded).toHaveText("0.0");
+
+  const { x, y } = await centre(fader);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(x, y - 10 * i);
+  await page.mouse.up();
+  const moved = await until(() => live.get("master", volume(PA), "value"), (v) => v > 0.52, "the PA moved by the hand");
+  await expect(now.getByTestId("db")).not.toHaveText(readout!);
+  await expect(recorded).toHaveText("0.0");
+  // Another song leaves it where it is.
+  await page.getByTestId("song").nth(7).click();
+  await expect(page.getByTestId("song-title")).toHaveText("144 New Day");
+  await expect(wall(page)).toHaveText(/^In the hall now, not here · /);
+  await expect(now).toBeVisible();
+  await key(page).click();
+  await isBack(page);
+  await silent();
+  expect(await live.get("master", volume(PA), "value")).toBe(moved);
+  expect(await live.get("master", PA, "mute")).toBe(true);
+});
+
+test("a band that plays refuses the hall, and one that starts ends it", async ({ page }) => {
+  await openRiver(page);
+  await live.call("band", "live_set", "start_playing");
+  await until(hubStatus, (s) => s.rec?.playing ?? true, "the band's transport at the hub");
+  await key(page).click();
+  await expect(said(page)).toHaveText("The hall is in use: the band plays");
+  await isBack(page);
+  await expect(key(page)).toHaveClass(/\bno\b/);
+  expect(await clip()).toBe(false);
+  // Said for ten seconds.
+  await expect(said(page)).toHaveCount(0, { timeout: 12_000 });
+  await expect(key(page)).not.toHaveClass(/\bno\b/);
+
+  await live.call("band", "live_set", "stop_playing");
+  await page.getByTestId("play").click();
+  await expect(async () => {
+    if ((await key(page).getAttribute("aria-pressed")) === "false") await key(page).click();
+    await expect(wall(page)).toHaveText(/^In the hall now, not here · /, { timeout: 2000 });
+  }).toPass({ timeout: 10_000 });
+  await until(plays, (s) => s > 0, "the clip in the master Live");
+  await live.call("band", "live_set", "start_playing");
+  await expect(said(page)).toHaveText("Stopped in the hall: the band plays");
+  await isBack(page);
+  await silent();
+  await expect(key(page)).not.toHaveClass(/\bno\b/);
+  await page.waitForTimeout(1000);
+  expect(await clip(), "it does not come back by itself").toBe(false);
+});
+
+test("a second page takes the hall over, and leaving for the mixer gives it back", async ({ page, context }) => {
+  await openRiver(page);
+  await page.getByTestId("play").click();
+  await toHall(page);
+  const errors: string[] = [];
+  const other = await context.newPage();
+  other.on("console", (m) => void (["error", "warning"].includes(m.type()) && errors.push(m.text())));
+  other.on("pageerror", (e) => errors.push(String(e)));
+  await other.goto("/review");
+  await songOpen(other);
+  await toHall(other);
+  await expect(said(page)).toHaveText("Stopped in the hall: another page plays there");
+  await isBack(page);
+  expect(await clip()).toBe(true);
+  // Loaded, not played: nothing played on the page that pressed.
+  expect(await plays()).toBe(-1);
+  await other.getByTestId("play").click();
+  await until(plays, (s) => s > 0, "the other page's song");
+  await other.getByTestId("to-mixer").click();
+  await silent();
+  await other.close();
+  expect(errors).toEqual([]);
+});
+
+test("the song's end gives the hall back, and a lost hub ends it", async ({ page }) => {
+  await openRiver(page);
+  await page.getByTestId("play").click();
+  await toHall(page);
+  await until(plays, (s) => s > 0, "the clip in the master Live");
+  await seek(page, 214);
+  await isBack(page);
+  await expect(page.getByTestId("time")).toHaveText("3:37");
+  await expect(said(page)).toHaveCount(0);
+  await silent();
+  expect(await live.get("master", "live_set", "is_playing")).toBe(false);
+
+  await seek(page, 20);
+  await toHall(page);
+  await impair.block(true);
+  await impair.drop();
+  await expect(said(page)).toHaveText("Stopped in the hall: the hub does not answer");
+  await isBack(page);
+  await expect(page.getByTestId("time")).toHaveText(/^0:2\d$/);
+  await silent();
+});
+
+test("the mixer says while it plays, whoever plays it", async ({ page }) => {
+  await page.setViewportSize({ width: 1194, height: 834 });
+  await openSurface(page);
+  const foot = page.getByTestId("column-foot");
+  const line = foot.getByTestId("hall-line");
+  const keys = page.locator('[data-testid="column"] .btn, [data-testid="column"] button');
+  const tops = () => keys.evaluateAll((all) => all.map((k) => Math.round(k.getBoundingClientRect().top)));
+  await expect(foot.getByTestId("now-line")).toHaveCount(1);
+  await expect(line).toHaveCount(0);
+  const still = await tops();
+  expect(still.length).toBeGreaterThan(8);
+  const file = await live.playInHall();
+  expect(file.mine).toBe(true);
+  // Loaded is not played.
+  await until(inHall, (hall) => hall.phase === "paused", "the song in the master Live");
+  await expect(line).toHaveCount(0);
+  await live.hall({ ask: "play" });
+  await expect(line).toHaveText("review plays in PA");
+  expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth), "not cut").toBe(true);
+  // It stands where what goes on in the hall is told, so no key moves.
+  await expect(foot.getByTestId("now-line")).toHaveCount(0);
+  expect(await tops()).toEqual(still);
+  // A phone on its side has no room for it: its rail keeps every pixel.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.getByTestId("thin-burger").click();
+  await expect(foot).toBeVisible();
+  await expect(line).toBeHidden();
+  await page.setViewportSize({ width: 1194, height: 834 });
+  await live.leaveHall();
+  await expect(line).toHaveCount(0);
+  expect(await tops()).toEqual(still);
+});
+
+for (const [what, width, height] of [
+  ["a phone", 390, 844],
+  ["an iPad", 1194, 834],
+] as const) {
+  test.describe(`on ${what}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test("the key and the PA's strip have their place", async ({ page }) => {
+      await openRiver(page);
+      await expect(key(page)).toHaveText("PA");
+      await toHall(page);
+      const now = page.getByTestId("pa-strip");
+      await now.scrollIntoViewIfNeeded();
+      await expect(now.getByTestId("fader")).toBeInViewport({ ratio: 1 });
+      const box = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+      const [recorded, live_] = [await box("review-strips"), await box("pa-strip")];
+      expect(recorded.x + recorded.width).toBeLessThanOrEqual(live_.x);
+      expect(live_.x + live_.width).toBeLessThanOrEqual(width);
+      // As high as the ones beside it.
+      expect(Math.abs(live_.height - recorded.height)).toBeLessThan(6);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const [play, pa, title, time] = [await box("play"), await box("pa-key"), await box("song-title"), await box("time")];
+      expect(play.x + play.width).toBeLessThan(pa.x);
+      expect(pa.x + pa.width).toBeLessThan(title.x);
+      expect(title.x + title.width).toBeLessThanOrEqual(time.x);
+      expect(Math.min(play.width, pa.width)).toBeGreaterThanOrEqual(44);
+      await key(page).click();
+      await isBack(page);
+    });
+  });
+}

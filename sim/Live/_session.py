@@ -18,6 +18,12 @@ loop is switched off before; without a loop the clip ends at ``loop_end``, which
 does the first, the harder case. A copy replaces what lies in its range, as a
 paste in Live does (measured): a clip that reaches in is shortened, a clip
 inside it goes, one around it is split.
+``ClipSlot.create_audio_clip(path)`` (#344, measured on Live 12.4.16,
+28.12.2026): the clip comes unwarped, not looped; its times are seconds
+whatever the tempo; ``loop_start`` with a new fire is a jump there,
+``start_marker`` and ``move_playing_pos`` move nothing; at the file's end the
+clip stops by itself and the transport runs on. Live writes an analysis file,
+``<path>.asd``, beside the sound.
 
 Imported by the package while it loads: it uses the names defined there
 before the tracks.
@@ -25,6 +31,8 @@ before the tracks.
 
 import itertools
 import math
+import os
+import struct
 
 from Live import (
     _SIGNATURE_ERROR,
@@ -92,9 +100,28 @@ def _marker(clip, value):
     return value
 
 
+def _sound_seconds(path):
+    """How long the WAV file at ``path`` plays."""
+    with open(path, "rb") as file:
+        riff, _size, wave = struct.unpack("<4sI4s", file.read(12).ljust(12))
+        if (riff, wave) != (b"RIFF", b"WAVE"):
+            raise ValueError("no WAV file")
+        bytes_a_second = 0
+        while len(head := file.read(8)) == 8:
+            name, size = struct.unpack("<4sI", head)
+            if name == b"fmt ":
+                bytes_a_second = struct.unpack("<8xI", file.read(size)[:12])[0]
+            elif name == b"data" and bytes_a_second:
+                # What is there: the head of a file cut off says more.
+                return min(size, os.path.getsize(path) - file.tell()) / bytes_a_second
+            else:
+                file.seek(size, os.SEEK_CUR)
+    raise ValueError("no sound in it")
+
+
 class _SessionClipClass(_LiveObject):
     """A clip in a slot. ``playing_position`` runs on by itself: a jump of
-    the song does not move it."""
+    the song does not move it. Beats, or seconds in an unwarped one."""
 
     name = _Prop(coerce=_str)
     is_recording = _Prop(readonly=True)
@@ -124,7 +151,20 @@ class _SessionClipClass(_LiveObject):
             file_path=file or f"/takes/take {next(_files):04d}.wav",
         )
         self._loop_end = float(beats)
+        self._start = 0.0
         self._end = float(beats)
+
+    @property
+    def loop_start(self):
+        """Where a clip that does not loop begins: the next fire goes there."""
+        return self._start
+
+    @loop_start.setter
+    def loop_start(self, value):
+        value = _float(value)
+        if not 0.0 <= value < self._end:
+            raise RuntimeError("Invalid value")
+        self._start = value
 
     @property
     def loop_end(self):
@@ -139,6 +179,15 @@ class _SessionClipClass(_LiveObject):
             self._loop_end = value
         else:
             self._end = value
+
+    def _sim_run(self, beats, tempo):
+        """The transport ran on by ``beats``; whether the clip goes on."""
+        if self._v["warping"]:
+            self._sim_set("playing_position", self._v["playing_position"] + beats)
+            return True
+        place = self._v["playing_position"] + beats * 60.0 / tempo
+        self._sim_set("playing_position", min(place, self._end))
+        return place < self._end
 
     def _sim_recorded(self):
         """The recording ended: a loop of its whole beats."""
@@ -211,6 +260,24 @@ class _ClipSlotClass(_LiveObject):
         clip, self._clip = self._clip, None
         clip._sim_delete()
         self._fire("has_clip")
+
+    def create_audio_clip(self, path):
+        _guard()
+        path = _str(self, path)
+        if self._clip is not None:
+            raise RuntimeError("Clip slot already has a clip")
+        if not os.path.isabs(path):
+            raise RuntimeError(f"The path must be absolute: {path}")
+        try:
+            seconds = _sound_seconds(path)
+        except (OSError, ValueError, struct.error):
+            raise RuntimeError("Could not load the audio file") from None
+        with open(f"{path}.asd", "wb") as analysis:
+            analysis.write(b"SimLive")
+        name = os.path.splitext(os.path.basename(path))[0]
+        clip = self._sim_fill(name, seconds, path)
+        clip._sim_set("warping", False)
+        return clip
 
     def _sim_fill(self, name, beats=0.0, file=None):
         self._clip = _SessionClipClass(name, beats, file)
@@ -307,7 +374,7 @@ class SessionTrack:
         clip = slot._sim_fill("") if records else slot._clip if slot is not None else None
         if clip is None:
             return
-        clip._sim_set("playing_position", position)
+        clip._sim_set("playing_position", clip.loop_start + position)
         clip._sim_set("is_recording", records)
         clip._v["is_playing"] = True
         self._song._sim_set("back_to_arranger", True)
@@ -333,12 +400,14 @@ class SessionTrack:
         clip._sim_set("is_recording", False)
         clip._v["is_playing"] = playing
         if playing:
-            clip._sim_set("playing_position", 0.0)
+            clip._sim_set("playing_position", clip.loop_start)
 
     def _sim_advance(self, beats):
         clip = self._sim_running()
         if clip is not None and clip._v["is_playing"]:
-            clip._sim_set("playing_position", clip._v["playing_position"] + beats)
+            goes_on = clip._sim_run(beats, self._song._v["tempo"])
+            if not goes_on:
+                self._sim_end(STOPPED)
         if self._waiting is not None:
             index, line = self._waiting
             late = self._song._v["current_song_time"] - line

@@ -325,6 +325,14 @@ exclude_re = [
   # a seek, a drag along the wave, the gain the player got, the strips).
   "fohmixer-ui/src/pages/review\\.rs.*(replace|in) (Shown::(ask|take|wants|later|come_back|load_days|told_days|open_day|shut|load_songs|open_song|load_song)|song_key|parsed)( |$)",
   "fohmixer-ui/src/pages/review/sound\\.rs.*(replace|in) (Sound::(hear|open|toggle|wake|pause|play|now|seek|follow|close)|Inner::(plays|place|goes_to_begin|wake|goes)|way_out|trouble)( |$)",
+  # pages/review/hall.rs (#344): Hall's calls between the page's player, the
+  # mixer's store and the tested behave::review::hall::Pa (a clone changed by
+  # one of its functions, the ask it gives sent, the player put where the song
+  # was in the hall); store/live/hall.rs: the ask onto the socket and whether
+  # the hub's last word says the hall is this page's.
+  # e2e/tests/review-hall.spec.ts drives them.
+  "fohmixer-ui/src/pages/review/hall\\.rs.*(replace|in) Hall::(on|on_now|plays_now|now|press|toggle|seek|play_from|pause|open|told|lost|change)( |$)",
+  "fohmixer-ui/src/store/live/hall\\.rs.*(replace|in) LiveStore::(ask_hall|holds_hall)( |$)",
   "fohmixer-ui/src/pages/review/notes\\.rs.*(replace|in) cause( |$)",
   "fohmixer-ui/src/store/live/review\\.rs.*(replace|in) LiveStore::(stood|painted|sounded)( |$)",
   # components: the failure flash (a timer) and a flag write through the

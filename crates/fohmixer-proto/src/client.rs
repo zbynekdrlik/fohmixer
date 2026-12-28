@@ -28,6 +28,7 @@ use crate::lufs::{LufsProblem, LufsState};
 use crate::mute_alarms::MuteAlarmsDoc;
 use crate::mute_guards::MuteGuardsDoc;
 use crate::path::canonical_target;
+use crate::review::hall::{HallAsk, HallState};
 use crate::scenes::{SceneRule, ScenesDoc};
 use crate::sectors::{Sectors, SectorsDoc, StripRef};
 use crate::songmap::{Counts, Key, ProblemKind, SectionsState, Span};
@@ -342,6 +343,9 @@ pub enum ClientMsg {
         device: String,
         tenths: i16,
     },
+    /// The review's PA key (#344): a recording played in the hall. Answered
+    /// with [`ServerMsg::Hall`]; a hub without `[review]` `hall` ignores it.
+    Hall(HallAsk),
 }
 
 /// One write's outcome (#43, an `ack` item): Live ran it (`value`: what
@@ -713,6 +717,9 @@ pub enum ServerMsg {
     /// Who works in the Ableton sets (#346), at attach and at every change;
     /// sent only by a hub with `[lock]` (a page without it has no LOCK key).
     Lock(crate::lock::LockView),
+    /// A recording played in the hall (#344), at attach and at every change;
+    /// sent only by a hub with `[review]` `hall`.
+    Hall(HallState),
     /// A message of a newer hub that this page does not know (#90 B3): any
     /// other `type` reads as this, and the page ignores it, so a new
     /// message never breaks an older page.
@@ -1810,6 +1817,11 @@ pub struct HubStatus {
     /// `[lock]` (and in an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<crate::lock::LockView>,
+    /// The recording played in the hall (#344), as a page is told that does
+    /// not hold it; none without `[review]` `hall` (and in an older hub's
+    /// answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hall: Option<HallState>,
     /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
     /// defaults in an older hub's answer.
     #[serde(default)]

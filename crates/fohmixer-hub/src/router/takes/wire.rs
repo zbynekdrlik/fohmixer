@@ -21,7 +21,7 @@ pub(super) fn slot_target(track: u32, slot: u32) -> String {
 }
 
 /// Live's quantization "none" as a call's argument.
-pub(super) fn unquantized() -> Value {
+pub(in crate::router) fn unquantized() -> Value {
     json!({"$enum": "Live.Song.Quantization.q_no_q"})
 }
 

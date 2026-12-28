@@ -323,10 +323,10 @@ impl HubInner {
     }
 
     /// Whether every client message tells the router the page was heard:
-    /// a silent page's Stream Deck keys are released (#52) and its Pro-Q
-    /// contact ends (#71 PR E).
+    /// a silent page's Stream Deck keys are released (#52), its Pro-Q
+    /// contact ends (#71 PR E) and what it plays in the hall too (#344).
     pub fn hears_clients(&self) -> bool {
-        self.companion.is_some() || self.eq
+        self.companion.is_some() || self.eq || self.config.hall()
     }
 
     /// Sends a message to the router.
@@ -567,6 +567,7 @@ impl HubInner {
             review: self.review.as_ref().map(|r| r.status()),
             follow: self.follow.status(),
             lock: self.lock.as_ref().map(|lock| lock.view()),
+            hall: router.hall,
             happening: router.happening.map(|mut happening| {
                 happening.token = self.happening_token.is_some();
                 happening
@@ -703,7 +704,7 @@ impl Hub {
             }
             None => None,
         };
-        if config.companion.is_some() || plugwin.is_some() {
+        if config.companion.is_some() || plugwin.is_some() || config.hall() {
             tasks.push(tokio::spawn(deck_ticks(router_tx.clone(), deck::TICK)));
         }
         let names: Vec<String> = config.instances.iter().map(|i| i.name.clone()).collect();
@@ -806,7 +807,10 @@ impl Hub {
         let mut review_heard = None;
         if let Some(cfg) = &config.review {
             let (tx, rx) = mpsc::unbounded_channel();
-            router = router.with_review(cfg.clone(), tx);
+            router = router
+                .with_review(cfg.clone(), tx)
+                .with_hall(cfg, &config.data_dir)
+                .context("the hall's folder")?;
             review_heard = Some((cfg.clone(), rx));
         }
         // What goes on in the hall (#334), for whoever reads it.
@@ -2020,6 +2024,39 @@ mod tests {
         assert!(!status.instances[0].online);
         assert!(status.instances[0].script_missing);
         hub.stop();
+    }
+
+    #[tokio::test]
+    async fn a_hub_that_can_play_in_the_hall_hears_its_clients_and_says_so() {
+        for hall in [None, Some("Hall Play".to_string())] {
+            let on = hall.is_some();
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = Config::defaults(dir.path());
+            config.instances.clear();
+            config.companion = None;
+            config.eq = Some(config::EqCfg {
+                backend: Some(config::EqBackend::Off),
+                capture: None,
+            });
+            config.review = Some(config::ReviewCfg {
+                instance: "master".into(),
+                track: "Band In".into(),
+                path: Vec::new(),
+                songs: "band".into(),
+                folder: dir.path().join("review"),
+                keep_days: 365,
+                max_gb: 60,
+                min_free_gb: 0,
+                services: Vec::new(),
+                backing: None,
+                hall,
+                unheard: Vec::new(),
+            });
+            let hub = Hub::start(config).unwrap();
+            assert_eq!(hub.hears_clients(), on);
+            assert_eq!(hub.status().await.hall.is_some(), on);
+            hub.stop();
+        }
     }
 
     #[tokio::test]

@@ -36,12 +36,16 @@ fn an_idle_page_draws_ten_frames_a_second() {
 }
 
 #[test]
-fn a_finger_an_open_eq_screen_or_an_eq_input_not_shown_holds_the_page() {
-    assert!(!holds(false, false, true), "nothing holds it");
-    assert!(holds(true, false, true), "a finger down");
-    assert!(holds(false, true, true), "the Pro-Q 4 screen open");
-    assert!(holds(false, false, false), "an EQ input not shown yet");
-    assert!(holds(true, true, false));
+fn a_finger_the_eq_screen_an_input_not_shown_or_the_hall_holds_the_page() {
+    assert!(!holds(false, false, true, false), "nothing holds it");
+    assert!(holds(true, false, true, false), "a finger down");
+    assert!(holds(false, true, true, false), "the Pro-Q 4 screen open");
+    assert!(
+        holds(false, false, false, false),
+        "an EQ input not shown yet"
+    );
+    assert!(holds(false, false, true, true), "it plays in the hall");
+    assert!(holds(true, true, false, false));
 }
 
 #[test]

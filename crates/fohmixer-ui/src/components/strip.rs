@@ -235,8 +235,7 @@ pub fn DbView(
 /// keys (`binding::detail_keys`); a conflicted strip's is inert like the
 /// rest of it (`states.css`).
 #[component]
-fn DetailKey(strip: Strip) -> impl IntoView {
-    let detail = use_context::<DetailStrip>();
+fn DetailKey(strip: Strip, detail: DetailStrip) -> impl IntoView {
     let keys = StoredValue::new(detail_keys(&strip));
     let strip = StoredValue::new(strip);
     let hold = StoredValue::new(Hold::default());
@@ -267,8 +266,8 @@ fn DetailKey(strip: Strip) -> impl IntoView {
     };
     // `why`: `check` (the hold's check) or `lift` (a lift after the hold).
     let open = move |why: &str, pointer: i32| {
-        if let (Some(shown), Some(held)) = (detail, strip.try_get_value()) {
-            shown.open(held, why, pointer);
+        if let Some(held) = strip.try_get_value() {
+            detail.open(held, why, pointer);
         }
     };
     let show_hint = move || {
@@ -608,9 +607,11 @@ pub fn StripView(
     // The unity mark at the strip's home on the fader's law (#225; 0 dB
     // unless its Tuner carries `+HOME:<dB>`; `strip.css` `.fader::after`).
     let unity = unity_style(law, home_level);
+    // Where no channel detail can open (#344: the review's page), no SEL.
+    let detail = use_context::<DetailStrip>();
     let keys = (!read_only).then(|| {
         view! {
-            <DetailKey strip=key_strip />
+            {detail.map(|detail| view! { <DetailKey strip=key_strip detail=detail /> })}
             <ArmKey strip=arm_strip />
             <ClapsColumn strip=claps_strip />
         }

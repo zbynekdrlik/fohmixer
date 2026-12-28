@@ -22,6 +22,7 @@ mod eq_probe_cli;
 mod fader_link;
 mod fanout;
 mod graceful_stop;
+mod hall;
 mod happening;
 mod iem;
 mod instance_link;

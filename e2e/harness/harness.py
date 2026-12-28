@@ -33,7 +33,9 @@ what only the harness can do:
     POST /host/<name>/start {"site"}     a stopped host started again, with the
                                          test site, ``"empty"``: a Live with
                                          a new, empty set (#178), or ``"takes"``:
-                                         the vocal takes' set (#299), or
+                                         the vocal takes' set (#299),
+                                         ``"hall"``: a master set with a track
+                                         for the hall (#344), or
                                          ``"mbc"`` and ``"mbc-swapped"``: the
                                          MBC set, and that set with its first
                                          two tracks the other way round (#329);
@@ -145,6 +147,14 @@ what only the harness can do:
                                          an event from S to S (unix seconds) in both
                                          sets, or none; the server answering
                                          nothing readable
+    POST /hub/review {"on": <bool>, "hall": <bool>}
+                                         the hub's config with or without
+                                         ``[review]`` and the test's recordings
+                                         (#320, ``review_files.py``), and the hub
+                                         restarted; ``hall``: with the track of the
+                                         site ``hall`` that plays them in the hall
+                                         (#344), and ``[happening]``, which that
+                                         needs; {"review", "days"}
     POST /hub/trim {"files": {NAME: T}}  the hub's kept input trims (#319, its
                                          ``trim`` folder) replaced whole by these
                                          files while the hub is stopped, then the
@@ -272,6 +282,7 @@ SITES = {
     "test": SITE,
     "empty": os.path.join(REPO, "sim", "fixtures", "empty-set.json"),
     "takes": os.path.join(REPO, "sim", "fixtures", "takes-site.json"),
+    "hall": os.path.join(REPO, "sim", "fixtures", "hall-site.json"),
     "mbc": MBC_SITE,
 }
 # The MBC set with its first two tracks the other way round (#329), each with
@@ -1007,6 +1018,8 @@ class Harness:
         self.takes_on = False
         # [review] (#320): off, and no recording, until a test asks for it.
         self.review_on = False
+        # Its `hall` (#344), which needs [happening].
+        self.hall_on = False
         # [happening] (#334): off until a test asks for it.
         self.happening_on = False
         # [lock] (#346): no server of the locks until a test asks for it.
@@ -1087,8 +1100,8 @@ class Harness:
                     f"ws://127.0.0.1:{self.mbc_link_port}" if self.mbc else None,
                     self.listen,
                     self.takes_on,
-                    review_files.config(self.data) if self.review_on else None,
-                    self.happening_on,
+                    review_files.config(self.data, self.hall_on) if self.review_on else None,
+                    self.happening_on or self.hall_on,
                     self.locks.url if self.locks else None,
                 )
             )
@@ -1160,11 +1173,13 @@ class Harness:
             self.hub.restart(False)
         return self.locks.url if self.locks else None
 
-    def set_review(self, on):
+    def set_review(self, on, hall):
         """The hub's config with ``[review]`` and the test's recordings
         (#320), or without both, written while the hub is stopped (its own
-        day's loudness and trims are other files); what the page can open."""
+        day's loudness and trims are other files); what the page can open.
+        ``hall``: they can be played in the hall too (#344)."""
         self.review_on = bool(on)
+        self.hall_on = self.review_on and bool(hall)
         self.write_config()
         today = datetime.date.today()
         told = {}
@@ -1391,7 +1406,7 @@ class Harness:
             self.locks.put(body["event"], on_of({"on": body["down"]}, "/lock"))
             return 200, {"ok": True}
         if parts == ["hub", "review"] and self.hub is not None:
-            return 200, self.set_review(on_of(body, "/hub/review"))
+            return 200, self.set_review(on_of(body, "/hub/review"), body.get("hall"))
         if parts == ["hub", "trim"] and self.hub is not None:
             self.write_trims(body["files"])
             return 200, {"ok": True}

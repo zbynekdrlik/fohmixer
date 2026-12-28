@@ -99,6 +99,7 @@ async fn hub(dir: &Path, review: bool) -> TestHub {
         min_free_gb: 0,
         services: vec![ServiceTime::try_from(format!("{day} 00:00")).unwrap()],
         backing: Some("BACKING".into()),
+        hall: None,
         unheard: vec!["AIR".into()],
     });
     let hub = TestHub::start_config(config).await;

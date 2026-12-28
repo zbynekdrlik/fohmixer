@@ -1125,6 +1125,7 @@ fn api_bodies_round_trip() {
             sets: Vec::new(),
             error: Some("no answer".into()),
         }),
+        hall: Some(HallState::default()),
         happening: Some(crate::happening::HappeningStatus {
             token: true,
             readers: 1,
@@ -2377,6 +2378,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         claps: crate::claps::ClapsStatus::default(),
         takes: None,
         review: None,
+        hall: None,
         happening: None,
         lock: None,
         follow: None,
@@ -2829,6 +2831,18 @@ fn the_lock_message_says_who_works_in_the_sets() {
         "since": 1, "until": 2});
     assert_eq!(json, json!({"type": "lock", "sets": [set]}));
     assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), msg);
+}
+
+#[test]
+fn the_halls_messages_carry_their_words_beside_the_type() {
+    let ask = ClientMsg::Hall(HallAsk::Place { at_ms: 4_200 });
+    let json = serde_json::to_value(&ask).unwrap();
+    assert_eq!(json, json!({"type": "hall", "ask": "place", "at_ms": 4200}));
+    assert_eq!(serde_json::from_value::<ClientMsg>(json).unwrap(), ask);
+    let told = ServerMsg::Hall(HallState::default());
+    let json = serde_json::to_value(&told).unwrap();
+    assert_eq!(json, json!({"type": "hall", "phase": "off", "at_ms": 0}));
+    assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), told);
 }
 
 #[test]

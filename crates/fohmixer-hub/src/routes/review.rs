@@ -99,8 +99,12 @@ async fn get_days(
     let Some(cfg) = hub.config.review.clone() else {
         return Ok(Json(ReviewDays::default()));
     };
+    let hall = cfg.hall.is_some();
     let days = off_runtime(move || read::days(&cfg.folder, &TimeZone::system()));
-    Ok(Json(days.await?))
+    Ok(Json(ReviewDays {
+        days: days.await?,
+        hall,
+    }))
 }
 
 async fn get_songs(

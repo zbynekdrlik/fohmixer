@@ -504,11 +504,7 @@ pub(crate) struct Head {
 #[component]
 fn Shell(layout: Arc<Layout>) -> impl IntoView {
     let nav = expect_context::<Nav>();
-    provide_context(Settings {
-        shaping: layout.config.fader_shaping.unwrap_or(true),
-        meter_source: layout.config.meter_source.unwrap_or_default(),
-        law: layout.config.fader_law.unwrap_or_default().into(),
-    });
+    provide_context(Settings::of(&layout));
     let page = Memo::new(move |_| nav.path.with(|p| p.first().copied()));
     let sub = Memo::new(move |_| nav.path.with(|p| p.get(1).copied()));
     let sectored = {

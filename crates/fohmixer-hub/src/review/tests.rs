@@ -46,6 +46,7 @@ fn rig() -> Rig {
         min_free_gb: 20,
         services: Vec::new(),
         backing: None,
+        hall: None,
         unheard: Vec::new(),
     };
     let recorder = Recorder::new(
