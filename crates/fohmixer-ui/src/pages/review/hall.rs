@@ -180,7 +180,11 @@ pub fn Now(hall: Hall, session: RwSignal<Session>) -> impl IntoView {
             .strips_by_track()
             .into_iter()
             .find(|(of, _)| of.instance == pa.instance && of.label == pa.label)?;
-        Some((strip.clone(), Settings::of(&layout)))
+        let mut strip = strip.clone();
+        // This page scrolls: a finger that only lands on the PA's mute
+        // changes nothing, a held one does.
+        strip.mute_guard = true;
+        Some((strip, Settings::of(&layout)))
     });
     Effect::new(move |_| {
         let subs = strip

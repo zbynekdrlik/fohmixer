@@ -6,8 +6,8 @@
 //! layer over the surface that takes no touch; `scenes.css`). The texts and
 //! the flash's decision are `behave::scenes`. Under the scene's line the one
 //! of what goes on (#334, the owner's approved mockup
-//! `docs/mockups/happening-v1.html`): `now speech · HH:MM`; between them,
-//! while it does, that the review plays a recording in the hall (#344).
+//! `docs/mockups/happening-v1.html`): `now speech · HH:MM`, or that the
+//! review plays a recording in the hall (#344).
 
 use fohmixer_proto::review::hall::{HallPhase, HallState};
 use leptos::prelude::*;
@@ -45,39 +45,35 @@ pub fn SceneLine() -> impl IntoView {
     }
 }
 
-/// The foot's line while a recording sounds in the hall (#344), whichever
-/// page plays it there.
+/// The foot's line of what goes on, for a hub that says it: empty while
+/// neither goes on, its place kept, so no key above it ever moves. While a
+/// recording sounds in the hall (#344), whichever page plays it there, it
+/// says that: a hub that can play one says this line too, and what it hears
+/// meanwhile is the recording.
 #[component]
-pub fn HallLine() -> impl IntoView {
+pub fn NowLine() -> impl IntoView {
     let store = expect_context::<LiveStore>();
-    let sounds = Memo::new(move |_| {
+    let recording = Memo::new(move |_| {
         let phase = |hall: &Option<HallState>| hall.as_ref().map(|hall| hall.phase);
         store.hall.try_with(phase).flatten() == Some(HallPhase::Playing)
     });
     move || {
-        sounds.try_get().unwrap_or(false).then(|| {
-            view! {
-                <div class="scene-line hall-line" data-testid="hall-line">
+        if recording.try_get() == Some(true) {
+            let line = view! {
+                <div class="scene-line now-line hall-line" data-testid="hall-line">
                     "review plays in PA"
                 </div>
-            }
-        })
-    }
-}
-
-/// The foot's line of what goes on, for a hub that says it: empty while
-/// neither goes on, its place kept, so no key above it ever moves.
-#[component]
-pub fn NowLine() -> impl IntoView {
-    let store = expect_context::<LiveStore>();
-    move || {
+            };
+            return Some(line.into_any());
+        }
         store.happening.try_get().flatten().map(|(kind, since_ms)| {
             let (h, m) = local_hours_minutes(since_ms as f64);
-            view! {
+            let line = view! {
                 <div class="scene-line now-line" data-testid="now-line">
                     {now_text(kind, h, m)}
                 </div>
-            }
+            };
+            line.into_any()
         })
     }
 }

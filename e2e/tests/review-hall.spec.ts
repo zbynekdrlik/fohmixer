@@ -151,7 +151,11 @@ test("the real PA stands beside the recorded one, and is the only one a hand mov
   const fader = now.getByTestId("fader");
   await expect(fader).toHaveAttribute("aria-disabled", "false");
   // Closed as it was: nothing of the page opens it.
-  await expect(now.getByTestId("mute")).toHaveAttribute("data-muted", "true");
+  const mute = now.getByTestId("mute");
+  await expect(mute).toHaveAttribute("data-muted", "true");
+  // Nor does a finger that only touches it: the page scrolls on a phone.
+  await expect(mute).toHaveAttribute("data-guarded", "true");
+  await mute.click();
   // No channel detail here, so no SEL.
   await expect(now.getByTestId("detail-key")).toHaveCount(0);
   const readout = await now.getByTestId("db").textContent();
@@ -258,7 +262,12 @@ test("the mixer says while it plays, whoever plays it", async ({ page }) => {
   await openSurface(page);
   const foot = page.getByTestId("column-foot");
   const line = foot.getByTestId("hall-line");
+  const keys = page.locator('[data-testid="column"] .btn, [data-testid="column"] button');
+  const tops = () => keys.evaluateAll((all) => all.map((k) => Math.round(k.getBoundingClientRect().top)));
+  await expect(foot.getByTestId("now-line")).toHaveCount(1);
   await expect(line).toHaveCount(0);
+  const still = await tops();
+  expect(still.length).toBeGreaterThan(8);
   const file = await live.playInHall();
   expect(file.mine).toBe(true);
   // Loaded is not played.
@@ -267,16 +276,18 @@ test("the mixer says while it plays, whoever plays it", async ({ page }) => {
   await live.hall({ ask: "play" });
   await expect(line).toHaveText("review plays in PA");
   expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth), "not cut").toBe(true);
-  // Between the scene's line and the one of what goes on.
-  const under = await line.evaluate((el) => (el.nextElementSibling as HTMLElement).dataset.testid);
-  expect(under).toBe("now-line");
+  // It stands where what goes on in the hall is told, so no key moves.
+  await expect(foot.getByTestId("now-line")).toHaveCount(0);
+  expect(await tops()).toEqual(still);
   // A phone on its side has no room for it: its rail keeps every pixel.
   await page.setViewportSize({ width: 844, height: 390 });
   await page.getByTestId("thin-burger").click();
   await expect(foot).toBeVisible();
   await expect(line).toBeHidden();
+  await page.setViewportSize({ width: 1194, height: 834 });
   await live.leaveHall();
   await expect(line).toHaveCount(0);
+  expect(await tops()).toEqual(still);
 });
 
 for (const [what, width, height] of [

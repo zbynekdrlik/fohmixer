@@ -906,7 +906,6 @@ pub fn ColumnFoot() -> impl IntoView {
         <div class="column-foot" data-testid="column-foot">
             <crate::components::login_line::LoginLine />
             <crate::components::scene_news::SceneLine />
-            <crate::components::scene_news::HallLine />
             <crate::components::scene_news::NowLine />
             <crate::components::listen::ListenLine />
             <StatusCluster />
