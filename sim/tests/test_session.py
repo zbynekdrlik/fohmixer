@@ -4,6 +4,9 @@ play at the next start, a stop of the track's clips leaves nothing to play,
 and a take's start is the song time minus its ``playing_position``. Names
 are invented (public repository)."""
 
+import os
+import struct
+import tempfile
 import unittest
 
 import _simpath  # noqa: F401
@@ -230,6 +233,99 @@ class SessionTest(unittest.TestCase):
         self.assertTrue(self.song.is_playing)
         self.assertEqual(host.control(Now(), self.song, "song stop", {}), "SONG 0")
         self.assertFalse(self.song.is_playing)
+
+
+def _wav(path, seconds, chunks=b"", rate=48_000, frame=8):
+    """A silent 32-bit float stereo file; ``chunks`` stand before its sound."""
+    size = int(seconds * rate) * frame
+    head = struct.pack("<4sIHHIIHH", b"fmt ", 16, 3, 2, rate, rate * frame, frame, 32)
+    body = b"WAVE" + head + chunks + struct.pack("<4sI", b"data", size) + bytes(size)
+    with open(path, "wb") as file:
+        file.write(struct.pack("<4sI", b"RIFF", len(body)) + body)
+
+
+class AudioClipTest(unittest.TestCase):
+    """A sound file in a slot (#344), as measured on the real Live."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = os.path.join(folder.name, "hall.wav")
+        self.song = _site()
+        self.track = self.song.tracks[0]
+        self.slot = self.track.clip_slots[0]
+
+    def _clip(self, seconds=3.0):
+        _wav(self.path, seconds)
+        self.slot.create_audio_clip(self.path)
+        return self.slot.clip
+
+    def _fire(self):
+        self.slot.fire(launch_quantization=NO_Q, force_legato=False)
+
+    def test_the_clip_is_the_files_in_seconds_and_does_not_loop(self):
+        heard = []
+        self.slot.add_has_clip_listener(lambda: heard.append(self.slot.has_clip))
+        clip = self._clip(2.5)
+        self.assertEqual((clip.warping, clip.looping), (False, False))
+        self.assertEqual((clip.loop_start, clip.loop_end), (0.0, 2.5))
+        self.assertEqual((clip.name, clip.file_path), ("hall", self.path))
+        self.assertTrue(clip.is_audio_clip)
+        self.assertFalse(clip.is_playing)
+        self.assertEqual(heard, [True])
+        self.assertTrue(os.path.exists(f"{self.path}.asd"), "Live's analysis lies beside it")
+
+    def test_its_place_runs_in_seconds_whatever_the_tempo(self):
+        clip = self._clip()
+        self.song.tempo = 90.0
+        self._fire()
+        self.assertTrue(self.song.is_playing, "the fire starts the transport")
+        self.song._sim_play(1.5)
+        self.assertEqual(clip.playing_position, 1.0)
+
+    def test_a_loop_start_and_a_fire_are_a_jump(self):
+        clip = self._clip()
+        self._fire()
+        self.song._sim_play(1.0)
+        clip.loop_start = 2.0
+        self.assertEqual(clip.playing_position, 0.5, "not before the fire")
+        self._fire()
+        self.assertEqual(clip.playing_position, 2.0)
+        self.assertTrue(clip.is_playing)
+        for bad in (-0.1, 3.0):
+            with self.assertRaises(RuntimeError):
+                clip.loop_start = bad
+
+    def test_it_stops_at_the_files_end_and_the_transport_runs_on(self):
+        clip = self._clip(1.0)
+        self._fire()
+        self.song._sim_play(1.0)
+        self.assertTrue(clip.is_playing)
+        self.song._sim_play(5.0)
+        self.assertFalse(clip.is_playing)
+        self.assertEqual(clip.playing_position, 1.0)
+        self.assertEqual(self.track.playing_slot_index, -2)
+        self.assertTrue(self.song.is_playing)
+
+    def test_other_chunks_in_the_file_are_passed_over(self):
+        _wav(self.path, 1.0, chunks=struct.pack("<4sII", b"fact", 4, 48_000))
+        self.slot.create_audio_clip(self.path)
+        self.assertEqual(self.slot.clip.loop_end, 1.0)
+
+    def test_a_slot_with_a_clip_and_a_path_live_cannot_read_are_refused(self):
+        self._clip()
+        with self.assertRaises(RuntimeError):
+            self.slot.create_audio_clip(self.path)
+        slot = self.track.clip_slots[1]
+        text = os.path.join(os.path.dirname(self.path), "text.wav")
+        with open(text, "w", encoding="utf-8") as file:
+            file.write("no sound")
+        for path in ("hall.wav", self.path + "x", text):
+            with self.assertRaises(RuntimeError):
+                slot.create_audio_clip(path)
+        with self.assertRaises(TypeError):
+            slot.create_audio_clip(None)
+        self.assertFalse(slot.has_clip)
 
 
 if __name__ == "__main__":
