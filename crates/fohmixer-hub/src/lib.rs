@@ -807,10 +807,7 @@ impl Hub {
         let mut review_heard = None;
         if let Some(cfg) = &config.review {
             let (tx, rx) = mpsc::unbounded_channel();
-            router = router
-                .with_review(cfg.clone(), tx)
-                .with_hall(cfg, &config.data_dir)
-                .context("the hall's folder")?;
+            router = router.with_review(cfg.clone(), tx).with_hall(cfg);
             review_heard = Some((cfg.clone(), rx));
         }
         // What goes on in the hall (#334), for whoever reads it.

@@ -4,7 +4,9 @@
 //! ([`Heard::stood`]: a fader may have stood over 0 dB, so 16 bits would
 //! clip). A song of five minutes is some 115 MB.
 //!
-//! One file at a time, in a folder of the hub's own: the ones before it go
+//! One file at a time, in a folder of its own among the recordings (the
+//! master Live may run as another account, to which the hub's own data is
+//! shut; whoever plays the hall can read the recordings): the ones before it go
 //! with the analysis Live wrote beside them (`<name>.wav.asd`) before the
 //! next one is made, and at the hub's start. Each has a name of its own:
 //! Live may still hold the last one open.
@@ -28,7 +30,7 @@ use super::keep;
 use super::read;
 use super::writer::GB;
 
-/// The folder in the hub's own data.
+/// The folder in the recordings' own.
 pub const FOLDER: &str = "hall";
 const STEM: &str = "hall-";
 const SOUND: &str = ".wav";
@@ -59,7 +61,7 @@ pub struct Ready {
 /// Makes the hall's files, one at a time.
 #[derive(Debug)]
 pub struct Maker {
-    /// The recordings' folder, and the files' own.
+    /// The recordings' folder, and the files' own in it.
     recordings: PathBuf,
     dir: PathBuf,
     /// The run whose file is wanted; another one's work stops.
@@ -68,14 +70,14 @@ pub struct Maker {
 }
 
 impl Maker {
-    /// `data` is the hub's own folder; Live needs a whole path.
-    pub fn new(recordings: PathBuf, data: &Path) -> io::Result<Self> {
-        Ok(Self {
+    /// `recordings` is a whole path (`ReviewCfg::folder`): Live needs one.
+    pub fn new(recordings: PathBuf) -> Self {
+        Self {
+            dir: recordings.join(FOLDER),
             recordings,
-            dir: std::path::absolute(data)?.join(FOLDER),
             wanted: AtomicU64::new(0),
             one: Mutex::new(()),
-        })
+        }
     }
 
     /// Only this run's file is wanted from now on.

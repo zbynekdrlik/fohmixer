@@ -82,7 +82,7 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let recordings = dir.path().join("review");
         record(&recordings, sound, history);
-        let maker = Maker::new(recordings.clone(), &dir.path().join("data")).unwrap();
+        let maker = Maker::new(recordings.clone());
         Self {
             _dir: dir,
             recordings,

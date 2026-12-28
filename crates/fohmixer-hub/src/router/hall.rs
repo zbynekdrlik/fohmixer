@@ -17,7 +17,6 @@
 //! - Every page is told the state at attach and at every change; every step
 //!   is one `hall` record (warn class) and one log line.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use fohmixer_proto::client::ServerMsg;
@@ -125,14 +124,14 @@ impl HallIo {
 
 impl Router {
     /// The hall of `[review]` `hall`; nothing at all without it. What a hub
-    /// before left in the hall's folder (`data` is the hub's own) goes now.
-    pub fn with_hall(mut self, cfg: &ReviewCfg, data: &Path) -> std::io::Result<Self> {
+    /// before left in the hall's folder goes now.
+    pub fn with_hall(mut self, cfg: &ReviewCfg) -> Self {
         if let Some(track) = &cfg.hall {
-            let maker = Maker::new(cfg.folder.clone(), data)?;
+            let maker = Maker::new(cfg.folder.clone());
             maker.clear();
             self.hall = Some(HallIo::new(cfg, track, maker));
         }
-        Ok(self)
+        self
     }
 
     /// The hall's clock.

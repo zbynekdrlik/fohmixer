@@ -333,7 +333,7 @@ exclude_re = [
   # review.spec.ts hides faders, reloads and reads them back, and taps lines
   # of the overview while the song plays and while it stands.
   "fohmixer-ui/src/pages/review\\.rs.*(replace|in) (Shown::(ask|take|wants|later|come_back|load_days|told_days|open_day|shut|load_songs|open_song|load_song|choose)|song_key|parsed)( |$)",
-  "fohmixer-ui/src/pages/review/sound\\.rs.*(replace|in) (Sound::(hear|open|toggle|wake|pause|play|play_from|now|seek|follow|close)|Inner::(plays|place|goes_to_begin|wake|goes)|way_out|trouble)( |$)",
+  "fohmixer-ui/src/pages/review/sound\\.rs.*(replace|in) (Sound::(hear|open|toggle|wake|pause|play|play_from|now|seek|follow|close)|Inner::(plays|place|knows|goes_to_begin|wake|goes)|way_out|trouble)( |$)",
   # components/lock.rs (#346): clock (js_sys::Date's local time into the
   # tested hh_mm) and send (the PUT, its answer into the store's signal or the
   # key's flash). What a hold asks and what the key says are the tested
