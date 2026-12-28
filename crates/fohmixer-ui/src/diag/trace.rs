@@ -283,7 +283,9 @@ pub enum TabStep<'a> {
     /// What is open over the column now (#348, `behave::column::Opened`):
     /// `nothing`, the `rules` or `more`, and `why` it changed: `tap` (its
     /// own key), `down` (a touch beside the rules), `done` (a key behind
-    /// MORE, a page) or `idle` (its time without a touch).
+    /// MORE, a page) or `idle` (its time without a touch; `up`, `moved` or
+    /// `hidden` when a lift, a key that came or went, or the page going out
+    /// of sight found that time over before the timer did).
     Fold { opened: &'a str, why: &'a str },
 }
 

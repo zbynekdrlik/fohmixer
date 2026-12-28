@@ -10,6 +10,7 @@ use leptos::prelude::*;
 
 use super::fold::ColumnFold;
 use super::owns_touches;
+use crate::behave::column::Opened;
 use crate::behave::column::marks::{mark, name};
 use crate::behave::rail::{RailLook, Rule};
 use crate::store::{LiveStore, Readiness};
@@ -66,6 +67,7 @@ pub fn RuleMarks() -> impl IntoView {
                     use:owns_touches=no_keys
                     data-testid="rule-marks"
                     title="Open the buttons"
+                    aria-expanded=move || (fold.opened() == Opened::Rules).to_string()
                     on:pointerdown=move |ev| {
                         ev.prevent_default();
                         fold.open_rules();

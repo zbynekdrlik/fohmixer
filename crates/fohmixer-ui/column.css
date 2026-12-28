@@ -278,6 +278,21 @@
     order: -1;
 }
 
+/* --- a low window (an iPad under Safari's bars) --- */
+
+/* A key that stands in the column by itself must be whole: a finger cannot
+   scroll a box of keys. The layouts give it their height, more of it while
+   the rules' buttons are open too. */
+@media (min-height: 521px) and (max-height: 760px) {
+    .body:not([data-arrange="true"]) .column:has(.more-item[data-up="true"]) .sec-cell .tab {
+        min-height: 28px;
+    }
+
+    .body:not([data-arrange="true"]) .column[data-opened="rules"]:has(.more-item[data-up="true"]) .sec-cell .tab {
+        min-height: 24px;
+    }
+}
+
 /* --- phones --- */
 
 /* The column lies behind ☰: nothing of it shows while it is closed. */

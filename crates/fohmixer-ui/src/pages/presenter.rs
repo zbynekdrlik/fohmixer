@@ -188,8 +188,8 @@ pub(crate) fn StageFrame(#[prop(into)] width: Signal<f64>, place: Place) -> impl
 type RailObserver = (web_sys::ResizeObserver, Closure<dyn FnMut()>);
 
 /// The rail as it is laid out (`behave::presenter::RailRoom`): its width and
-/// height, read unrounded (`getBoundingClientRect`): a whole-px
-/// `clientHeight` rounded up could fit a miniature half a px too tall.
+/// height, read unrounded (`getBoundingClientRect`): the picture is as wide
+/// as the rail, to the fraction of a px.
 fn measure_rail(rail: &web_sys::HtmlDivElement) -> RailRoom {
     let box_ = rail.get_bounding_client_rect();
     RailRoom {

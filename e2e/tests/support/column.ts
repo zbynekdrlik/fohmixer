@@ -54,6 +54,11 @@ export async function pickFromMore(page: Page, testid: string) {
   await page.getByTestId(testid).click();
 }
 
+/** The column's keys take touches: for a moment after some of them moved they take none (`data-guard`). */
+export async function columnTakesTouches(page: Page) {
+  await expect(column(page)).toHaveAttribute("data-guard", "false");
+}
+
 /**
  * What is wrong with the keys and rows the column (or its part `within`)
  * draws now ([] when right): one lower than `least` px, cut off by its own box or by a box that scrolls,
@@ -61,6 +66,7 @@ export async function pickFromMore(page: Page, testid: string) {
  * phone's ✕ and the foot are not the column's keys.
  */
 export async function wholeKeys(page: Page, least: number, within = ".column"): Promise<string[]> {
+  await columnTakesTouches(page);
   return page.locator(within).evaluate((part, least) => {
     const out: string[] = [];
     const root = part.closest(".column")!;

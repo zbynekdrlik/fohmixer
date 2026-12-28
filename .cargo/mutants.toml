@@ -506,9 +506,9 @@ exclude_re = [
   # column-use.spec.ts drives them all: the rules open by a tap and close
   # after 5 s, by a tap elsewhere and never under a held finger, MORE after
   # 15 s, by its key, by a page and by the phone's ✕; TALKBACK and TECHALERT
-  # that are on stand in the column; MORE's dot while Presenter is away;
+  # that are on stand in the column, and one that leaves it guards the other; MORE's dot while Presenter is away;
   # markers.spec.ts opens the manual.
-  "fohmixer-ui/src/components/fold\\.rs.*(replace|in) ColumnFold::(start|opened|guarded|open_rules|tap_more|close|heard|change|show|held|clear_timer)( |$)",
+  "fohmixer-ui/src/components/fold\\.rs.*(replace|in) ColumnFold::(start|opened|guarded|open_rules|tap_more|key_moved|close|heard|change|show|held|clear_timer)( |$)",
   "fohmixer-ui/src/components/more\\.rs.*(replace|in) control_stands( |$)",
   "fohmixer-ui/src/components/rule_marks\\.rs.*(replace|in) RuleFeeds::(new|add)( |$)",
   "fohmixer-ui/src/components/params\\.rs.*(replace|in) targets_of( |$)",

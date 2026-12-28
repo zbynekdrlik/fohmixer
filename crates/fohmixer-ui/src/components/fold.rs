@@ -101,6 +101,11 @@ impl ColumnFold {
         self.change("tap", Fold::tap_more);
     }
 
+    /// A key came to stand in the column by itself, or left it.
+    pub fn key_moved(self) {
+        self.change("moved", Fold::key_moved);
+    }
+
     /// What was open is done with (`Fold::close`).
     pub fn close(self) {
         self.change("done", Fold::close);

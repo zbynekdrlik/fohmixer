@@ -101,7 +101,7 @@ pub(crate) fn IemTab() -> impl IntoView {
         <div class="iem-row" data-testid="iem-row" data-alive=move || alive().to_string()>
             <button
                 type="button"
-                class="tab iem-tab"
+                class="tab"
                 use:owns_touches=no_keys
                 class:selected=lit
                 data-testid="iem-tab"

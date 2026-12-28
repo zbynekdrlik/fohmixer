@@ -192,8 +192,18 @@ impl Fold {
         self.touched = now;
     }
 
+    /// A key of MORE's came to stand in the column at `now`, or left it: the
+    /// keys after it moved under the finger. While MORE is open none moves.
+    pub fn key_moved(&mut self, now: f64) {
+        if self.opened != Opened::More {
+            self.turned = Some(now);
+        }
+    }
+
     /// What was open is done with at `now`: a page was chosen, ARRANGE was
-    /// turned, or the phone's column closed.
+    /// turned, or the phone's column closed. A choice of its own, as a tap on
+    /// MORE: a rule that another finger holds meanwhile goes on out of sight
+    /// and acts as it would.
     pub fn close(&mut self, now: f64) {
         if self.opened != Opened::Nothing {
             self.opened = Opened::Nothing;
@@ -688,6 +698,24 @@ mod tests {
         let mut fold = Fold::default();
         fold.close(2000.0);
         assert!(!fold.settle(2000.0, false).guarded);
+    }
+
+    #[test]
+    fn a_key_that_comes_or_goes_by_itself_guards_what_it_moved() {
+        for (mut fold, opened) in [
+            (Fold::default(), Opened::Nothing),
+            (rules_open(0.0), Opened::Rules),
+        ] {
+            fold.key_moved(1000.0);
+            let after = fold.settle(1100.0, false);
+            assert!(after.guarded, "{opened:?}");
+            assert_eq!((after.opened, after.again), (opened, Some(300.0)));
+            assert!(!fold.settle(1400.0, false).guarded, "{opened:?}");
+        }
+        // Behind MORE no key moves, and TALKBACK's double tap goes on.
+        let mut fold = more_open(0.0);
+        fold.key_moved(1000.0);
+        assert!(!fold.settle(1100.0, false).guarded);
     }
 
     #[test]

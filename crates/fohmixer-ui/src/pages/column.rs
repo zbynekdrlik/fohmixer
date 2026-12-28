@@ -467,7 +467,7 @@ fn PageTab(
 #[component]
 fn ExtraTab(
     extra: Extra,
-    /// `ableset` or `deck`: its class and its test ids.
+    /// `ableset` or `deck`: the start of its test ids.
     name: &'static str,
     text: &'static str,
     title: Signal<Option<String>>,

@@ -26,6 +26,7 @@ import {
 import {
   column,
   columnShows,
+  columnTakesTouches,
   drawnBehindMore,
   headKeys,
   mark,
@@ -256,6 +257,30 @@ test.describe("The site's column", () => {
       await expect(page.getByTestId("more-keys")).toBeHidden();
       await page.getByTestId("thin-burger").click();
       await columnShows(page, "nothing");
+    });
+  }
+
+  // An iPad under Safari's bars; the last leaves as much room as 1024 x 700
+  // with the scene's line and the hall's in the foot.
+  for (const [width, height] of [
+    [1180, 740],
+    [1024, 700],
+    [1024, 672],
+  ] as const) {
+    test(`at ${width} x ${height} TALKBACK and TECHALERT that are on are whole, the rules' buttons open too`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      for (const name of LOUD) await live.set("band", track(name), "mute", false);
+      await openSectors(page);
+      await expect(page.getByTestId("lock-who")).toHaveText("Ableton free");
+      await expect(page.getByTestId("stage-mini")).toBeVisible();
+      await expect.poll(() => drawnBehindMore(page)).toEqual(["TALKBACK", "alert-toggle"]);
+      await frames(page);
+      expect(await wholeKeys(page, 24)).toEqual([]);
+      await openRules(page);
+      await frames(page);
+      expect(await wholeKeys(page, 24)).toEqual([]);
+      await openMore(page);
+      expect(await wholeKeys(page, 40)).toEqual([]);
     });
   }
 
@@ -559,5 +584,35 @@ test.describe("TALKBACK and TECHALERT", () => {
     await talkback(page).click();
     await until(() => TALKBACK_ON(live), (on) => !on, "TALKBACK off");
     await expect.poll(() => drawnBehindMore(page)).toEqual([]);
+  });
+
+  test("TALKBACK that goes off gives TECHALERT its place, not the second tap of a double tap", async ({ page }) => {
+    for (const name of ["TechAlert #", "Hand4 #"]) await live.set("band", track(name), "mute", false);
+    await openSurface(page);
+    await selectPage(page, "foh");
+    await expect.poll(() => drawnBehindMore(page)).toEqual(["TALKBACK", "alert-toggle"]);
+    await ready(talkback(page));
+    await columnTakesTouches(page);
+    const box = (await talkback(page).boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    // What a finger there meets as soon as TALKBACK's place is TECHALERT's.
+    await page.evaluate(({ x, y }) => {
+      const item = document.querySelector('[data-testid="param-toggle"][data-label="TALKBACK"]')!.closest(".more-item")!;
+      const meets = () => document.elementFromPoint(x, y)?.closest('[data-testid="alert-toggle"]') != null;
+      new MutationObserver((_, watch) => {
+        if (item.getAttribute("data-up") !== "false") return;
+        watch.disconnect();
+        // The page's own work of this change first: no finger comes before it.
+        setTimeout(() => {
+          const alert = document.querySelector('[data-testid="alert-toggle"]')!.getBoundingClientRect();
+          (window as any).moved = { there: alert.top <= y && alert.bottom >= y, met: meets() };
+          setTimeout(() => ((window as any).moved.later = meets()), 600);
+        }, 0);
+      }).observe(item, { attributes: true, attributeFilter: ["data-up"] });
+    }, at);
+    await page.mouse.click(at.x, at.y);
+    await until(() => TALKBACK_ON(live), (on) => !on, "TALKBACK off");
+    await expect.poll(() => page.evaluate(() => (window as any).moved)).toEqual({ there: true, met: false, later: true });
+    expect(await live.get("band", track("TechAlert #"), "mute")).toBe(false);
   });
 });
