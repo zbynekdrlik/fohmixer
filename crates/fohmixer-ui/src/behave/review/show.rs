@@ -173,6 +173,15 @@ pub fn seek(x: f64, width: f64, len_ms: u64) -> u64 {
     ((x / width.max(1.0)).clamp(0.0, 1.0) * len_ms as f64) as u64
 }
 
+/// Where a tap at `x`, `y` fell on what has these `edges` (left, right, top,
+/// bottom): how far from its left edge, and how wide it is. None: beside it,
+/// or the tap is a key's (`clicks` is 0), which has no place.
+pub fn tapped(edges: [f64; 4], (x, y): (f64, f64), clicks: i32) -> Option<(f64, f64)> {
+    let [left, right, top, bottom] = edges;
+    let inside = (left..=right).contains(&x) && (top..=bottom).contains(&y);
+    (inside && clicks > 0).then_some((x - left, right - left))
+}
+
 #[cfg(test)]
 mod tests {
     use fohmixer_proto::review::reads::DayPart::{Day, Rehearsal, Service};
@@ -358,6 +367,20 @@ mod tests {
         assert!(silent(false).contains("press play again"));
         let plays = [(false, false), (true, false), (false, true)].map(|(p, f)| plays(p, f));
         assert_eq!(plays, [true, false, false]);
+    }
+
+    #[test]
+    fn a_tap_has_a_place_only_on_the_way_itself() {
+        let way = [100.0, 300.0, 40.0, 60.0];
+        let tap = |x, y| tapped(way, (x, y), 1);
+        assert_eq!(tap(150.0, 50.0), Some((50.0, 200.0)));
+        assert_eq!(tap(100.0, 40.0), Some((0.0, 200.0)));
+        assert_eq!(tap(300.0, 60.0), Some((200.0, 200.0)));
+        for (x, y) in [(99.0, 50.0), (301.0, 50.0), (150.0, 39.0), (150.0, 61.0)] {
+            assert_eq!(tap(x, y), None, "{x} {y}");
+        }
+        assert_eq!(tapped(way, (150.0, 50.0), 0), None, "a key's");
+        assert_eq!(tapped(way, (150.0, 50.0), 2), Some((50.0, 200.0)));
     }
 
     #[test]

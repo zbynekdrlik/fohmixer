@@ -93,6 +93,9 @@ mod tests {
         assert_eq!(store.get(), hidden("CLAPS"));
         std::fs::write(&file, "{").unwrap();
         assert_eq!(store.get(), hidden("CLAPS"), "the last good one");
+        // One that names no strip is none of ours either.
+        std::fs::write(&file, serde_json::to_string(&hidden(" ")).unwrap()).unwrap();
+        assert_eq!(store.get(), hidden("CLAPS"), "the last good one");
         assert_eq!(ViewStore::open(dir.path()).get(), ReviewView::default());
     }
 

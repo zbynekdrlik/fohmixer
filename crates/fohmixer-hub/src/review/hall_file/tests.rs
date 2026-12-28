@@ -184,6 +184,8 @@ fn each_moment_is_as_loud_as_it_was_in_the_hall() {
     let at: Vec<f64> = (0..48 * 700).map(|n| gain.at(n)).collect();
     assert_eq!(at[48 * 600 - 1], 1.0);
     assert!(at[48 * 600] < 1.0);
+    let falls = |pair: &[f64]| pair[0] > pair[1] && pair[1] > 0.0;
+    assert!(at[48 * 600 - 1..48 * 615].windows(2).all(falls));
     let fifteen = at[48 * 615 - 1];
     assert!((fifteen - (-1.0_f64).exp()).abs() < 1e-6, "{fifteen}");
 }

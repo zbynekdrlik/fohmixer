@@ -64,10 +64,12 @@ impl Rig {
         self.router.takes.as_ref().unwrap()
     }
 
-    /// The next message of the takes' own, handed to the router.
+    /// The next message of the takes' own, handed to the router; one that
+    /// never comes fails the test.
     async fn turn(&mut self) {
         loop {
-            let msg = self.own.recv().await.expect("a message");
+            let next = tokio::time::timeout(Duration::from_secs(60), self.own.recv());
+            let msg = next.await.expect("a message in time").expect("a message");
             if let RouterMsg::Takes(msg) = msg {
                 return self.router.takes_msg(msg);
             }

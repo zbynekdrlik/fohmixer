@@ -93,13 +93,19 @@ exclude_re = [
   # ableset.spec.ts reads it against the hub's hellos across a restart).
   # #320 added centre (a list scrolled to one of its parts; review.spec.ts
   # finds the open song in the phone's row and the last move in its list).
-  "fohmixer-ui/src/dom\\.rs.*(replace|in) (now|epoch_now|event_epoch|hidden|wall_now|log|error|set_style|set_attr|remove_attr|viewport|current_element|child|storage|storage_get|storage_set|storage_remove|prevent_on|event_element|computed|meta_content|centre)( |$)",
+  # #344 added edges (an element's box on the viewport, handed to the tested
+  # behave::review::show::tapped; review.spec.ts taps a fader's way and its
+  # words, and reads where the song goes on).
+  "fohmixer-ui/src/dom\\.rs.*(replace|in) (now|epoch_now|event_epoch|hidden|wall_now|log|error|set_style|set_attr|remove_attr|viewport|current_element|child|storage|storage_get|storage_set|storage_remove|prevent_on|event_element|computed|meta_content|centre|edges)( |$)",
   # net.rs: the browser's fetch (get, and get_text and get_blob on it: a
   # Pro-Q 4 card's last picture, #71 PR E; eq.spec.ts reads it after a
   # close), the layout asked for once the hub says that somebody is in
   # (fetch_layout, #321: layout_fetch is the tested decision; login.spec.ts
   # ends a login elsewhere) and the handshake reload (location.reload).
-  "fohmixer-ui/src/net\\.rs.*(replace|in) (get|get_text|get_blob|fetch_layout|last_reload|reload)( |$)",
+  # put_json and text_of (#344, #346: a PUT of a tested body, the answer's
+  # status and text); review.spec.ts reads the choice of the faders back
+  # after a reload, lock.spec.ts what the key took and a refusal's words.
+  "fohmixer-ui/src/net\\.rs.*(replace|in) (get|get_text|get_blob|put_json|text_of|fetch_layout|last_reload|reload)( |$)",
   # raf.rs: requestAnimationFrame scheduling around the tested Registry, and
   # a component's registration of its frame function. #51 PR 2c: set_idle
   # (an idle page's pace on or off: a pending timer cleared and a frame
@@ -323,8 +329,18 @@ exclude_re = [
   # store's signals. The decisions are the tested behave/review.rs and its
   # modules; e2e/tests/review.spec.ts drives the glue (a day, a song, play,
   # a seek, a drag along the wave, the gain the player got, the strips).
-  "fohmixer-ui/src/pages/review\\.rs.*(replace|in) (Shown::(ask|take|wants|later|come_back|load_days|told_days|open_day|shut|load_songs|open_song|load_song)|song_key|parsed)( |$)",
-  "fohmixer-ui/src/pages/review/sound\\.rs.*(replace|in) (Sound::(hear|open|toggle|wake|pause|play|now|seek|follow|close)|Inner::(plays|place|goes_to_begin|wake|goes)|way_out|trouble)( |$)",
+  # #344 added Shown::choose (the tested Choice's open, done and answered, its
+  # PUT between them) and Sound::play_from (seek, then toggle unless it plays):
+  # review.spec.ts hides faders, reloads and reads them back, and taps lines
+  # of the overview while the song plays and while it stands.
+  "fohmixer-ui/src/pages/review\\.rs.*(replace|in) (Shown::(ask|take|wants|later|come_back|load_days|told_days|open_day|shut|load_songs|open_song|load_song|choose)|song_key|parsed)( |$)",
+  "fohmixer-ui/src/pages/review/sound\\.rs.*(replace|in) (Sound::(hear|open|toggle|wake|pause|play|play_from|now|seek|follow|close)|Inner::(plays|place|goes_to_begin|wake|goes)|way_out|trouble)( |$)",
+  # components/lock.rs (#346): clock (js_sys::Date's local time into the
+  # tested hh_mm) and send (the PUT, its answer into the store's signal or the
+  # key's flash). What a hold asks and what the key says are the tested
+  # behave::lock; lock.spec.ts reads the time on the key, takes and gives the
+  # hold and lets the hub refuse one.
+  "fohmixer-ui/src/components/lock\\.rs.*(replace|in) (clock|send)( |$)",
   # pages/review/hall.rs (#344): Hall's calls between the page's player, the
   # mixer's store and the tested behave::review::hall::Pa (a clone changed by
   # one of its functions, the ask it gives sent, the player put where the song
@@ -411,6 +427,8 @@ exclude_re = [
   # Equivalent (#298): a guarded mute's hold is 500 ms, the same press as
   # Hold's default (SEL's HOLD_MS); behave::mute tests it at 500 ms.
   "fohmixer-ui/src/behave/mute\\.rs.*replace mute_press -> Hold with Default::default\\(\\)",
+  # Equivalent (#344): the review's empty choice is ReviewView's default.
+  "fohmixer-hub/src/review/view\\.rs.*replace <impl Document for ReviewView>::empty -> Self with Default::default\\(\\)",
   # components/press.rs (#298): HoldPress carries pointer events, the page
   # clock, the one check's timer and the page's listeners into the tested
   # behave::hold::Hold. mute-hold.spec.ts and controls.spec.ts hold, tap,

@@ -93,9 +93,12 @@ impl Maker {
     }
 
     fn clean(&self) {
+        // Before the first file there is no folder.
+        if !self.dir.exists() {
+            return;
+        }
         let files = match ours(&self.dir) {
             Ok(files) => files,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
             Err(error) => {
                 tracing::warn!(error = %error, "the hall's folder cannot be read");
                 return;

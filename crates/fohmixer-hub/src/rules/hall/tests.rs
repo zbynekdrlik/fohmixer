@@ -580,6 +580,16 @@ fn the_same_page_opens_the_next_song() {
 }
 
 #[test]
+fn a_refused_pause_of_the_song_before_leaves_the_next_one_alone() {
+    let mut hall = playing();
+    let acts = hall.ask(PAGE, HallAsk::Pause, &quiet(T));
+    assert_eq!(acts, [Act::Pause { turn: 2 }, Act::Tell(None)]);
+    hall.ask(PAGE, open(0, true), &quiet(T));
+    assert_eq!(hall.paused(2, Err(HallWhy::Refused), T), []);
+    assert_eq!(phase(&hall), HallPhase::Loading);
+}
+
+#[test]
 fn a_file_that_cannot_be_made_or_loaded_gives_the_hall_back() {
     let mut hall = clean();
     hall.ask(PAGE, open(0, true), &quiet(T));

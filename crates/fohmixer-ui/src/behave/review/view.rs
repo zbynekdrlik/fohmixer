@@ -165,6 +165,14 @@ mod tests {
     }
 
     #[test]
+    fn what_another_page_chose_is_shown() {
+        let keys = strip("KEYS");
+        let mut choice = Choice::default();
+        choice.told(ReviewView::default().with(&keys, true));
+        assert!(choice.view().hides(&keys) && !choice.choosing());
+    }
+
+    #[test]
     fn a_choice_the_hub_did_not_take_can_be_sent_again() {
         let mut choice = Choice::default();
         choice.open();

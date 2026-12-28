@@ -67,7 +67,11 @@ pub fn backing(day: &ReviewSongs, take: &ReviewTake) -> Option<String> {
         return None;
     }
     let db = (f64::from(more) / 10.0).round().abs();
-    let word = if more > 0 { "louder" } else { "quieter" };
+    let word = if more.is_positive() {
+        "louder"
+    } else {
+        "quieter"
+    };
     Some(format!(
         "The backing tracks came in {db} dB {word} than in the other songs."
     ))

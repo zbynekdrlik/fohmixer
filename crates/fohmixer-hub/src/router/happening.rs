@@ -43,9 +43,13 @@ pub(super) struct HappeningIo {
 /// The state of a hub that starts at `utc`: nothing was heard yet.
 fn beginning(utc: i64) -> Happening {
     Happening {
+        kind: HappeningKind::default(),
         since_ms: utc,
         at_ms: utc,
-        ..Happening::default()
+        speech: Vec::new(),
+        music: Vec::new(),
+        band: HappeningBand::default(),
+        scene: None,
     }
 }
 

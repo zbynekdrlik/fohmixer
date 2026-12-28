@@ -45,7 +45,8 @@ fn Change(line: Line, len_ms: u64, hall: Hall, at: Memo<u64>) -> impl IntoView {
     let way = NodeRef::<html::Span>::new();
     let play = move |ev: web_sys::MouseEvent| {
         let way = way.try_get_untracked().flatten();
-        let on_way = way.and_then(|way| dom::along(&way, &ev));
+        let at = (f64::from(ev.client_x()), f64::from(ev.client_y()));
+        let on_way = way.and_then(|way| show::tapped(dom::edges(&way), at, ev.detail()));
         let there = on_way.map(|(x, width)| show::seek(x, width, len_ms));
         hall.play_from(there.unwrap_or(begins));
     };

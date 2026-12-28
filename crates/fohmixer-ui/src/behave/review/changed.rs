@@ -271,8 +271,9 @@ impl<'a> Stood<'a> {
         let mut pieces = Vec::new();
         for (from, to) in song {
             let mut edges = vec![*from];
-            edges.extend(turns.iter().copied().filter(|t| from < t && t < to));
+            edges.extend(turns.iter().filter(|t| (from..to).contains(t)));
             edges.push(*to);
+            edges.dedup();
             for edge in edges.windows(2) {
                 let [from, to] = [edge[0], edge[1]];
                 if let Some((far, muted)) = self.at(from) {
@@ -467,6 +468,31 @@ mod tests {
     }
 
     #[test]
+    fn how_far_counts_as_much_as_how_long() {
+        // 9 dB for half the song are more than 2 dB for all of it.
+        let strips = [("HALF", 0.85), ("WHOLE", volume_of(-2.0))];
+        let lines = told(&strips, &[hand(50_000, -9.0), hand(150_000, 0.0)]);
+        assert_eq!(
+            lines,
+            [
+                "HALF 9 dB quieter from 0:50 to 2:30",
+                "WHOLE 2 dB quieter the whole song",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mute_draws_the_curve_at_its_foot() {
+        let history = history(&VOX, &[mute(100_000, true, "page 1")]);
+        let line = &lines(&history, &[None], &[0], LEN)[0];
+        let points = line.points();
+        assert!(
+            points.starts_with("0,12.0 ") && points.ends_with(" 400,23.0"),
+            "{points}"
+        );
+    }
+
+    #[test]
     fn a_hands_mute_is_told_and_the_automations_is_not() {
         let by = |by: &str| told(&VOX, &[mute(30_000, true, by), mute(60_000, false, by)]);
         assert_eq!(by("page 1"), ["VOX muted from 0:30 to 1:00"]);
@@ -565,7 +591,8 @@ mod tests {
     #[test]
     fn only_what_is_heard_is_told_and_its_curve_goes_with_it() {
         let two = [("VOX 1", volume_of(-3.0)), ("VOX 2", 0.85)];
-        let changes = [volume(100_000, 1, volume_of(4.0), "page 1")];
+        // The curve's 101st second is asked in its middle.
+        let changes = [volume(100_400, 1, volume_of(4.0), "page 1")];
         let lines = lines(&history(&two, &changes), &[None, None], &[1], LEN);
         assert_eq!(said(&lines), ["VOX 2 4 dB louder from 1:40 to 3:20"]);
         let curve = &lines[0].curve;

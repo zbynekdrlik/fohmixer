@@ -141,10 +141,12 @@ impl Rig {
         self.ask(client, HallAsk::Open { file, at_ms, play });
     }
 
-    /// The hall's next own message, handed to the router.
+    /// The hall's next own message, handed to the router; one that never
+    /// comes fails the test.
     async fn turn(&mut self) {
         loop {
-            let msg = self.own.recv().await.expect("a message");
+            let next = tokio::time::timeout(Duration::from_secs(10), self.own.recv());
+            let msg = next.await.expect("a message in time").expect("a message");
             if let RouterMsg::Hall(_) = msg {
                 self.router.handle(msg);
                 return;
@@ -357,6 +359,23 @@ async fn a_pause_and_a_jump_are_lives_own() {
     rig.ask(PAGE, HallAsk::Pause);
     rig.answers(&track().pause(), vec![no("e")]).await;
     assert_eq!(why(&page), Some(HallWhy::Refused));
+}
+
+#[tokio::test]
+async fn a_page_that_says_it_is_there_keeps_the_hall() {
+    let (mut rig, page, _other) = Rig::playing().await;
+    rig.ask(PAGE, HallAsk::Pause);
+    rig.answers(&track().pause(), vec![ok(json!(null))]).await;
+    told(&page);
+    for _ in 0..3 {
+        rig.router.started -= Duration::from_millis(1_500);
+        rig.router.handle(RouterMsg::Heard { client: PAGE });
+        rig.router.handle(RouterMsg::Tick);
+    }
+    assert_eq!(told(&page), []);
+    rig.router.started -= Duration::from_millis(2_100);
+    rig.router.handle(RouterMsg::Tick);
+    assert_eq!(told(&page)[0].phase, HallPhase::Off);
 }
 
 #[tokio::test]

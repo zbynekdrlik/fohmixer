@@ -18,6 +18,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use fohmixer_proto::layout::FaderLaw;
 use fohmixer_proto::review::Recording;
 use fohmixer_proto::review::reads::{ReviewDays, ReviewLook, ReviewLooks, ReviewSongs};
 use fohmixer_proto::review::view::ReviewView;
@@ -254,13 +255,15 @@ async fn put_view(
 
 fn looks_of(hub: &Hub, recording: &Recording) -> ReviewLooks {
     let cfg = hub.config.review.as_ref();
-    let heard = ReviewLooks {
-        songs: cfg.map(|cfg| cfg.songs.clone()).unwrap_or_default(),
-        unheard: cfg.map(|cfg| cfg.unheard.clone()).unwrap_or_default(),
-        ..ReviewLooks::default()
-    };
+    let songs = cfg.map(|cfg| cfg.songs.clone()).unwrap_or_default();
+    let unheard = cfg.map(|cfg| cfg.unheard.clone()).unwrap_or_default();
     let Some(layout) = hub.layout.current().1 else {
-        return heard;
+        return ReviewLooks {
+            law: FaderLaw::default(),
+            songs,
+            unheard,
+            strips: Vec::new(),
+        };
     };
     let colors = ColorStore::open(&hub.config.data_dir).doc().clone();
     let strips = layout.strips_by_track();
@@ -292,7 +295,8 @@ fn looks_of(hub: &Hub, recording: &Recording) -> ReviewLooks {
     let seconds = hub.lufs_history.seconds(&points, from, to);
     ReviewLooks {
         law: layout.config.fader_law.unwrap_or_default(),
+        songs,
+        unheard,
         strips: read::looks(looks, seconds.unwrap_or_default()),
-        ..heard
     }
 }
