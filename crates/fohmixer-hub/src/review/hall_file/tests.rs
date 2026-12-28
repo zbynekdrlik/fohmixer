@@ -317,6 +317,8 @@ fn a_song_needs_its_room_and_two_gb_beside_it() {
 
 #[test]
 fn a_sound_longer_than_a_wav_file_can_say_is_refused() {
+    // The largest whole file its 32 bits can say, less its 56 bytes of head.
+    assert_eq!(MOST, 4_294_967_239);
     let mut wav = Wav::new(Cursor::new(Vec::new()), 8).unwrap();
     wav.sample(0.5).unwrap();
     wav.sample(-0.5).unwrap();
