@@ -56,6 +56,7 @@ What is recorded and when is in the ticket's ROZHODNUTÉ comments of 25.12.2026 
 - **The strip is the surface's own** (`StripView` with `read_only`), fed by a `LiveStore` that is never started. A new thing on a strip that asks Live for a value shows as waiting here, or needs `read_only`. The one exception is `NOW`, the PA's own strip while the key is on (`pages/review/hall.rs`): a store of its own, started and stopped with the key, and everything on that strip works.
 - **The gain is on a WebAudio node,** never the player's `volume`, which iPadOS ignores; it follows every fader and mute from the tapped track on. A way above 0 dB is played at 0 dB at its loudest place and everything else by as much lower.
 - **Ogg Opus plays on iOS and iPadOS from 18.4 on.** An older one gets a sentence that says so, no decoder of ours.
+- **WebKit's player sticks now and then when it is taken to a place while it starts** (28.12.2026, Playwright's WebKit, one player and one click: to 0:00 2 of 303 starts, to 1:45 2 of 1087, nowhere 0 of 506); pause and play frees it. So a file that is to begin at 0:00 is taken nowhere (`show::begin`). A start in the middle after a lost connection still can: a test that fails so once is this.
 - **Its tests** make their recordings with `e2e/harness/review_files.py` (`POST /hub/review {"on": true}`; the mockup's own service, one steady tone as the sound, so a change of what is heard is the page's gain).
 
 ## In the hall (#344)
