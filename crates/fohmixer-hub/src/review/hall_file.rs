@@ -46,6 +46,8 @@ const SPARE: u64 = 2 * GB;
 const FOLLOW_S: f64 = 0.015;
 /// The head before the sound.
 const HEAD: u64 = 56;
+/// The most bytes of sound in a WAV file: its own 32 bits count the head too.
+const MOST: u64 = u32::MAX as u64 - HEAD;
 
 /// A file ready for Live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,7 +140,7 @@ impl Maker {
     fn write(&self, from: &Path, to: &Path, heard: &Heard, run: u64) -> anyhow::Result<u64> {
         let sound = File::open(from).context("its sound")?;
         let file = File::create(to).context("the hall's file")?;
-        let mut wav = Wav::new(BufWriter::new(file), u64::from(u32::MAX) - HEAD)?;
+        let mut wav = Wav::new(BufWriter::new(file), MOST)?;
         decode(BufReader::new(sound), heard, &mut wav, || {
             self.is_wanted(run)
         })?;
