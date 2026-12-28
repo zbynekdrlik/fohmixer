@@ -32,6 +32,8 @@ for _dir in (HERE, os.path.join(REPO, "live-script")):
 import probe  # noqa: E402
 from FohMixer.transport import websocket as vendored  # noqa: E402
 from FohMixer.version import VERSION  # noqa: E402
+from live_lock import Held, NotOurs  # noqa: E402
+from locks_server import serving  # noqa: E402
 
 # The E2E harness's wait for sim/host.py (READY_S there): a host starting on a
 # box with the load average above 20 took over 10 s (#5 review).
@@ -287,6 +289,24 @@ class Framing(unittest.TestCase):
             self.assertEqual(len(buffer), cut)
 
 
+def configured(test, port):
+    """``(path, locks)``: a hub's config of one Live on ``port``, and the
+    server that keeps the lock it names."""
+    locks = test.enterContext(serving())
+    path = os.path.join(test.enterContext(tempfile.TemporaryDirectory()), "fohmixer-hub.toml")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(f'[[instances]]\nname = "band"\nport = {port}\n')
+        f.write(f'[lock]\nurl = "{locks.url}"\nwho = "band/mixer"\n')
+        f.write('sets = [{ instance = "band", id = "band-live" }]\n')
+    return path, locks
+
+
+def command(config, *args):
+    """The probe as it is run on the PC."""
+    done = [sys.executable, PROBE, "--config", config, "--instance", "band", *args]
+    return subprocess.run(done, capture_output=True, text=True, timeout=20)
+
+
 class Host:
     """``sim/host.py`` on a free port: the real FohMixer script on SimLive."""
 
@@ -432,13 +452,10 @@ class AgainstSimLive(unittest.TestCase):
         self.assertLess(longest["outbound_ms"], longest["inbound_ms"], longest)
 
     def test_the_cli_prints_the_summary_as_json(self):
-        done = subprocess.run(
-            [sys.executable, PROBE, "--port", str(self.host.port), "--seconds", "1.5"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+        config, locks = configured(self, self.host.port)
+        done = command(config, "--seconds", "1.5")
         self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(locks.asked, ["/api/locks/take", "/api/locks/give"])
         summary = json.loads(done.stdout)
         self.assertEqual(summary["instance"], "band")
         self.assertEqual(summary["probe_ms"], 100)
@@ -473,15 +490,12 @@ class Failures(unittest.TestCase):
         with socket.socket() as holder:
             holder.bind(("127.0.0.1", 0))
             port = holder.getsockname()[1]
-        done = subprocess.run(
-            [sys.executable, PROBE, "--port", str(port), "--seconds", "1"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+        config, locks = configured(self, port)
+        done = command(config, "--seconds", "1")
         self.assertEqual(done.returncode, 1)
         self.assertEqual(done.stdout, "")
         self.assertIn("live-probe: cannot connect", done.stderr)
+        self.assertEqual(locks.program, {}, "given back")
 
     def test_a_server_that_is_not_a_websocket_is_refused(self):
         listener = socket.socket()
@@ -509,6 +523,52 @@ class Failures(unittest.TestCase):
         self.addCleanup(stop.cancel)
         with self.assertRaisesRegex(probe.ProbeError, "the script closed the connection"):
             probe.run(host.port, seconds=5, probe_ms=50)
+
+
+class Lock(unittest.TestCase):
+    """The set's lock (#346): the probe loads the Live it measures."""
+
+    def test_with_a_person_at_work_nothing_is_measured(self):
+        config, locks = configured(self, 1)
+        locks.press("band-live")
+        done = command(config, "--seconds", "300")
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("held by sound engineer", done.stderr)
+
+    def test_a_config_that_does_not_name_the_live_or_its_lock_is_refused(self):
+        config, locks = configured(self, 1)
+        with open(config, encoding="utf-8") as f:
+            text = f.read()
+        for left, word in (
+            (text.replace('"band"', '"other"'), "no port of the instance 'band'"),
+            (text[: text.index("[lock]")], "no [lock] table"),
+            ("= =", "cannot read the config"),
+        ):
+            with open(config, "w", encoding="utf-8") as f:
+                f.write(left)
+            done = command(config, "--seconds", "300")
+            with self.subTest(word):
+                self.assertEqual((done.returncode, done.stdout), (1, ""))
+                self.assertIn(word, done.stderr)
+        self.assertEqual(locks.asked, [])
+
+    def test_a_person_who_comes_ends_the_run(self):
+        script = FakeScript([{"event": "connect", "data": CONNECT, "ts": 1000}])
+        self.addCleanup(script.close)
+        _, locks = configured(self, script.port)
+        came = threading.Timer(0.2, locks.press, ("band-live",))
+        came.start()
+        self.addCleanup(came.join)
+        lock = Held(locks.url, "band/mixer", ["band-live"], "a run", 5, say=lambda _line: None)
+        started = time.monotonic()
+        with (
+            self.assertRaisesRegex(NotOurs, "person, sound engineer"),
+            lock as held,
+            probe.watched(held.check, every_s=0.05) as ours,
+        ):
+            probe.run(script.port, seconds=300, probe_ms=50, ours=ours)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(locks.program, {}, "given back")
 
 
 def text_frame(message):
@@ -787,6 +847,7 @@ class RawFile(unittest.TestCase):
         raw = os.path.join(self.folder, "run.json")
         script = FakeScript([{"event": "connect", "data": CONNECT, "ts": 1000}])
         self.addCleanup(script.close)
+        config, _ = configured(self, script.port)
         limited = (
             "import resource, runpy, sys; "
             "resource.setrlimit(resource.RLIMIT_FSIZE, (64, 64)); "
@@ -796,8 +857,8 @@ class RawFile(unittest.TestCase):
         done = subprocess.run(
             # -B: the limit would also cut the child's bytecode caches to 64
             # bytes, breaking later imports for every user of that Python.
-            [sys.executable, "-B", "-c", limited, PROBE, "--port", str(script.port)]
-            + ["--seconds", "0.3", "--raw", raw],
+            [sys.executable, "-B", "-c", limited, PROBE, "--config", config]
+            + ["--instance", "band", "--seconds", "0.3", "--raw", raw],
             capture_output=True,
             text=True,
             timeout=20,
@@ -828,23 +889,8 @@ class RawFile(unittest.TestCase):
             [{"event": "connect", "data": CONNECT, "ts": 1000}], on_connect=lambda: os.mkdir(raw)
         )
         self.addCleanup(script.close)
-        done = subprocess.run(
-            [
-                sys.executable,
-                PROBE,
-                "--port",
-                str(script.port),
-                "--seconds",
-                "0.3",
-                "--label",
-                "raw-fails",
-                "--raw",
-                raw,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+        config, _ = configured(self, script.port)
+        done = command(config, "--seconds", "0.3", "--label", "raw-fails", "--raw", raw)
         self.assertEqual(done.returncode, 1, done.stderr)
         summary = json.loads(done.stdout)
         self.assertEqual(summary["instance"], "band")

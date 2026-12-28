@@ -51,6 +51,10 @@ Writing asks for ``--set-copy``, a copy of the saved set: it must be a file of
 its own, not empty and not older than the set file (Live tells its path). No
 set is ever opened or read.
 
+Writing also asks for the lock of the set (#346, ``[lock]`` in the config): with
+the sound engineer or another program at work there nothing is done, and a run
+ends before its next write when a person takes the set. A dry run only reads.
+
 A run that was cut is simply started again: a take whose copy is there
 already only gets its slot emptied. Audio files are never touched. Live does
 not mark the set as changed: save it by hand afterwards (Save As over the
@@ -60,15 +64,17 @@ Everything printed also goes to ``logs/place-takes-<time>.log``. It holds real
 track names: it stays on the PC.
 
 Exit code: 0 every take placed (without ``--write``: can be placed), 1 a take
-or a pair was left, 2 nothing was done (Live plays, no script, the config), 3
-ended in the middle.
+or a pair was left, 2 nothing was done (Live plays, no script, the config, the
+set is not ours), 3 ended in the middle.
 
 Python 3.11 standard library only. On the Ableton PC these files lie in one
 folder: ``place_takes.py``, ``takes_live.py``, ``takes_log.py``,
-``takes_plan.py``, ``takes_sung.py`` and the live probe's ``probe.py`` (its WebSocket client).
+``takes_plan.py``, ``takes_sung.py``, the live probe's ``probe.py`` (its
+WebSocket client) and ``live_lock.py``.
 """
 
 import argparse
+import contextlib
 import dataclasses
 import datetime
 import os
@@ -91,10 +97,14 @@ from takes_plan import (
 )
 from takes_sung import Loudness, with_quiet
 
-# After takes_live: it puts the probe's folder on the path.
+# After takes_live: it puts the probe's folder on the path, the probe the lock's.
+from live_lock import Held, NotOurs, of_config  # isort: skip
 from probe import Connection, ProbeError, await_connect  # isort: skip
 
 DONE, LEFT, NOTHING, ENDED = 0, 1, 2, 3
+
+# The longest a run may hold the set; given back at its end.
+LOCK_MINUTES = 60
 
 
 class SetupError(Exception):
@@ -105,14 +115,18 @@ class Halt(Exception):
     """The run must not go on."""
 
 
-def read_config(path):
-    """``(instance, port, pairs)`` of the hub's config: the vocal track's and
-    the helper track's name of each pair."""
+def load_config(path):
+    """The hub's config."""
     try:
         with open(path, encoding="utf-8-sig") as f:
-            config = tomllib.loads(f.read())
+            return tomllib.loads(f.read())
     except (OSError, ValueError) as e:
         raise SetupError(f"cannot read the config: {e}") from e
+
+
+def read_config(config):
+    """``(instance, port, pairs)`` of the hub's config: the vocal track's and
+    the helper track's name of each pair."""
     takes = config.get("takes")
     if takes is None:
         raise SetupError("the config has no [takes] table")
@@ -150,7 +164,7 @@ def check_copy(copy, set_file):
 
 
 def _words(error):
-    if isinstance(error, (Halt, Refused, Lost)):
+    if isinstance(error, (Halt, Refused, Lost, NotOurs)):
         return str(error)
     return f"{type(error).__name__} {error}".rstrip()
 
@@ -191,9 +205,18 @@ class Run:
     """One run over ``script``; ``say`` prints and logs a line."""
 
     def __init__(
-        self, script, ends, say, replace=False, loudness=None, empty_silent=False, unheard=False
+        self,
+        script,
+        ends,
+        say,
+        replace=False,
+        loudness=None,
+        empty_silent=False,
+        unheard=False,
+        ours=None,
     ):
         self._script = script
+        self._ours = ours
         self._ends = ends
         self._loudness = loudness
         self._empty_silent = empty_silent
@@ -279,6 +302,9 @@ class Run:
             waiting.pop(0)
 
     def _stands(self):
+        """Before every write: the set is still ours, and Live stands."""
+        if self._ours is not None:
+            self._ours()
         if not self._script.stands():
             raise Halt("Live plays")
 
@@ -406,10 +432,20 @@ class Run:
 
 
 def place(
-    script, pairs, ends, write, say, replace=False, loudness=None, empty_silent=False, unheard=False
+    script,
+    pairs,
+    ends,
+    write,
+    say,
+    replace=False,
+    loudness=None,
+    empty_silent=False,
+    unheard=False,
+    ours=None,
 ):
-    """The whole run over a connected script; the exit code."""
-    run = Run(script, ends, say, replace, loudness, empty_silent, unheard)
+    """The whole run over a connected script; the exit code. ``ours`` raises
+    when the set is somebody else's by now."""
+    run = Run(script, ends, say, replace, loudness, empty_silent, unheard, ours)
     try:
         if not script.stands():
             say("Live plays: nothing done. Stop it and start again.")
@@ -469,8 +505,10 @@ def connected(port, instance):
 def run(config_path, write, say, logs, replace=False, copy=None, empty_silent=False, unheard=False):
     """``replace``: old clips may go, for which ``copy`` is the set's copy;
     ``empty_silent``: the slots of the takes in which nobody sang are emptied;
-    ``unheard``: one of which that is not known may replace too."""
-    instance, port, pairs = read_config(config_path)
+    ``unheard``: one of which that is not known may replace too. A run that
+    writes holds the set's lock from here to its end."""
+    config = load_config(config_path)
+    instance, port, pairs = read_config(config)
     try:
         log, skipped = read_log(logs)
     except OSError as e:
@@ -478,8 +516,11 @@ def run(config_path, write, say, logs, replace=False, copy=None, empty_silent=Fa
     say(f"{'WRITE' if write else 'DRY RUN'}: the hub's log tells the end of {len(log.ends)} takes")
     if skipped:
         say(f"{skipped} lines of the hub's log did not read")
-    conn = connected(port, instance)
-    try:
+    if write:
+        lock = Held(*of_config(config, instance), "the takes placed", LOCK_MINUTES, say=say)
+    else:
+        lock = contextlib.nullcontext()
+    with lock as held, contextlib.closing(connected(port, instance)) as conn:
         script = Script(conn)
         if replace and (write or copy is not None):
             try:
@@ -489,9 +530,10 @@ def run(config_path, write, say, logs, replace=False, copy=None, empty_silent=Fa
             check_copy(copy, set_file)
             say(f"the set {set_file!r} has its copy: {copy!r}")
         loudness = Loudness(os.path.join(os.path.dirname(logs), "lufs"), instance, log)
-        return place(script, pairs, log.ends, write, say, replace, loudness, empty_silent, unheard)
-    finally:
-        conn.close()
+        ours = held.check if held else None
+        return place(
+            script, pairs, log.ends, write, say, replace, loudness, empty_silent, unheard, ours
+        )
 
 
 def main(argv=None):
@@ -536,7 +578,7 @@ def main(argv=None):
                 args.empty_silent,
                 args.unheard_too,
             )
-        except (SetupError, ProbeError) as e:
+        except (SetupError, ProbeError, NotOurs) as e:
             log.say(f"nothing done: {e}")
             return NOTHING
         except OSError as e:

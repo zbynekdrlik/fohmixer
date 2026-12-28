@@ -643,7 +643,8 @@ test.describe("The recordings' page", () => {
     const back = (page: Page) => page.getByTestId("unhide");
 
     test.beforeEach(({ page }) => openRiver(page));
-    // The choice is every page's, the next test's too.
+
+    /** The hub keeps the choice for everybody: the tests after these want every fader, whatever one left. */
     test.afterEach(showAll);
 
     test("hides and shows them for every page and recording", async ({ page, context }) => {
