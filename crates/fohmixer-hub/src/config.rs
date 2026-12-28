@@ -108,6 +108,13 @@
 //! speech = [{ instance = "mbc", label = "Hand1" }]
 //! music = [{ instance = "band", label = "PA BAND" }]
 //! songs = "band"         # the Live set with the transport and the songs
+//!
+//! # Who works in the Ableton sets (#346), optional: dcontroller's locks. The
+//! # page gets its LOCK key; our own tools take the lock by this table too.
+//! [lock]
+//! url = "https://rig.example.org/api/locks"
+//! who = "owner/repo"     # our tools' name there
+//! sets = [{ instance = "band", id = "band-live" }]  # a set and its lock
 //! ```
 //!
 //! Every key is optional; a missing file is the defaults. `allowed_hosts`
@@ -615,6 +622,47 @@ pub struct HappeningStripCfg {
     pub label: String,
 }
 
+/// `[lock]` (#346): the locks of the Ableton sets, which dcontroller keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LockCfg {
+    /// Its address, up to `/api/locks`.
+    pub url: String,
+    /// The name our tools take a lock with (`tools/live-lock` reads it): the
+    /// hub presses only for a person.
+    pub who: String,
+    pub sets: Vec<LockSetCfg>,
+}
+
+/// A set of `[lock]`: its Live instance and dcontroller's id of its lock.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LockSetCfg {
+    pub instance: String,
+    pub id: String,
+}
+
+impl LockCfg {
+    fn validate(&self, instances: &[InstanceCfg]) -> anyhow::Result<()> {
+        if !url_allowed(&self.url) {
+            bail!("[lock] url {:?}: an https URL", self.url);
+        }
+        if self.who.is_empty() || self.sets.is_empty() {
+            bail!("[lock] needs who and at least one of sets");
+        }
+        let mut seen = HashSet::new();
+        for set in &self.sets {
+            if !instances.iter().any(|i| i.name == set.instance) {
+                bail!("[lock] {:?} is none of the instances", set.instance);
+            }
+            if set.id.is_empty() || !seen.insert(&set.id) || !seen.insert(&set.instance) {
+                bail!("[lock] {:?}: one id for each set", set.id);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl HappeningCfg {
     fn validate(&self, instances: &[InstanceCfg], lufs: &LufsCfg) -> anyhow::Result<()> {
         if lufs.port == 0 {
@@ -1029,6 +1077,9 @@ pub struct Config {
     /// What goes on in the hall (#334); none: nobody is told.
     #[serde(default)]
     pub happening: Option<HappeningCfg>,
+    /// The locks of the Ableton sets (#346).
+    #[serde(default)]
+    pub lock: Option<LockCfg>,
     /// AUTOTUNE's wait at a play start (#190); none without the table.
     #[serde(default)]
     pub autotune: AutotuneCfg,
@@ -1068,6 +1119,7 @@ impl Config {
             takes: None,
             review: None,
             happening: None,
+            lock: None,
             autotune: AutotuneCfg::default(),
             link: None,
             tray: None,
@@ -1160,6 +1212,9 @@ impl Config {
         }
         if let Some(happening) = &self.happening {
             happening.validate(&self.instances, &self.lufs)?;
+        }
+        if let Some(lock) = &self.lock {
+            lock.validate(&self.instances)?;
         }
         if self.autotune.engage_delay_ms > MAX_ENGAGE_DELAY_MS {
             bail!(
@@ -2557,6 +2612,44 @@ folder = '{}'
         ] {
             let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());
             assert!(error.contains(says), "{text}: {error}");
+        }
+    }
+
+    const LOCK: &str = r#"[lock]
+url = "https://rig.example.org/api/locks"
+who = "band/mixer"
+sets = [{ instance = "band", id = "band-live" }, { instance = "master", id = "master-live" }]
+"#;
+
+    #[test]
+    fn the_sets_locks_by_their_instance() {
+        let lock = Config::parse(LOCK, &data()).unwrap().lock.unwrap();
+        assert_eq!(lock.url, "https://rig.example.org/api/locks");
+        assert_eq!(lock.who, "band/mixer");
+        let sets: Vec<(&str, &str)> = lock
+            .sets
+            .iter()
+            .map(|set| (set.instance.as_str(), set.id.as_str()))
+            .collect();
+        assert_eq!(sets, [("band", "band-live"), ("master", "master-live")]);
+        assert_eq!(Config::parse("", &data()).unwrap().lock, None);
+        for (was, new, says) in [
+            ("https://", "http://", "[lock] url"),
+            ("band/mixer", "", "[lock] needs who"),
+            ("\"band\"", "\"x\"", "[lock] \"x\" is none"),
+            ("\"master\"", "\"band\"", "one id for each set"),
+            ("master-live", "band-live", "one id for each set"),
+            ("master-live", "", "one id for each set"),
+            ("who =", "name =", "unknown field `name`"),
+            (
+                "sets = [{ instance = \"band\", id = \"band-live\" }, { instance = \"master\", id = \"master-live\" }]",
+                "sets = []",
+                "at least one of sets",
+            ),
+        ] {
+            let error = Config::parse(&LOCK.replace(was, new), &data()).unwrap_err();
+            let error = format!("{error:#}");
+            assert!(error.contains(says), "{new}: {error}");
         }
     }
 

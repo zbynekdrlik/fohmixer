@@ -29,6 +29,7 @@ mod layout;
 mod listen;
 mod listen_wire;
 mod live_client;
+mod lock;
 mod lufs;
 mod lufs_history;
 mod lufs_listener;

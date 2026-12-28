@@ -435,6 +435,8 @@ fn the_placing_tool_puts_the_hubs_takes_into_the_arrangement() {
         nothing_waits(&mut c).await;
 
         let port = host.port;
+        let locks = crate::support::Locks::start();
+        let lock = &locks.url;
         std::fs::write(
             dir.path().join("fohmixer-hub.toml"),
             format!(
@@ -449,6 +451,10 @@ pairs = [
     {{ vocal = "Vox 1", helper = "Vox 1 REC take" }},
     {{ vocal = "Vox 2", helper = "Vox 2 REC take" }},
 ]
+[lock]
+url = "{lock}"
+who = "band/mixer"
+sets = [{{ instance = "band", id = "band-live" }}]
 "#
             ),
         )

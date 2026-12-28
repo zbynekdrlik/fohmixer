@@ -710,6 +710,9 @@ pub enum ServerMsg {
         kind: crate::happening::HappeningKind,
         since_ms: i64,
     },
+    /// Who works in the Ableton sets (#346), at attach and at every change;
+    /// sent only by a hub with `[lock]` (a page without it has no LOCK key).
+    Lock(crate::lock::LockView),
     /// A message of a newer hub that this page does not know (#90 B3): any
     /// other `type` reads as this, and the page ignores it, so a new
     /// message never breaks an older page.
@@ -1803,6 +1806,10 @@ pub struct HubStatus {
     /// `[happening]` (and in an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub happening: Option<crate::happening::HappeningStatus>,
+    /// Who works in the Ableton sets, as last read (#346); none without
+    /// `[lock]` (and in an older hub's answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<crate::lock::LockView>,
     /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
     /// defaults in an older hub's answer.
     #[serde(default)]

@@ -20,7 +20,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use fohmixer_proto::VersionInfo;
 use fohmixer_proto::client::{HubStatus, SongMapReport};
@@ -34,6 +34,7 @@ use crate::{Assets, Hub};
 pub mod answer;
 pub mod automation_gate;
 pub mod happening;
+pub mod lock;
 pub mod lufs;
 pub mod review;
 pub mod role;
@@ -399,6 +400,11 @@ pub fn api_routes(hub: Hub) -> Router<Hub> {
         )
         .route(stream_proof::PATH, get(stream_proof::get_stream_proof))
         .route(happening::PATH, get(happening::get_happening))
+        .route(
+            lock::LOCK,
+            // 4 KiB, a literal for cargo-mutants (a hold is about 50 bytes).
+            put(lock::put_lock).layer(DefaultBodyLimit::max(4_096)),
+        )
         .route(
             fohmixer_proto::usage::USAGE_PATH,
             // 64 KiB, a literal for cargo-mutants: 200 uses of about 200
@@ -921,7 +927,7 @@ mod tests {
             .copied()
             .filter(|p| route_role(p) == Some(RouteAccess::EngineerOnly))
             .collect();
-        assert_eq!(engineer_only.len(), 10);
+        assert_eq!(engineer_only.len(), 11);
         for path in engineer_only {
             for request in [Request::get(path), Request::post(path)] {
                 let response = send_as(&hub, Role::Mbc, request).await;

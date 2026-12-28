@@ -1121,6 +1121,10 @@ fn api_bodies_round_trip() {
             scene: Some("stream mix smixer".into()),
             error: None,
         }),
+        lock: Some(crate::lock::LockView {
+            sets: Vec::new(),
+            error: Some("no answer".into()),
+        }),
         happening: Some(crate::happening::HappeningStatus {
             token: true,
             readers: 1,
@@ -2374,6 +2378,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         takes: None,
         review: None,
         happening: None,
+        lock: None,
         follow: None,
         stream_proof: StreamProofStatus::default(),
         login: LoginStatus::default(),
@@ -2382,6 +2387,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
     assert!(json.get("link").is_none(), "no [link]: no field");
     assert!(json.get("takes").is_none(), "no [takes]: no field");
     assert!(json.get("happening").is_none(), "no [happening]: no field");
+    assert!(json.get("lock").is_none(), "no [lock]: no field");
     assert!(json.get("review").is_none(), "no [review]: no field");
     assert!(json.get("follow").is_none(), "follows nobody: no field");
     assert_eq!(
@@ -2803,6 +2809,25 @@ fn the_happening_message_says_what_goes_on_since_when() {
         json,
         json!({"type": "happening", "kind": "speech", "since_ms": 1_700_000_000_000_i64})
     );
+    assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), msg);
+}
+
+#[test]
+fn the_lock_message_says_who_works_in_the_sets() {
+    let msg = ServerMsg::Lock(crate::lock::LockView {
+        sets: vec![crate::lock::SetLock {
+            id: "band-live".into(),
+            state: crate::lock::LockState::Event,
+            who: Some("service".into()),
+            since: Some(1),
+            until: Some(2),
+        }],
+        error: None,
+    });
+    let json = serde_json::to_value(&msg).unwrap();
+    let set = json!({"id": "band-live", "state": "event", "who": "service",
+        "since": 1, "until": 2});
+    assert_eq!(json, json!({"type": "lock", "sets": [set]}));
     assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), msg);
 }
 

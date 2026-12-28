@@ -79,6 +79,7 @@ pub mod layout;
 pub mod link;
 pub mod listen;
 pub mod live;
+pub mod lock;
 pub mod login;
 pub mod lufs_history;
 pub mod lufs_udp;
@@ -263,6 +264,8 @@ pub struct HubInner {
     /// What goes on in the hall, as the router tells it (#334); none
     /// without `[happening]`.
     pub happening: Option<tokio::sync::watch::Receiver<fohmixer_proto::happening::Happening>>,
+    /// Who works in the Ableton sets (#346); none without `[lock]`.
+    pub lock: Option<Arc<lock::Lock>>,
     /// The ration of its refusals.
     pub happening_refusals: Mutex<ration::Ration>,
     /// The ration of the scene requests' refusal lines and records.
@@ -563,6 +566,7 @@ impl HubInner {
             takes: router.takes,
             review: self.review.as_ref().map(|r| r.status()),
             follow: self.follow.status(),
+            lock: self.lock.as_ref().map(|lock| lock.view()),
             happening: router.happening.map(|mut happening| {
                 happening.token = self.happening_token.is_some();
                 happening
@@ -812,6 +816,16 @@ impl Hub {
             router = router.with_happening(cfg.clone(), tx);
             happening = Some(rx);
         }
+        // Who works in the Ableton sets (#346): read for as long as the hub
+        // runs, told to every page.
+        let mut lock = None;
+        if let Some(cfg) = &config.lock {
+            let http = remote_http()?.with_timeout(lock::LIMIT);
+            let locks = lock::Lock::new(cfg, http, events.clone(), router_tx.clone());
+            router = router.with_lock();
+            tasks.push(tokio::spawn(Arc::clone(&locks).watch(lock::EVERY)));
+            lock = Some(locks);
+        }
         tokio::spawn(router.run(router_rx));
         // The instance link (#184, `[link]`): its LUFS tap and its server,
         // which binds its LAN address again until it can (the address may
@@ -971,6 +985,7 @@ impl Hub {
             stream_proof_token,
             happening_token,
             happening,
+            lock,
             happening_refusals: Mutex::new(ration::Ration::default()),
             scene_refusals: Mutex::new(ration::Ration::default()),
             stream_proofs: stream_proof::StreamProofs::default(),

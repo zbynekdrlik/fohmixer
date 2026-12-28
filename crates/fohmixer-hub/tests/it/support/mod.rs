@@ -31,6 +31,11 @@ mod host;
 #[cfg(unix)]
 #[allow(unused_imports)] // the host-free test binaries do not use it
 pub use host::Host;
+#[cfg(unix)]
+mod locks;
+#[cfg(unix)]
+#[allow(unused_imports)]
+pub use locks::Locks;
 pub mod companion;
 pub mod presenter;
 pub mod throttle;

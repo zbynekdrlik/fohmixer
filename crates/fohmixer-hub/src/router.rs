@@ -84,6 +84,8 @@ mod happening;
 mod iem;
 #[path = "router/links.rs"]
 mod links;
+#[path = "router/lock.rs"]
+mod lock;
 #[path = "router/lufs.rs"]
 mod lufs;
 mod markers;
@@ -419,6 +421,10 @@ pub enum RouterMsg {
     /// The hub's link to AbleSet went up or down (#90 B3).
     AbleSetLink {
         online: bool,
+    },
+    /// Who works in the Ableton sets changed (#346).
+    Lock {
+        view: fohmixer_proto::lock::LockView,
     },
     /// News of the hub's link to Presenter (#90, the stage tab).
     PresenterLink {
@@ -865,6 +871,8 @@ pub struct Router {
     review: Option<review::ReviewIo>,
     /// What goes on in the hall (#334); none without `[happening]`.
     happening: Option<happening::HappeningIo>,
+    /// Who works in the Ableton sets (#346); none without `[lock]`.
+    lock: Option<fohmixer_proto::lock::LockView>,
     /// The mics' input trims and their verdicts (#319).
     trim: trim::TrimIo,
     /// Every instance's transport (#104, D18), by instance.
@@ -1003,6 +1011,7 @@ impl Router {
             takes: None,
             review: None,
             happening: None,
+            lock: None,
             trim: trim::TrimIo::default(),
             state,
             transport,
@@ -1101,6 +1110,7 @@ impl Router {
                 self.marks_attach::<fohmixer_proto::mute_guards::MuteGuardsDoc>(&outbox);
                 self.scenes_attach(&outbox);
                 self.happening_attach(&outbox);
+                self.lock_attach(&outbox);
                 self.claps_attach(&outbox);
                 if self.layout_rev > 0 {
                     outbox.layout(self.layout_rev);
@@ -1422,6 +1432,7 @@ impl Router {
             } => self.eq_closed(&key, session, outcome),
             RouterMsg::EqWorker { event } => self.eq_worker(event),
             RouterMsg::AbleSetLink { online } => self.ableset_link(online),
+            RouterMsg::Lock { view } => self.lock_told(view),
             RouterMsg::PresenterLink { event } => self.presenter_link(event),
             RouterMsg::PresenterSwitch { client, code, seq } => {
                 self.presenter_switch(client, code, seq);
