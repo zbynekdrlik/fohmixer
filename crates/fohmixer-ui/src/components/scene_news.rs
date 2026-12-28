@@ -14,7 +14,7 @@ use crate::behave::scenes::{foot_text, now_text};
 use crate::store::LiveStore;
 
 /// The page's local hours and minutes of a hub UTC ms.
-fn local_hours_minutes(utc_ms: f64) -> (u32, u32) {
+pub(super) fn local_hours_minutes(utc_ms: f64) -> (u32, u32) {
     let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(utc_ms));
     (date.get_hours(), date.get_minutes())
 }

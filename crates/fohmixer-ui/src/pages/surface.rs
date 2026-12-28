@@ -46,6 +46,7 @@ use crate::binding::{
 use crate::components::detail::{DetailStrip, DetailView};
 use crate::components::detail_lufs::DetailMiddle;
 use crate::components::eq::{EqNav, EqScreen, EqTarget};
+use crate::components::lock::LockKey;
 use crate::components::rec::RecKey;
 use crate::components::stream_lufs::page_readouts;
 use crate::components::{ControlView, Settings, fail_flash, key_of, owns_surface, owns_touches};
@@ -1297,7 +1298,7 @@ fn PageView(page: Page, global: Vec<Control>, sub: Memo<Option<usize>>) -> impl 
                     />
                 </div>
                 <div class="rail" data-testid="rail" node_ref=rail_ref>
-                    <div class="rail-main">{rail}</div>
+                    <div class="rail-main">{rail} <LockKey /></div>
                     <StageMini rail=rail_ref />
                     <div class="rail-foot">{global}</div>
                 </div>

@@ -700,6 +700,15 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(text, base + harness.HAPPENING_TABLE)
         self.assertEqual(tomllib.loads(text)["happening"]["songs"], "band")
 
+    def test_the_lock_table_names_both_sets_locks(self):
+        # #346.
+        base = harness.hub_config(8480, 1, 2)
+        text = harness.hub_config(8480, 1, 2, lock="http://127.0.0.1:5/api/locks")
+        lock = tomllib.loads(text.removeprefix(base))["lock"]
+        self.assertEqual(lock["url"], "http://127.0.0.1:5/api/locks")
+        ids = {s["instance"]: s["id"] for s in lock["sets"]}
+        self.assertEqual(ids, {"band": "band-live", "master": "master-live"})
+
     def test_a_switch_names_a_layout_code(self):
         self.assertEqual(harness.code_of({"code": "api-video"}), "api-video")
         for body in [{}, {"code": ""}, {"code": 3}, {"code": "a b"}, {"code": "x;y"}]:
@@ -1101,6 +1110,22 @@ class FakeIemRoutes(unittest.TestCase):
         finally:
             self.assertEqual(self.harness.set_happening(False), False)
         self.assertEqual(self.config(), whole)
+
+    def test_the_lock_table_comes_with_its_server_and_goes_with_it(self):
+        # #346: off until a test asks for it (here no hub runs).
+        whole = self.config()
+        self.assertNotIn("[lock]", whole)
+        try:
+            url = self.harness.set_lock(True)
+            self.assertEqual(self.config(), whole + harness.lock_table(url))
+            with urllib.request.urlopen(url, timeout=5) as answer:
+                states = [lock["state"] for lock in json.load(answer)["locks"]]
+            self.assertEqual(states, ["free", "free"])
+        finally:
+            self.assertEqual(self.harness.set_lock(False), None)
+        self.assertEqual(self.config(), whole)
+        with self.assertRaises(OSError):
+            urllib.request.urlopen(url, timeout=5)
 
     def test_the_iem_table_goes_and_comes_back_with_the_rest_kept(self):
         whole = self.config()

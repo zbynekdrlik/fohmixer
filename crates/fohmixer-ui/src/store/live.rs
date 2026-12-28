@@ -20,6 +20,7 @@ use fohmixer_proto::client::{
 use fohmixer_proto::eq::EqLock;
 use fohmixer_proto::happening::HappeningKind;
 use fohmixer_proto::layout::Layout;
+use fohmixer_proto::lock::LockView;
 use fohmixer_proto::trim::TrimDays;
 use leptos::prelude::*;
 use serde_json::{Value, json};
@@ -179,7 +180,7 @@ impl Inner {
 pub struct LiveStore {
     inner: StoredValue<Inner, LocalStorage>,
     /// The app's session: `Out` shows the login.
-    session: RwSignal<Session>,
+    pub(crate) session: RwSignal<Session>,
     /// The served layout.
     pub layout: RwSignal<Option<Arc<Layout>>>,
     /// Why there is no layout (the hub's words), while there is none.
@@ -229,6 +230,9 @@ pub struct LiveStore {
     /// `ServerMsg::Happening`): the foot's second line. None: the hub does
     /// not say.
     pub happening: RwSignal<Option<(HappeningKind, i64)>>,
+    /// Who works in the Ableton sets (#346, `ServerMsg::Lock`): the key
+    /// LOCK. None: the hub keeps no locks.
+    pub lock: RwSignal<Option<LockView>>,
     /// How many scenes that moved a fader came while this page was open
     /// (#207): each one flashes the mixer's edge once.
     pub scene_flashes: RwSignal<u64>,
@@ -301,6 +305,7 @@ impl LiveStore {
             scenes: RwSignal::new(HubScenes::default()),
             scene: RwSignal::new(None),
             happening: RwSignal::new(None),
+            lock: RwSignal::new(None),
             scene_flashes: RwSignal::new(0),
             lufs: RwSignal::new(HubLufs::default()),
             trims: RwSignal::new(HubTrims::default()),
@@ -936,6 +941,10 @@ impl LiveStore {
             ServerMsg::Happening { kind, since_ms } => {
                 let _ = self.happening.try_set(Some((kind, since_ms)));
             }
+            // Who works in the Ableton sets (#346): the key LOCK.
+            ServerMsg::Lock(view) => {
+                let _ = self.lock.try_set(Some(view));
+            }
             // A newer hub's message (#90 B3): ignored, never an error.
             ServerMsg::Unknown => dom::log("a hub message this page does not know: ignored"),
         }
@@ -989,6 +998,8 @@ impl LiveStore {
         let _ = self.scene.try_set(None);
         // So does what goes on (#334).
         let _ = self.happening.try_set(None);
+        // And the key LOCK, when the hub keeps no locks any more (#346).
+        let _ = self.lock.try_set(None);
         let _ = self.connected.try_set(true);
         diag::connected();
         self.forget_unwanted();

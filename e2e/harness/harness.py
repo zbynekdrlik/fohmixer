@@ -135,6 +135,16 @@ what only the harness can do:
                                          ``Vox 1`` for speech, ``Vocals`` for music,
                                          lufs.spec.ts's), and the hub restarted;
                                          {"happening": what it now holds}
+    POST /hub/lock {"on": <bool>}        the hub's config with or without ``[lock]``
+                                         (#346: a new server of the locks of the
+                                         band's and the master's set,
+                                         ``tools/live-lock/locks_server.py``), and
+                                         the hub restarted; {"url": the server's
+                                         address, null without}
+    POST /lock {"event": [S, S] | null, "down": <bool>}
+                                         an event from S to S (unix seconds) in both
+                                         sets, or none; the server answering
+                                         nothing readable
     POST /hub/trim {"files": {NAME: T}}  the hub's kept input trims (#319, its
                                          ``trim`` folder) replaced whole by these
                                          files while the hub is stopped, then the
@@ -234,6 +244,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(REPO, "tools", "forensics"))
 from timeline_read import local_text  # noqa: E402
 
+sys.path.insert(0, os.path.join(REPO, "tools", "live-lock"))
+import locks_server  # noqa: E402
+
 # The key id of the test Access key.
 ACCESS_KID = "e2e-kid"
 # The route of the test Access key set.
@@ -294,6 +307,32 @@ speech = [{ instance = "band", label = "Vox 1" }]
 music = [{ instance = "band", label = "Vocals" }]
 songs = "band"
 """
+
+
+def lock_table(url):
+    """Who works in the two sets (#346), as the server at ``url`` says."""
+    sets = ", ".join(f'{{ instance = "{i}", id = "{i}-live" }}' for i in ("band", "master"))
+    return f'[lock]\nurl = "{url}"\nwho = "band/mixer"\nsets = [{sets}]\n'
+
+
+class LocksServer:
+    """The server of the locks (#346) until :meth:`stop`."""
+
+    def __init__(self):
+        self._serving = locks_server.serving()
+        self._locks = self._serving.__enter__()
+        self.url = self._locks.url
+
+    def put(self, event, down):
+        """An event in both sets (``[from, to]``) or none (``None``), and
+        whether the server answers nothing readable."""
+        self._locks.event = event
+        self._locks.answer = (500, b"restarting") if down else None
+
+    def stop(self):
+        self._serving.__exit__(None, None, None)
+
+
 TIMELINE = os.path.join(REPO, "tools", "forensics", "timeline.py")
 # The longest a timeline run may take (it reads the window's day files only).
 TIMELINE_S = 120
@@ -343,6 +382,7 @@ def hub_config(
     takes=False,
     review=None,
     happening=False,
+    lock=None,
 ):
     """The hub's ``fohmixer-hub.toml`` for the two hosts (layout polled fast) and
     the Pro-Q 4 screen on the simulated window backend (#71 PR E), with the
@@ -359,7 +399,8 @@ def hub_config(
     band host's SimLive Listen devices; they ask this hub's ``http_port``
     whether they are selected), and ``[takes]`` for the site ``takes`` when
     asked (#299), and ``review``, the text of ``[review]`` (#320), and
-    ``[happening]`` when asked (#334)."""
+    ``[happening]`` when asked (#334), and ``[lock]`` of ``lock``, its
+    server's address (#346)."""
     text = (
         f"http_port = {http_port}\n"
         'layout = "layout.json"\n'
@@ -403,6 +444,8 @@ def hub_config(
         text += review
     if happening:
         text += HAPPENING_TABLE
+    if lock:
+        text += lock_table(lock)
     return text
 
 
@@ -966,6 +1009,8 @@ class Harness:
         self.review_on = False
         # [happening] (#334): off until a test asks for it.
         self.happening_on = False
+        # [lock] (#346): no server of the locks until a test asks for it.
+        self.locks = None
         self.presenter_fake = None
         if args.fake_presenter_port is not None:
             self.presenter_fake = fake_presenter.Child(args.fake_presenter_port)
@@ -1044,6 +1089,7 @@ class Harness:
                     self.takes_on,
                     review_files.config(self.data) if self.review_on else None,
                     self.happening_on,
+                    self.locks.url if self.locks else None,
                 )
             )
 
@@ -1101,6 +1147,18 @@ class Harness:
         if self.hub is not None:
             self.hub.restart(False)
         return self.happening_on
+
+    def set_lock(self, on):
+        """The hub's config with ``[lock]`` and a new server of the locks
+        (#346), or without both, the hub restarted when there is one; the
+        server's address."""
+        if self.locks is not None:
+            self.locks.stop()
+        self.locks = LocksServer() if on else None
+        self.write_config()
+        if self.hub is not None:
+            self.hub.restart(False)
+        return self.locks.url if self.locks else None
 
     def set_review(self, on):
         """The hub's config with ``[review]`` and the test's recordings
@@ -1327,6 +1385,11 @@ class Harness:
             return 200, {"takes": self.set_takes(on_of(body, "/hub/takes"))}
         if parts == ["hub", "happening"] and self.hub is not None:
             return 200, {"happening": self.set_happening(on_of(body, "/hub/happening"))}
+        if parts == ["hub", "lock"] and self.hub is not None:
+            return 200, {"url": self.set_lock(on_of(body, "/hub/lock"))}
+        if parts == ["lock"] and self.locks is not None:
+            self.locks.put(body["event"], on_of({"on": body["down"]}, "/lock"))
+            return 200, {"ok": True}
         if parts == ["hub", "review"] and self.hub is not None:
             return 200, self.set_review(on_of(body, "/hub/review"))
         if parts == ["hub", "trim"] and self.hub is not None:
@@ -1403,6 +1466,8 @@ class Harness:
             parts.append(("the fake iemmixer", self.iem_fake))
         if self.presenter_fake is not None:
             parts.append(("the fake Presenter", self.presenter_fake))
+        if self.locks is not None:
+            parts.append(("the locks' server", self.locks))
         parts += [(f"host {name}", host) for name, host in self.hosts.items()]
         failures = []
         for what, part in parts:
