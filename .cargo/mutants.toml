@@ -331,7 +331,7 @@ exclude_re = [
   # was in the hall); store/live/hall.rs: the ask onto the socket and whether
   # the hub's last word says the hall is this page's.
   # e2e/tests/review-hall.spec.ts drives them.
-  "fohmixer-ui/src/pages/review/hall\\.rs.*(replace|in) Hall::(on|on_now|plays_now|now|press|toggle|seek|pause|open|told|lost|change)( |$)",
+  "fohmixer-ui/src/pages/review/hall\\.rs.*(replace|in) Hall::(on|on_now|plays_now|now|press|toggle|seek|play_from|pause|open|told|lost|change)( |$)",
   "fohmixer-ui/src/store/live/hall\\.rs.*(replace|in) LiveStore::(ask_hall|holds_hall)( |$)",
   "fohmixer-ui/src/pages/review/notes\\.rs.*(replace|in) cause( |$)",
   "fohmixer-ui/src/store/live/review\\.rs.*(replace|in) LiveStore::(stood|painted|sounded)( |$)",

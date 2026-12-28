@@ -1,10 +1,10 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { PIN, fixtureLayout, typePin } from "./live";
+import { BASE, PIN, fixtureLayout, login, typePin } from "./live";
 
 // What the tests of the review's page (#320) share: the recordings are
 // e2e/harness/review_files.py's, the seconds below are `river`'s there.
 
-const RIVER_S = 217;
+export const RIVER_S = 217;
 
 /**
  * The strips of the recordings as today's layout has them: their loudness
@@ -73,6 +73,13 @@ export const TONE_DB = -25.3;
  */
 export async function songOpen(page: Page) {
   await expect(page.getByTestId("review-strips").getByTestId("strip")).toHaveCount(10);
+}
+
+/** Nobody hides a strip (#344): the choice is one for every page. */
+export async function showAll() {
+  const headers = { cookie: await login(), "content-type": "application/json" };
+  const kept = await fetch(`${BASE}/api/review/view`, { method: "PUT", headers, body: JSON.stringify({ hidden: [] }) });
+  expect(kept.status).toBe(204);
 }
 
 /** Opens the page by its address and the service's River Song on it. */

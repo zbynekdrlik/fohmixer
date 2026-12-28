@@ -35,6 +35,7 @@ fn cfg() -> ReviewCfg {
         services: Vec::new(),
         backing: None,
         hall: None,
+        unheard: Vec::new(),
     }
 }
 

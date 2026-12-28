@@ -102,5 +102,9 @@ pub struct ReviewLook {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReviewLooks {
     pub law: FaderLaw,
+    /// The songs' Live set: its strips are heard on a recording, but for
+    /// those labelled in `unheard` (`[review]`).
+    pub songs: String,
+    pub unheard: Vec<String>,
     pub strips: Vec<ReviewLook>,
 }

@@ -1,6 +1,7 @@
 /* fohmixer: the review of the recordings (#320; the owner's approved mockup
-   docs/mockups/service-review-v2.html). A page of its own, no mixing
-   surface: its lists scroll and its keys are plain buttons. Everything here
+   docs/mockups/service-review-v2.html, tidied by #344's
+   docs/mockups/review-tidy-v1.html). A page of its own, no mixing surface:
+   its lists scroll and its keys are plain buttons. Everything here
    stands under `.rv`: the app has one bundle of styles. The strips are
    strip.css's, at a fixed size, with nobody to touch them; the hall's colour
    (#344, docs/mockups/review-pa-v1.html) is what tells the one that is
@@ -81,6 +82,16 @@
     margin-left: 6px;
     font-size: 13px;
     letter-spacing: 0.07em;
+}
+
+.rv .day.key {
+    font-size: 13px;
+    letter-spacing: 0.07em;
+}
+
+.rv .day.key.lit {
+    border-color: var(--accent);
+    color: var(--accent);
 }
 
 /* --- the songs --- */
@@ -317,16 +328,19 @@
     pointer-events: none;
 }
 
-.rv .mv.rule {
-    background: #5c5c78;
-}
-
 /* --- the strips --- */
 
+/* The recording's strips, and beside them the live one. */
+.rv .desk,
 .rv .row {
     display: flex;
     flex: none;
     gap: 10px;
+}
+
+.rv .desk > .row {
+    flex: 1;
+    min-width: 0;
 }
 
 .rv .st {
@@ -358,8 +372,8 @@
     display: flex;
     gap: 4px;
     width: max-content;
+    min-height: 366px;
     margin: 0 auto;
-    pointer-events: none;
 }
 
 .rv .slot {
@@ -392,105 +406,173 @@
     pointer-events: none;
 }
 
-/* --- under the strips --- */
-
-.rv .lower {
-    display: flex;
-    flex: 1 0 150px;
-    gap: 10px;
-    min-height: 150px;
+/* While somebody chooses, × stands where the strip's dB is. */
+.rv .slot:has(.x) .strip-readout {
+    visibility: hidden;
 }
 
-.rv .lower h4 {
-    margin: 0 0 6px;
+.rv .x {
+    position: absolute;
+    z-index: 4;
+    top: 39px;
+    left: 4px;
+    width: 75px;
+    height: 30px;
+    border: 1px solid #4a4a66;
+    border-radius: 8px;
+    background: #23233a;
+    color: var(--text);
+    font: 700 17px/1 var(--display);
+}
+
+.rv .hid {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 5px;
+    width: 150px;
+    max-height: 378px;
+    overflow-y: auto;
+    padding: 8px;
+    border: 1px dashed #3a3a58;
+    border-radius: 10px;
+    background: #12121c;
+    touch-action: pan-y;
+}
+
+.rv .hid.gone {
+    display: none;
+}
+
+.rv .hid h4,
+.rv .eng h4 {
     color: #7a7a92;
     font: 700 12px/1.2 var(--display);
     letter-spacing: 0.09em;
 }
 
-.rv .lower p {
-    margin: 0 0 6px;
-    color: #7a7a92;
-    font: 600 14px/1.45 var(--ui);
+.rv .hid h4 {
+    margin: 2px 2px 4px;
 }
 
-.rv .mvs {
-    position: relative;
+.rv .hid button {
     flex: none;
-    width: 300px;
-    overflow-y: auto;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: #1a1a26;
-    touch-action: pan-y;
-}
-
-.rv .mvs ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.rv .mvs li {
-    display: grid;
-    grid-template-columns: 38px 72px minmax(0, 1fr) auto;
-    align-items: baseline;
-    height: 25px;
-    color: #a4a4ba;
-    font: 600 13px/1 var(--ui);
-}
-
-.rv .mvs li span {
-    font: 500 12px/1 var(--mono);
-}
-
-.rv .mvs li b {
+    height: 40px;
+    padding: 0 10px;
     overflow: hidden;
-    padding-right: 4px;
-    color: #d6d6e4;
-    font: 700 15px/1.15 var(--display);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    color: #b9b9cc;
+    font: 700 16px/1 var(--display);
+    text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.rv .mvs em {
+.rv .hid i {
+    margin-right: 8px;
+    color: var(--accent);
     font-style: normal;
 }
 
-.rv .mvs small {
-    color: #7a7a92;
-    font: 700 11px/1 var(--display);
-    letter-spacing: 0.07em;
-}
+/* --- what the engineer changed --- */
 
-.rv .mvs li.now b,
-.rv .mvs li.now em {
-    color: #fff;
-}
-
-.rv .why {
-    display: grid;
-    flex: 1;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
-    min-width: 0;
-}
-
-.rv .why > div {
-    overflow-y: auto;
-    padding: 10px 12px;
+.rv .eng {
+    flex: 1 0 auto;
+    padding: 10px 14px;
     border-radius: 10px;
     background: #1a1a26;
-    touch-action: pan-y;
 }
 
-.rv .why p.off {
-    color: #b9b9cc;
+.rv .eng h4 {
+    display: flex;
+    justify-content: space-between;
+    margin: 0 0 6px;
 }
 
-.rv .why p.off b {
-    color: #c9a35a;
+.rv .eng h4 span {
+    color: #5f5f78;
+}
+
+.rv .er {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr) 300px;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 29px;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+}
+
+.rv .er > b {
+    overflow: hidden;
+    color: #e4e4ee;
+    font: 700 17px/1.1 var(--display);
+    text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.rv .way {
+    position: relative;
+    display: block;
+    height: 24px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: #12121c;
+}
+
+.rv .way svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.rv .way .home {
+    stroke: #34344c;
+}
+
+.rv .way polygon {
+    fill: #c9a35a;
+    opacity: 0.28;
+}
+
+.rv .way polyline {
+    fill: none;
+    stroke: #c9a35a;
+    stroke-width: 1.6;
+    vector-effect: non-scaling-stroke;
+}
+
+.rv .way u {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--text);
+}
+
+.rv .er em {
+    color: #b9b9cc;
+    font: 600 14px/1.2 var(--ui);
+}
+
+.rv .er em b {
+    color: #c9a35a;
+    font: inherit;
+}
+
+.rv .eng p {
+    margin: 7px 0 0;
+    color: #7a7a92;
+    font: 600 13.5px/1.35 var(--ui);
+}
+
+.rv .eng p + p {
+    margin-top: 2px;
 }
 
 /* --- a phone, and an iPad held upright: one under the other --- */
@@ -509,8 +591,12 @@
         display: none;
     }
 
-    .rv .day.out {
+    .rv .day.key {
         margin-left: auto;
+    }
+
+    .rv .day.out {
+        margin-left: 0;
     }
 
     .rv-body {
@@ -552,10 +638,6 @@
         width: 44px;
     }
 
-    .rv .row {
-        gap: 6px;
-    }
-
     .rv .bar span,
     .rv .ti span {
         display: none;
@@ -582,18 +664,36 @@
         font-size: 12px;
     }
 
-    .rv .lower {
-        flex: none;
-        flex-direction: column;
+    .rv .long {
+        display: none;
     }
 
-    .rv .mvs {
-        width: auto;
+    .rv .day.key {
+        padding: 0 9px;
     }
 
-    .rv .why {
+    .rv .desk,
+    .rv .row {
+        gap: 6px;
+    }
+
+    .rv .hid {
+        width: 118px;
+    }
+
+    .rv .eng {
         flex: none;
-        grid-template-columns: minmax(0, 1fr);
+        padding: 10px 12px;
+    }
+
+    .rv .er {
+        grid-template-columns: 78px minmax(0, 1fr);
+        gap: 3px 10px;
+        margin-bottom: 9px;
+    }
+
+    .rv .er em {
+        grid-column: 1 / 3;
     }
 
     .rv-version {

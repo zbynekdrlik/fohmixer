@@ -1,6 +1,5 @@
 //! The review page's words, its wave, its days and its bar.
 
-use fohmixer_proto::lufs::FADER_FLOOR_TENTHS;
 use fohmixer_proto::review::history::History;
 use fohmixer_proto::review::position;
 use fohmixer_proto::review::reads::{DayPart, ReviewTake};
@@ -113,19 +112,6 @@ pub fn missing(take: &ReviewTake) -> Option<String> {
     let gaps = take.gaps.filter(|gaps| gaps.holes > 0)?;
     let long = gaps.hole_ms as f64 / 1000.0;
     Some(format!("{long:.1} s of sound missing"))
-}
-
-/// A fader in the moves' list: `0.0`, `+3.0`, `−8.0`, `−∞`.
-pub fn level(tenths: i16) -> String {
-    if tenths <= FADER_FLOOR_TENTHS {
-        return "−∞".to_string();
-    }
-    let sign = match tenths.signum() {
-        0 => "",
-        1 => "+",
-        _ => "−",
-    };
-    format!("{sign}{:.1}", f64::from(tenths).abs() / 10.0)
 }
 
 /// The wave: each bar's height, 0 to 1, of what was heard in the hall, the
@@ -317,12 +303,6 @@ mod tests {
         assert_eq!(with(0, 0), None);
         assert_eq!(with(2, 1_340).as_deref(), Some("1.3 s of sound missing"));
         assert_eq!(missing(&take(Service, 0)), None);
-    }
-
-    #[test]
-    fn a_fader_reads_as_in_the_list() {
-        let read = [0, 30, -80, -5, -699, -700].map(level);
-        assert_eq!(read, ["0.0", "+3.0", "−8.0", "−0.5", "−69.9", "−∞"]);
     }
 
     fn rms(levels: &[(u64, f64)]) -> Vec<Value> {

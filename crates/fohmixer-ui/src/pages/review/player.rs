@@ -1,5 +1,6 @@
 //! The player: play, the PA key, the song's name, the bar and the time, and
-//! the wave with the faders' moves over it, which a finger seeks on.
+//! the wave with the beginnings of the engineer's changes over it, which a
+//! finger seeks on.
 
 use std::sync::Arc;
 
@@ -9,7 +10,6 @@ use leptos::prelude::*;
 
 use super::hall::Hall;
 use crate::behave::review::hall::Pa;
-use crate::behave::review::moves::By;
 use crate::behave::review::scrub::Scrub;
 use crate::behave::review::show;
 use crate::behave::review::song::Song;
@@ -185,12 +185,11 @@ fn Wave(song: Arc<Song>, at: Memo<u64>, scrub: RwSignal<Option<u64>>, hall: Hall
         })
         .collect_view();
     let dots = song
-        .moves
+        .marks
         .iter()
-        .map(|one| {
-            let style = show::left(show::along(one.t, len_ms));
-            let rule = one.by == By::Rule;
-            view! { <span class="mv" class:rule=rule data-testid="dot" style=style></span> }
+        .map(|t| {
+            let style = show::left(show::along(*t, len_ms));
+            view! { <span class="mv" data-testid="dot" style=style></span> }
         })
         .collect_view();
     let cursor = move || show::left(show::along(at.try_get().unwrap_or(0), len_ms));

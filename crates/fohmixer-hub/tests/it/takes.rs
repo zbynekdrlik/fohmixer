@@ -96,6 +96,18 @@ async fn ready(hub: &TestHub) {
     takes_until(hub, |s| s.tracks.iter().all(|t| t.problem.is_none())).await;
 }
 
+/// Waits until Live shows both helper tracks armed, or neither.
+async fn armed(c: &mut Client, on: bool) {
+    let until = tokio::time::Instant::now() + SECS_5;
+    for track in [TAKE_1, TAKE_2] {
+        let target = format!("live_set tracks {track}");
+        while c.get("band", &target, "arm").await != json!(on) {
+            assert!(tokio::time::Instant::now() < until, "{target} arm {on}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
 /// No helper track holds a clip that would play at the next start.
 async fn nothing_waits(c: &mut Client) {
     for track in [TAKE_1, TAKE_2] {
@@ -227,6 +239,10 @@ fn the_switch_the_record_button_and_a_wrong_input_hold_it_back_aloud() {
 
         let switch = format!("live_set tracks {SWITCH}");
         c.set("band", &switch, "mute", json!(true)).await;
+        // Nothing is red while the takes are off (#347), and that is no
+        // problem of theirs.
+        armed(&mut c, false).await;
+        ready(&hub).await;
         live(&mut c, "live_set", "start_playing").await;
         takes_until(&hub, |s| {
             s.why.as_deref() == Some("the switch track is muted")
@@ -235,7 +251,8 @@ fn the_switch_the_record_button_and_a_wrong_input_hold_it_back_aloud() {
         live(&mut c, "live_set", "stop_playing").await;
         c.set("band", "live_set", "record_mode", json!(true)).await;
         c.set("band", &switch, "mute", json!(false)).await;
-        // One helper disarmed: it is refused, the other records.
+        armed(&mut c, true).await;
+        // One helper disarmed by hand: it is refused, the other records.
         let helper = format!("live_set tracks {TAKE_1}");
         c.set("band", &helper, "arm", json!(false)).await;
         takes_until(&hub, |s| {
@@ -512,10 +529,15 @@ fn the_recording_watch_says_what_the_takes_do_and_logs_it() {
         let told = rec_until(&mut c, TakesWatch::Ready, RecWatch::Ready).await;
         assert_eq!(told.playing, Some(false));
 
-        // The switch muted: off, though helper tracks are armed and Live
-        // plays.
+        // The switch muted: off, though somebody armed the helper tracks
+        // again by hand and Live plays.
         let switch = format!("live_set tracks {SWITCH}");
         c.set("band", &switch, "mute", json!(true)).await;
+        armed(&mut c, false).await;
+        for track in [TAKE_1, TAKE_2] {
+            let target = format!("live_set tracks {track}");
+            c.set("band", &target, "arm", json!(true)).await;
+        }
         rec_until(&mut c, TakesWatch::Off, RecWatch::Off).await;
         live(&mut c, "live_set", "start_playing").await;
         let told = c

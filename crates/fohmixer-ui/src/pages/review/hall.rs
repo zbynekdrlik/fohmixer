@@ -44,11 +44,12 @@ impl Hall {
         self.pa.try_with(Pa::on).unwrap_or(false)
     }
 
-    /// The same without tracking, and whether the song plays, here or there.
+    /// The same without tracking.
     pub fn on_now(self) -> bool {
         self.pa.try_with_untracked(Pa::on).unwrap_or(false)
     }
 
+    /// Whether the song plays, here or there.
     pub fn plays_now(self) -> bool {
         self.sound.playing.try_get_untracked() == Some(true)
             || self.pa.try_with_untracked(Pa::plays) == Some(true)
@@ -95,6 +96,18 @@ impl Hall {
             self.change(|pa, now| pa.seek(t, now));
         } else {
             self.sound.seek(t);
+        }
+    }
+
+    /// Plays from `t`, in the press itself.
+    pub fn play_from(self, t: u64) {
+        if !self.on_now() {
+            self.sound.play_from(t);
+            return;
+        }
+        self.seek(t);
+        if !self.plays_now() {
+            self.toggle();
         }
     }
 

@@ -76,6 +76,34 @@ pub(super) fn stop_command(track: u32) -> Value {
     json!({"target": track_target(track), "name": "stop_all_clips", "args": [false]})
 }
 
+/// Arms these tracks, or disarms them, and reads each one back.
+pub(super) fn arm_commands(tracks: &[(usize, u32)], on: bool) -> Vec<Value> {
+    let each = |(_, track): &(usize, u32)| {
+        let track = track_target(*track);
+        let set = json!({"target": track, "name": "set_prop",
+            "args": {"prop": "arm", "value": on}});
+        [set, get(&track, "arm")]
+    };
+    tracks.iter().flat_map(each).collect()
+}
+
+/// Its answers: each track's arm read back, or why it was refused.
+pub(super) fn arm_answers(tracks: usize, slots: &[Value]) -> Vec<Result<bool, String>> {
+    slots
+        .chunks(2)
+        .map(|of| match of.iter().find_map(|slot| refused(Some(slot))) {
+            Some(why) => Err(why),
+            None => of
+                .get(1)
+                .and_then(answered)
+                .and_then(mute_of)
+                .ok_or_else(|| "its arm did not read".to_string()),
+        })
+        .chain(std::iter::repeat_with(|| Err("no answer".to_string())))
+        .take(tracks)
+        .collect()
+}
+
 /// The props a look reads of each slot's clip after its position.
 const CLIP_PROPS: [&str; 2] = ["is_recording", "is_playing"];
 /// The commands of one slot's look.

@@ -589,6 +589,11 @@ pub struct ReviewCfg {
     /// first slot the hub's own. None: the review's page has no PA key.
     #[serde(default)]
     pub hall: Option<String>,
+    /// The strips of the songs' Live set that never reach the hall (the
+    /// stream's own reverb), by their labels: the review's page has none of
+    /// them, for nobody hears them on a recording (#344).
+    #[serde(default)]
+    pub unheard: Vec<String>,
 }
 
 /// A track of `[review]` `path`: its Live instance and its name.
@@ -2502,6 +2507,7 @@ folder = '{}'
             ],
             backing: None,
             hall: None,
+            unheard: Vec::new(),
         };
         assert_eq!(review(""), Some(plain.clone()));
         assert_eq!(plain.tap(), Some(1));
@@ -2515,10 +2521,12 @@ folder = '{}'
             (other.keep_days, other.max_gb, other.min_free_gb),
             (30, 5, 0)
         );
-        let named = review("services = [\"sat 18:30\"]\nbacking = \"BACKING\"").unwrap();
+        let named = "services = [\"sat 18:30\"]\nbacking = \"BACKING\"\nunheard = [\"AIR\"]";
+        let named = review(named).unwrap();
         let saturday = ServiceTime::new(Weekday::Saturday, 18, 30);
         assert_eq!(named.services, [saturday]);
         assert_eq!(named.backing.as_deref(), Some("BACKING"));
+        assert_eq!(named.unheard, ["AIR"]);
         assert_eq!(review("services = []").unwrap().services, []);
     }
 

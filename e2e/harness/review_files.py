@@ -43,7 +43,12 @@ STRIPS = (
     ("BACKING", "band"),
     ("REVERB", "band"),
     ("PA", "master"),
+    # Nobody hears these two on a recording: one goes to the stream alone,
+    # the other is a speaker's.
+    ("REVERB STREAM", "band"),
+    ("HAND 1", "master"),
 )
+UNHEARD = "REVERB STREAM"
 # The mics: their level at the input over the day, tenths of LUFS, and by
 # how much it misses the target.
 MICS = (
@@ -66,6 +71,7 @@ folder = "{folder}"
 min_free_gb = 0
 services = ["sun 10:00"]
 backing = "BACKING"
+unheard = ["{unheard}"]
 """
 
 
@@ -73,8 +79,9 @@ def config(data, hall=False):
     """The hub's ``[review]`` table on the recordings in ``data``; ``hall``:
     they can be played in the hall too (#344)."""
     path = ", ".join(f'{{ instance = "{i}", track = "{t}" }}' for i, t in PATH)
-    text = CONFIG.format(path=path, folder=os.path.join(data, "review"))
-    return text + (f'hall = "{HALL}"\n' if hall else "")
+    text = CONFIG.format(path=path, folder=os.path.join(data, "review"), unheard=UNHEARD)
+    return text + (f'hall = "{HALL}"
+' if hall else "")
 
 
 def volume(db):
@@ -221,6 +228,9 @@ def river(started_ms):
         {"t": 150_000, "c": [{"strip": vox_5, "p": "mute", "v": True, "by": "page 4"}]},
         {"t": 160_000, "c": [{"strip": vox_5, "p": "mute", "v": False, "by": "page 4"}]},
         *_way("VOX 2", 169_000, -8, -3, "page 4"),
+        # A hand on what nobody hears.
+        *_way("HAND 1", 90_000, 0, -9, "page 4"),
+        *_way("REVERB STREAM", 91_000, 0, -9, "page 4"),
         # The hall: the PA 6 dB down from 1:00 to 1:10, the band's mix muted
         # from 3:00 to 3:10.
         *_path(60_000, "PA", "volume", volume(-6)),

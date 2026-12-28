@@ -188,6 +188,17 @@ impl Sound {
         });
     }
 
+    /// Plays from `t`, in the press itself.
+    pub fn play_from(self, t: u64) {
+        self.seek(t);
+        let plays = self
+            .inner
+            .try_with_value(|inner| inner.as_ref().is_some_and(Inner::plays));
+        if plays == Some(false) {
+            self.toggle();
+        }
+    }
+
     /// As loud as it was in the hall at the player's place.
     pub fn follow(self) {
         let now = self.now();

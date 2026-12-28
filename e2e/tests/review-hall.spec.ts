@@ -15,7 +15,7 @@ import {
   until,
   volume,
 } from "./support/live";
-import { db, openRiver, reviewedLayout, seek, songOpen, timeOf } from "./support/review";
+import { db, openRiver, reviewedLayout, seek, showAll, songOpen, timeOf } from "./support/review";
 
 // A recording played in the hall (#344; the owner's approved mockup
 // docs/mockups/review-pa-v1.html): the PA key of the review's page, the real
@@ -34,6 +34,7 @@ test.beforeAll(async () => {
   await harness("/hub/review", { on: true, hall: true });
   await harness("/hub/layout", { layout: reviewedLayout({ kind: "return", name: "PA" }) });
   await until(servedLayout, (l) => JSON.stringify(l).includes("REVIEWED"), "the hub serving the recordings' strips");
+  await showAll();
   live = await LiveClient.open();
   await until(() => live.playInHall(), (hall) => hall.mine, "a hall that is known to be quiet", 20_000);
   await live.leaveHall();
@@ -113,6 +114,9 @@ test("PA plays the open song in the hall instead of here, from where it is", asy
   await seek(page, 30);
   await until(plays, (s) => s >= 29 && s < 36, "the hall at 0:30");
   await expect(page.getByTestId("time")).toHaveText(/^0:3\d$/);
+  // The overview's too: a tap on a line plays from where its change begins.
+  await page.getByTestId("change").filter({ hasText: "BACKING" }).locator("em").click();
+  await until(plays, (s) => s >= 100 && s < 107, "the hall at 1:41");
   await page.getByTestId("play").click();
   await until(plays, (s) => s < 0, "a pause in the hall");
   await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "false");

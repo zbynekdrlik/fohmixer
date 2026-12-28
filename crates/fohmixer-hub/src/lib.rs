@@ -235,6 +235,8 @@ pub struct HubInner {
     pub lufs_history: lufs_history::LufsHistory,
     /// What is kept of the mics' input trims (#319).
     pub trims: trims::TrimStore,
+    /// What the review's page leaves out (#344).
+    pub review_view: Arc<review::view::ViewStore>,
     /// The per-control UI usage log (#291, `<data>/usage/`): the pages'
     /// uses, `POST /api/ui-usage`, and their summary.
     pub usage: usage::UsageLog,
@@ -588,6 +590,7 @@ impl Hub {
         let login = HubLogin::open(&config.data_dir, &events);
         let lufs_history = lufs_history::LufsHistory::start(&config.data_dir, events.clone())
             .context("starting the LUFS history")?;
+        let review_view = Arc::new(review::view::ViewStore::open(&config.data_dir));
         let trims =
             trims::TrimStore::start(&config.data_dir).context("starting the trims' store")?;
         let usage =
@@ -953,6 +956,7 @@ impl Hub {
             events,
             lufs_history,
             trims,
+            review_view,
             usage,
             companion,
             companion_task: Mutex::new(companion_task),

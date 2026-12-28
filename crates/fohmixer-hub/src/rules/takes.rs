@@ -34,7 +34,12 @@
 //! - **A take that ends by itself** while the song goes on is said once,
 //!   with what Live showed then ([`cause_of`]), and not started again.
 //!
-//! The rule fires, stops and names; it creates and deletes nothing.
+//! - **The helper tracks are armed only while the switch is on** (#347): the
+//!   rule makes each one's arm the switch's when the switch changes and when
+//!   its arm is first heard ([`Takes::arms`]), a take that runs first ends. A
+//!   change by hand after that stays, and is said.
+//!
+//! The rule arms, fires, stops and names; it creates and deletes nothing.
 
 use std::collections::BTreeSet;
 
@@ -72,6 +77,9 @@ pub const CHECK_MS: u64 = 200;
 pub const STOPS: u32 = 3;
 /// How many filled slots in a row a fire passes over.
 pub const FIRES: u32 = 3;
+/// How often in a row a helper's arm is asked for, and the wait between.
+pub const ARMS: u32 = 3;
+pub const ARM_MS: u64 = 1000;
 /// How long after a halt ([`Act::Halt`]) Live still plays by the fire's own
 /// start (a stop heard ends it at once), and how long a start after a stop
 /// waits for the answer of the fire before it: Live's longest answer.
@@ -89,6 +97,9 @@ pub enum Act {
     Look { run: u64, after_ms: u64 },
     /// Read the helper tracks after `after_ms` ([`Takes::checked`]).
     Check { after_ms: u64 },
+    /// Arm these helpers (their place in the list, their track's index), or
+    /// disarm them ([`Takes::armed`]).
+    Arm { on: bool, tracks: Vec<(usize, u32)> },
     /// Name the clip in the slot.
     Name { track: u32, slot: u32, name: String },
     /// Stop Live: a fire started it.
@@ -165,6 +176,9 @@ impl Takes {
                     vocal: vocal.clone(),
                     track: Err("the track list is not read yet".to_string()),
                     arm: None,
+                    owed: true,
+                    asked: None,
+                    fails: 0,
                     input: None,
                     empty: None,
                     due: true,
@@ -230,6 +244,9 @@ impl Takes {
                 helper.due = true;
             }
             helper.arm = None;
+            helper.owed = true;
+            helper.asked = None;
+            helper.fails = 0;
             if track.is_err() && helper.take.take().is_some() {
                 gone.push(helper.name.clone());
                 helper.lost = Some("the track went from the list".to_string());
@@ -252,7 +269,92 @@ impl Takes {
         if let Some(helper) = self.helpers.get_mut(helper) {
             helper.arm = Some(arm);
         }
-        self.judge()
+        let mut acts = self.arms();
+        acts.extend(self.judge());
+        acts
+    }
+
+    /// Whether the takes are switched on.
+    fn on(&self) -> bool {
+        self.switch == Some(Ok(false))
+    }
+
+    /// The helpers whose arm is still to be made the switch's, and can be
+    /// now. Nothing while the switch is not known.
+    fn arms(&mut self) -> Vec<Act> {
+        let Some(Ok(muted)) = self.switch else {
+            return Vec::new();
+        };
+        let on = !muted;
+        let tracks: Vec<(usize, u32)> = self
+            .helpers
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, helper)| Some((i, helper.arm_due(on)?)))
+            .collect();
+        if tracks.is_empty() {
+            return Vec::new();
+        }
+        let names: Vec<&str> = tracks
+            .iter()
+            .map(|(i, _)| self.helpers[*i].name.as_str())
+            .collect();
+        let told = log(json!({"step": "arm", "on": on, "tracks": names}));
+        vec![Act::Arm { on, tracks }, told]
+    }
+
+    /// The answer of an [`Act::Arm`] asked at `epoch`: for each of its
+    /// `tracks` the arm read back, or why it was refused. One that is not
+    /// `on` is asked for again a while later, [`ARMS`] times in a row.
+    pub fn armed(
+        &mut self,
+        on: bool,
+        epoch: u64,
+        tracks: &[(usize, u32)],
+        answers: &[Result<bool, String>],
+    ) -> Vec<Act> {
+        if epoch != self.epoch {
+            // The tracks moved: their arms are heard and asked for afresh.
+            return Vec::new();
+        }
+        let mut failed = Vec::new();
+        let mut again = false;
+        for ((i, _), answer) in tracks.iter().zip(answers) {
+            let Some(helper) = self.helpers.get_mut(*i) else {
+                continue;
+            };
+            let why = match answer {
+                Ok(arm) if *arm == on => {
+                    helper.arm = Some(Ok(on));
+                    helper.fails = 0;
+                    None
+                }
+                Ok(_) => Some("Live left it as it was".to_string()),
+                Err(why) => Some(why.clone()),
+            };
+            if helper.asked != Some(on) {
+                // The switch changed meanwhile: the later answer counts.
+                continue;
+            }
+            helper.asked = None;
+            if let Some(why) = why {
+                helper.fails += 1;
+                helper.owed = helper.fails < ARMS;
+                again |= helper.owed;
+                failed.push(json!({"track": helper.name, "why": why}));
+            }
+        }
+        let mut acts = Vec::new();
+        if !failed.is_empty() {
+            acts.push(warn(
+                json!({"step": "arm_refused", "on": on, "tracks": failed, "again": again}),
+            ));
+        }
+        if again {
+            acts.push(Act::Check { after_ms: ARM_MS });
+        }
+        acts.extend(self.judge());
+        acts
     }
 
     /// The switch track's `mute` heard, or why it cannot be. Switched on, the
@@ -264,16 +366,21 @@ impl Takes {
             return Vec::new();
         }
         let on = muted == Some(Ok(false));
+        let known = matches!(muted, Some(Ok(_)));
         let error = muted.as_ref().and_then(|m| m.as_ref().err()).cloned();
         self.switch = muted;
         let mut acts = vec![Act::Log {
             warn: error.is_some(),
             fields: json!({"step": "switch", "on": on, "error": error}),
         }];
+        for helper in &mut self.helpers {
+            helper.due |= on;
+            // A switch that is not heard any more changes no arm.
+            helper.owed |= known;
+            helper.fails = 0;
+        }
+        acts.extend(self.arms());
         if on {
-            for helper in &mut self.helpers {
-                helper.due = true;
-            }
             acts.push(Act::Check { after_ms: 0 });
         }
         acts.extend(self.judge());
@@ -411,7 +518,7 @@ impl Takes {
             .as_ref()
             .ok_or("the song map is not read yet".to_string())?;
         let song = song_at(songs, pos).ok_or("no song at the playhead".to_string())?;
-        let ready: Vec<Ready> = self.helpers.iter().map(Helper::ready).collect();
+        let ready: Vec<Ready> = self.helpers.iter().map(|h| h.ready(true)).collect();
         if ready.contains(&Ready::Unknown) {
             return Err("the helper tracks are not read yet".into());
         }
@@ -423,10 +530,11 @@ impl Takes {
 
     /// Every helper track's problem in words.
     fn words(&self) -> String {
+        let on = self.on();
         let words: Vec<String> = self
             .helpers
             .iter()
-            .filter_map(|h| Some(format!("{}: {}", h.name, h.problem()?)))
+            .filter_map(|h| Some(format!("{}: {}", h.name, h.problem(on)?)))
             .collect();
         words.join("; ")
     }
@@ -482,7 +590,7 @@ impl Takes {
     /// next empty slot fired; the takes that ran are closed (the fire ends
     /// them; a track that gets none is stopped).
     fn fire(&mut self, song: Song, pos: f64, why: &str) -> Vec<Act> {
-        let problems: Vec<Option<String>> = self.helpers.iter().map(Helper::problem).collect();
+        let problems: Vec<Option<String>> = self.helpers.iter().map(|h| h.problem(true)).collect();
         let mut stops = Vec::new();
         for (helper, problem) in self.helpers.iter_mut().zip(&problems) {
             if problem.is_some()
@@ -896,9 +1004,10 @@ impl Takes {
             .collect();
         let problems = self.words();
         acts.push(Act::Log {
-            warn: !problems.is_empty() && self.switch == Some(Ok(false)),
+            warn: !problems.is_empty() && self.on(),
             fields: json!({"step": "checked", "empty": free, "problems": problems}),
         });
+        acts.extend(self.arms());
         acts.extend(self.judge());
         acts
     }
@@ -925,7 +1034,7 @@ impl Takes {
                     problem: match (&h.take, &self.run) {
                         (Some(_), _) => None,
                         (None, Some(_)) => h.lost.clone(),
-                        (None, None) => h.problem(),
+                        (None, None) => h.problem(self.on()),
                     },
                 })
                 .collect(),

@@ -63,6 +63,7 @@ pub const API_PATHS: &[&str] = &[
     review::HISTORY,
     review::SOUND,
     review::LOOKS,
+    review::VIEW,
     "/ws",
     "/ws/audio",
 ];
@@ -83,9 +84,12 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
             Some(RouteAccess::EngineerOnly)
         }
         // The recordings of the band's mix (#320), to read.
-        review::DAYS | review::SONGS | review::HISTORY | review::SOUND | review::LOOKS => {
-            Some(RouteAccess::EngineerOnly)
-        }
+        review::DAYS
+        | review::SONGS
+        | review::HISTORY
+        | review::SOUND
+        | review::LOOKS
+        | review::VIEW => Some(RouteAccess::EngineerOnly),
         "/api/scene" | "/api/mbc/stream-proof" | happening::PATH => Some(RouteAccess::Automation),
         _ => None,
     }

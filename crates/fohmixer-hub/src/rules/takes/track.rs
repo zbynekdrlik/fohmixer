@@ -67,6 +67,12 @@ pub(super) struct Helper {
     pub(super) track: Result<u32, String>,
     /// Its `arm`; none until heard.
     pub(super) arm: Option<Result<bool, String>>,
+    /// Whether its arm is still to be made the switch's (#347).
+    pub(super) owed: bool,
+    /// The arm asked of Live whose answer has not come, and how often in a
+    /// row it failed.
+    pub(super) asked: Option<bool>,
+    pub(super) fails: u32,
     /// Whether its input is the vocal track's; none until read.
     pub(super) input: Option<Result<(), String>>,
     /// Its empty slots; none until read.
@@ -81,14 +87,16 @@ pub(super) struct Helper {
 }
 
 impl Helper {
-    pub(super) fn ready(&self) -> Ready {
+    /// `on`: whether the takes are switched on; only then its arm counts.
+    pub(super) fn ready(&self, on: bool) -> Ready {
         if let Err(why) = &self.track {
             return Ready::No(why.clone());
         }
         match (&self.arm, &self.input) {
             (None, _) | (_, None) => Ready::Unknown,
             (Some(Err(why)), _) | (_, Some(Err(why))) => Ready::No(why.clone()),
-            (Some(Ok(false)), _) => Ready::No("not armed".to_string()),
+            (Some(Ok(false)), _) if on && self.asked == Some(true) => Ready::Unknown,
+            (Some(Ok(false)), _) if on => Ready::No("not armed".to_string()),
             _ => match &self.empty {
                 None => Ready::Unknown,
                 Some(empty) if empty.is_empty() => Ready::No("no empty slot".to_string()),
@@ -98,11 +106,29 @@ impl Helper {
     }
 
     /// Why it cannot record, where that is known.
-    pub(super) fn problem(&self) -> Option<String> {
-        match self.ready() {
+    pub(super) fn problem(&self, on: bool) -> Option<String> {
+        match self.ready(on) {
             Ready::No(why) => Some(why),
             Ready::Yes | Ready::Unknown => None,
         }
+    }
+
+    /// The arm Live is still to be asked for so that it is `on`; none when
+    /// it is that already, is not known, or a take is not over yet: a track
+    /// disarmed in a take would end it.
+    pub(super) fn arm_due(&mut self, on: bool) -> Option<u32> {
+        let (true, Ok(track), Some(Ok(armed))) = (self.owed, &self.track, &self.arm) else {
+            return None;
+        };
+        if !on && (self.take.is_some() || self.stops > 0) {
+            return None;
+        }
+        self.owed = false;
+        if self.asked.unwrap_or(*armed) == on {
+            return None;
+        }
+        self.asked = Some(on);
+        Some(*track)
     }
 
     /// Its next empty slot, taken for a fire.
