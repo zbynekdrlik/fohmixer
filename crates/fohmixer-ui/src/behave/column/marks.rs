@@ -296,6 +296,9 @@ mod tests {
         );
         let state = tuning(vec![on(), off, bad.clone()]);
         assert_eq!(tune_row(&state), ("F · 1 !".to_string(), Tone::Warn, false));
+        // Every singer off by hand: nobody waits.
+        let state = tuning(vec![singer(TrackState::Dry, true, true)]);
+        assert_eq!(tune_row(&state).0, "F · 1 off");
         // None tunes, and one is not right: it waits for its key.
         let mut state = tuning(vec![bad.clone()]);
         assert_eq!(tune_row(&state).0, "waiting");
