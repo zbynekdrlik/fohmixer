@@ -28,13 +28,13 @@ $script:BundleFiles = @('VERSION', 'fohmixer-hub.exe', 'fohmixer-tray.exe', 'THI
     'FohmixerTasks.ps1', 'FohmixerTables.ps1', 'FohmixerMbc.ps1', 'FohmixerHeld.ps1', 'Start-FohmixerHub.ps1', 'Stop-FohmixerHub.ps1', 'mbc-frame.json',
     'FohMixer/__init__.py', 'FohMixer/Config.py', 'FohMixer/version.py',
     'live-device/FohMixer LUFS.amxd', 'live-device/FohMixer Meter.amxd', 'live-device/FohMixer Listen.amxd',
-    'live-device/FohMixer Claps.amxd')
-# The Max for Live devices (#151; #210 added Listen, #220 Claps): the bundle's live-device\ folder, built by
+    'live-device/FohMixer Claps.amxd', 'live-device/FohMixer Pilot.amxd')
+# The Max for Live devices (#151; #210 added Listen, #220 Claps, #289 Pilot): the bundle's live-device\ folder, built by
 # live-device/FohMixer-LUFS/build_amxd.py (never committed), installed into
 # each Live user's User Library at Presets\Audio Effects\Max Audio Effect, the
 # MIDI effects (#220: FohMixer Claps) at Presets\MIDI Effects\Max MIDI Effect.
 $script:DeviceDir = 'live-device'
-$script:Devices = @('FohMixer LUFS.amxd', 'FohMixer Meter.amxd', 'FohMixer Listen.amxd', 'FohMixer Claps.amxd')
+$script:Devices = @('FohMixer LUFS.amxd', 'FohMixer Meter.amxd', 'FohMixer Listen.amxd', 'FohMixer Claps.amxd', 'FohMixer Pilot.amxd')
 $script:DevicePresets = 'Presets\Audio Effects\Max Audio Effect'
 $script:MidiDevices = @('FohMixer Claps.amxd')
 $script:MidiDevicePresets = 'Presets\MIDI Effects\Max MIDI Effect'
