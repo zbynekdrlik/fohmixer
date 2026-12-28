@@ -201,9 +201,10 @@ impl Fold {
     }
 
     /// What was open is done with at `now`: a page was chosen, ARRANGE was
-    /// turned, or the phone's column closed. A choice of its own, as a tap on
-    /// MORE: a rule that another finger holds meanwhile goes on out of sight
-    /// and acts as it would.
+    /// turned, the phone's column closed, or a finger touched beside the
+    /// rules (`down`). A page and a tap on MORE are choices of their own: a
+    /// rule that another finger holds meanwhile goes on out of sight and acts
+    /// as it would.
     pub fn close(&mut self, now: f64) {
         if self.opened != Opened::Nothing {
             self.opened = Opened::Nothing;
