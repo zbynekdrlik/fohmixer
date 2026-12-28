@@ -2807,6 +2807,18 @@ fn the_happening_message_says_what_goes_on_since_when() {
 }
 
 #[test]
+fn the_halls_messages_carry_their_words_beside_the_type() {
+    let ask = ClientMsg::Hall(HallAsk::Place { at_ms: 4_200 });
+    let json = serde_json::to_value(&ask).unwrap();
+    assert_eq!(json, json!({"type": "hall", "ask": "place", "at_ms": 4200}));
+    assert_eq!(serde_json::from_value::<ClientMsg>(json).unwrap(), ask);
+    let told = ServerMsg::Hall(HallState::default());
+    let json = serde_json::to_value(&told).unwrap();
+    assert_eq!(json, json!({"type": "hall", "phase": "off", "at_ms": 0}));
+    assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), told);
+}
+
+#[test]
 fn an_older_hubs_lufs_status_reads_with_no_history() {
     let status: LufsStatus = serde_json::from_value(json!({"strips": []})).unwrap();
     assert_eq!(status.history, LufsHistoryStatus::default());

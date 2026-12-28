@@ -9,9 +9,9 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AudioContext, GainNode, HtmlAudioElement, HtmlMediaElement, MediaError};
 
-use crate::behave::review::heard::Heard;
 use crate::behave::review::show;
 use crate::dom;
+use fohmixer_proto::review::heard::Heard;
 
 /// How fast the gain follows, seconds: a mute without a click.
 const FOLLOW_S: f64 = 0.015;

@@ -4,7 +4,6 @@
 //! recording's own history (`fohmixer_proto::review::history::History`) and
 //! one time, the player's.
 //!
-//! - `heard`: how loud the recording is played, so it sounds as in the hall.
 //! - `moves`: the engineer's and the rules' moves of the faders, and who set
 //!   a fader last.
 //! - `causes`: the three cards: the mics, the backing tracks, the faders.
@@ -16,7 +15,6 @@
 
 pub mod asks;
 pub mod causes;
-pub mod heard;
 pub mod moves;
 pub mod scrub;
 pub mod show;

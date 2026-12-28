@@ -65,6 +65,7 @@ pub fn days(dir: &Path, zone: &TimeZone) -> io::Result<ReviewDays> {
     days.dedup();
     Ok(ReviewDays {
         days: days.iter().rev().map(Date::to_string).collect(),
+        hall: false,
     })
 }
 

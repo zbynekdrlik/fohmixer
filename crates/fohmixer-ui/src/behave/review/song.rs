@@ -8,11 +8,11 @@ use fohmixer_proto::review::history::History;
 use fohmixer_proto::review::reads::{ReviewLook, ReviewLooks, ReviewSongs, ReviewTake};
 
 use super::causes::{self, Card};
-use super::heard::Heard;
 use super::moves::{Move, Setters, moves};
 use super::{show, strips};
 use crate::behave::fader::VolumeLaw;
 use crate::behave::lufs::point_key;
+use fohmixer_proto::review::heard::Heard;
 
 /// An open song.
 #[derive(Debug, Clone, PartialEq)]

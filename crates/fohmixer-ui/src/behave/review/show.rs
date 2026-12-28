@@ -5,8 +5,8 @@ use fohmixer_proto::review::history::History;
 use fohmixer_proto::review::position;
 use fohmixer_proto::review::reads::{DayPart, ReviewTake};
 
-use super::heard::Heard;
 use crate::behave::lufs_history::{SECOND_MS, day_name, day_of, hh_mm, hh_mm_ss};
+use fohmixer_proto::review::heard::Heard;
 
 /// The wave's bars.
 pub const BARS: usize = 150;
