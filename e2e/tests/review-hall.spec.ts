@@ -279,8 +279,15 @@ test("the mixer says while it plays, whoever plays it", async ({ page }) => {
   const tops = () => keys.evaluateAll((all) => all.map((k) => Math.round(k.getBoundingClientRect().top)));
   await expect(foot.getByTestId("now-line")).toHaveCount(1);
   await expect(line).toHaveCount(0);
-  const still = await tops();
-  expect(still.length).toBeGreaterThan(8);
+  // The column gives the stage's picture its room a moment after a resize:
+  // the keys stand once two reads a quarter of a second apart are the same.
+  let still: number[] = [];
+  const stands = async () => {
+    const before = still;
+    still = await tops();
+    return still.length > 8 && still.join() === before.join();
+  };
+  await expect.poll(stands, { intervals: [250] }).toBe(true);
   const file = await live.playInHall();
   expect(file.mine).toBe(true);
   // Loaded is not played.
@@ -300,7 +307,7 @@ test("the mixer says while it plays, whoever plays it", async ({ page }) => {
   await page.setViewportSize({ width: 1194, height: 834 });
   await live.leaveHall();
   await expect(line).toHaveCount(0);
-  expect(await tops()).toEqual(still);
+  await expect.poll(tops).toEqual(still);
 });
 
 for (const [what, width, height] of [
