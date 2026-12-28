@@ -6,8 +6,10 @@
 //! layer over the surface that takes no touch; `scenes.css`). The texts and
 //! the flash's decision are `behave::scenes`. Under the scene's line the one
 //! of what goes on (#334, the owner's approved mockup
-//! `docs/mockups/happening-v1.html`): `now speech · HH:MM`.
+//! `docs/mockups/happening-v1.html`): `now speech · HH:MM`; between them,
+//! while it does, that the review plays a recording in the hall (#344).
 
+use fohmixer_proto::review::hall::{HallPhase, HallState};
 use leptos::prelude::*;
 
 use crate::behave::scenes::{foot_text, now_text};
@@ -40,6 +42,26 @@ pub fn SceneLine() -> impl IntoView {
                     </div>
                 }
             })
+    }
+}
+
+/// The foot's line while a recording sounds in the hall (#344), whichever
+/// page plays it there.
+#[component]
+pub fn HallLine() -> impl IntoView {
+    let store = expect_context::<LiveStore>();
+    let sounds = Memo::new(move |_| {
+        let phase = |hall: &Option<HallState>| hall.as_ref().map(|hall| hall.phase);
+        store.hall.try_with(phase).flatten() == Some(HallPhase::Playing)
+    });
+    move || {
+        sounds.try_get().unwrap_or(false).then(|| {
+            view! {
+                <div class="scene-line hall-line" data-testid="hall-line">
+                    "review plays in PA"
+                </div>
+            }
+        })
     }
 }
 

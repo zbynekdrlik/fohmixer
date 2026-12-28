@@ -12,9 +12,11 @@
 //! - `song`: an open song, all of the above made once.
 //! - `scrub`: the finger on the wave.
 //! - `asks`: the page's questions to the hub and its answers.
+//! - `hall`: the PA key, the recording played in the hall (#344).
 
 pub mod asks;
 pub mod causes;
+pub mod hall;
 pub mod moves;
 pub mod scrub;
 pub mod show;

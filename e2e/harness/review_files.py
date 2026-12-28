@@ -54,6 +54,9 @@ MICS = (
     ("VOX 5", -308, 6),
 )
 GOAL = -25
+# The master Live's track a recording is played from in the hall (#344), on
+# the site ``hall`` (``sim/fixtures/hall-site.json``).
+HALL = "Hall Play"
 CONFIG = """[review]
 instance = "band"
 track = "BAND MIX"
@@ -66,10 +69,12 @@ backing = "BACKING"
 """
 
 
-def config(data):
-    """The hub's ``[review]`` table on the recordings in ``data``."""
+def config(data, hall=False):
+    """The hub's ``[review]`` table on the recordings in ``data``; ``hall``:
+    they can be played in the hall too (#344)."""
     path = ", ".join(f'{{ instance = "{i}", track = "{t}" }}' for i, t in PATH)
-    return CONFIG.format(path=path, folder=os.path.join(data, "review"))
+    text = CONFIG.format(path=path, folder=os.path.join(data, "review"))
+    return text + (f'hall = "{HALL}"\n' if hall else "")
 
 
 def volume(db):

@@ -1,23 +1,27 @@
-//! The player: play, the song's name, the bar and the time, and the wave
-//! with the faders' moves over it, which a finger seeks on.
+//! The player: play, the PA key, the song's name, the bar and the time, and
+//! the wave with the faders' moves over it, which a finger seeks on.
 
 use std::sync::Arc;
 
+use fohmixer_proto::review::reads::ReviewTake;
 use leptos::html;
 use leptos::prelude::*;
 
-use super::sound::Sound;
+use super::hall::Hall;
+use crate::behave::review::hall::Pa;
 use crate::behave::review::moves::By;
 use crate::behave::review::scrub::Scrub;
 use crate::behave::review::show;
 use crate::behave::review::song::Song;
 use crate::dom;
 
-/// `scrub`: the moment under a finger that drags along the wave.
+/// `pa`: the page has its PA key; `scrub`: the moment under a finger that
+/// drags along the wave.
 #[component]
 pub fn Player(
     song: Arc<Song>,
-    sound: Sound,
+    hall: Hall,
+    pa: RwSignal<bool>,
     at: Memo<u64>,
     scrub: RwSignal<Option<u64>>,
 ) -> impl IntoView {
@@ -25,7 +29,11 @@ pub fn Player(
     let clock_s = song.take.clock_s;
     let title = song.take.song.title();
     let t = move || at.try_get().unwrap_or(0);
-    let playing = move || sound.playing.try_get().unwrap_or(false);
+    let playing = move || {
+        let plays = |pa: &Pa| pa.on().then(|| pa.plays());
+        let there = hall.pa.try_with(plays).flatten();
+        there.unwrap_or_else(|| hall.sound.playing.try_get().unwrap_or(false))
+    };
     let label = move || if playing() { "Pause" } else { "Play" };
     let shape = move || {
         if playing() {
@@ -38,8 +46,24 @@ pub fn Player(
     let time = Memo::new(move |_| show::length(t()));
     let of = song.clone();
     let bar = Memo::new(move |_| show::bar_text(show::bar(&of.history, t())));
+    let sounds = move || hall.pa.try_with(Pa::sounds);
+    let take = song.take.clone();
+    let key = move || {
+        let there = pa.try_get().unwrap_or(false);
+        there.then(|| view! { <PaKey hall=hall take=take.clone() /> })
+    };
+    let said = move || {
+        let words = hall.pa.try_with(|pa| pa.said().map(str::to_string));
+        words.flatten().map(|words| {
+            view! { <p class="rv-note said" data-testid="pa-said">{words}</p> }
+        })
+    };
+    // In the hall nothing of it is heard, so nothing is wrong with it.
     let trouble = move || {
-        sound.trouble.try_get().flatten().map(|why| {
+        if hall.on() {
+            return None;
+        }
+        hall.sound.trouble.try_get().flatten().map(|why| {
             view! { <p class="rv-note" data-testid="sound-trouble">{why}</p> }
         })
     };
@@ -54,15 +78,20 @@ pub fn Player(
                     data-testid="play"
                     data-playing=move || playing().to_string()
                     aria-label=label
-                    on:click=move |_| sound.toggle()
+                    on:click=move |_| hall.toggle()
                 >
                     <svg viewBox="0 0 24 24" width="26" height="26">
                         <path fill="currentColor" d=shape></path>
                     </svg>
                 </button>
+                {key}
                 <div class="ti">
                     <b data-testid="song-title">{title}</b>
-                    <span data-testid="wall">"Band mix to the PA · " {wall}</span>
+                    <span class:hall=move || hall.on() data-testid="wall">
+                        {sounds}
+                        " · "
+                        {wall}
+                    </span>
                 </div>
                 <div class="bar">
                     <b data-testid="bar">{bar}</b>
@@ -73,20 +102,36 @@ pub fn Player(
                     <small>" / " {show::length(len_ms)}</small>
                 </div>
             </div>
-            <Wave song=song at=at scrub=scrub sound=sound />
+            <Wave song=song at=at scrub=scrub hall=hall />
+            {said}
             {missing}
             {trouble}
         </div>
     }
 }
 
+/// PA: the song in the hall instead of here, and back.
 #[component]
-fn Wave(
-    song: Arc<Song>,
-    at: Memo<u64>,
-    scrub: RwSignal<Option<u64>>,
-    sound: Sound,
-) -> impl IntoView {
+fn PaKey(hall: Hall, take: ReviewTake) -> impl IntoView {
+    let refused = move || hall.pa.try_with(Pa::refused).unwrap_or(false);
+    view! {
+        <button
+            type="button"
+            class="pakey"
+            class:on=move || hall.on()
+            class:no=refused
+            data-testid="pa-key"
+            aria-label="Play in the hall"
+            aria-pressed=move || hall.on().to_string()
+            on:click=move |_| hall.press(&take)
+        >
+            "PA"
+        </button>
+    }
+}
+
+#[component]
+fn Wave(song: Arc<Song>, at: Memo<u64>, scrub: RwSignal<Option<u64>>, hall: Hall) -> impl IntoView {
     let len_ms = song.take.len_ms;
     let root = NodeRef::<html::Div>::new();
     let finger = StoredValue::new(Scrub::default());
@@ -119,7 +164,7 @@ fn Wave(
         let x = f64::from(ev.client_x());
         let there = finger.try_update_value(|f| f.up(ev.pointer_id(), x));
         if let Some(t) = there.flatten().and_then(place) {
-            sound.seek(t);
+            hall.seek(t);
             let _ = scrub.try_set(None);
         }
     };

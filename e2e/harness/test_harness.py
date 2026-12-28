@@ -212,13 +212,18 @@ class HarnessTest(unittest.TestCase):
             self.assertEqual((status, told["review"], len(told["days"])), (200, True, 2))
             with open(config, encoding="utf-8") as f:
                 self.assertEqual(f.read(), whole + review_files.config(self.data))
+            # #344: the hall comes with what tells whether it is quiet.
+            self.post("/hub/review", {"on": True, "hall": True})
+            with open(config, encoding="utf-8") as f:
+                hall = review_files.config(self.data, True)
+                self.assertEqual(f.read(), whole + hall + harness.HAPPENING_TABLE)
             with self.assertRaises(harness.BadRequest):
                 self.post("/hub/review", {})
         finally:
             told = self.post("/hub/review", {"on": False})
             self.harness.hub = None
         self.assertEqual(told, (200, {"review": False, "days": []}))
-        self.assertEqual(wrote, [True, False])
+        self.assertEqual(wrote, [True, True, False])
         with open(config, encoding="utf-8") as f:
             self.assertEqual(f.read(), whole)
         self.assertEqual(self.post("/hub/review", {"on": True})[0], 404, "no hub in this test")
@@ -692,6 +697,13 @@ class HarnessTest(unittest.TestCase):
             names = [t["name"] for t in json.load(f)["tracks"]]
         wanted = [takes["switch"], *(name for p in takes["pairs"] for name in p.values())]
         self.assertEqual(sorted(wanted), sorted(names))
+
+    def test_the_halls_track_is_one_of_the_hall_site(self):
+        # #344: else the hub has nowhere to put a recording.
+        review = tomllib.loads(review_files.config("/data", True))["review"]
+        with open(harness.SITES["hall"], encoding="utf-8") as f:
+            names = [t["name"] for t in json.load(f)["tracks"]]
+        self.assertEqual(names.count(review["hall"]), 1)
 
     def test_the_happening_table_comes_last(self):
         # #334.

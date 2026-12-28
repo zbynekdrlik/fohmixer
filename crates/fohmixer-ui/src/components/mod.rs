@@ -37,7 +37,7 @@ pub mod strip;
 mod trim_change;
 
 use fohmixer_proto::client::set_key;
-use fohmixer_proto::layout::{Control, MeterSource};
+use fohmixer_proto::layout::{Control, Layout, MeterSource};
 use leptos::html;
 use leptos::prelude::*;
 use wstack_look::finger::{Down, Pointer, Start};
@@ -69,6 +69,17 @@ pub struct Settings {
     pub meter_source: MeterSource,
     /// The strip faders' volume law (#63).
     pub law: VolumeLaw,
+}
+
+impl Settings {
+    /// Those of a served layout.
+    pub fn of(layout: &Layout) -> Self {
+        Self {
+            shaping: layout.config.fader_shaping.unwrap_or(true),
+            meter_source: layout.config.meter_source.unwrap_or_default(),
+            law: layout.config.fader_law.unwrap_or_default().into(),
+        }
+    }
 }
 
 /// How long a failed write shows on its control.

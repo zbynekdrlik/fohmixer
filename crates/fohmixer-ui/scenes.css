@@ -212,6 +212,11 @@
     white-space: nowrap;
 }
 
+/* A recording of the review sounds in the hall (#344). */
+.column-foot .hall-line {
+    color: #d9b24a;
+}
+
 /* What goes on (#334): its place stays while it says nothing. */
 .column-foot .now-line {
     min-height: 13px;

@@ -3,9 +3,12 @@
 //! picks a day and a song, hears the band's mix as it went to the hall and
 //! sees where every fader stood. The page only reads: it asks the hub's
 //! `/api/review/*` (GET), opens no socket and has no store that could write.
+//! With its PA key (#344, `hall`) the song plays in the hall instead; for as
+//! long as the key is on, the page has the mixer's socket and one live
+//! strip, the PA's.
 //!
-//! One clock: `at`, the player's place, or the moment under a finger that
-//! drags on the wave. The strips, the moves, the bar and the wave all read
+//! One clock: `at`, the place in the song, here or in the hall, or the
+//! moment under a finger that drags on the wave. The strips, the moves, the bar and the wave all read
 //! it, and the gain follows it. The decisions are `behave::review`.
 //!
 //! It is no mixing surface: its lists scroll and its keys are plain buttons
@@ -21,6 +24,7 @@ use leptos::html;
 use leptos::prelude::*;
 use serde::de::DeserializeOwned;
 
+use self::hall::{Hall, Now};
 use self::notes::Notes;
 use self::player::Player;
 use self::sound::Sound;
@@ -32,6 +36,7 @@ use crate::behave::review::show;
 use crate::behave::review::song::Song;
 use crate::{dom, net, raf};
 
+mod hall;
 mod notes;
 mod player;
 mod sound;
@@ -56,10 +61,14 @@ struct Shown {
     scrub: RwSignal<Option<u64>>,
     asks: StoredValue<Asks>,
     sound: Sound,
+    /// The hub can play in the hall: the page has its PA key.
+    pa: RwSignal<bool>,
+    hall: Hall,
 }
 
 impl Shown {
     fn new(session: RwSignal<Session>) -> Self {
+        let sound = Sound::new();
         Self {
             session,
             days: RwSignal::new(None),
@@ -70,7 +79,9 @@ impl Shown {
             note: RwSignal::new(None),
             scrub: RwSignal::new(None),
             asks: StoredValue::new(Asks::default()),
-            sound: Sound::new(),
+            sound,
+            pa: RwSignal::new(false),
+            hall: Hall::new(sound),
         }
     }
 
@@ -137,12 +148,16 @@ impl Shown {
         leptos::task::spawn_local(async move {
             let answer = self.ask(reads::DAYS, parsed::<ReviewDays>).await;
             if let Some(told) = self.take(nth, What::List, answer, move || self.load_days()) {
-                self.told_days(told.days);
+                self.told_days(told);
             }
         });
     }
 
-    fn told_days(self, days: Vec<String>) {
+    fn told_days(self, told: ReviewDays) {
+        let ReviewDays { days, hall } = told;
+        if self.pa.try_get_untracked() != Some(hall) {
+            let _ = self.pa.try_set(hall);
+        }
         let open = self.day.try_get_untracked().flatten();
         let first = show::first_day(&days, open.as_deref());
         let _ = self.days.try_set(Some(days));
@@ -164,7 +179,7 @@ impl Shown {
 
     /// Nothing is open: no song, no finger on its wave.
     fn shut(self) {
-        self.sound.pause();
+        self.hall.pause();
         let _ = self.scrub.try_set(None);
         let _ = self.song.try_set(None);
         let _ = self.note.try_set(None);
@@ -187,9 +202,10 @@ impl Shown {
         });
     }
 
-    /// Opens a song; one picked while another plays goes on playing.
+    /// Opens a song; one picked while another plays goes on playing, where
+    /// that one did.
     fn open_song(self, day: Arc<ReviewSongs>, take: ReviewTake) {
-        let plays = self.sound.playing.try_get_untracked() == Some(true);
+        let plays = self.hall.plays_now();
         let Some(nth) = self.asks.try_update_value(|asks| asks.song(plays)) else {
             return;
         };
@@ -216,7 +232,9 @@ impl Shown {
             };
             let song = Song::of(&day, &take, history, &looks);
             let play = self.asks.try_update_value(Asks::opened) == Some(true);
-            self.sound.open(&take.file, song.heard.clone(), play);
+            let there = self.hall.open(&take, play);
+            self.sound
+                .open(&take.file, song.heard.clone(), play && !there);
             let _ = self.song.try_set(Some(Arc::new(song)));
         });
     }
@@ -228,7 +246,7 @@ impl Shown {
         self.sound.wake();
         leptos::task::spawn_local(async move {
             let build = self.ask("/api/version", parsed::<VersionInfo>).await;
-            let plays = self.sound.playing.try_get_untracked() != Some(false);
+            let plays = self.sound.playing.try_get_untracked() != Some(false) || self.hall.on_now();
             let now = dom::wall_now();
             if let Answer::Here(build) = build
                 && net::on_build(&build.version, plays, now, net::last_reload())
@@ -238,7 +256,7 @@ impl Shown {
                 return;
             }
             if let Answer::Here(told) = self.ask(reads::DAYS, parsed::<ReviewDays>).await {
-                self.told_days(told.days);
+                self.told_days(told);
             }
             let Some(Some(day)) = self.day.try_get_untracked() else {
                 return;
@@ -260,7 +278,7 @@ fn parsed<T: DeserializeOwned>(body: &str) -> Option<T> {
 #[component]
 pub fn Review(session: RwSignal<Session>) -> impl IntoView {
     let shown = Shown::new(session);
-    let sound = shown.sound;
+    let (sound, hall) = (shown.sound, shown.hall);
     let scrub = shown.scrub;
     let place = RwSignal::new(0_u64);
     let at = Memo::new(move |_| {
@@ -270,7 +288,7 @@ pub fn Review(session: RwSignal<Session>) -> impl IntoView {
     let root = NodeRef::<html::Div>::new();
     raf::animate(root, move |_| {
         Box::new(move |_, _| {
-            let now = sound.now();
+            let now = hall.now();
             if place.try_get_untracked() != Some(now) {
                 let _ = place.try_set(now);
             }
@@ -284,14 +302,24 @@ pub fn Review(session: RwSignal<Session>) -> impl IntoView {
         }
     });
     on_cleanup(move || seen.remove());
-    let open = move || {
-        let song = shown.song.try_get().flatten()?;
-        let (strips, notes) = (song.clone(), song.clone());
-        Some(view! {
-            <Player song=song sound=sound at=at scrub=scrub />
-            <Strips song=strips at=at session=session />
-            <Notes song=notes at=at />
-        })
+    let song = shown.song;
+    let player = move || {
+        let song = song.try_get().flatten()?;
+        Some(view! { <Player song=song hall=hall pa=shown.pa at=at scrub=scrub /> })
+    };
+    let strips = move || {
+        let song = song.try_get().flatten()?;
+        Some(view! { <Strips song=song at=at session=session /> })
+    };
+    // It outlives the song: with it goes the page's hold on the hall.
+    let key_on = Memo::new(move |_| hall.on());
+    let now = move || {
+        let on = key_on.try_get().unwrap_or(false);
+        on.then(|| view! { <Now hall=hall session=session /> })
+    };
+    let notes = move || {
+        let song = song.try_get().flatten()?;
+        Some(view! { <Notes song=song at=at /> })
     };
     let note = move || {
         let days = shown.days.try_with(|days| days.as_ref().map(Vec::len));
@@ -306,7 +334,9 @@ pub fn Review(session: RwSignal<Session>) -> impl IntoView {
                 <Songs shown=shown />
                 <div class="rv-main">
                     {note}
-                    {open}
+                    {player}
+                    <div class="row">{strips} {now}</div>
+                    {notes}
                 </div>
                 <span class="rv-version" data-testid="version">{version_text()}</span>
             </div>

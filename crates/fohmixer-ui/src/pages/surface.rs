@@ -503,11 +503,7 @@ pub(crate) struct Head {
 #[component]
 fn Shell(layout: Arc<Layout>) -> impl IntoView {
     let nav = expect_context::<Nav>();
-    provide_context(Settings {
-        shaping: layout.config.fader_shaping.unwrap_or(true),
-        meter_source: layout.config.meter_source.unwrap_or_default(),
-        law: layout.config.fader_law.unwrap_or_default().into(),
-    });
+    provide_context(Settings::of(&layout));
     let page = Memo::new(move |_| nav.path.with(|p| p.first().copied()));
     let sub = Memo::new(move |_| nav.path.with(|p| p.get(1).copied()));
     let sectored = {
@@ -910,6 +906,7 @@ pub fn ColumnFoot() -> impl IntoView {
         <div class="column-foot" data-testid="column-foot">
             <crate::components::login_line::LoginLine />
             <crate::components::scene_news::SceneLine />
+            <crate::components::scene_news::HallLine />
             <crate::components::scene_news::NowLine />
             <crate::components::listen::ListenLine />
             <StatusCluster />

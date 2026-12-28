@@ -4,9 +4,14 @@ paths:
   - "crates/fohmixer-hub/src/review/**"
   - "crates/fohmixer-hub/src/router/review.rs"
   - "crates/fohmixer-hub/src/router/review/**"
+  - "crates/fohmixer-hub/src/router/hall.rs"
+  - "crates/fohmixer-hub/src/router/hall/**"
+  - "crates/fohmixer-hub/src/rules/hall.rs"
+  - "crates/fohmixer-hub/src/rules/hall/**"
   - "crates/fohmixer-hub/src/routes/review.rs"
   - "crates/fohmixer-hub/src/listen/slots.rs"
   - "crates/fohmixer-hub/src/listen/slots/**"
+  - "crates/fohmixer-hub/tests/it/hall.rs"
   - "crates/fohmixer-hub/tests/it/review.rs"
   - "crates/fohmixer-hub/tests/it/review_reads.rs"
   - "crates/fohmixer-proto/src/review.rs"
@@ -17,6 +22,7 @@ paths:
   - "crates/fohmixer-ui/src/behave/review/**"
   - "crates/fohmixer-ui/src/pages/review.rs"
   - "crates/fohmixer-ui/src/pages/review/**"
+  - "crates/fohmixer-ui/src/store/live/hall.rs"
   - "crates/fohmixer-ui/src/store/live/review.rs"
   - "e2e/harness/review_files.py"
   - "e2e/tests/review.spec.ts"
@@ -48,6 +54,17 @@ What is recorded and when is in the ticket's ROZHODNUTÉ comments of 25.12.2026 
 - **The gain is on a WebAudio node,** never the player's `volume`, which iPadOS ignores; it follows every fader and mute from the tapped track on. A way above 0 dB is played at 0 dB at its loudest place and everything else by as much lower.
 - **Ogg Opus plays on iOS and iPadOS from 18.4 on.** An older one gets a sentence that says so, no decoder of ours.
 - **Its tests** make their recordings with `e2e/harness/review_files.py` (`POST /hub/review {"on": true}`; the mockup's own service, one steady tone as the sound, so a change of what is heard is the page's gain).
+
+## In the hall (#344)
+
+The PA key of the page, the owner's approved `docs/mockups/review-pa-v1.html`: the open song from the master Live instead of from the page. Who may start it and what ends it: the module doc of `rules/hall.rs`. What is not in the code:
+
+- **The track is made by hand on the PC, once, and saved with the master set:** the name in `[review] hall`, output `Sends Only`, its send to the PA at 0 dB, no device, nothing in its first slot (the hub deletes what it finds there at every connection of that Live). A new track of Live's goes to the main output with that send closed. The key needs `[happening]` too: without it nobody can say that the hall is quiet, and the hub does not start.
+- **How Live's own clip behaves** (measured on the real set, 28.12.2026; SimLive does the same): `create_audio_clip` of a minute of WAV takes 21 ms and gives an unwarped clip whose times are seconds; a fire starts it within 30 ms and starts the set's transport; a jump is `loop_start`, then a fire (33 to 50 ms), while `start_marker` or `move_playing_pos` alone moves nothing; at the file's end the clip stops by itself and the transport runs on; Live writes an `.asd` beside the sound.
+- **The file is 32-bit float** and as loud as the day was, a fader over 0 dB included; the page's own player lowers such a song instead. At the same PA fader the song is as loud as it was then.
+- **Quiet is asked before a start only.** Our own song in the mics is music by #334's rule, so the hub does not ask again while it plays, nor for ten seconds after it. A mic with no reading counts as silent there as in that rule.
+- **The page must be heard all the time:** a page in the background, a locked iPad or a lost Wi-Fi ends the sound within about two seconds. That is meant.
+- **Its tests:** `POST /hub/review {"on": true, "hall": true}` with the master host on the site `hall`; the hub needs 8 s after its start before it calls the hall quiet.
 
 ## The files
 
@@ -81,3 +98,5 @@ The types are `fohmixer_proto::review`; read and write them through serde, never
 ## On the PC (the main session's)
 
 The proof of the design: dasio's missed and late blocks with the recording off and on over both Lives, a file of 30 minutes within 0.1 s of the clock, a fader moved and heard at the same moment, the place of a known bar against the band's Live, 🎧 on and off without a hole, `/api/status` `review` after it.
+
+Of the hall (#344), first silent (the PA's way muted): the `hall` records of a song played, paused, jumped and ended, the clip's `playing_position` after a jump against the page's time, the slot and the hub's hall folder empty afterwards, dasio's blocks over a long song; then aloud.
