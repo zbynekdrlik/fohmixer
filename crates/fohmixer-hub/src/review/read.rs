@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 
 use fohmixer_proto::layout::LufsPoint;
 use fohmixer_proto::lufs::gated;
-use fohmixer_proto::review::reads::{
-    LISTED_MS, ReviewDays, ReviewLook, ReviewMic, ReviewSongs, ReviewTake,
-};
+use fohmixer_proto::review::reads::{LISTED_MS, ReviewLook, ReviewMic, ReviewSongs, ReviewTake};
 use fohmixer_proto::review::{Recording, ReviewGaps};
 use fohmixer_proto::trim::MicLine;
 use jiff::Zoned;
@@ -56,17 +54,14 @@ fn listed(dir: &Path, zone: &TimeZone) -> io::Result<Vec<Take>> {
 }
 
 /// The days with a song, the newest first.
-pub fn days(dir: &Path, zone: &TimeZone) -> io::Result<ReviewDays> {
+pub fn days(dir: &Path, zone: &TimeZone) -> io::Result<Vec<String>> {
     let mut days: Vec<Date> = listed(dir, zone)?
         .iter()
         .map(|take| take.at.date())
         .collect();
     days.sort_unstable();
     days.dedup();
-    Ok(ReviewDays {
-        days: days.iter().rev().map(Date::to_string).collect(),
-        hall: false,
-    })
+    Ok(days.iter().rev().map(Date::to_string).collect())
 }
 
 /// The songs of `day`.

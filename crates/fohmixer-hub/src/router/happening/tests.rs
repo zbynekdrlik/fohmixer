@@ -164,6 +164,16 @@ fn a_hub_begins_with_neither_at_its_own_time() {
 }
 
 #[test]
+fn the_hall_is_quiet_once_nothing_was_heard_for_a_pauses_length() {
+    use HappeningKind::{Music, None as Neither, Speech};
+    assert_eq!(quiet(Speech, Some(60_000)), Err(HallWhy::Speech));
+    assert_eq!(quiet(Music, Some(60_000)), Err(HallWhy::Music));
+    assert_eq!(quiet(Neither, Some(PAUSE_MS)), Ok(()));
+    assert_eq!(quiet(Neither, Some(PAUSE_MS - 1)), Err(HallWhy::Unheard));
+    assert_eq!(quiet(Neither, None), Err(HallWhy::Unheard), "never judged");
+}
+
+#[test]
 fn readers_are_told_what_is_new_and_once_a_second() {
     let at = |at_ms: i64, kind: HappeningKind| Happening {
         kind,

@@ -1810,6 +1810,11 @@ pub struct HubStatus {
     /// `[happening]` (and in an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub happening: Option<crate::happening::HappeningStatus>,
+    /// The recording played in the hall (#344), as a page is told that does
+    /// not hold it; none without `[review]` `hall` (and in an older hub's
+    /// answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hall: Option<HallState>,
     /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
     /// defaults in an older hub's answer.
     #[serde(default)]

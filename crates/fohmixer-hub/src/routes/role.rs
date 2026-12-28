@@ -172,6 +172,7 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
                     .collect(),
                 markers: Default::default(),
             },
+            hall: None,
             stage_aut: Default::default(),
             clients: 0,
             remote: Default::default(),

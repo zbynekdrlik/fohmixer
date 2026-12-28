@@ -68,7 +68,7 @@ fn the_days_are_the_walls_the_newest_first_each_once() {
     ];
     assert_eq!(all[2].day, "2026-12-19");
     let dir = folder(&all);
-    let days = days(dir.path(), &zone()).unwrap().days;
+    let days = days(dir.path(), &zone()).unwrap();
     assert_eq!(days, ["2026-12-20", "2026-12-13"]);
     let sunday = day_named("2026-12-20").unwrap();
     let takes = of_day(dir.path(), &zone(), sunday).unwrap();
@@ -76,12 +76,7 @@ fn the_days_are_the_walls_the_newest_first_each_once() {
     let other = day_named("2026-12-19").unwrap();
     assert!(of_day(dir.path(), &zone(), other).unwrap().is_empty());
     let nothing = tempfile::tempdir().unwrap();
-    assert!(
-        super::days(nothing.path(), &zone())
-            .unwrap()
-            .days
-            .is_empty()
-    );
+    assert!(super::days(nothing.path(), &zone()).unwrap().is_empty());
 }
 
 #[test]

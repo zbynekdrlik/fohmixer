@@ -1,0 +1,13 @@
+{
+  "name": "Hall Site",
+  "scenes": 3,
+  "tracks": [
+    {"name": "Hand"},
+    {"name": "Band In", "volume": 0.85},
+    {"name": "Hall Play", "volume": 0.85, "output": {"type": "Sends Only"}}
+  ],
+  "returns": [
+    {"name": "Verb"},
+    {"name": "PA", "volume": 0.5, "mute": true}
+  ]
+}

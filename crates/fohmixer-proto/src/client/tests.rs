@@ -1121,6 +1121,7 @@ fn api_bodies_round_trip() {
             scene: Some("stream mix smixer".into()),
             error: None,
         }),
+        hall: Some(HallState::default()),
         happening: Some(crate::happening::HappeningStatus {
             token: true,
             readers: 1,
@@ -2373,6 +2374,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         claps: crate::claps::ClapsStatus::default(),
         takes: None,
         review: None,
+        hall: None,
         happening: None,
         follow: None,
         stream_proof: StreamProofStatus::default(),

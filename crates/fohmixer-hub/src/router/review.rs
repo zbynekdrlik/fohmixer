@@ -29,6 +29,7 @@ use fohmixer_proto::path::canonical_target;
 use fohmixer_proto::review::{
     BY_LIVE, ReviewChange, ReviewPart, ReviewPlace, ReviewSong, ReviewState, ReviewTrack,
 };
+use fohmixer_proto::sectors::StripRef;
 use fohmixer_proto::songmap::SongMap;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -325,6 +326,25 @@ impl ReviewIo {
         self.placed.get(key).map_or(key, String::as_str)
     }
 
+    /// The strip of the last track on the way: the PA's.
+    fn pa(&self) -> Option<StripRef> {
+        let way = self.cfg.path.last()?;
+        let target = target_of(self.ways.last()?.as_ref()?)?;
+        let mute = |instance: &str, target: &str| {
+            let key = set_key(instance, target, MUTE);
+            self.one_key(&key).to_string()
+        };
+        let pa = mute(&way.instance, &target);
+        let strip = self
+            .strips
+            .iter()
+            .find(|s| mute(&s.instance, &s.target) == pa)?;
+        Some(StripRef {
+            instance: strip.instance.clone(),
+            label: strip.label.clone(),
+        })
+    }
+
     /// A value of a followed key, `by` its author.
     fn value(&mut self, sub: &str, value: Option<&Value>, by: &str) {
         let Some(places) = self.watched.get(sub) else {
@@ -394,6 +414,12 @@ impl Router {
             self.review_follow();
             self.review_strips(true);
         }
+    }
+
+    /// The strip the hall is played through (#344); none: the layout has
+    /// none, or the way's last track is not known.
+    pub(super) fn review_pa(&self) -> Option<StripRef> {
+        self.review.as_ref()?.pa()
     }
 
     /// The sets' lists or a main track's name were heard: the way's tracks

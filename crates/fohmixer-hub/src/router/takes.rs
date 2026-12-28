@@ -41,6 +41,7 @@ use crate::rules::takes::{Act, Checked, Shot, Takes, WATCH_MS, find_track, same_
 #[path = "takes/wire.rs"]
 mod wire;
 
+pub(super) use wire::unquantized;
 use wire::{
     empty_of, fire_answers, fire_commands, input_of, look_answers, look_commands, pair_reads,
     slot_target, stop_command, track_target,
