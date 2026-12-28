@@ -725,20 +725,12 @@ test.describe("The recordings' page", () => {
     const cross = (page: Page, label: string) => page.locator(".slot").filter({ has: strip(page, label) }).getByTestId("hide");
     const back = (page: Page) => page.getByTestId("unhide");
 
-    /** Everything is shown again, whatever a test left. */
-    test.beforeEach(async ({ page }) => {
-      await openRiver(page);
-      const all = await page.evaluate(async () => {
-        const body = JSON.stringify({ hidden: [] });
-        const headers = { "content-type": "application/json" };
-        return (await fetch("/api/review/view", { method: "PUT", headers, body })).status;
-      });
-      expect(all).toBe(204);
-      await page.reload();
-      await songOpen(page);
-      await page.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
-      await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
-      await songOpen(page);
+    test.beforeEach(({ page }) => openRiver(page));
+
+    /** The hub keeps the choice for everybody: the tests after these want every fader, whatever one left. */
+    test.afterEach(async ({ page }) => {
+      const all = await page.request.put("/api/review/view", { data: { hidden: [] } });
+      expect(all.status()).toBe(204);
     });
 
     test("hides and shows them for every page and recording", async ({ page, context }) => {
