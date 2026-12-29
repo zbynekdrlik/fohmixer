@@ -15,8 +15,8 @@
 //! old one off. Nothing walks the tracks at the hub's start (#235: a walk
 //! costs audio blocks); the sets are saved with every rack off.
 //!
-//! The pages and the recording of the band's mix (#320) may hold one track:
-//! its rack goes off only when the last of the two leaves it ([`kept_on`]).
+//! The pages and the recordings (#320, #360) may hold one track: its rack
+//! goes off only when the last of them leaves it ([`kept_on`]).
 //!
 //! The decisions are pure ([`start_switches`], [`leave_switch`],
 //! [`kept_on`], [`rack_of`], [`written`]); a failed write is one `listen`
@@ -81,12 +81,17 @@ pub fn leave_switch(target: &Target) -> Option<Switch> {
     (target.listeners == 0).then(|| Switch::of(target, false))
 }
 
-/// `switches` without the offs of the track `other`, the other slot's
-/// target (#320), still holds. An on goes out also when it does: written
+/// `switches` without the offs of a track that one of `others`, the other
+/// slots' targets (#320), still holds. An on goes out also then: written
 /// again it changes nothing, and it heals a rack a set loaded meanwhile
 /// brought back off.
-pub fn kept_on(switches: Vec<Switch>, other: Option<&Target>) -> Vec<Switch> {
-    let held = |s: &Switch| other.is_some_and(|t| t.instance == s.instance && t.track == s.track);
+pub fn kept_on<'a>(
+    switches: Vec<Switch>,
+    others: impl IntoIterator<Item = &'a Target>,
+) -> Vec<Switch> {
+    let others: Vec<_> = others.into_iter().collect();
+    let is = |t: &Target, s: &Switch| t.instance == s.instance && t.track == s.track;
+    let held = |s: &Switch| others.iter().any(|t| is(t, s));
     switches.into_iter().filter(|s| s.on || !held(s)).collect()
 }
 

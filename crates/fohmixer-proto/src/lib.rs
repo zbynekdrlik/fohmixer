@@ -43,6 +43,7 @@ pub mod takes;
 pub mod tray;
 pub mod trim;
 pub mod usage;
+pub mod voice;
 pub mod volume;
 
 /// Application version: the workspace's `[workspace.package].version`.

@@ -120,6 +120,22 @@
 //! url = "https://rig.example.org/api/locks"
 //! who = "owner/repo"     # our tools' name there
 //! sets = [{ instance = "band", id = "band-live" }]  # a set and its lock
+//!
+//! # The preacher's microphone recorded raw while the hall is silent (#360),
+//! # optional: the page gets its key REC VOICE. Needs [lock], [happening] and
+//! # Listen.
+//! [voice]
+//! instance = "mbc"
+//! track = "VOICE IN"     # the helper track with the Listen rack
+//! folder = "D:/voice"
+//! min_free_gb = 10
+//! events = "https://rig.example.org/api/events"  # the rig's plan of events
+//! # Every loudspeaker's mute; a device's parameter with a path beside it, by
+//! # its names (a place changes when a device goes in before it).
+//! silence = [
+//!     { anchor = { kind = "return", name = "PA" } },
+//!     { anchor = { kind = "track", name = "Ceiling" }, path = "devices[name=Utility] parameters[name=Mute]" },
+//! ]
 //! ```
 //!
 //! Every key is optional; a missing file is the defaults. `allowed_hosts`
@@ -137,6 +153,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
+use fohmixer_proto::layout::Anchor;
 use jiff::civil::Weekday;
 use serde::Deserialize;
 
@@ -673,6 +690,68 @@ impl LockCfg {
     }
 }
 
+/// `[voice]` (#360): the preacher's microphone recorded raw while the hall is
+/// silent (`voice.rs`), by the page's key `REC VOICE`. Written by hand.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceCfg {
+    pub instance: String,
+    /// The helper track by its name: the microphone's own input, sent
+    /// nowhere, with a `Listen` rack.
+    pub track: String,
+    /// The recordings' folder, a whole path. The hub deletes nothing in it.
+    pub folder: PathBuf,
+    /// With less than this free on the disk nothing is recorded.
+    #[serde(default = "default_voice_free_gb")]
+    pub min_free_gb: u32,
+    /// dcontroller's plan of events, asked at every start.
+    pub events: String,
+    /// What makes the hall silent, every loudspeaker of it.
+    pub silence: Vec<SilenceCfg>,
+}
+
+/// A mute of `[voice]` `silence`: that of a track or a return, or the
+/// parameter at `path` on it (1: muted, 0: open).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SilenceCfg {
+    pub anchor: Anchor,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+fn default_voice_free_gb() -> u32 {
+    10
+}
+
+impl VoiceCfg {
+    fn validate(&self, instances: &[InstanceCfg], listen: &ListenCfg) -> anyhow::Result<()> {
+        if !instances.iter().any(|i| i.name == self.instance) {
+            bail!("[voice] {:?} is none of the instances", self.instance);
+        }
+        if self.track.trim().is_empty() {
+            bail!("[voice] track: a track's name is needed");
+        }
+        if !self.folder.is_absolute() {
+            bail!(
+                "[voice] folder {}: a whole path is needed",
+                self.folder.display()
+            );
+        }
+        if !url_allowed(&self.events) {
+            bail!("[voice] events {:?}: an https URL", self.events);
+        }
+        if self.silence.is_empty() {
+            bail!("[voice] silence: at least one mute is needed");
+        }
+        crate::voice::mutes::mutes_of(&self.silence).context("[voice] silence")?;
+        if listen.port == 0 {
+            bail!("[voice] needs Listen: [listen] port is 0");
+        }
+        Ok(())
+    }
+}
+
 impl HappeningCfg {
     fn validate(&self, instances: &[InstanceCfg], lufs: &LufsCfg) -> anyhow::Result<()> {
         if lufs.port == 0 {
@@ -1114,6 +1193,9 @@ pub struct Config {
     /// The locks of the Ableton sets (#346).
     #[serde(default)]
     pub lock: Option<LockCfg>,
+    /// The recording of the preacher's voice (#360); none: no key for it.
+    #[serde(default)]
+    pub voice: Option<VoiceCfg>,
     /// AUTOTUNE's wait at a play start (#190); none without the table.
     #[serde(default)]
     pub autotune: AutotuneCfg,
@@ -1154,6 +1236,7 @@ impl Config {
             review: None,
             happening: None,
             lock: None,
+            voice: None,
             autotune: AutotuneCfg::default(),
             link: None,
             tray: None,
@@ -1250,6 +1333,15 @@ impl Config {
         }
         if let Some(lock) = &self.lock {
             lock.validate(&self.instances)?;
+        }
+        if let Some(voice) = &self.voice {
+            voice.validate(&self.instances, &self.listen)?;
+            if self.lock.is_none() {
+                bail!("[voice] needs [lock], which tells who works in the sets");
+            }
+            if self.happening.is_none() {
+                bail!("[voice] needs [happening], which tells whether the hall is quiet");
+            }
         }
         if self.autotune.engage_delay_ms > MAX_ENGAGE_DELAY_MS {
             bail!(
@@ -2700,6 +2792,70 @@ speech = [{ instance = "master", label = "Hand1" }]
 music = [{ instance = "band", label = "PA BAND" }]
 songs = "band"
 "#;
+
+    const VOICE: &str = r#"[voice]
+instance = "master"
+track = "Voice In"
+folder = "/data/voice"
+events = "https://rig.example.org/api/events"
+silence = [
+    { anchor = { kind = "return", name = "PA" } },
+    { anchor = { kind = "track", name = "Ceiling" }, path = "devices[name=Utility] parameters[name=Mute]" },
+]
+"#;
+
+    #[test]
+    fn the_preachers_voice_and_the_halls_mutes() {
+        let whole = format!("{VOICE}{LOCK}{HAPPENING}");
+        let voice = Config::parse(&whole, &data()).unwrap().voice.unwrap();
+        assert_eq!(voice.instance, "master");
+        assert_eq!(voice.track, "Voice In");
+        assert_eq!(voice.folder, PathBuf::from("/data/voice"));
+        assert_eq!(voice.min_free_gb, 10);
+        let ceiling = SilenceCfg {
+            anchor: Anchor::Track {
+                name: "Ceiling".into(),
+            },
+            path: Some("devices[name=Utility] parameters[name=Mute]".into()),
+        };
+        assert_eq!(voice.silence.len(), 2);
+        assert_eq!(voice.silence[1], ceiling);
+        assert_eq!(voice.silence[0].path, None);
+        assert_eq!(Config::parse(LOCK, &data()).unwrap().voice, None);
+
+        let with = |was: &str, new: &str| whole.replacen(was, new, 1);
+        let mutes = &VOICE[VOICE.find("silence").unwrap()..];
+        for (text, says) in [
+            (with("\"master\"", "\"x\""), "[voice] \"x\" is none"),
+            (with("Voice In", " "), "[voice] track"),
+            (
+                with("/data/voice", "voice"),
+                "[voice] folder voice: a whole path",
+            ),
+            (
+                with(mutes, "silence = []\n"),
+                "[voice] silence: at least one mute",
+            ),
+            (
+                with("devices[name=Utility]", "devices -1"),
+                "[voice] silence: ",
+            ),
+            (
+                with("https://rig.example.org/api/events", "events"),
+                "[voice] events",
+            ),
+            (with("folder =", "dir ="), "unknown field `dir`"),
+            (format!("{VOICE}{HAPPENING}"), "[voice] needs [lock]"),
+            (format!("{VOICE}{LOCK}"), "[voice] needs [happening]"),
+            (
+                format!("{whole}[listen]\nport = 0\n"),
+                "[voice] needs Listen",
+            ),
+        ] {
+            let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());
+            assert!(error.contains(says), "{text}: {error}");
+        }
+    }
 
     #[test]
     fn a_recording_is_played_in_the_hall_from_a_track_of_its_own() {

@@ -7,7 +7,8 @@
 //! selects that device ([`Listen::accepts`]) at 48 or 96 kHz (decimated
 //! 2:1, `resample`), cut into 20 ms frames, encoded once and handed to each
 //! slot that listens to it ([`Listen::send_packets`]: the pages' sockets, the
-//! recording, #320). Anything refused is counted by reason (`/api/status`
+//! recording, #320); the voice's recording (#360) gets the samples before
+//! that, as they came ([`Listen::wants`]). Anything refused is counted by reason (`/api/status`
 //! `listen.refused`); a chunk that breaks the stream's framing ends the
 //! connection.
 
@@ -74,6 +75,11 @@ pub fn reframe(framer: &Framer, rate: i32) -> Option<Framer> {
         return None;
     }
     Framer::for_rate(rate)
+}
+
+/// The first channel of a matrix's cells.
+fn first_channel(m: &Matrix) -> Vec<f32> {
+    m.samples.iter().step_by(m.planes.max(1)).copied().collect()
 }
 
 /// Whether a matrix made a value silence (the framer's count went up).
@@ -287,6 +293,16 @@ fn on_matrix(conn: &mut Conn, m: &Matrix, listen: &Listen, at: Instant) {
         listen.counters.refuse(reason);
         return;
     }
+    let hello = conn.hello.as_ref();
+    let (raw, packets) = hello.map_or((None, false), |h| listen.wants(h.device, at));
+    if let (Some(to), Some(rate)) = (raw, hello.and_then(|h| u32::try_from(h.sample_rate).ok())) {
+        to(at, rate, first_channel(m));
+    }
+    if !packets {
+        // As for a device no longer selected.
+        conn.framer = Framer::default();
+        return;
+    }
     // The framer of the device's rate (taken: one of the rates it frames).
     if let Some(rate) = conn.hello.as_ref().map(|h| h.sample_rate)
         && let Some(fresh) = reframe(&conn.framer, rate)
@@ -340,6 +356,19 @@ mod tests {
         assert!(non_finite_news(4, 6));
         assert!(!non_finite_news(3, 3));
         assert!(!non_finite_news(0, 0));
+    }
+
+    #[test]
+    fn the_voice_is_a_matrixs_first_channel() {
+        let matrix = |planes, samples: &[f32]| Matrix {
+            order: fohmixer_proto::listen::jitnet::Order::Big,
+            planes,
+            cells: samples.len() / planes,
+            samples: samples.to_vec(),
+            time: 0.0,
+        };
+        assert_eq!(first_channel(&matrix(1, &[0.1, 0.2])), [0.1, 0.2]);
+        assert_eq!(first_channel(&matrix(2, &[0.1, 0.9, 0.2, 0.8])), [0.1, 0.2]);
     }
 
     #[test]

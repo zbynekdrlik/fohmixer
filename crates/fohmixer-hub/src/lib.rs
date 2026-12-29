@@ -52,6 +52,7 @@ use anyhow::Context as _;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use fohmixer_proto::client::{HubStatus, InstanceStatus, LayoutStatus};
+use fohmixer_proto::happening::HappeningKind;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use hyper_util::server::conn::auto;
 use tokio::sync::{mpsc, oneshot};
@@ -116,6 +117,7 @@ pub mod trims;
 pub mod tunnel;
 pub mod udp_table;
 pub mod usage;
+pub mod voice;
 pub mod ws;
 
 use access::AccessGate;
@@ -266,6 +268,8 @@ pub struct HubInner {
     pub happening: Option<tokio::sync::watch::Receiver<fohmixer_proto::happening::Happening>>,
     /// Who works in the Ableton sets (#346); none without `[lock]`.
     pub lock: Option<Arc<lock::Lock>>,
+    /// The recording of the preacher's voice (#360); none without `[voice]`.
+    pub voice: Option<Arc<voice::Voice>>,
     /// The ration of its refusals.
     pub happening_refusals: Mutex<ration::Ration>,
     /// The ration of the scene requests' refusal lines and records.
@@ -372,6 +376,15 @@ impl HubInner {
                 "the Companion task did not end within the stop's wait: ending it"
             );
             task.abort();
+        }
+    }
+
+    /// Ends the recording of the preacher's voice and gives the hall back
+    /// (#360, up to [`voice::STOP_WAIT`]): before [`HubInner::stop`], which
+    /// ends the way to Live.
+    pub async fn voice_stopped(&self) {
+        if let Some(voice) = &self.voice {
+            voice.stopped().await;
         }
     }
 
@@ -568,6 +581,7 @@ impl HubInner {
             follow: self.follow.status(),
             lock: self.lock.as_ref().map(|lock| lock.view()),
             hall: router.hall,
+            voice: router.voice,
             happening: router.happening.map(|mut happening| {
                 happening.token = self.happening_token.is_some();
                 happening
@@ -827,6 +841,9 @@ impl Hub {
             tasks.push(tokio::spawn(Arc::clone(&locks).watch(lock::EVERY)));
             lock = Some(locks);
         }
+        if config.voice.is_some() {
+            router = router.with_voice();
+        }
         tokio::spawn(router.run(router_rx));
         // The instance link (#184, `[link]`): its LUFS tap and its server,
         // which binds its LAN address again until it can (the address may
@@ -870,25 +887,46 @@ impl Hub {
         let sets_of = live.clone();
         let sets: listen::SetNames =
             Arc::new(move |instance: &str| set_name_of(&sets_of, instance));
+        // The rack switches (#238) and the hall's mutes (#360) go through
+        // each Live's own handle, as the hub's other LOM writes.
+        let lom_of = live.clone();
+        let lom: listen::rack::Lom = Arc::new(move |instance: &str, commands| {
+            let call = lom_of.get(instance).map(|live| live.call(commands));
+            Box::pin(async move {
+                match call {
+                    Some(call) => call.await.map_err(|e| e.to_string()),
+                    None => Err(listen::rack::UNKNOWN_INSTANCE.to_string()),
+                }
+            })
+        });
         let listen = (config.listen.port != 0).then(|| {
-            let sets = Arc::clone(&sets);
-            // The rack switches (#238) go through each Live's own handle,
-            // as the hub's other LOM writes.
-            let lom_of = live.clone();
-            let lom: listen::rack::Lom = Arc::new(move |instance: &str, commands| {
-                let call = lom_of.get(instance).map(|live| live.call(commands));
-                Box::pin(async move {
-                    match call {
-                        Some(call) => call.await.map_err(|e| e.to_string()),
-                        None => Err(listen::rack::UNKNOWN_INSTANCE.to_string()),
-                    }
-                })
-            });
+            let (sets, lom) = (Arc::clone(&sets), Arc::clone(&lom));
             let (listen, listen_tasks) =
                 listen::spawn_with(&config.listen, events.clone(), sets, lom, poll_ports);
             tasks.extend(listen_tasks);
             listen
         });
+        // The recording of the preacher's voice (#360): it asks who has the
+        // sets, and whether the hall is quiet.
+        let mut voice = None;
+        if let (Some(cfg), Some(listen), Some(lock), Some(hall)) =
+            (&config.voice, &listen, &lock, &happening)
+        {
+            let (lock, hall) = (Arc::clone(lock), hall.clone());
+            let http = remote_http()?.with_timeout(lock::LIMIT);
+            let rig = voice::Rig {
+                plan: voice::plan::asked(http, cfg.events.clone()),
+                plan_every: voice::PLAN,
+                lom,
+                listen: Arc::clone(listen),
+                sets: Arc::clone(&sets),
+                lock: Box::new(move || lock.view()),
+                busy: Box::new(move || hall.borrow().kind != HappeningKind::None),
+                events: events.clone(),
+                router: router_tx.clone(),
+            };
+            voice = Some(voice::spawn(cfg.clone(), &config.data_dir, rig)?);
+        }
         // The recording of the band's mix (#320): its thread, its task and the
         // router's tick for it.
         let mut review = None;
@@ -987,6 +1025,7 @@ impl Hub {
             happening_token,
             happening,
             lock,
+            voice,
             happening_refusals: Mutex::new(ration::Ration::default()),
             scene_refusals: Mutex::new(ration::Ration::default()),
             stream_proofs: stream_proof::StreamProofs::default(),
@@ -1436,6 +1475,7 @@ where
                 drain_s = STOP_DRAIN.as_secs(),
                 "stop requested: the clients close, the listener closes, open requests get the drain"
             );
+            hub.voice_stopped().await;
             hub.stop();
             if let Some(https) = hub.https.get() {
                 https.stop(STOP_DRAIN);
@@ -1451,6 +1491,7 @@ where
             "HTTP requests still open after the drain: stopping without them"
         ),
     }
+    hub.voice_stopped().await;
     hub.stop();
     tracing::info!("HTTP server stopped");
     hub.companion_stopped().await;

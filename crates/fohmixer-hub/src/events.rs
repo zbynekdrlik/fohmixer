@@ -228,6 +228,7 @@ pub fn is_warn(record: &Value) -> bool {
                 | "takes"
                 | "review"
                 | "hall"
+                | "voice"
                 | "kept_pushes"
         )
         || (ev == "trace" && holds_warn_event(record))

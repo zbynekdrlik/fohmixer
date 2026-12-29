@@ -129,6 +129,7 @@ mod stage_tests;
 #[path = "router/stop_tests.rs"]
 mod stop_tests;
 mod unfold;
+mod voice;
 
 pub use claps::{CLAPS_CLIENT, ClapsSetup};
 pub use hall::HallMsg;
@@ -428,6 +429,10 @@ pub enum RouterMsg {
     /// Who works in the Ableton sets changed (#346).
     Lock {
         view: fohmixer_proto::lock::LockView,
+    },
+    /// The preacher's recording went on (#360).
+    Voice {
+        now: crate::voice::Now,
     },
     /// News of the hub's link to Presenter (#90, the stage tab).
     PresenterLink {
@@ -787,6 +792,8 @@ pub struct RouterStatus {
     /// The recording played in the hall (#344); none without `[review]`
     /// `hall`.
     pub hall: Option<fohmixer_proto::review::hall::HallState>,
+    /// The preacher's recording (#360); none without `[voice]`.
+    pub voice: Option<fohmixer_proto::voice::VoiceState>,
     pub clients: usize,
     pub unresolved: Vec<Unresolved>,
 }
@@ -882,6 +889,8 @@ pub struct Router {
     happening: Option<happening::HappeningIo>,
     /// Who works in the Ableton sets (#346); none without `[lock]`.
     lock: Option<fohmixer_proto::lock::LockView>,
+    /// The preacher's recording (#360); none without `[voice]`.
+    voice: Option<crate::voice::Now>,
     /// A recording played in the hall (#344); none without `[review]`
     /// `hall`.
     hall: Option<hall::HallIo>,
@@ -1024,6 +1033,7 @@ impl Router {
             review: None,
             happening: None,
             lock: None,
+            voice: None,
             hall: None,
             trim: trim::TrimIo::default(),
             state,
@@ -1124,6 +1134,7 @@ impl Router {
                 self.scenes_attach(&outbox);
                 self.happening_attach(&outbox);
                 self.lock_attach(&outbox);
+                self.voice_attach(&outbox);
                 self.hall_attach(client, &outbox);
                 self.claps_attach(&outbox);
                 if self.layout_rev > 0 {
@@ -1372,6 +1383,7 @@ impl Router {
                     takes: self.takes_status(),
                     happening: self.happening_status(),
                     hall: self.hall_status(),
+                    voice: self.voice_status(),
                     clients: self.clients.len(),
                     unresolved: self.names.unresolved(),
                 });
@@ -1452,6 +1464,7 @@ impl Router {
             RouterMsg::EqWorker { event } => self.eq_worker(event),
             RouterMsg::AbleSetLink { online } => self.ableset_link(online),
             RouterMsg::Lock { view } => self.lock_told(view),
+            RouterMsg::Voice { now } => self.voice_told(now),
             RouterMsg::PresenterLink { event } => self.presenter_link(event),
             RouterMsg::PresenterSwitch { client, code, seq } => {
                 self.presenter_switch(client, code, seq);

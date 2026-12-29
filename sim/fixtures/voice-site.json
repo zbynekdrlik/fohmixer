@@ -1,0 +1,13 @@
+{
+  "name": "Voice Site",
+  "scenes": 1,
+  "tracks": [
+    {"name": "Voice In", "output": {"type": "Sends Only"}},
+    {"name": "Ceiling", "devices": [{"name": "Utility", "class_name": "StereoGain",
+      "parameters": [{"name": "Mute"}]}]}
+  ],
+  "returns": [
+    {"name": "Verb"},
+    {"name": "PA", "volume": 0.5}
+  ]
+}

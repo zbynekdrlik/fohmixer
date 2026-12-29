@@ -1,11 +1,13 @@
-//! Who listens (#320): the pages (🎧) and the recording of the band's mix
-//! (`review.rs`) each hold a [`Slot`] with a target, a turn and packets of
-//! its own, so neither ends the other's. Inside the pages' slot the newest
-//! start wins, as before; the recording's holds one lease.
+//! Who listens (#320): the pages (🎧), the recording of the band's mix
+//! (`review.rs`) and that of the preacher's voice (`voice.rs`, #360) each
+//! hold a [`Slot`] with a target and a turn of its own, so none ends
+//! another's. Inside the pages' slot the newest start wins, as before; a
+//! recording's holds one lease.
 //!
-//! Either slot's choice selects a device: it is polled on and gets the frame
-//! polls ([`State::chosen`]); with both on one device it streams and is
-//! encoded once, and each slot gets the packet.
+//! Every slot's choice selects a device: it is polled on and gets the frame
+//! polls ([`State::chosen`]); with two on one device it streams once. The
+//! pages and the review get its Opus packets, encoded once; the voice gets
+//! the samples as they came ([`Raw`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -23,16 +25,12 @@ pub enum Slot {
     Pages,
     /// The recording (#320).
     Review,
+    /// The preacher's voice (#360).
+    Voice,
 }
 
 impl Slot {
-    /// The other slot.
-    pub fn other(self) -> Self {
-        match self {
-            Slot::Pages => Slot::Review,
-            Slot::Review => Slot::Pages,
-        }
-    }
+    const ALL: [Slot; 3] = [Slot::Pages, Slot::Review, Slot::Voice];
 }
 
 /// The track listened to.
@@ -88,6 +86,10 @@ impl Packet {
 /// their matrix came.
 pub type Packets = Arc<dyn Fn(Instant, Vec<Packet>) + Send + Sync>;
 
+/// Where the voice's sound goes: when a matrix came, its device's rate and
+/// its first channel.
+pub type Raw = Arc<dyn Fn(Instant, u32, Vec<f32>) + Send + Sync>;
+
 /// A slot's target and its turn.
 #[derive(Debug, Default)]
 pub(super) struct Held {
@@ -101,8 +103,11 @@ pub(super) struct State {
     pub devices: BTreeMap<i32, Heard>,
     pub pages: Held,
     pub review: Held,
+    pub voice: Held,
     /// The recording's packets, while it holds its slot.
     pub review_to: Option<Packets>,
+    /// The voice's sound, while it holds its slot.
+    pub voice_to: Option<Raw>,
 }
 
 impl State {
@@ -110,6 +115,7 @@ impl State {
         match slot {
             Slot::Pages => &self.pages,
             Slot::Review => &self.review,
+            Slot::Voice => &self.voice,
         }
     }
 
@@ -117,15 +123,23 @@ impl State {
         match slot {
             Slot::Pages => &mut self.pages,
             Slot::Review => &mut self.review,
+            Slot::Voice => &mut self.voice,
         }
     }
 
-    /// Both slots' targets.
+    /// The other slots' targets.
+    pub fn others(&self, slot: Slot) -> impl Iterator<Item = &Target> {
+        let others = Slot::ALL.into_iter().filter(move |other| *other != slot);
+        others.filter_map(|other| self.held(other).target.as_ref())
+    }
+
+    /// Every slot's target.
     pub fn targets_mut(&mut self) -> impl Iterator<Item = &mut Target> {
         self.pages
             .target
             .iter_mut()
             .chain(self.review.target.iter_mut())
+            .chain(self.voice.target.iter_mut())
     }
 
     /// The device of a slot's target at `now`; none without a target or
@@ -138,9 +152,9 @@ impl State {
         }
     }
 
-    /// The devices either slot chose at `now`.
+    /// The devices the slots chose at `now`.
     pub fn chosen(&self, now: Instant) -> BTreeSet<i32> {
-        [Slot::Pages, Slot::Review]
+        Slot::ALL
             .into_iter()
             .filter_map(|slot| self.device_of(slot, now))
             .collect()

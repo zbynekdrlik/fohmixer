@@ -43,6 +43,7 @@ pub mod scene;
 pub mod stream_proof;
 pub mod trim;
 pub mod usage;
+pub mod voice;
 
 pub use answer::{Rejection, bearer, error_response};
 pub use role::{API_PATHS, RouteAccess, route_role};
@@ -405,6 +406,11 @@ pub fn api_routes(hub: Hub) -> Router<Hub> {
             lock::LOCK,
             // 4 KiB, a literal for cargo-mutants (a hold is about 50 bytes).
             put(lock::put_lock).layer(DefaultBodyLimit::max(4_096)),
+        )
+        .route(
+            voice::VOICE,
+            // 1 KiB, a literal for cargo-mutants (a tap is about 25 bytes).
+            put(voice::put_voice).layer(DefaultBodyLimit::max(1_024)),
         )
         .route(
             fohmixer_proto::usage::USAGE_PATH,
