@@ -109,7 +109,7 @@
     left: 0;
     right: 2px;
     height: 1px;
-    background: #4a4a66;
+    background: color-mix(in srgb, var(--cap-line) 62%, transparent);
 }
 
 .vca-groove {
@@ -118,7 +118,7 @@
     width: 4px;
     height: 100%;
     border-radius: 2px;
-    background: #0d0d16;
+    background: var(--page);
 }
 
 /* Filled from the bottom to the track's level (`--p`, written by the frame
@@ -142,7 +142,7 @@
     left: 50%;
     bottom: -12px;
     transform: translateX(-50%);
-    color: #6c6c88;
+    color: var(--faint);
     font: 600 7px/1 var(--mono);
 }
 

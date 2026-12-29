@@ -20,6 +20,7 @@ use leptos::prelude::*;
 
 use super::sheet::{LiftKey, Sheet, close_later};
 use super::{fail_flash, owns_touches};
+use crate::behave::label::line_room;
 use crate::binding::detail_layouts::{LayoutPick, LayoutRow, held, picks};
 use crate::binding::sectors::{DetailTicks, detail_ticks};
 use crate::store::{LiveStore, on_refusal};
@@ -268,6 +269,7 @@ fn PickButton(
         }
     };
     let sub = pick.sub();
+    let room = line_room(&pick.title);
     let no_keys: Vec<String> = Vec::new();
     view! {
         <button
@@ -285,7 +287,7 @@ fn PickButton(
             on:pointercancel=move |ev| key.cancel(&ev)
             on:lostpointercapture=move |ev| key.cancel(&ev)
         >
-            <span class="sheet-pick-name">{pick.title}</span>
+            <span class="sheet-pick-name" style=room>{pick.title}</span>
             <small>{sub}</small>
         </button>
     }

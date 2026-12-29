@@ -5,6 +5,8 @@
 
 pub use fohmixer_proto::layout::strip_label;
 
+use super::letters::text_em;
+
 /// The name a strip shows (#68): a marker strip's own label as written,
 /// else [`strip_label`] of its track's name.
 pub fn shown_label(label: Option<&str>, name: &str) -> String {
@@ -23,21 +25,33 @@ pub fn mark_look(
     }
 }
 
-/// The length the stylesheet sizes a label's font by (`--n`, #21): its
-/// characters, not its bytes, and at least 1 (an empty label divides by
-/// nothing).
+/// The length the stylesheet sizes a label of the numbers' letters by (`--n`,
+/// #21; all of them are as wide): its characters, not its bytes, and at
+/// least 1 (an empty label divides by nothing).
 pub fn label_chars(label: &str) -> usize {
     label.chars().count().max(1)
 }
 
-/// The length a rail button's font is sized by (`--n`, #21): the characters
-/// of its longest word (a word is never broken), at least 1.
-pub fn longest_word_chars(text: &str) -> usize {
-    text.split_whitespace()
-        .map(|word| word.chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(1)
+/// What the stylesheet sizes a name of one line by (`--n` its characters,
+/// `--em` its width in the letters' size, #352), as capitals, which is how a
+/// strip shows it: at its full size as long as it fits, smaller when it is
+/// longer. An empty name counts as one letter (nothing divides by zero).
+pub fn line_room(text: &str) -> String {
+    room(label_chars(text), text_em(&text.to_uppercase()))
+}
+
+/// The same for a text that breaks between its words, never in one (a key of
+/// the column, #21): the room its longest word needs, as capitals.
+pub fn word_room(text: &str) -> String {
+    let text = text.to_uppercase();
+    let words = || text.split_whitespace();
+    let chars = words().map(label_chars).max().unwrap_or(1);
+    room(chars, words().map(text_em).fold(0.0, f64::max))
+}
+
+fn room(chars: usize, em: f64) -> String {
+    let em = if em > 0.0 { em } else { 1.0 };
+    format!("--n:{chars};--em:{em:.3};")
 }
 
 /// The Live set a strip says it belongs to (#211, the owner's approved
@@ -91,13 +105,25 @@ mod tests {
     }
 
     #[test]
-    fn a_rail_text_counts_its_longest_word() {
-        assert_eq!(longest_word_chars("TechAlert"), 9);
-        assert_eq!(longest_word_chars("REFRESH ALL"), 7);
-        assert_eq!(longest_word_chars("SOLO Podklady"), 8);
-        assert_eq!(longest_word_chars("Klavír x"), 6);
-        assert_eq!(longest_word_chars("  "), 1);
-        assert_eq!(longest_word_chars(""), 1);
+    fn a_name_says_how_long_and_how_wide_it_is_in_capitals() {
+        assert_eq!(line_room("HAND2"), "--n:5;--em:3.611;");
+        assert_eq!(line_room("Hand2"), line_room("HAND2"));
+        assert_eq!(line_room("REVERB PA"), "--n:9;--em:5.571;");
+        assert_eq!(line_room("Klavír"), line_room("KLAVÍR"));
+        // Nothing to show divides by a letter, not by nothing.
+        assert_eq!(line_room(""), "--n:1;--em:1.000;");
+    }
+
+    #[test]
+    fn a_keys_text_says_what_its_longest_word_needs() {
+        assert_eq!(word_room("TechAlert"), "--n:9;--em:6.010;");
+        assert_eq!(word_room("TechAlert"), line_room("TECHALERT"));
+        assert_eq!(word_room("REFRESH ALL"), line_room("REFRESH"));
+        assert_eq!(word_room("SOLO Podklady"), line_room("PODKLADY"));
+        // The most letters and the most width, though of two words.
+        assert_eq!(word_room("ILLILL MWMW"), "--n:6;--em:3.940;");
+        assert_eq!(word_room("  "), "--n:1;--em:1.000;");
+        assert_eq!(word_room(""), "--n:1;--em:1.000;");
     }
 
     #[test]

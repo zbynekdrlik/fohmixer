@@ -34,7 +34,7 @@
 .eq-note {
     margin: 0;
     color: var(--muted);
-    font: 600 14px/1.4 var(--ui);
+    font: 400 14px/1.4 var(--ui);
     overflow-wrap: anywhere;
 }
 
@@ -46,7 +46,7 @@
     padding: 8px;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: #12121c;
+    background: var(--bar);
 }
 
 /* The last picture: Pro-Q 4's shape at 100 %, letterboxed. */
@@ -115,8 +115,8 @@
     border-radius: 8px;
     background: #2a1626;
     color: var(--eq);
-    font: 700 16px/1.2 var(--display);
-    letter-spacing: 0.06em;
+    font: 700 14px/1.2 var(--display);
+    letter-spacing: 0.02em;
     overflow-wrap: anywhere;
     cursor: pointer;
     touch-action: none;
@@ -124,14 +124,14 @@
 
 /* Not offered: another page holds it, or the page's socket is down. */
 .eq-card-open[aria-disabled="true"] {
-    border-color: #3a3a4a;
-    background: #181826;
+    border-color: var(--cap);
+    background: var(--section);
     color: var(--faint);
 }
 
 .eq-card-note {
     color: var(--warn);
-    font: 600 12px/1.3 var(--ui);
+    font: 400 12px/1.3 var(--ui);
     overflow-wrap: anywhere;
 }
 
@@ -163,6 +163,10 @@
 /* "← BACK TO CHANNEL"; "← CHANNEL" on a phone upright (the mockup's). */
 .eq-exit-short {
     display: none;
+}
+
+.eq-exit {
+    width: 161px;
 }
 
 .eq-name {
@@ -359,7 +363,7 @@
     padding: 6px 14px;
     border: 1px solid var(--line);
     border-radius: 999px;
-    background: rgba(10, 10, 20, 0.82);
+    background: color-mix(in srgb, var(--track) 82%, transparent);
     color: var(--eq);
     font: 700 15px/1.2 var(--display);
     letter-spacing: 0.04em;
@@ -392,7 +396,7 @@
     border-radius: 10px;
     background: rgba(26, 20, 8, 0.95);
     color: var(--undo);
-    font: 600 15px/1.3 var(--ui);
+    font: 400 15px/1.3 var(--ui);
     text-align: center;
     overflow-wrap: anywhere;
     transform: translateX(-50%);
@@ -426,9 +430,9 @@
     padding: 10px 14px;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: rgba(11, 11, 18, 0.96);
+    background: color-mix(in srgb, var(--page) 96%, transparent);
     color: var(--text);
-    font: 600 13px/1.45 var(--ui);
+    font: 400 13px/1.45 var(--ui);
     pointer-events: none;
 }
 
@@ -446,7 +450,7 @@
 
 .eq-legend td {
     padding: 4px;
-    border-top: 1px solid #23233a;
+    border-top: 1px solid var(--line);
     vertical-align: top;
 }
 
@@ -510,6 +514,10 @@
 
     .eq-exit-short {
         display: inline;
+    }
+
+    .eq-exit {
+        width: 98px;
     }
 
     .eq-mine {

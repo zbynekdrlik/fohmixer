@@ -25,14 +25,14 @@
 }
 
 /* A rail button's words never break (#21: "TECHALER" / "T"): its font
-   follows its longest word `--n` (written once by the component) so the
-   word fits the rail button's text width `--tw` (the column's, #63: its
-   inner width, or its half on a low screen, less the button's border and
-   padding; style.css `.body`): the face's capitals take ~0.62 em each
-   (0.65 counted) and 0.6 px spacing; at most 11.5 px. The break anywhere
-   stays the last guard for a word of wide letters (W, M). */
+   follows its longest word (`--n` its letters, `--em` their width in the
+   letters' size, written once by the component: `behave::label::word_room`)
+   so the word and its 0.6 px spacing fit the rail button's text width
+   `--tw` (the column's, #63: its inner width, or its half on a low screen,
+   less the button's border and padding; style.css `.body`); at most
+   11.5 px. */
 .rail .btn-text {
-    font-size: min(11.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / (var(--n, 5) * 0.65)));
+    font-size: min(11.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / var(--em, 3.6)));
 }
 
 .btn::before {

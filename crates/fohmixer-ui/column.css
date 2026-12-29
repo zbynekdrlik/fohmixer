@@ -18,19 +18,23 @@
     min-height: 42px;
     padding: 0;
     overflow: hidden;
-    font: 700 11.5px/1 var(--ui);
-    letter-spacing: 0.02em;
+    font: 700 10.5px/1 var(--ui);
     white-space: nowrap;
 }
 
+/* A mixer page: 19 px as long as its title fits its key, half of the head
+   (`--n` and `--em`, behave::label::line_room, #352). */
 .column .col-pages .tab.page-tab {
+    --most: 19px;
+    --room: var(--half);
     color: var(--text);
-    font: 700 19px/1 var(--display);
-    letter-spacing: 0.08em;
+    font: 700 clamp(8px, calc(var(--room) / (var(--em, 2.5) + var(--n, 3) * 0.04)), var(--most)) / 1 var(--display);
+    letter-spacing: 0.04em;
 }
 
 /* A long title, or a key that would stand alone in its row. */
 .column .col-pages .tab.whole {
+    --room: calc(var(--half) * 2 + 4px);
     grid-column: 1 / -1;
 }
 
@@ -54,7 +58,7 @@
 }
 
 .more-dot[data-dot="alive"] {
-    background: #2fc79a;
+    background: var(--ok);
 }
 
 /* --- the middle: all between the head and the foot --- */
@@ -100,7 +104,7 @@
     grid-template-columns: 9px minmax(0, 1fr) auto;
     align-items: center;
     color: var(--muted);
-    font: 600 11px/12px var(--ui);
+    font: 600 10px/12px var(--ui);
     text-align: left;
     white-space: nowrap;
 }
@@ -320,7 +324,7 @@
     }
 
     .column .col-pages .tab.page-tab {
-        font-size: 16px;
+        --most: 16px;
     }
 
     .column .seg[data-level="1"] .tab {
@@ -339,7 +343,7 @@
     }
 
     .mark {
-        font: 600 10px/11px var(--ui);
+        font: 600 9.5px/11px var(--ui);
     }
 
     /* TALKBACK and TECHALERT both on take a second row beside LOCK: with

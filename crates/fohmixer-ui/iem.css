@@ -26,7 +26,7 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: #2fc79a;
+    background: var(--ok);
 }
 
 .iem-close {
@@ -64,9 +64,9 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    border: 1px solid #1c1d2a;
+    border: 1px solid var(--line);
     border-radius: 10px;
-    background: #0f1016;
+    background: var(--bar);
     touch-action: auto;
 }
 

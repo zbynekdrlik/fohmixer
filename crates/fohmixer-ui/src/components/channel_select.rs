@@ -15,6 +15,7 @@ use leptos::prelude::*;
 use super::detail::DetailStrip;
 use super::owns_touches;
 use super::sheet::{LiftKey, Sheet, after_lift};
+use crate::behave::label::line_room;
 use crate::binding::channels::{Channel, ChannelGroup, channel_groups, picked};
 use crate::store::LiveStore;
 
@@ -121,6 +122,7 @@ fn ChannelPick(channel: Channel, open: RwSignal<bool>) -> impl IntoView {
             }
         });
     };
+    let room = line_room(&channel.label);
     let mark = (!channel.placed).then(|| view! { <small class="chan-np">"NOT PLACED"</small> });
     let no_keys: Vec<String> = Vec::new();
     view! {
@@ -140,7 +142,7 @@ fn ChannelPick(channel: Channel, open: RwSignal<bool>) -> impl IntoView {
             on:pointercancel=move |ev| key.cancel(&ev)
             on:lostpointercapture=move |ev| key.cancel(&ev)
         >
-            <span class="sheet-pick-name">{channel.label}</span>
+            <span class="sheet-pick-name" style=room>{channel.label}</span>
             {mark}
         </button>
     }

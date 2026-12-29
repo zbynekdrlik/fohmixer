@@ -58,14 +58,14 @@
     padding: 0 4px;
     border-radius: 4px;
     color: var(--band);
-    background: rgba(78, 205, 196, 0.14);
+    background: color-mix(in srgb, var(--band) 14%, transparent);
     font: 700 9px/12px var(--ui);
     letter-spacing: 0.5px;
 }
 
 .group-instance[data-instance="master"] {
     color: var(--master);
-    background: rgba(139, 125, 255, 0.16);
+    background: color-mix(in srgb, var(--master) 16%, transparent);
 }
 
 .group-mark {
@@ -151,7 +151,7 @@
 /* The strip's Live set (#211, mockup v1's `.set`): BAND, MASTER, MBC in the
    display face, calm and dim (`--faint`), no pill, nothing lit; as long as
    its word, 96 px at most (an ellipsis then, as the group's name); its
-   line 13 px, the face's content area, so nothing scrolls. */
+   line 13 px, over the face's content area, so nothing scrolls. */
 .strip-set {
     flex: none;
     width: 13px;
@@ -160,8 +160,8 @@
     writing-mode: vertical-rl;
     transform: rotate(180deg);
     color: var(--faint);
-    font: 700 11px/13px var(--display);
-    letter-spacing: 0.08em;
+    font: 700 10px/13px var(--display);
+    letter-spacing: 0.04em;
     white-space: nowrap;
     text-overflow: ellipsis;
 }

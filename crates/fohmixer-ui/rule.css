@@ -58,8 +58,8 @@
     height: 11px;
     border-radius: 3px;
     background: var(--warn);
-    color: #0b0b12;
-    font: 800 9px/11px var(--ui);
+    color: var(--page);
+    font: 700 9px/11px var(--ui);
     text-align: center;
     pointer-events: none;
 }
@@ -79,7 +79,7 @@
    about 34 px, #141): the base formula of buttons.css `.rail .btn-text`
    less it. */
 .rail .rule-btn .btn-text {
-    font-size: min(11.5px, calc((var(--tw, 65px) - 40px - var(--n, 5) * 0.6px) / (var(--n, 5) * 0.65)));
+    font-size: min(11.5px, calc((var(--tw, 65px) - 40px - var(--n, 5) * 0.6px) / var(--em, 3.6)));
 }
 
 .aut-badge {
@@ -88,8 +88,8 @@
     padding: 0 4px;
     border-radius: 4px;
     background: var(--text);
-    color: #0b0b12;
-    font: 800 9.5px/13px var(--ui);
+    color: var(--page);
+    font: 700 9.5px/13px var(--ui);
     letter-spacing: 0.6px;
 }
 
@@ -152,7 +152,7 @@
     position: absolute;
     inset: 0;
     border-radius: 9px;
-    background: rgba(234, 234, 240, 0.2);
+    background: color-mix(in srgb, var(--text) 20%, transparent);
     box-shadow: inset 0 -3px 0 var(--text);
     clip-path: inset(0 100% 0 0 round 9px);
     pointer-events: none;
@@ -171,7 +171,7 @@
     }
 
     .rail .rule-btn .btn-text {
-        font-size: min(11.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / (var(--n, 5) * 0.65)));
+        font-size: min(11.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / var(--em, 3.6)));
     }
 
     .rule-btn .aut-badge {
@@ -205,7 +205,7 @@
    keep their 9.5 px). */
 @media (max-height: 520px) {
     .column .rail .rule-btn .btn-text {
-        font-size: min(9.5px, calc((var(--tw, 65px) - 3px - var(--n, 5) * 0.6px) / (var(--n, 5) * 0.65)));
+        font-size: min(9.5px, calc((var(--tw, 65px) - 3px - var(--n, 5) * 0.6px) / var(--em, 3.6)));
     }
 }
 
@@ -284,8 +284,8 @@
     padding: 4px 0;
     border-radius: 3px;
     background: var(--aut);
-    color: #0b0b12;
-    font: 800 8.5px/13px var(--ui);
+    color: var(--page);
+    font: 700 8.5px/13px var(--ui);
     letter-spacing: 0.6px;
     text-align: center;
     white-space: nowrap;
@@ -302,7 +302,7 @@
 
 .strip-readout[data-aut="low"] .db,
 .detail-readout[data-aut="low"] .db {
-    color: #0b0b12;
+    color: var(--page);
 }
 
 /* The channel detail's readout (#130 PR 5 review M1): a pill around its

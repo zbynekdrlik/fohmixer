@@ -25,29 +25,23 @@ fn names() -> BTreeMap<u16, String> {
 fn the_constants_are_the_mockups() {
     assert_eq!(LABEL_MIN_PX, 40.0);
     assert_eq!(LABEL_PAD_PX, 4.0);
-    assert_eq!(LABEL_FONT_PX, 11.0);
-    assert_eq!(LABEL_SPACING_EM, 0.04);
+    assert_eq!(LABEL_FONT_PX, 8.0);
     assert_eq!(TIME_LEFT_PX, 10.0);
     assert_eq!(TIME_RIGHT_PX, 32.0);
 }
 
 #[test]
-fn a_texts_width_is_the_faces_advances_and_spacing() {
-    // Space 200, `0` 453, `A` 482, `~` 490 units; 11 px; 0.44 px spacing.
-    let px = |units: f64| units * 11.0 / 1000.0 + 0.44;
-    assert!((char_px(' ') - px(200.0)).abs() < 1e-9);
-    assert!((char_px('0') - px(453.0)).abs() < 1e-9);
-    assert!((char_px('A') - px(482.0)).abs() < 1e-9);
-    assert!((char_px('~') - px(490.0)).abs() < 1e-9);
-    assert!((char_px('\u{2026}') - px(709.0)).abs() < 1e-9);
-    // Anything else: the widest letter's.
-    assert!((char_px('é') - px(689.0)).abs() < 1e-9);
-    assert!((char_px('\u{7f}') - px(689.0)).abs() < 1e-9);
-    assert!((text_px("A0") - px(482.0) - px(453.0)).abs() < 1e-9);
+fn a_texts_width_is_the_letters_at_the_labels_size() {
+    use crate::behave::letters::{char_em, text_em};
+    for c in [' ', '0', 'A', 'é', '\u{2026}', '\u{7f}'] {
+        assert!((char_px(c) - 8.0 * char_em(c)).abs() < 1e-9, "{c}");
+    }
+    assert!((text_px("031 Morning") - 8.0 * text_em("031 Morning")).abs() < 1e-9);
     assert_eq!(text_px(""), 0.0);
-    // `031 Morning Light`, as the mockup's label measured about 80 px.
+    // No wider than it was in the narrow face (76 px), so it is cut in no
+    // span it was whole in.
     let w = text_px("031 Morning Light");
-    assert!((75.0..90.0).contains(&w), "{w}");
+    assert!((65.0..76.0).contains(&w), "{w}");
 }
 
 #[test]
@@ -59,7 +53,7 @@ fn a_label_is_cut_with_an_ellipsis_to_its_room_or_left_out() {
     // A little short: the longest head that fits with its ellipsis, its
     // trailing space dropped.
     let cut = cut_text(text, whole - 0.01).unwrap();
-    assert_eq!(cut, "031 Morning Lig\u{2026}");
+    assert_eq!(cut, "031 Morning Li\u{2026}");
     assert!(text_px(&cut) <= whole - 0.01);
     let room = text_px("031 \u{2026}");
     assert_eq!(cut_text(text, room).as_deref(), Some("031\u{2026}"));
