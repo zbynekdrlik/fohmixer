@@ -963,12 +963,11 @@ dependencies = [
 
 [[package]]
 name = "field-offset"
-version = "0.3.6"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
+checksum = "ad8997c5852f91b33ca373ba3682ce7bb3f17e42f92b801a138cd9ecec0b596c"
 dependencies = [
  "memoffset",
- "rustc_version",
 ]
 
 [[package]]
@@ -996,7 +995,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fohmixer-hub"
-version = "2.13.0"
+version = "2.13.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1043,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-proto"
-version = "2.13.0"
+version = "2.13.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1052,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-tray"
-version = "2.13.0"
+version = "2.13.1"
 dependencies = [
  "dirs 6.0.0",
  "fohmixer-proto",
@@ -1069,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-ui"
-version = "2.13.0"
+version = "2.13.1"
 dependencies = [
  "console_error_panic_hook",
  "fohmixer-proto",
