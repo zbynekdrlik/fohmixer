@@ -22,6 +22,7 @@ import {
   value2db,
   MBC_MARKERS,
 } from "./support/live";
+import { openRules, railKeysWhole } from "./support/column";
 
 // REVERB and REVERB AUT on the surface (#130, D18; mockup reverb-link-v2):
 // the REVERB rail button (right after STAGE) lowers both reverb faders
@@ -116,6 +117,7 @@ async function pillFits(scope: Locator, what: string) {
 async function fits(button: Locator, text: string) {
   const sub = button.getByTestId("btn-sub");
   await expect(sub).toHaveText(text);
+  await openRules(button.page());
   expect(await clipped(button), `the button with "${text}"`).toEqual([]);
   expect(await clipped(sub), `its line "${text}"`).toEqual([]);
   // The label and the pill side by side within the row (a row is no
@@ -144,6 +146,7 @@ async function travelsPinned(page: Page, state: string) {
 
 /** A 1 s hold: its line while it fills, REVERB AUT switched with the finger down (#298), then its lift. */
 async function hold(button: Locator, line: string, live: LiveClient, aut: boolean) {
+  await openRules(button.page());
   const press = await dispatchSnapped(button, [{ type: "pointerdown" }, { wait: 300 }, { snap: true }]);
   expect(press.snaps[0]).toMatchObject({ holding: "true", sub: line, failed: false });
   await until(async () => live.reverb.aut, (v: boolean) => v === aut, `REVERB AUT ${aut ? "on" : "off"}`);
@@ -208,7 +211,7 @@ test.describe("REVERB and REVERB AUT", () => {
     const since = await pageNow(page);
     // Right after STAGE on the rail, in the rule's colour, lit at the song
     // level, its touches its own (#43 PR G).
-    const rail = page.getByTestId("rail").locator(".rail-main > *");
+    const rail = page.getByTestId("rules").locator(":scope > *");
     expect(await rail.nth(0).getAttribute("data-testid")).toBe("stage-mics");
     expect(await rail.nth(1).getAttribute("data-testid")).toBe("reverb");
     await expect(button.locator(".btn-text")).toHaveText("REVERB");
@@ -217,6 +220,7 @@ test.describe("REVERB and REVERB AUT", () => {
     // 16:9 picture and a crowded rail (this fixture's, longer than the
     // site's) gives it the room from its rows; on the site's rail the rows
     // keep 44 px (sectors.spec, column.spec).
+    await openRules(page);
     const size = (await button.boundingBox())!;
     const stage = (await rail.nth(0).boundingBox())!;
     console.log(`reverb button (${test.info().project.name}): ${size.width} × ${size.height} px, stage row ${stage.height} px`);
@@ -252,6 +256,7 @@ test.describe("REVERB and REVERB AUT", () => {
     const songLevel = await capAt();
 
     // A tap on the lift: both glide 10 dB down.
+    await openRules(page);
     await button.click();
     await until(() => settled(live, ST), tenDown(0.85), "Rev ST −10 dB");
     await until(() => settled(live, PA), tenDown(0.6), "Rev PA −10 dB");
@@ -280,6 +285,7 @@ test.describe("REVERB and REVERB AUT", () => {
     await travelsPinned(page, "lowered");
 
     // The next tap: both exactly back.
+    await openRules(page);
     await button.click();
     await until(() => settled(live, ST), (v) => v === 0.85, "Rev ST back exactly");
     await until(() => settled(live, PA), (v) => v === 0.6, "Rev PA back exactly");
@@ -306,10 +312,12 @@ test.describe("REVERB and REVERB AUT", () => {
     await fits(button, "PLAY · normal");
     // A tap during the song: lowered until the next stop, AUT stays on
     // (outlined); the next tap returns them.
+    await openRules(page);
     await button.click();
     await until(() => settled(live, ST), tenDown(0.85), "Rev ST lowered by the tap");
     await expect(button).toHaveAttribute("data-aut", "held");
     await fits(button, "MAN −10 · until STOP");
+    await openRules(page);
     await button.click();
     await until(() => settled(live, ST), (v) => v === 0.85, "Rev ST back by the tap");
     await until(() => settled(live, PA), (v) => v === 0.6, "Rev PA back by the tap");
@@ -402,11 +410,13 @@ test.describe("REVERB and REVERB AUT", () => {
     await fits(button, "STOP · −10 dB");
     // A tap back while Live stands: full until the start (outlined), back
     // exactly; a tap down again is the stop's lowering.
+    await openRules(page);
     await button.click();
     await until(() => settled(live, ST), (v) => v === 0.85, "back by the tap");
     await until(() => settled(live, PA), (v) => v === 0.6, "Rev PA back by the tap");
     await expect(button).toHaveAttribute("data-aut", "held");
     await fits(button, "MAN normal · to PLAY");
+    await openRules(page);
     await button.click();
     await until(() => settled(live, ST), tenDown(0.85), "lowered by the tap", 6000);
     await fits(button, "STOP · −10 dB");
@@ -418,6 +428,7 @@ test.describe("REVERB and REVERB AUT", () => {
     await page.waitForTimeout(600);
     expect(Math.abs(value2db(await settled(live, ST)) - (value2db(0.85) - 10))).toBeLessThan(DB_CLOSE);
     await expect(strip(page, "Rev ST").getByTestId("aut-ret")).toHaveClass(/\bshown\b/);
+    await openRules(page);
     await button.click();
     await until(() => settled(live, ST), (v) => v === 0.85, "back exactly");
     await until(() => settled(live, PA), (v) => v === 0.6, "Rev PA back exactly");
@@ -503,6 +514,7 @@ test.describe("REVERB and REVERB AUT", () => {
         await expect(page.getByTestId("page")).toHaveAttribute("data-column-open", "true");
         await expect(page.getByTestId("column")).toBeVisible();
         await expect(button).toHaveAttribute("data-aut", "run");
+        await openRules(page);
         const place = await button.evaluate((el) => {
           const box = el.getBoundingClientRect();
           const dot = el.querySelector(".aut-badge")!.getBoundingClientRect();
@@ -520,19 +532,8 @@ test.describe("REVERB and REVERB AUT", () => {
         expect(place.dot.bottom).toBeLessThanOrEqual(place.box.bottom);
         expect(place.dot.left, "the dot beside the label's text").toBeGreaterThanOrEqual(place.text.right);
         await expect(button.getByTestId("btn-sub")).toBeHidden();
-        // Every rail button whole, inside the rail's part that holds it, on screen.
-        const rail = page.getByTestId("rail");
-        for (const part of [".rail-main", ".rail-foot"]) {
-          const area = (await rail.locator(part).boundingBox())!;
-          for (const each of await rail.locator(`${part} .btn`).all()) {
-            const name = await each.textContent();
-            expect(await clipped(each), `rail button ${name}`).toEqual([]);
-            const box = (await each.boundingBox())!;
-            expect(box.y, `rail button ${name}: top inside ${part}`).toBeGreaterThanOrEqual(area.y - 0.5);
-            expect(box.y + box.height, `rail button ${name}: bottom inside ${part}`).toBeLessThanOrEqual(area.y + area.height + 0.5);
-            expect(box.y + box.height, `rail button ${name} on screen`).toBeLessThanOrEqual(height);
-          }
-        }
+        // Every rail button whole, on the screen, those behind MORE too.
+        expect(await railKeysWhole(page)).toEqual([]);
       });
     });
   }
@@ -574,9 +575,11 @@ test.describe("REVERB and REVERB AUT", () => {
       w.reverbWatch.observe(el, { attributes: true, attributeFilter: ["class"] });
     });
     // A tap: refused with a flash.
+    await openRules(page);
     await button.click();
     await expect.poll(() => page.evaluate(() => (window as any).reverbFlashes)).toBe(1);
     // A hold: no fill, refused at the 1 s mark, its lift does nothing.
+    await openRules(page);
     const press = await dispatchSnapped(button, [
       { type: "pointerdown" },
       { wait: 400 },

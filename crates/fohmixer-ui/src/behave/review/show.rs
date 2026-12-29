@@ -141,6 +141,14 @@ pub fn plays(paused: bool, failed: bool) -> bool {
     !(paused || failed)
 }
 
+/// Where a player that does not know its file yet is taken to once it does, to
+/// begin at `at` seconds: nowhere for the file's beginning, where it begins by
+/// itself. Taken there while it starts, WebKit's player stays at 0:00 for good
+/// now and then (2 of 303 starts; none of 506 that were taken nowhere).
+pub fn begin(at: f64) -> Option<f64> {
+    (at > 0.0).then_some(at)
+}
+
 /// What the page says of a sound that does not play: `unknown`, the browser
 /// does not know such a file (`MEDIA_ERR_SRC_NOT_SUPPORTED` without a word
 /// for it in `canPlayType`).
@@ -359,6 +367,14 @@ mod tests {
         let bars = wave(&song, &Heard::of(&song), 15_000);
         let highs: Vec<usize> = (0..BARS).filter(|at| bars[*at] == 1.0).collect();
         assert_eq!(highs, (0..10).chain(20..30).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_file_begins_at_its_beginning_by_itself() {
+        assert_eq!(
+            [0.0, 0.25, 105.5].map(begin),
+            [None, Some(0.25), Some(105.5)]
+        );
     }
 
     #[test]

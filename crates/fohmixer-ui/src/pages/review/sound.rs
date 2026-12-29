@@ -34,7 +34,8 @@ struct Inner {
     /// a user's gesture.
     out: Option<(AudioContext, GainNode)>,
     /// Where it is to begin, seconds, until the browser knows the file: a
-    /// place set before that keeps WebKit's player there for good.
+    /// place set before that keeps WebKit's player there for good
+    /// (`show::begin`).
     begin: Option<f64>,
     /// How loud the recording was in the hall, and is now.
     heard: Option<Heard>,
@@ -156,7 +157,7 @@ impl Sound {
             let inner = inner.as_mut()?;
             // A file that failed is asked for again, from where it stood.
             if inner.audio.error().is_some() {
-                inner.begin = Some(inner.place());
+                inner.begin = show::begin(inner.place());
                 inner.audio.load();
             }
             inner.audio.play().ok()
@@ -182,8 +183,13 @@ impl Sound {
     pub fn seek(self, t: u64) {
         let _ = self.inner.try_update_value(|inner| {
             if let Some(inner) = inner {
-                inner.begin = Some(t as f64 / 1000.0);
-                inner.goes_to_begin();
+                let at = t as f64 / 1000.0;
+                if inner.knows() {
+                    inner.begin = None;
+                    inner.audio.set_current_time(at);
+                } else {
+                    inner.begin = show::begin(at);
+                }
             }
         });
     }
@@ -233,8 +239,13 @@ impl Inner {
         self.begin.unwrap_or_else(|| self.audio.current_time())
     }
 
+    /// Whether the browser knows the file.
+    fn knows(&self) -> bool {
+        self.audio.ready_state() != HtmlMediaElement::HAVE_NOTHING
+    }
+
     fn goes_to_begin(&mut self) {
-        if self.audio.ready_state() == HtmlMediaElement::HAVE_NOTHING {
+        if !self.knows() {
             return;
         }
         if let Some(at) = self.begin.take() {

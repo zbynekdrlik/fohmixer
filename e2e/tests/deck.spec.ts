@@ -325,8 +325,8 @@ test.describe("The Stream Deck tab", () => {
     expect(Math.abs(column.x + column.width / 2 - viewport.width / 2), "the column's centre (px off the screen's)").toBeLessThan(1);
     for (const b of boxes) expect(b.x + b.w, `key ${b.key} left of the column`).toBeLessThanOrEqual(column.x + 0.5);
     await expect(page.getByTestId("page")).toHaveAttribute("data-extra", "deck");
-    await expect(page.locator('.rail-main > *').first()).toBeVisible();
-    await expect(page.locator('.rail-foot > *').first()).toBeVisible();
+    await expect(page.getByTestId("rule-marks")).toBeVisible();
+    await expect(page.getByTestId("more")).toBeVisible();
     await expect(page.locator('.slot[data-side="right"] [data-testid="strip"]').first()).toBeVisible();
     await expect(page.locator('.slot[data-side="left"] [data-testid="strip"]').first()).toBeHidden();
     // The right half is live (#148 review): a cap there hit-tests as itself
@@ -336,8 +336,8 @@ test.describe("The Stream Deck tab", () => {
     await expect(page.getByTestId("deck-tab")).toHaveAttribute("data-offline", "false");
     await expect(page.getByTestId("deck-dot")).toHaveCount(0);
     // The layout's tabs are not lit while the deck is shown, and the pages'
-    // tab bar still lists only them as `tab`s: the deck's tab ends the bar
-    // under its own test id.
+    // tab bar still lists only them as `tab`s: the deck's tab stands in the
+    // bar under its own test id.
     const bar = page.locator('[data-testid="tabbar"][data-level="0"]');
     await expect(bar.locator('[data-testid="tab"][data-selected="true"]')).toHaveCount(0);
     await expect(bar.getByTestId("tab")).toHaveText(["Cue", "FOH"]);

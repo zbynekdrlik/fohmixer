@@ -947,12 +947,14 @@ export async function shown(control: Locator): Promise<number> {
  * How an element's text is cut off by its box ([] when the whole text fits):
  * the box's scroll size against its client size, and the laid-out text's
  * rectangle against the box's (both in the page, so the stage's scale and
- * any rotation count).
+ * any rotation count). An element that is not drawn says so: none of its
+ * sizes would find anything (#348: a key behind the marks or MORE).
  */
 export async function clipped(el: Locator): Promise<string[]> {
   return el.evaluate((node: Element) => {
     const box = node as HTMLElement;
     const out: string[] = [];
+    if (box.getClientRects().length === 0) out.push("not drawn");
     if (box.scrollWidth > box.clientWidth) out.push(`scrollWidth ${box.scrollWidth} > clientWidth ${box.clientWidth}`);
     if (box.scrollHeight > box.clientHeight) out.push(`scrollHeight ${box.scrollHeight} > clientHeight ${box.clientHeight}`);
     const range = document.createRange();
@@ -1039,15 +1041,15 @@ export function countLoads(page: Page): () => number {
 }
 
 /**
- * The column's head and foot (#148, the owner's ruling of 29.10.2026), read
- * in the page: what is wrong, none when right. Every mixer page's tab (the
- * pages' bar's `tab`s, FOH among them) is a row of its own, its title
- * centred in the column (the text's left and right gaps within 1 px, the
- * tab's centre on the column's within 1 px), in a larger face than the
- * extra tabs (STREAM DECK, ABLESET), which sit under them; the status (the
- * counter, the version) is the column's last part, under TechAlert; and
- * nothing in the column overflows it (its scroll height its client
- * height, every part inside its box).
+ * The column's head and foot (#148, the owner's ruling of 29.10.2026; the head
+ * by use since #348), read in the page: what is wrong, none when right. The
+ * head's keys (the mixer pages' `tab`s, ABLESET, DECK, MORE) stand two by two,
+ * each half as wide as the head or a whole row, their titles centred in them
+ * (the text's left and right gaps within 1 px); the mixer pages come first, in
+ * a larger face than the others; the status (the counter, the version) is the
+ * column's last part, under all that takes a touch; and nothing in the column
+ * overflows it (its scroll height its client height, every part inside its
+ * box).
  */
 export async function columnHeadAndFoot(page: Page): Promise<string[]> {
   return page.getByTestId("column").evaluate((column) => {
@@ -1056,40 +1058,40 @@ export async function columnHeadAndFoot(page: Page): Promise<string[]> {
     const col = box(column);
     const bar = column.querySelector('[data-testid="tabbar"][data-level="0"]');
     if (!bar) return ["no pages' bar"];
-    // A page tab is the bar's child, or the first child of its row with
-    // ARRANGE's key on the sectors page (#212, `.page-row`).
-    const tabs = [...bar.querySelectorAll(':scope > [data-testid="tab"], :scope > .page-row > [data-testid="tab"]')];
-    const extras = [...bar.querySelectorAll(":scope > .deck-tab, :scope > .ableset-tab, :scope > .iem-row > .iem-tab")];
+    const keys = [...bar.querySelectorAll(":scope > button")];
+    const name = (key: Element) => key.getAttribute("data-page") ?? key.getAttribute("data-testid");
+    const tabs = keys.filter((key) => key.getAttribute("data-testid") === "tab");
+    const others = keys.filter((key) => !tabs.includes(key));
     if (tabs.length === 0) out.push("no page tab");
-    if (extras.length === 0) out.push("no extra tab");
-    const all = [...bar.querySelectorAll(":scope > button")];
-    for (const tab of tabs) {
-      const name = tab.getAttribute("data-page");
-      const b = box(tab);
-      // The row a page tab stands in: its own, or its `.page-row` with the
-      // ⇄ key (#212), which is centred on the column as a whole.
-      const row = tab.parentElement!.classList.contains("page-row") ? box(tab.parentElement!) : b;
-      const sharing = all.filter((o) => o !== tab && Math.abs(box(o).top - b.top) < b.height / 2);
-      if (sharing.length > 0) out.push(`${name}: shares its row`);
+    if (others.length === 0) out.push("no key beside the page tabs");
+    const pads = getComputedStyle(bar);
+    const inner = bar.clientWidth - parseFloat(pads.paddingLeft) - parseFloat(pads.paddingRight);
+    keys.forEach((key, at) => {
+      const b = box(key);
+      const sharing = keys.filter((o) => o !== key && Math.abs(box(o).top - b.top) < b.height / 2).length;
+      if (sharing > 1) out.push(`${name(key)}: ${sharing + 1} in its row`);
+      const wide = sharing === 1 ? (inner - 3) / 2 : inner;
+      if (Math.abs(b.width - wide) > 1) out.push(`${name(key)}: ${b.width.toFixed(1)} px wide, not ${wide.toFixed(1)}`);
       const range = document.createRange();
-      range.selectNodeContents(tab);
+      range.selectNodeContents(key);
       const text = range.getBoundingClientRect();
       const gaps = Math.abs(text.left - b.left - (b.right - text.right));
-      if (gaps > 1) out.push(`${name}: its title ${gaps.toFixed(2)} px off its centre`);
-      const centre = Math.abs(row.left + row.width / 2 - (col.left + col.width / 2));
-      if (centre > 1) out.push(`${name}: ${centre.toFixed(2)} px off the column's centre`);
-      for (const extra of extras) {
-        const size = parseFloat(getComputedStyle(tab).fontSize);
-        const theirs = parseFloat(getComputedStyle(extra).fontSize);
-        if (!(size > theirs)) out.push(`${name}: ${size} px, not larger than ${extra.getAttribute("data-testid")}'s ${theirs} px`);
-        if (box(extra).top < b.bottom - 0.5) out.push(`${extra.getAttribute("data-testid")} above ${name}`);
+      if (gaps > 1) out.push(`${name(key)}: its title ${gaps.toFixed(2)} px off its centre`);
+      if (at > 0 && b.top < box(keys[at - 1]).top - 0.5) out.push(`${name(key)} above ${name(keys[at - 1])}`);
+    });
+    for (const tab of tabs) {
+      const size = parseFloat(getComputedStyle(tab).fontSize);
+      for (const other of others) {
+        const theirs = parseFloat(getComputedStyle(other).fontSize);
+        if (!(size > theirs)) out.push(`${name(tab)}: ${size} px, not larger than ${name(other)}'s ${theirs} px`);
+        if (keys.indexOf(other) < keys.indexOf(tab)) out.push(`${name(other)} before ${name(tab)}`);
       }
     }
     const foot = column.querySelector('[data-testid="column-foot"]');
-    const alert = column.querySelector('[data-testid="alert-toggle"]');
-    if (!foot || !alert) return [...out, "no status foot or no TechAlert"];
+    const rail = column.querySelector('[data-testid="rail"]');
+    if (!foot || !rail) return [...out, "no status foot or no rail"];
     if (column.lastElementChild !== foot) out.push("the status is not the column's last part");
-    if (box(foot).top < box(alert).bottom - 0.5) out.push("the status above TechAlert");
+    if (box(foot).top < box(rail).bottom - 0.5) out.push("the status above the rail's end");
     for (const id of ["dropouts", "version"]) {
       if (!foot.querySelector(`[data-testid="${id}"]`)) out.push(`${id} not in the status`);
     }
@@ -1170,8 +1172,8 @@ export async function rightHalfLive(page: Page, strips: string) {
 
 /**
  * An extra tab on a phone (#148 review), the surface open at a phone's
- * size: ☰ then the tab (`tab`, its `pointerdown`, as column.spec.ts' page
- * tabs) opens it and closes the column; `items` (the deck's keys, AbleSet's
+ * size: ☰, MORE where the tab lies behind it (#348), then the tab (`tab`, its
+ * `pointerdown`, as column.spec.ts' page tabs) opens it and closes the column; `items` (the deck's keys, AbleSet's
  * frame) then lie inside the screen and left of the thin strip, which
  * stands at the screen's right edge; every strip is hidden; ☰ opens the
  * column in the screen's middle over the pane, nothing in it clipped or
@@ -1186,6 +1188,8 @@ export async function extraOnAPhone(page: Page, tab: Locator, pane: Locator, ite
   const body = page.getByTestId("page");
   await burger.dispatchEvent("pointerdown");
   await expect(body).toHaveAttribute("data-column-open", "true");
+  if (await tab.evaluate((el) => el.closest(".more-item") !== null)) await page.getByTestId("more").click();
+  await expect(tab).toBeInViewport({ ratio: 1 });
   await tab.dispatchEvent("pointerdown");
   await expect(tab).toHaveAttribute("data-selected", "true");
   await expect(body).toHaveAttribute("data-column-open", "false");

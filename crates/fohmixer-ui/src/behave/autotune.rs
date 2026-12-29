@@ -101,12 +101,12 @@ pub fn has_problem(state: Option<&AutotuneState>) -> bool {
 }
 
 /// The singers off by hand.
-fn off_count(state: &AutotuneState) -> usize {
+pub(super) fn off_count(state: &AutotuneState) -> usize {
     state.singers.iter().filter(|s| s.off).count()
 }
 
 /// The singers with a mismatch or a target problem (`!`).
-fn bad_count(state: &AutotuneState) -> usize {
+pub(super) fn bad_count(state: &AutotuneState) -> usize {
     state.singers.iter().filter(|s| !s.key_ok).count()
 }
 

@@ -21,6 +21,7 @@ import {
   volume,
   fixtureLayout,
 } from "./support/live";
+import { openMore } from "./support/column";
 
 // The former MIDI controls (spec F17, F18, D10, X10): toggles and a fader that
 // write their target parameters directly and show the targets' real state.
@@ -109,9 +110,11 @@ test.describe("Former MIDI toggles", () => {
     const reverb = toggle(page, "REVERB");
     await ready(reverb);
     await expect(reverb).toHaveAttribute("data-state", "on");
+    await openMore(page);
     await reverb.click();
     await until(() => live.get("band", REVERB, "mute"), (v) => v === true, "the reverb muted (off)");
     await expect(reverb).toHaveAttribute("data-state", "off");
+    await openMore(page);
     await reverb.click();
     await until(() => live.get("band", REVERB, "mute"), (v) => v === false, "the reverb back on");
     // A change in Live (a song's automation) shows too.
@@ -128,15 +131,18 @@ test.describe("Former MIDI toggles", () => {
     await expect(voc).toHaveAttribute("data-press", "double_tap_latch");
     await expect(voc).toHaveAttribute("data-state", "mixed");
     // A single tap does nothing: this toggle latches on a double tap only.
+    await openMore(page);
     await voc.click();
     await page.waitForTimeout(500);
     expect(await live.get("band", VOC1, "mute")).toBe(true);
     expect(await live.get("band", VOC2, "mute")).toBe(false);
+    await openMore(page);
     await toggleDoubleTap(page, voc);
     await until(() => live.get("band", VOC1, "mute"), (v) => v === false, "Vocal 1 on");
     await until(() => live.get("band", VOC2, "mute"), (v) => v === false, "Vocal 2 on");
     await expect(voc).toHaveAttribute("data-state", "on");
     await page.waitForTimeout(300);
+    await openMore(page);
     await toggleDoubleTap(page, voc);
     await until(() => live.get("band", VOC1, "mute"), (v) => v === true, "Vocal 1 off");
     await until(() => live.get("band", VOC2, "mute"), (v) => v === true, "Vocal 2 off");
@@ -149,6 +155,7 @@ test.describe("Former MIDI toggles", () => {
     const zvukar = toggle(page, "ZVUKAR");
     await ready(zvukar);
     await expect(zvukar).toHaveAttribute("data-state", "off");
+    await openMore(page);
     const { x, y } = await centre(zvukar);
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -156,12 +163,14 @@ test.describe("Former MIDI toggles", () => {
     await page.mouse.up();
     await until(() => live.get("band", HAND4, "mute"), (v) => v === true, "off on release");
     await page.waitForTimeout(300);
+    await openMore(page);
     await toggleDoubleTap(page, zvukar);
     await until(() => live.get("band", HAND4, "mute"), (v) => v === false, "latched on");
     await page.waitForTimeout(500);
     expect(await live.get("band", HAND4, "mute")).toBe(false);
     await expect(zvukar).toHaveAttribute("data-state", "on");
     // A tap unlatches it.
+    await openMore(page);
     await zvukar.click();
     await until(() => live.get("band", HAND4, "mute"), (v) => v === true, "unlatched");
   });
@@ -188,6 +197,7 @@ test.describe("Former MIDI toggles", () => {
       const toggleEl = toggle(page, "REPRO");
       await ready(toggleEl);
       await expect(toggleEl).toHaveAttribute("data-state", "off");
+      await openMore(page);
       await toggleEl.click();
       await expect(toggleEl).toHaveClass(/failed/);
       await expect(toggleEl).not.toHaveClass(/failed/, { timeout: 2000 });
@@ -213,6 +223,7 @@ test.describe("Former MIDI toggles", () => {
     const tu = toggle(page, "Vox 1 TU");
     await ready(tu);
     await expect(tu).toHaveAttribute("data-state", "off");
+    await openMore(page);
     await tu.click();
     await until(() => live.get("band", voc3, "mute"), (v) => v === false, "Vocal 3 on");
   });

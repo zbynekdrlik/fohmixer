@@ -218,10 +218,6 @@ pub const MINI_HEAD: &str = "STAGE";
 /// The miniature's caption on its right while Presenter can't be reached.
 pub const MINI_OFFLINE: &str = "offline";
 
-/// The gap between the rail's parts (`page.css` `.rail`): the miniature
-/// adds one.
-pub const RAIL_GAP: f64 = 6.0;
-
 /// The miniature's box around its picture (`presenter.css` `.stage-mini`):
 /// its border and padding on each side.
 pub const MINI_EDGE: f64 = 5.0;
@@ -242,23 +238,12 @@ pub fn mini_width(rail_width: f64) -> Option<f64> {
     (width > 0.0).then_some(width)
 }
 
-/// The rail's rows from its resolved `grid-template-rows` (each track a
-/// length in px; `none` for an empty rail).
-pub fn track_count(tracks: &str) -> usize {
-    tracks
-        .split_whitespace()
-        .filter(|t| t.ends_with("px"))
-        .count()
-}
-
-/// The rail as measured: its width, the room its buttons have without the
-/// miniature (the rail less its foot and the gap between them) and the
-/// buttons' rows.
+/// The rail as measured: its width and the room its buttons and the
+/// miniature share (its height).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RailRoom {
     pub width: f64,
     pub room: f64,
-    pub rows: usize,
 }
 
 /// The miniature's picture (width, height) in the rail (#212, the owner's
@@ -268,7 +253,8 @@ pub struct RailRoom {
 /// has the priority over the rail's rows, which give it the room
 /// (`page.css`'s `minmax(24px, 44px)`, the rail scrolling under 24 px);
 /// the faders never. None only for a rail with no width for a picture.
-/// The rows and the room stay in `RailRoom` for the recorder's `mini_fit`.
+/// The room stays in `RailRoom` for the recorder's `mini_fit`; the rows left
+/// it with #348 (the rail's keys come and go while the picture stays).
 pub fn mini_picture(rail: RailRoom) -> Option<(f64, f64)> {
     mini_width(rail.width).map(|width| (width, width * STAGE_H / STAGE_W))
 }
@@ -501,41 +487,32 @@ mod tests {
         assert_eq!(mini_width(10.5), Some(0.5));
         assert_eq!(mini_width(10.0), None);
         assert_eq!(mini_width(0.0), None);
-        assert_eq!((MINI_EDGE, RAIL_GAP), (5.0, 6.0));
+        assert_eq!(MINI_EDGE, 5.0);
+    }
+
+    fn rail(width: f64, room: f64) -> RailRoom {
+        RailRoom { width, room }
     }
 
     #[test]
-    fn the_rails_rows_are_its_resolved_tracks() {
-        assert_eq!(track_count("44px 44px 44px"), 3);
-        assert_eq!(track_count("43.5px"), 1);
-        assert_eq!(track_count("none"), 0);
-        assert_eq!(track_count(""), 0);
-        assert_eq!(track_count("[a] 44px [b] 24px"), 2);
-    }
-
-    fn rail(width: f64, room: f64, rows: usize) -> RailRoom {
-        RailRoom { width, room, rows }
-    }
-
-    #[test]
-    fn the_picture_is_the_rails_whole_width_at_16_by_9_whatever_the_rows() {
+    fn the_picture_is_the_rails_whole_width_at_16_by_9_whatever_the_room() {
         // 118 px rail: a 108 x 60.75 picture filling its box (#212), with
         // room or without: the rows give it the room, never the picture.
         let whole = Some((108.0, 60.75));
-        assert_eq!(mini_picture(rail(118.0, 500.0, 3)), whole);
-        assert_eq!(mini_picture(rail(118.0, 230.5, 3)), whole);
-        assert_eq!(mini_picture(rail(118.0, 100.0, 8)), whole);
-        assert_eq!(mini_picture(rail(118.0, 0.0, 0)), whole);
+        assert_eq!(mini_picture(rail(118.0, 500.0)), whole);
+        assert_eq!(mini_picture(rail(118.0, 230.5)), whole);
+        assert_eq!(mini_picture(rail(118.0, 100.0)), whole);
+        assert_eq!(mini_picture(rail(118.0, 0.0)), whole);
         // Another width: its own 16:9.
-        assert_eq!(mini_picture(rail(90.0, 0.0, 8)), Some((80.0, 45.0)));
-        assert_eq!(mini_picture(rail(10.5, 0.0, 0)), Some((0.5, 0.28125)));
+        assert_eq!(mini_picture(rail(90.0, 0.0)), Some((80.0, 45.0)));
+        assert_eq!(mini_picture(rail(10.5, 0.0)), Some((0.5, 0.28125)));
         // No width for a picture.
-        assert_eq!(mini_picture(rail(10.0, 500.0, 0)), None);
+        assert_eq!(mini_picture(rail(10.0, 500.0)), None);
     }
 
     #[test]
     fn the_miniature_hides_for_the_first_reason_in_order() {
-        let roomy = Some(rail(118.0, 500.0, 3));
+        let roomy = Some(rail(118.0, 500.0));
         let shown = MiniFit::Shown {
             width: 108.0,
             height: 60.75,
@@ -559,11 +536,11 @@ mod tests {
             MiniFit::Hidden(MiniHide::Unmeasured)
         );
         assert_eq!(
-            mini_fit(true, false, false, Some(rail(118.0, 100.0, 3))),
+            mini_fit(true, false, false, Some(rail(118.0, 100.0))),
             shown
         );
         assert_eq!(
-            mini_fit(true, false, false, Some(rail(10.0, 500.0, 3))),
+            mini_fit(true, false, false, Some(rail(10.0, 500.0))),
             MiniFit::Hidden(MiniHide::Room)
         );
         assert_eq!(MiniFit::Hidden(MiniHide::Room).picture(), None);

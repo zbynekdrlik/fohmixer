@@ -1,4 +1,5 @@
 use std::collections::BTreeMap as Map;
+use std::path::Path;
 use std::time::Duration;
 
 use fohmixer_proto::client::hub_key;
@@ -87,8 +88,7 @@ fn rig_with(hall: Option<&str>) -> Rig {
         RouterIo { tx, events },
     )
     .with_review(cfg.clone(), to)
-    .with_hall(&cfg, dir.path())
-    .unwrap()
+    .with_hall(&cfg)
     .with_happening(quiet, happening);
     router.happening_tick(0, 0);
     router.started -= Duration::from_secs(10);
@@ -210,7 +210,7 @@ impl Rig {
 
     /// The hall's one file.
     fn file(&self) -> Option<std::path::PathBuf> {
-        let mut files = std::fs::read_dir(self.dir.path().join("hall")).ok()?;
+        let mut files = std::fs::read_dir(self.dir.path().join("review/hall")).ok()?;
         files.next().map(|entry| entry.unwrap().path())
     }
 
@@ -262,6 +262,21 @@ async fn without_a_hall_nothing_is_told_and_nothing_asked() {
     rig.no_call();
 }
 
+/// The master Live may run as an account that the hub's own data is shut to;
+/// the recordings' folder is open to both.
+#[tokio::test]
+async fn the_master_live_gets_the_file_from_the_recordings_folder() {
+    let mut rig = Rig::ready().await;
+    let _page = attach(&mut rig.router, PAGE);
+    rig.open(PAGE, 0);
+    rig.turn().await;
+    let folder = rig.dir.path().join("review").join("hall");
+    let mut files = std::fs::read_dir(&folder).expect("the hall's folder beside the recordings");
+    let path = files.next().expect("a file").unwrap().path();
+    rig.next(&track().load(&path));
+    assert!(!rig.dir.path().join("hall").exists(), "in the hub's data");
+}
+
 #[tokio::test]
 async fn a_hub_that_starts_ends_what_the_one_before_left_playing() {
     let dir = tempfile::tempdir().unwrap();
@@ -270,7 +285,7 @@ async fn a_hub_that_starts_ends_what_the_one_before_left_playing() {
     std::fs::write(left.join("hall-1.wav"), "x").unwrap();
     let router = super::super::tests::offline_router(dir.path()).0;
     let cfg = cfg(dir.path(), Some("Hall Play"));
-    router.with_hall(&cfg, dir.path()).unwrap();
+    router.with_hall(&cfg);
     assert_eq!(std::fs::read_dir(&left).unwrap().count(), 0, "its file");
 
     let mut rig = rig();

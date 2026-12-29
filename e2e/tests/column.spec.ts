@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
+import { marks, openMore, openRules, railKeysWhole } from "./support/column";
 import { LiveClient, clipped, columnHeadAndFoot, harness, openSurface, ready, selectPage, strip, track, until } from "./support/live";
 
 // The control column (#63, the owner's design of 2026-10-08): every screen is
@@ -82,6 +83,7 @@ async function stageDotFits(page: Page) {
     await openColumn(page);
     const stage = page.getByTestId("stage-mics");
     await expect(stage).toHaveAttribute("data-aut", "run");
+    await openRules(page);
     const place = await stage.evaluate((el) => {
       const button = el.getBoundingClientRect();
       const dot = el.querySelector(".aut-badge")!.getBoundingClientRect();
@@ -100,9 +102,7 @@ async function stageDotFits(page: Page) {
     expect(place.dot.left, "the dot beside the label's text").toBeGreaterThanOrEqual(place.text.right);
     // No second line on a phone.
     await expect(stage.getByTestId("btn-sub")).toBeHidden();
-    for (const button of await page.getByTestId("rail").locator(".btn").all()) {
-      expect(await clipped(button), `rail button ${await button.textContent()}`).toEqual([]);
-    }
+    expect(await railKeysWhole(page)).toEqual([]);
   } finally {
     live.setHub("stage_aut", false);
     await until(async () => live.hub.get("stage_aut"), (v) => v === false, "STAGE AUT off");
@@ -131,8 +131,9 @@ test.describe("At the tablet's and the desktop's own size", () => {
     const box = (await column.boundingBox())!;
     expect(Math.abs(box.x + box.width / 2 - viewport.width / 2), "the column's centre (px off the screen's)").toBeLessThan(1);
     expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-    // The column holds the status, the tabs, the rail and TechAlert; there is no top bar.
-    for (const id of ["version", "dropouts", "tabbar", "rail", "alert-toggle"]) {
+    // The column holds the status, the tabs, the rail with its marks, and
+    // TechAlert behind MORE (#348); there is no top bar.
+    for (const id of ["version", "dropouts", "tabbar", "rail", "rule-marks"]) {
       await expect(column.getByTestId(id).first(), id).toBeVisible();
     }
     // #148: the page tabs first, each a centred row larger than STREAM DECK
@@ -242,22 +243,13 @@ test.describe("On a phone on its side", () => {
     for (let i = 0; i < 6; i++) await shift.getByTestId("shift-back").dispatchEvent("pointerdown");
     await expect(shift.getByTestId("shift-back")).toHaveClass(/\bend\b/);
     await expect(strip(page, "Vocal 1 repro#")).toBeVisible();
-    // The rail's buttons in the column, their words whole.
-    const rail = page.getByTestId("rail");
-    await expect(rail.getByTestId("solo").first()).toBeVisible();
-    // Every rail button whole inside the rail's part that holds it (a part
-    // hides what passes it) and on screen.
-    for (const part of [".rail-main", ".rail-foot"]) {
-      const area = (await rail.locator(part).boundingBox())!;
-      for (const button of await rail.locator(`${part} .btn`).all()) {
-        const name = await button.textContent();
-        expect(await clipped(button), `rail button ${name}`).toEqual([]);
-        const box = (await button.boundingBox())!;
-        expect(box.y, `rail button ${name}: top inside ${part}`).toBeGreaterThanOrEqual(area.y - 0.5);
-        expect(box.y + box.height, `rail button ${name}: bottom inside ${part}`).toBeLessThanOrEqual(area.y + area.height + 0.5);
-        expect(box.y + box.height, `rail button ${name} on screen`).toBeLessThanOrEqual(390);
-      }
-    }
+    // The rail's marks in the column, its solos behind MORE.
+    await expect(marks(page)).toBeVisible();
+    await openMore(page);
+    await expect(page.getByTestId("rail").getByTestId("solo").first()).toBeVisible();
+    // Every key of the rail, the rules' buttons and those behind MORE whole
+    // and on the screen.
+    expect(await railKeysWhole(page)).toEqual([]);
   });
 
   test("with STAGE AUT on, the STAGE button's pill is a dot in its corner and no rail button is clipped (#104)", async ({ page }) => {
@@ -350,7 +342,7 @@ test.describe("On a phone on its side", () => {
   });
 
   test("TechAlert's wash blinks over the whole screen from the column", async ({ page }) => {
-    // The wash lives in the rail's foot (AlertView), inside the column: no
+    // The wash lives with its button behind MORE (AlertView), inside the column: no
     // ancestor may clip it or put it under the strips.
     const alert = track("TechAlert #");
     const live = await LiveClient.open();
@@ -446,9 +438,7 @@ test.describe("On a phone upright", () => {
     for (const tab of await page.getByTestId("tab").all()) {
       expect(await clipped(tab), `tab ${await tab.getAttribute("data-page")}`).toEqual([]);
     }
-    for (const button of await page.getByTestId("rail").locator(".btn").all()) {
-      expect(await clipped(button), `rail button ${await button.textContent()}`).toEqual([]);
-    }
+    expect(await railKeysWhole(page)).toEqual([]);
     // The lower line's arrows reach its last strip.
     const lower = page.locator('[data-testid="shift"][data-line="1"]');
     for (let i = 0; i < 6; i++) await lower.getByTestId("shift-next").dispatchEvent("pointerdown");

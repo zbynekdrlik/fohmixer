@@ -62,11 +62,16 @@ fn deck_vars(shape: Option<(u32, u32)>, area: (f64, f64)) -> String {
 }
 
 /// Whether a pointer's down landed in the column's head or foot
-/// (`.column-head`: the tabs; `.column-foot`: the status, #148).
+/// (`.column-head`: the tabs; `.column-foot`: the status, #148) or on
+/// MORE's keys (#348: the pages behind it).
 fn in_column_head(ev: &web_sys::PointerEvent) -> bool {
     ev.target()
         .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-        .and_then(|el| el.closest(".column-head, .column-foot").ok().flatten())
+        .and_then(|el| {
+            el.closest(".column-head, .column-foot, .more-keys")
+                .ok()
+                .flatten()
+        })
         .is_some()
 }
 

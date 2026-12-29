@@ -366,7 +366,7 @@ fn a_new_hub_ends_what_the_one_before_left_playing() {
         let rig = Rig::start().await;
         let mut page = rig.hub.client().await;
         // As a hub left it: a clip in the slot, fired, the transport on.
-        let hall = rig.dir.path().join("hall");
+        let hall = rig.dir.path().join("review").join("hall");
         std::fs::create_dir_all(&hall).unwrap();
         let sound = hall.join("hall-1.wav");
         std::fs::write(&sound, wav()).unwrap();
