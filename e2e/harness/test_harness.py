@@ -1141,6 +1141,25 @@ class FakeIemRoutes(unittest.TestCase):
         with self.assertRaises(OSError):
             urllib.request.urlopen(url, timeout=5)
 
+    def test_the_voice_needs_the_locks_and_starts_without_a_recording(self):
+        # #360: off until a test asks for it (here no hub runs).
+        whole = self.config()
+        self.assertNotIn("[voice]", whole)
+        old = os.path.join(self.harness.voice_folder(), "voice-old.wav")
+        os.makedirs(os.path.dirname(old), exist_ok=True)
+        open(old, "wb").close()
+        try:
+            url = self.harness.set_lock(True, True)
+            folder = json.dumps(self.harness.voice_folder())
+            tables = harness.HAPPENING_TABLE + harness.lock_table(url)
+            events = url.replace("/api/locks", "/api/events")
+            tables += harness.VOICE_TABLE.format(folder=folder, events=events)
+            self.assertEqual(self.config(), whole + tables)
+            self.assertFalse(os.path.exists(old))
+        finally:
+            self.harness.set_lock(False)
+        self.assertEqual(self.config(), whole)
+
     def test_the_iem_table_goes_and_comes_back_with_the_rest_kept(self):
         whole = self.config()
         table = f'[iem]\nurl = "{self.URL}"\n'

@@ -137,12 +137,17 @@ what only the harness can do:
                                          ``Vox 1`` for speech, ``Vocals`` for music,
                                          lufs.spec.ts's), and the hub restarted;
                                          {"happening": what it now holds}
-    POST /hub/lock {"on": <bool>}        the hub's config with or without ``[lock]``
+    POST /hub/lock {"on": <bool>, "voice": <bool>}
+                                         the hub's config with or without ``[lock]``
                                          (#346: a new server of the locks of the
                                          band's and the master's set,
                                          ``tools/live-lock/locks_server.py``), and
-                                         the hub restarted; {"url": the server's
-                                         address, null without}
+                                         the hub restarted; ``voice``: with
+                                         ``[voice]`` on the band's ``Hand4 #``
+                                         (#360), and ``[happening]``, which that
+                                         needs; {"url": the server's address, null
+                                         without}
+    GET  /hub/voice                      the voice's recordings (#360): their names
     POST /lock {"event": [S, S] | null, "down": <bool>}
                                          an event from S to S (unix seconds) in both
                                          sets, or none; the server answering
@@ -320,6 +325,21 @@ songs = "band"
 """
 
 
+# The preacher's voice (#360): a microphone of the band's test set, and two of
+# its mutes for the hall's.
+VOICE_TABLE = """[voice]
+instance = "band"
+track = "Hand4 #"
+folder = {folder}
+min_free_gb = 0
+events = "{events}"
+silence = [
+    {{ anchor = {{ kind = "return", name = "B-Main repro #" }} }},
+    {{ anchor = {{ kind = "track", name = "Hand3 #" }} }},
+]
+"""
+
+
 def lock_table(url):
     """Who works in the two sets (#346), as the server at ``url`` says."""
     sets = ", ".join(f'{{ instance = "{i}", id = "{i}-live" }}' for i in ("band", "master"))
@@ -394,6 +414,7 @@ def hub_config(
     review=None,
     happening=False,
     lock=None,
+    voice=None,
 ):
     """The hub's ``fohmixer-hub.toml`` for the two hosts (layout polled fast) and
     the Pro-Q 4 screen on the simulated window backend (#71 PR E), with the
@@ -411,7 +432,8 @@ def hub_config(
     whether they are selected), and ``[takes]`` for the site ``takes`` when
     asked (#299), and ``review``, the text of ``[review]`` (#320), and
     ``[happening]`` when asked (#334), and ``[lock]`` of ``lock``, its
-    server's address (#346)."""
+    server's address (#346), and ``[voice]`` with its recordings in the folder
+    ``voice`` (#360; an event runs as the locks' server says)."""
     text = (
         f"http_port = {http_port}\n"
         'layout = "layout.json"\n'
@@ -457,6 +479,9 @@ def hub_config(
         text += HAPPENING_TABLE
     if lock:
         text += lock_table(lock)
+    if voice:
+        events = lock.replace("/api/locks", "/api/events")
+        text += VOICE_TABLE.format(folder=json.dumps(voice), events=events)
     return text
 
 
@@ -1024,6 +1049,8 @@ class Harness:
         self.happening_on = False
         # [lock] (#346): no server of the locks until a test asks for it.
         self.locks = None
+        # [voice] (#360): off until a test asks for it with the locks.
+        self.voice_on = False
         self.presenter_fake = None
         if args.fake_presenter_port is not None:
             self.presenter_fake = fake_presenter.Child(args.fake_presenter_port)
@@ -1101,8 +1128,9 @@ class Harness:
                     self.listen,
                     self.takes_on,
                     review_files.config(self.data, self.hall_on) if self.review_on else None,
-                    self.happening_on or self.hall_on,
+                    self.happening_on or self.hall_on or self.voice_on,
                     self.locks.url if self.locks else None,
+                    self.voice_folder() if self.voice_on else None,
                 )
             )
 
@@ -1161,13 +1189,20 @@ class Harness:
             self.hub.restart(False)
         return self.happening_on
 
-    def set_lock(self, on):
+    def voice_folder(self):
+        """Where the voice's recordings are (#360)."""
+        return os.path.join(self.data, "voice")
+
+    def set_lock(self, on, voice=False):
         """The hub's config with ``[lock]`` and a new server of the locks
         (#346), or without both, the hub restarted when there is one; the
-        server's address."""
+        server's address. ``voice``: with ``[voice]`` too (#360), no
+        recording there yet."""
         if self.locks is not None:
             self.locks.stop()
         self.locks = LocksServer() if on else None
+        self.voice_on = bool(on) and bool(voice)
+        shutil.rmtree(self.voice_folder(), ignore_errors=True)
         self.write_config()
         if self.hub is not None:
             self.hub.restart(False)
@@ -1288,6 +1323,8 @@ class Harness:
             return 200, {"token": self.automation}
         if method == "GET" and parts == ["hub", "events"]:
             return 200, {"events": event_records(self.data)}
+        if method == "GET" and parts == ["hub", "voice"]:
+            return 200, {"files": sorted(os.listdir(self.voice_folder()))}
         if method == "GET" and parts == ["sim", "eq"]:
             return 200, {"records": sim_eq_records(self.data)}
         if method == "GET" and parts == ["link"]:
@@ -1401,7 +1438,8 @@ class Harness:
         if parts == ["hub", "happening"] and self.hub is not None:
             return 200, {"happening": self.set_happening(on_of(body, "/hub/happening"))}
         if parts == ["hub", "lock"] and self.hub is not None:
-            return 200, {"url": self.set_lock(on_of(body, "/hub/lock"))}
+            on = on_of(body, "/hub/lock")
+            return 200, {"url": self.set_lock(on, body.get("voice"))}
         if parts == ["lock"] and self.locks is not None:
             self.locks.put(body["event"], on_of({"on": body["down"]}, "/lock"))
             return 200, {"ok": True}

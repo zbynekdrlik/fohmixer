@@ -67,6 +67,7 @@ pub mod timing;
 pub mod toggle;
 pub mod trim;
 pub mod vca;
+pub mod voice;
 
 /// A colour as 0–255 channels (fractional while it fades).
 pub type Rgb = [f64; 3];

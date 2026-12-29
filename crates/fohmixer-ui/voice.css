@@ -1,0 +1,30 @@
+/* fohmixer: the key REC VOICE (#360, the owner's approved picture;
+   components/voice.rs): behind MORE one word as its neighbours there, in the
+   column a two-line rail button (rule.css) in dim red while the hall is
+   silent for it. Linked after lock.css. */
+
+.voice-key {
+    --c: #c2505e;
+    width: 100%;
+}
+
+/* No AUTO pill beside its name: the base size of a rail button's words. */
+.rail .voice-key .btn-text {
+    font-size: min(11.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / var(--em, 3.6)));
+}
+
+.voice-key[data-state="on"] {
+    border-color: var(--c);
+    background: color-mix(in srgb, var(--c) 26%, var(--panel));
+    color: var(--text);
+}
+
+.voice-key[data-state="sure"],
+.voice-key[data-state="ended"] {
+    border-color: var(--c);
+    color: var(--text);
+}
+
+.voice-key:is([data-state="on"], [data-state="sure"], [data-state="ended"]) .btn-sub {
+    color: var(--text);
+}
