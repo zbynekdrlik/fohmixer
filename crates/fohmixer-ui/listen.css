@@ -24,7 +24,7 @@
 
 .listen-key[aria-pressed="true"] {
     border-color: var(--accent);
-    background: rgba(78, 205, 196, 0.18);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
     filter: none;
     opacity: 1;
 }

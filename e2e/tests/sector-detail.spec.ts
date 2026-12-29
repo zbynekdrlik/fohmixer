@@ -455,7 +455,7 @@ test.describe("The channel detail with the sectors on", () => {
     const loose = { instance, label };
     const chip = pickOf(sheet, loose);
     await expect(chip.locator(".chan-np")).toHaveText("NOT PLACED");
-    await expect(chip.locator(".chan-np")).toHaveCSS("color", "rgb(245, 166, 35)");
+    await expect(chip.locator(".chan-np")).toHaveCSS("color", "rgb(221, 176, 73)");
     await chip.click();
     await expect(detail).toHaveAttribute("data-instance", instance);
     await expect(detail).toHaveAttribute("data-track", label);

@@ -238,7 +238,7 @@ test.describe("A group's name on its side (#127)", () => {
     expect(named.filter((g) => !g.title).map(sharedInstance).sort()).toEqual(["band", "master"]);
     await openSurface(page);
     const grey = await token(page, "--faint");
-    expect(grey).toBe("rgb(92, 92, 120)");
+    expect(grey).toBe("rgb(127, 127, 148)");
     await expect(page.getByTestId("group-side")).toHaveCount(named.length);
     for (const group of named) {
       const first = group.controls[0];

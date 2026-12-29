@@ -62,6 +62,9 @@
    strips that overflow a side (pins that do not fit) pass under it and
    never take its touches; TechAlert's wash, inside it, stays on top. */
 .column {
+    /* What a word has in a key half the column wide (the head's, a
+       layout's tab); on a phone the opened column is `--overlay` wide. */
+    --half: calc(var(--overlay, var(--col)) / 2 - 16px);
     position: relative;
     z-index: 10;
     grid-column: 2;
@@ -102,7 +105,7 @@
     margin: 2px 0 6px;
     border: 0;
     border-radius: 9px;
-    background: #1d1d2c;
+    background: var(--hi);
     box-shadow: inset 0 0 0 1px var(--line);
     color: var(--muted);
     font: 700 13px/1 var(--display);
@@ -116,8 +119,8 @@
        one row, as the counter and the dots did. */
     gap: 2px 4px;
     color: var(--faint);
-    font-size: 9px;
-    letter-spacing: 0.6px;
+    font-size: 8.5px;
+    letter-spacing: 0.1px;
 }
 
 .column .status-cluster .dropouts {
@@ -192,7 +195,7 @@
 .column .tab.view.selected {
     border-color: var(--warn);
     background: var(--warn);
-    color: #0b0b12;
+    color: var(--page);
 }
 
 .column .seg.dim {
@@ -208,7 +211,7 @@
     z-index: 30;
     overflow: auto;
     padding: 12px;
-    background: rgba(11, 11, 18, 0.97);
+    background: color-mix(in srgb, var(--page) 97%, transparent);
 }
 
 /* No `.btn`: its look (the dot, the padding) is not a close button's, and
@@ -224,14 +227,15 @@
     border-radius: 10px;
     background: var(--panel);
     color: var(--text);
-    font: 700 11.5px/1.15 var(--ui);
-    letter-spacing: 0.6px;
+    font: 700 10.5px/1.15 var(--ui);
+    letter-spacing: 0.5px;
     cursor: pointer;
     touch-action: none;
 }
 
 .manual-note {
     color: var(--muted);
+    font-weight: 400;
     text-align: center;
 }
 
@@ -498,7 +502,7 @@
     }
 
     .column .status-cluster .badge[data-live="on"] .badge-name {
-        color: #2fc79a;
+        color: var(--ok);
     }
 
     /* REC beside the version (#172), on the same row: the foot keeps its
@@ -536,7 +540,7 @@
     }
 
     .column .rail .btn-text {
-        font-size: min(9.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / (var(--n, 5) * 0.65)));
+        font-size: min(9.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / var(--em, 3.6)));
         line-height: 1;
     }
 }
@@ -727,6 +731,6 @@
         grid-column: 1 / -1;
         grid-row: 1 / -1;
         z-index: 5;
-        background: rgba(5, 5, 8, 0.55);
+        background: color-mix(in srgb, var(--bg) 55%, transparent);
     }
 }

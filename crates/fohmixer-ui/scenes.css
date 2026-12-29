@@ -18,13 +18,13 @@
 .scn-empty {
     margin: 6px 0;
     color: var(--faint);
-    font: 600 11px/14px var(--ui);
+    font: 400 11px/14px var(--ui);
 }
 
 .scn-item {
     margin-top: 5px;
     border-radius: 8px;
-    background: #15151f;
+    background: var(--bar);
 }
 
 .scn-item[data-last="true"] {
@@ -47,8 +47,7 @@
     min-width: 0;
     overflow: hidden;
     color: var(--text);
-    font: 600 15px/18px var(--display);
-    letter-spacing: 0.03em;
+    font: 700 11px/18px var(--display);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -62,8 +61,8 @@
     border-radius: 6px;
     background: transparent;
     color: var(--muted);
-    font: 600 12px/14px var(--display);
-    letter-spacing: 0.06em;
+    font: 700 9.5px/14px var(--display);
+    letter-spacing: 0.02em;
     cursor: pointer;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
@@ -74,16 +73,16 @@
     margin-left: auto;
     height: 30px;
     padding: 0 8px;
-    font-size: 11px;
+    font-size: 9px;
 }
 
 .scn-mute[data-mute="mute"] {
-    background: var(--panel-hi);
+    background: var(--hi);
     color: var(--mute);
 }
 
 .scn-mute[data-mute="unmute"] {
-    background: var(--panel-hi);
+    background: var(--hi);
     color: var(--text);
 }
 
@@ -114,7 +113,7 @@
 .scn-take {
     flex: 0 0 48px;
     height: 34px;
-    font-size: 10px;
+    font-size: 8.5px;
 }
 
 .scn-num {
@@ -151,7 +150,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(7, 7, 12, 0.6);
+    background: color-mix(in srgb, var(--bg) 60%, transparent);
 }
 
 .scn-panel {

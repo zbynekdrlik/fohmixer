@@ -52,8 +52,7 @@
 }
 
 .tp-title {
-    font: 700 17px/1 var(--display);
-    letter-spacing: 0.03em;
+    font: 700 13px/17px var(--display);
 }
 
 .tp-head .aut-badge {
@@ -68,14 +67,16 @@
     /* 18 px: the face's content area at 12.5 px is 16 px (CI's Chromium
        measured it in a 15 px line), and the head's → comes from a fallback
        face: 2 px of room, so the ellipsis clip never cuts a glyph. */
-    font: 600 12.5px/18px var(--ui);
+    font: 600 11px/18px var(--ui);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .tp-row {
+    --name: 80px;
+
     display: grid;
-    grid-template-columns: 80px minmax(0, 1fr) 44px 64px;
+    grid-template-columns: var(--name) minmax(0, 1fr) 44px 64px;
     align-items: center;
     gap: 8px;
     min-height: 44px;
@@ -91,9 +92,11 @@
 .tp-name {
     min-width: 0;
     overflow: hidden;
-    /* 18 px: the face's content area at 14 px is 17 px (CI's Chromium),
-       above the mockup's 1.2 line, and the clip must cut no glyph. */
-    font: 700 14px/18px var(--ui);
+    /* 14 px as long as the name fits its column (`--em`,
+       behave::label::written_room, #352). 18 px: the face's content area at
+       14 px is 17 px (CI's Chromium), above the mockup's 1.2 line, and the
+       clip must cut no glyph. */
+    font: 700 clamp(8px, calc(var(--name) / var(--em, 4)), 14px) / 18px var(--ui);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -108,7 +111,7 @@
 .chip {
     padding: 3px 7px;
     border-radius: 6px;
-    background: #0e0e18;
+    background: var(--page);
     color: var(--muted);
     font: 700 11px/1.2 var(--ui);
     white-space: nowrap;
@@ -137,8 +140,8 @@
     margin: 0 auto;
     border-radius: 4px;
     background: var(--warn);
-    color: #0b0b12;
-    font: 800 13px/18px var(--ui);
+    color: var(--page);
+    font: 700 13px/18px var(--ui);
 }
 
 /* A singer's switch: what a tap does (OFF while on, ON while off by hand);
@@ -162,7 +165,7 @@
 .tp-why {
     margin: -2px 0 2px 6px;
     color: var(--warn);
-    font: 600 11.5px/1.3 var(--ui);
+    font: 400 11.5px/1.3 var(--ui);
 }
 
 .tp-foot {
@@ -172,9 +175,9 @@
     padding-top: 4px;
     border-top: 1px solid var(--line-soft);
     color: var(--text);
-    /* A px line above Barlow 12 px's content area (about 15.4 px), so a
+    /* A px line above the letters' own height at 12 px (14.5 px), so a
        wrapped line's text stays inside its box. */
-    font: 600 12px/17px var(--ui);
+    font: 400 12px/17px var(--ui);
 }
 
 /* The song map's problems in the hub's words are long: each line wraps,
@@ -201,14 +204,18 @@
     }
 
     .tp-row {
-        grid-template-columns: 64px minmax(0, 1fr) 36px 56px;
+        --name: 64px;
+
+        grid-template-columns: var(--name) minmax(0, 1fr) 36px 56px;
         gap: 6px;
     }
 }
 
 @media (max-height: 520px) {
     .tp-row {
-        grid-template-columns: 64px minmax(0, 1fr) 36px 56px;
+        --name: 64px;
+
+        grid-template-columns: var(--name) minmax(0, 1fr) 36px 56px;
         gap: 6px;
     }
 }

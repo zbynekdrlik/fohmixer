@@ -10,6 +10,7 @@ use leptos::prelude::*;
 use super::hold_key::{Flash, HoldKey};
 use super::scene_news::local_hours_minutes;
 use crate::behave::eq::hh_mm;
+use crate::behave::label::word_room;
 use crate::behave::lock::{LABEL, already, look, press};
 use crate::store::LiveStore;
 use crate::{auth, dom, net};
@@ -95,7 +96,7 @@ fn Key() -> impl IntoView {
             label="Lock Ableton for the engineer (hold)"
             state=state
         >
-            <span class="btn-text" style=format!("--n:{};", LABEL.len())>
+            <span class="btn-text" style=word_room(LABEL)>
                 {LABEL}
             </span>
             <span class="btn-sub" data-testid="lock-who">

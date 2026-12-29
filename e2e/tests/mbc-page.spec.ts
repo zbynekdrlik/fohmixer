@@ -116,7 +116,7 @@ test.describe("STREAM LUFS (#184 PR C)", () => {
     await expect(n).toHaveText("−14.4", { timeout: UP });
     await expect(n).toHaveAttribute("data-l", "in");
     await expect(n).toHaveCSS("color", GREEN);
-    await expect(n).toHaveCSS("font-size", "40px");
+    await expect(n).toHaveCSS("font-size", "39px");
     await expect(n).toHaveCSS("font-weight", "700");
     await expect(box.getByTestId("stream-lufs-goal")).toHaveText("target −14");
     await whole(box);
@@ -283,7 +283,7 @@ test.describe("STREAM LUFS on the page without sectors (#184)", () => {
     await expect(n).toHaveText("−14.2", { timeout: UP });
     await expect(n).toHaveAttribute("data-l", "in");
     await expect(n).toHaveCSS("color", GREEN);
-    await expect(n).toHaveCSS("font-size", "40px");
+    await expect(n).toHaveCSS("font-size", "39px");
     await expect(box.getByTestId("stream-lufs-goal")).toHaveText("target −14");
     await whole(box);
     await expect(box).toHaveCSS("pointer-events", "none");

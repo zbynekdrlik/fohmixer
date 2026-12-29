@@ -996,7 +996,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fohmixer-hub"
-version = "2.11.0"
+version = "2.12.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1042,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-proto"
-version = "2.11.0"
+version = "2.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-tray"
-version = "2.11.0"
+version = "2.12.0"
 dependencies = [
  "dirs 6.0.0",
  "fohmixer-proto",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-ui"
-version = "2.11.0"
+version = "2.12.0"
 dependencies = [
  "console_error_panic_hook",
  "fohmixer-proto",
@@ -4849,8 +4849,8 @@ checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
 [[package]]
 name = "wstack-https"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.16.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.16.0#1d025a6de0be76e8ebe2b10e3d902a752c1e009c"
 dependencies = [
  "axum",
  "axum-server",
@@ -4871,8 +4871,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-listen"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.16.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.16.0#1d025a6de0be76e8ebe2b10e3d902a752c1e009c"
 dependencies = [
  "js-sys",
  "opus",
@@ -4883,8 +4883,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.16.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.16.0#1d025a6de0be76e8ebe2b10e3d902a752c1e009c"
 dependencies = [
  "argon2",
  "axum",
@@ -4901,8 +4901,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.16.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.16.0#1d025a6de0be76e8ebe2b10e3d902a752c1e009c"
 dependencies = [
  "js-sys",
  "leptos",
@@ -4912,8 +4912,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-tray"
-version = "0.13.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.13.0#69850035ed9fd87f0a6421c5a44b65395ee4c73a"
+version = "0.16.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.16.0#1d025a6de0be76e8ebe2b10e3d902a752c1e009c"
 dependencies = [
  "arboard",
  "gtk",

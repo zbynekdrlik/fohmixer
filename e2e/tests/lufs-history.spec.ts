@@ -161,7 +161,7 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await expect.poll(() => runsOf(graph), { timeout: 15_000 }).toBeGreaterThan(0);
     // One smooth 3 px curve in the calm grey, its green copy clipped to the band.
     const line = graph.getByTestId("lufs-line").first();
-    await expect(line).toHaveCSS("stroke", "rgb(196, 196, 214)");
+    await expect(line).toHaveCSS("stroke", "rgb(181, 182, 199)");
     await expect(line).toHaveCSS("stroke-width", "3px");
     expect(await line.getAttribute("d")).toMatch(/^M[\d.]+,[\d.]+C/);
     const greenCopy = graph.getByTestId("lufs-line-green").first();
@@ -187,7 +187,7 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await expect(yLabels).toHaveText(["−37", "−34", "−31", "−28", "−25", "−22", "−19", "−16", "−13"]);
     await expect(yLabels.first()).toHaveCSS("font-size", "13px");
     await expect(yLabels.nth(4)).toHaveAttribute("data-main", "true");
-    await expect(yLabels.nth(4)).toHaveCSS("color", "rgb(196, 196, 214)");
+    await expect(yLabels.nth(4)).toHaveCSS("color", "rgb(181, 182, 199)");
     await expect(graph.getByTestId("lufs-fader-y")).toHaveText(["−21", "−18", "−15", "−12", "−9", "−6", "−3", "0", "+3"]);
     await expect(graph.getByTestId("lufs-axis")).toHaveText("LUFS");
     await expect(graph.getByTestId("lufs-fader-axis")).toHaveText("FADER dB");
@@ -218,7 +218,7 @@ test.describe("A fader's LUFS history in its channel detail", () => {
     await expect(now).toHaveText("−30.0", { timeout: 10_000 });
     await expect(now).toHaveAttribute("data-l", "off");
     await expect(dot).toHaveAttribute("data-in", "false", { timeout: 15_000 });
-    await expect(dot).toHaveCSS("background-color", "rgb(196, 196, 214)");
+    await expect(dot).toHaveCSS("background-color", "rgb(181, 182, 199)");
     // −30 on the −37..−13 scale: 70.833 % from the top.
     await expect.poll(() => dot.getAttribute("style"), { timeout: 30_000 }).toContain("top:70.833%");
 
@@ -494,7 +494,7 @@ test.describe("The LUFS history's transport and songs (#255)", () => {
       )
       .toBeGreaterThan(99);
     expect((await runEnds(bars)).at(-1) ?? 0).toBeLessThan(98);
-    await expect(tracks.last()).toHaveCSS("border-top-color", "rgb(42, 42, 64)");
+    await expect(tracks.last()).toHaveCSS("border-top-color", "rgb(36, 36, 47)");
 
     // It plays song 031: within seconds a dim bar at the live edge, with no
     // new answer from the hub (the page hears the start through AUTOTUNE's
@@ -504,7 +504,7 @@ test.describe("The LUFS history's transport and songs (#255)", () => {
     const started = Date.now();
     await expect.poll(async () => (await runEnds(bars)).at(-1) ?? 0, { timeout: 8_000, intervals: [250] }).toBeGreaterThan(99.5);
     console.log(`lufs history lane: the start seen in ${Date.now() - started} ms`);
-    await expect(bars.last()).toHaveCSS("background-color", "rgb(58, 58, 82)");
+    await expect(bars.last()).toHaveCSS("background-color", "rgb(53, 53, 74)");
     // The newest song's marks, read in ONE task in the page: the live window
     // moves a column every 5 s and redraws, so its positions are never read
     // across a redraw.
@@ -569,7 +569,7 @@ test.describe("The LUFS history's transport and songs (#255)", () => {
         const m = await marks();
         const problems: string[] = [];
         if (!/^031 Morning Light$|^031[^…]*…$/.test(m.text ?? "")) problems.push(`text ${m.text}`);
-        if (m.colour !== "rgb(122, 122, 146)") problems.push(`colour ${m.colour}`);
+        if (m.colour !== "rgb(127, 127, 148)") problems.push(`colour ${m.colour}`);
         if (!m.name || !m.line) return [`no mark ${JSON.stringify(m)}`];
         if (m.nameLeft !== m.lineLeft) problems.push("the name is not the line's");
         if (!(m.name.x > m.line.x)) problems.push(`name at ${m.name.x}, line at ${m.line.x}`);

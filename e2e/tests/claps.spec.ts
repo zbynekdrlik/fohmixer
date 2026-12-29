@@ -224,7 +224,7 @@ test.describe("Claps from the surface", () => {
           look();
         }),
     );
-    expect(flashLook, "the tap's flash is the accent").toBe("rgb(78, 205, 196)");
+    expect(flashLook, "the tap's flash is the accent").toBe("rgb(75, 207, 196)");
     await expect(tap).toHaveAttribute("data-tapped", "false");
 
     // A tap while Live stands is refused by the hub: nothing changes.
@@ -283,7 +283,7 @@ test.describe("Claps from the surface", () => {
           look();
         }),
     );
-    expect(lit).toBe("rgb(78, 205, 196)");
+    expect(lit).toBe("rgb(75, 207, 196)");
 
     // A 1 s hold of TAP: nothing claps, nothing lit.
     await dispatchPointer(tap, HOLD);

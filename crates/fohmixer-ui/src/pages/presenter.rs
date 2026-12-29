@@ -28,6 +28,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
+use crate::behave::label::line_room;
 use crate::behave::presenter::{
     CAPTION, DOWN_TEXT, DOWN_TITLE, FRAME_URL, HEAD, KeyLook, MINI_HEAD, MiniFit, Place, Preview,
     RailRoom, STAGE_H, STAGE_W, can_switch, key_look, key_note, key_of, mini_fit, mini_fit_noted,
@@ -423,7 +424,7 @@ fn LayoutKey(code: String) -> impl IntoView {
             name=code.get_value()
         >
             <i class="pst-fill" aria-hidden="true"></i>
-            <b class="pst-name">{name}</b>
+            <b class="pst-name" style=move || line_room(&name())>{name}</b>
             <small class="pst-note">{note}</small>
         </HoldKey>
     }

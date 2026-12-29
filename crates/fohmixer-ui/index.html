@@ -43,8 +43,9 @@
     <link data-trunk rel="copy-file" href="sw.js" />
     <link data-trunk rel="copy-file" href="znacky.html" />
     <link data-trunk rel="copy-dir" href="icons" />
-    <!-- The fonts ship with the app (the mixer works on the LAN without the
-         internet, D7): Barlow, Barlow Condensed, JetBrains Mono (OFL). -->
+    <!-- The letters ship with the app (the mixer works on the LAN without the
+         internet, D7): Inter and JetBrains Mono 600 in the code (wstack-look,
+         #352), the numbers' lighter JetBrains Mono 500 here (OFL). -->
     <link data-trunk rel="copy-dir" href="fonts" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <!-- use-credentials: behind Cloudflare Access (the tunnel, #17) the
@@ -52,7 +53,7 @@
          page instead. -->
     <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-    <meta name="theme-color" content="#07070c" />
+    <meta name="theme-color" content="#090913" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -63,7 +64,7 @@
         <style>
             #app-shell {
                 position: fixed; inset: 0;
-                background: #000000; color: #e0e0e0;
+                background: #090913; color: #efeff5;
                 display: flex; flex-direction: column;
                 align-items: center; justify-content: center;
                 font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -76,7 +77,7 @@
             .shell-spinner {
                 width: 40px; height: 40px;
                 border: 3px solid rgba(255,255,255,0.15);
-                border-top-color: #4fc3f7;
+                border-top-color: #4bcfc4;
                 border-radius: 50%;
                 animation: shell-spin 0.8s linear infinite;
             }
@@ -87,7 +88,7 @@
             .shell-error button {
                 margin-top: 1rem; padding: 0.6rem 1.6rem;
                 border: 0; border-radius: 6px;
-                background: #4fc3f7; color: #000000;
+                background: #4bcfc4; color: #001917;
                 font: inherit; font-weight: 600; cursor: pointer;
             }
             @keyframes shell-spin { to { transform: rotate(360deg); } }

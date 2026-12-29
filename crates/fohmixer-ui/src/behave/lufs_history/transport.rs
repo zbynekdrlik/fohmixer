@@ -9,7 +9,7 @@
 //! live edge's set as the page hears it (`live_set`, `edge_set`). Pure and
 //! tested; the glue (`components/detail_lufs/graph.rs`) measures only the
 //! plot's width, never a text: a label's width is estimated from the
-//! display face's advances.
+//! letters' own table (`behave::letters`).
 
 use std::collections::BTreeMap;
 
@@ -17,46 +17,26 @@ use fohmixer_proto::client::{AutotuneState, REC_INSTANCE, RecState};
 
 use super::graph::Column;
 use super::{BOX, pct};
+use crate::behave::letters::char_em;
 
 /// A song's span narrower than this (px) shows no name and its line at
 /// half strength (the mockup's 40 px: a dense window stays calm).
 pub const LABEL_MIN_PX: f64 = 40.0;
 /// A label's inset from its span's start and end (px).
 pub const LABEL_PAD_PX: f64 = 4.0;
-/// The label's face: Barlow Condensed 700 at 11 px, 0.04 em spacing
-/// (`history.css` `.lh-song`).
-pub const LABEL_FONT_PX: f64 = 11.0;
-pub const LABEL_SPACING_EM: f64 = 0.04;
+/// The label's size (`history.css` `.lh-song`): Inter 700 ([`char_em`]) as
+/// wide as the narrow face it replaced (#352), so no song's name is cut
+/// where it was whole.
+pub const LABEL_FONT_PX: f64 = 8.0;
 /// A time label closer than this to the plot's left edge (px) would meet
 /// `LUFS` in the corner; one closer than [`TIME_RIGHT_PX`] to its right
 /// edge `FADER dB` (the mockup's `x > left + 10 && x < right - 32`).
 pub const TIME_LEFT_PX: f64 = 10.0;
 pub const TIME_RIGHT_PX: f64 = 32.0;
 
-/// Barlow Condensed 700's advances (units of 1000 per em) of the printable
-/// ASCII characters, space to `~`, read from the bundled
-/// `fonts/barlow-condensed-latin-700-normal.woff2`.
-const ADVANCES: [u16; 95] = [
-    200, 279, 346, 616, 444, 766, 603, 170, 311, 311, 361, 438, 211, 331, 223, 415, 453, 284, 438,
-    436, 484, 439, 440, 407, 440, 435, 275, 232, 438, 438, 438, 437, 759, 482, 470, 464, 476, 438,
-    421, 467, 480, 230, 452, 491, 426, 548, 514, 473, 465, 461, 471, 444, 468, 479, 488, 689, 475,
-    474, 412, 345, 415, 345, 422, 421, 220, 446, 445, 434, 445, 436, 298, 441, 447, 219, 217, 449,
-    209, 675, 447, 442, 448, 448, 324, 412, 291, 447, 436, 613, 439, 423, 373, 344, 186, 344, 490,
-];
-/// The ellipsis' advance in the same face.
-const ELLIPSIS_UNITS: u16 = 709;
-/// Any other character: the widest letter's (`W`), so an estimate never
-/// falls short.
-const WIDE_UNITS: u16 = 689;
-
-/// One character's width in the label's face (px), its spacing included.
+/// One character's width in the label's face (px).
 pub fn char_px(c: char) -> f64 {
-    let units = match c {
-        ' '..='~' => ADVANCES[c as usize - ' ' as usize],
-        '\u{2026}' => ELLIPSIS_UNITS,
-        _ => WIDE_UNITS,
-    };
-    f64::from(units) * LABEL_FONT_PX / 1000.0 + LABEL_SPACING_EM * LABEL_FONT_PX
+    char_em(c) * LABEL_FONT_PX
 }
 
 /// A text's width in the label's face (px).

@@ -24,7 +24,7 @@ use super::{
 use crate::behave::colour::colour_style;
 use crate::behave::fader_link::Flink;
 use crate::behave::hold::{HINT_MS, Held, held};
-use crate::behave::label::{label_chars, strip_label};
+use crate::behave::label::{line_room, strip_label};
 use crate::behave::marks::marks_look;
 use crate::behave::mute::{Linked, MUTE_HOLD_MS, Reach, chain_compact, hold_line, mute_press};
 use crate::behave::rail::{Fill, fill_of};
@@ -428,7 +428,7 @@ pub fn MuteView(
             .unwrap_or_default();
         format!("{colour}{hold_time}")
     };
-    let length = format!("--n:{};", label_chars(&label));
+    let length = line_room(&label);
     let filling = move || guarded.then(|| fill.try_get().is_some_and(Fill::holding).to_string());
     let says = move || said.try_get().flatten().is_some().then_some("true");
     // The hold's line is in the page only while it says something (no

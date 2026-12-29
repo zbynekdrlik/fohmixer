@@ -39,6 +39,10 @@ pub fn main() {
     // mount so a panic during mount is captured.
     lifecycle::install_panic_hook();
 
+    // The tones and letters all our programs share (#352), before anything
+    // is drawn: the login, the surface and the review alike.
+    wstack_look::page::look();
+
     leptos::mount::mount_to_body(app::App);
 
     // Remove the pre-WASM loading shell now that Leptos has mounted.

@@ -37,13 +37,13 @@
     border-radius: 9px;
     background: transparent;
     color: var(--muted);
-    font: 700 16px/1 var(--display);
-    letter-spacing: 0.08em;
+    font: 700 13px/16px var(--display);
+    letter-spacing: 0.03em;
 }
 
 .mtab[aria-pressed="true"] {
     border-bottom: 2px solid var(--accent);
-    background: var(--panel-hi);
+    background: var(--hi);
     color: var(--text);
 }
 
@@ -82,7 +82,7 @@
     padding: 8px 8px 6px;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: #12121c;
+    background: var(--bar);
 }
 
 .lh-head {
@@ -98,8 +98,8 @@
     display: flex;
     flex-direction: column;
     color: var(--faint);
-    font: 700 9px/10px var(--ui);
-    letter-spacing: 0.06em;
+    font: 700 8px/10px var(--ui);
+    letter-spacing: 0.04em;
     text-align: center;
 }
 
@@ -142,7 +142,7 @@
 
 .lh-cursor span + span {
     margin-top: 2px;
-    color: #7a7a92;
+    color: var(--faint);
 }
 
 /* FADER steps aside while a finger holds the cursor */
@@ -168,19 +168,19 @@
     border-radius: 6px;
     background: transparent;
     color: var(--muted);
-    font: 700 12px/1 var(--display);
-    letter-spacing: 0.08em;
+    font: 700 9.5px/12px var(--display);
+    letter-spacing: 0.03em;
     white-space: nowrap;
 }
 
 .lh-chip[aria-pressed="true"] {
     border-bottom: 2px solid var(--accent);
-    background: var(--panel-hi);
+    background: var(--hi);
     color: var(--text);
 }
 
 .lh-chip.back {
-    border-color: rgba(78, 205, 196, 0.45);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
     color: var(--accent);
 }
 
@@ -240,14 +240,14 @@
 /* a label every 3 LU, readable at a glance (#253) */
 .lh-y span {
     right: 0;
-    color: #8a8aa4;
+    color: var(--muted);
     font-size: 13px;
     line-height: 16px;
     transform: translateY(-50%);
 }
 
 .lh-y span[data-main="true"] {
-    color: #c4c4d6;
+    color: var(--soft);
 }
 
 /* the fader's dB at the same ticks: 1 dB as tall as 1 LU, 0 dB clear of
@@ -264,7 +264,7 @@
 .lh-axis {
     position: absolute;
     bottom: 0;
-    color: #8a8aa4;
+    color: var(--muted);
     font: 500 10px/12px var(--mono);
     white-space: nowrap;
     pointer-events: none;
@@ -301,7 +301,7 @@
 }
 
 .lh-band {
-    border-top: 1px dashed rgba(47, 199, 154, 0.35);
+    border-top: 1px dashed color-mix(in srgb, var(--lufs-in) 35%, transparent);
 }
 
 .lh-vline,
@@ -317,7 +317,7 @@
 }
 
 .lh-cursor-line {
-    border-left: 1px solid rgba(234, 234, 240, 0.45);
+    border-left: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
 }
 
 .lh-svg {
@@ -330,7 +330,7 @@
 
 .lh-line {
     fill: none;
-    stroke: #c4c4d6;
+    stroke: var(--soft);
     stroke-width: 3px;
     stroke-linecap: round;
     stroke-linejoin: round;
@@ -357,7 +357,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #c4c4d6;
+    background: var(--soft);
     transform: translate(-50%, -50%);
     pointer-events: none;
 }
@@ -414,11 +414,11 @@
 }
 
 .lh-lane-track {
-    border: 1px solid #2a2a40;
+    border: 1px solid var(--line);
 }
 
 .lh-lane-play {
-    background: #3a3a52;
+    background: var(--cap);
 }
 
 /* a song's start: a faint dashed line through the plot, at half strength
@@ -428,7 +428,7 @@
     top: 0;
     bottom: 0;
     width: 0;
-    border-left: 1px dashed #4a4a62;
+    border-left: 1px dashed color-mix(in srgb, var(--cap-line) 62%, transparent);
     pointer-events: none;
 }
 
@@ -442,9 +442,8 @@
     position: absolute;
     top: 2px;
     overflow: hidden;
-    color: #7a7a92;
-    font: 700 11px/14px var(--display);
-    letter-spacing: 0.04em;
+    color: var(--faint);
+    font: 700 8px/14px var(--display);
     text-overflow: ellipsis;
     white-space: nowrap;
     pointer-events: none;
@@ -469,7 +468,7 @@
 .lh-days .lh-chip {
     min-width: 0;
     height: 26px;
-    font-size: 11px;
+    font-size: 8.5px;
 }
 
 /* --- phones: the chips and the tabs tighter --- */
@@ -478,7 +477,8 @@
     .mtab {
         min-width: 80px;
         height: 36px;
-        font-size: 14px;
+        font-size: 10.5px;
+        letter-spacing: 0.06em;
     }
 
     .lh-head {

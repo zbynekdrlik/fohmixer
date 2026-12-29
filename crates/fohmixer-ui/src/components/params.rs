@@ -20,7 +20,7 @@ use super::{
     touch_end_name, trace_touch,
 };
 use crate::behave::fader::UNITY;
-use crate::behave::label::label_chars;
+use crate::behave::label::{label_chars, line_room};
 use crate::behave::toggle::{ToggleCtl, ToggleState, Write, aggregate, is_on};
 use crate::behave::vca::{self, Look};
 use crate::binding::{SubSpec, param_subs};
@@ -245,9 +245,10 @@ pub fn ParamFaderView(label: String, targets: Vec<ParamTarget>) -> impl IntoView
             .unwrap_or_default()
     };
     let label_attr = label.clone();
+    let room = line_room(&label);
     view! {
         <div class="strip param-fader" data-testid="param-fader" data-label=label_attr>
-            <span class="param-fader-label">{label}</span>
+            <span class="param-fader-label" style=room>{label}</span>
             <div class="strip-fz param-fz">
                 <FaderView targets=targets shaping=false />
             </div>

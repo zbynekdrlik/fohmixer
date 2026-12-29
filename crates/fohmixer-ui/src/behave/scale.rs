@@ -47,7 +47,7 @@ pub const RED_DB: f64 = -3.0;
 /// height from the bottom), for its gradient.
 pub fn zone_style(law: VolumeLaw) -> String {
     format!(
-        "--yellow:{:.2}%;--red:{:.2}%;",
+        "--yellow-at:{:.2}%;--red-at:{:.2}%;",
         tick_pos(law, YELLOW_DB) * 100.0,
         tick_pos(law, RED_DB) * 100.0
     )
@@ -126,12 +126,12 @@ mod tests {
     #[test]
     fn the_meter_zones_start_at_minus_12_and_minus_3_db() {
         let style = zone_style(VolumeLaw::TouchOsc);
-        assert!(style.starts_with("--yellow:31.3"), "{style}");
-        assert!(style.contains(";--red:60.9"), "{style}");
+        assert!(style.starts_with("--yellow-at:31.3"), "{style}");
+        assert!(style.contains(";--red-at:60.9"), "{style}");
         assert!(style.ends_with("%;"), "{style}");
         let style = zone_style(VolumeLaw::Live);
-        assert!(style.starts_with("--yellow:55.0"), "{style}");
-        assert!(style.contains(";--red:77.5"), "{style}");
+        assert!(style.starts_with("--yellow-at:55.0"), "{style}");
+        assert!(style.contains(";--red-at:77.5"), "{style}");
     }
 
     #[test]
