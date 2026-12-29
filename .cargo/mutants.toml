@@ -353,10 +353,11 @@ exclude_re = [
   # was in the hall); store/live/hall.rs: the ask onto the socket and whether
   # the hub's last word says the hall is this page's. insist and Hall::hush:
   # a request that a timer repeats until the tested net::answers and
-  # Pa::wants say it is enough; kept: the tested Pa::kept, in the tab.
+  # Pa::wants say it is enough; kept and settle: the tested Pa::kept, in the
+  # tab, sent by the program's next page.
   # e2e/tests/review-hall.spec.ts drives them: a pause and an end with every
   # second request lost, a reload, a page that is left and one that slept.
-  "fohmixer-ui/src/pages/review/hall\\.rs.*(replace|in) (Hall::(on|on_now|holds|plays_now|now|press|toggle|seek|play_from|pause|open|leave|hush|told|lost|seen|change)|insist|kept)( |$)",
+  "fohmixer-ui/src/pages/review/hall\\.rs.*(replace|in) (Hall::(on|on_now|holds|plays_now|now|press|toggle|seek|play_from|pause|open|leave|hush|told|lost|seen|change)|insist|kept|settle)( |$)",
   "fohmixer-ui/src/store/live/hall\\.rs.*(replace|in) LiveStore::(ask_hall|holds_hall)( |$)",
   "fohmixer-ui/src/pages/review/notes\\.rs.*(replace|in) cause( |$)",
   "fohmixer-ui/src/store/live/review\\.rs.*(replace|in) LiveStore::(stood|painted|sounded)( |$)",

@@ -45,6 +45,14 @@ fn kept() -> Option<u64> {
     dom::session_get(KEPT)?.parse().ok()
 }
 
+/// The program starts, on whichever of its pages: the song of the page before
+/// ends.
+pub fn settle() {
+    if let Some(n) = kept() {
+        insist(HallAsk::Off { n }, |_| true, TIMES);
+    }
+}
+
 /// Asks for silence until the hub answers, as long as it is `still` wanted.
 fn insist(ask: HallAsk, still: impl Fn(&HallAsk) -> bool + 'static, times: u32) {
     if times == 0 || !still(&ask) {
@@ -82,9 +90,6 @@ pub struct Hall {
 
 impl Hall {
     pub fn new(sound: Sound) -> Self {
-        if let Some(n) = kept() {
-            insist(HallAsk::Off { n }, |_| true, TIMES);
-        }
         let page = js_sys::Math::random() * (1u64 << 33) as f64;
         Self {
             pa: RwSignal::new(Pa::new(first_number(page as u64))),
@@ -117,7 +122,7 @@ impl Hall {
 
     /// Where the open song is, ms; also what is due with the key.
     pub fn now(self) -> u64 {
-        let now = dom::now();
+        let now = dom::wall_now();
         // Nobody waits in front of a hidden page, and its song plays on.
         if !dom::hidden() && self.pa.try_with_untracked(|pa| pa.due(now)) == Some(true) {
             self.change(Pa::tick);
@@ -213,7 +218,7 @@ impl Hall {
     /// Changes the key and asks the hub for what that needs. A key that went
     /// off leaves the page's own player where the song was in the hall.
     fn change(self, make: impl FnOnce(&mut Pa, f64) -> Option<HallAsk>) {
-        let now = dom::now();
+        let now = dom::wall_now();
         let Some(before) = self.pa.try_get_untracked() else {
             return;
         };
@@ -225,8 +230,8 @@ impl Hall {
         if let (Some(ask), Some(Some(store))) = (ask, self.store.try_get_value()) {
             store.ask_hall(ask);
         }
-        if pa.kept() != before.kept() {
-            let n = pa.kept().map(|n| n.to_string());
+        if before.kept(true).is_some() || pa.kept(true).is_some() {
+            let n = pa.kept(dom::hidden()).map(|n| n.to_string());
             dom::session_set(KEPT, n.as_deref());
         }
         let hush = pa.hush().filter(|ask| before.hush().as_ref() != Some(ask));
@@ -258,7 +263,9 @@ pub fn Now(
     // A page that is closed says so: hidden, it would only be away.
     let left = window_event_listener_untyped("pagehide", move |_| hall.leave());
     let seen = window_event_listener_untyped("visibilitychange", move |_| {
-        if !dom::hidden() {
+        if dom::hidden() {
+            hall.change(|_, _| None);
+        } else {
             hall.seen();
         }
     });

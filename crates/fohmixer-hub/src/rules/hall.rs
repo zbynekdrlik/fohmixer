@@ -279,6 +279,11 @@ impl Default for Hall {
     }
 }
 
+/// Whether what was pressed then was on its way for too long.
+fn is_late(asked_ms: i64, facts: &Facts) -> bool {
+    (facts.now as i64).saturating_sub(asked_ms) > LATE_MS
+}
+
 impl Hall {
     /// The state at `now` as `page` is told it.
     pub fn state(&self, page: ClientId, now: u64) -> HallState {
@@ -302,10 +307,24 @@ impl Hall {
 
     /// Why what was asked for then may not sound now, if so.
     fn may(&self, asked_ms: i64, facts: &Facts) -> Result<(), HallWhy> {
-        if (facts.now as i64).saturating_sub(asked_ms) > LATE_MS {
+        if is_late(asked_ms, facts) {
             return Err(HallWhy::Late);
         }
         self.gate(facts)
+    }
+
+    /// The same for a song. One that only stands may be of any time, as a
+    /// page asks for it once it hears the hub again; it takes the hall from
+    /// nobody then.
+    fn may_open(&self, n: u64, play: bool, asked_ms: i64, facts: &Facts) -> Result<(), HallWhy> {
+        let others = |hold: &Hold| page_of(hold.number) != page_of(n);
+        if !play && is_late(asked_ms, facts) {
+            return match self.hold.as_ref().is_some_and(others) {
+                true => Err(HallWhy::Taken),
+                false => self.gate(facts),
+            };
+        }
+        self.may(asked_ms, facts)
     }
 
     /// Why nothing may sound now, if so.
@@ -439,7 +458,7 @@ impl Hall {
                 if !self.is_new(n) {
                     return Vec::new();
                 }
-                let may = self.may(asked_ms, facts);
+                let may = self.may_open(n, play, asked_ms, facts);
                 self.open(page, n, (file, at_ms, play), may, facts.now)
             }
             HallAsk::Play { n, asked_ms } if self.is_last(n) => self.play(page, asked_ms, facts),

@@ -213,10 +213,13 @@ impl Pa {
         matches!(ask, HallAsk::Off { .. }) || self.hush().as_ref() == Some(ask)
     }
 
-    /// The hub may have a song of this page: what ends it when the page goes
-    /// without a word, as [`HallAsk::Off`]'s number.
-    pub fn kept(&self) -> Option<u64> {
-        (self.there && self.holds()).then_some(self.count)
+    /// The hub may have a song of this page, and this page may go without a
+    /// word that is heard: what ends it then, as [`HallAsk::Off`]'s number. A
+    /// page that the hub knows to be in use it misses by itself; what that
+    /// one kept, a tab made as its copy would send.
+    pub fn kept(&self, hidden: bool) -> Option<u64> {
+        let goes = hidden || self.leaves.is_some() || self.link != Link::Here;
+        (goes && self.there && self.holds()).then_some(self.count)
     }
 
     /// The hub that may have the song is not heard, or did not give it back
@@ -341,7 +344,7 @@ impl Pa {
             file: self.file.clone(),
             at_ms: self.at_ms,
             play: self.plays,
-            asked_ms: self.hubs(if self.plays { self.picked } else { now }),
+            asked_ms: self.hubs(self.picked),
         }
     }
 
@@ -392,9 +395,11 @@ impl Pa {
         (self.link != Link::Away).then_some(ask)
     }
 
-    /// The page's song goes: silence.
+    /// The page's song goes: silence. The page may not have heard yet that it
+    /// plays.
     pub fn pause(&mut self, now: f64) -> Option<HallAsk> {
-        if self.plays { self.toggle(now) } else { None }
+        self.plays = self.on();
+        self.toggle(now)
     }
 
     /// A jump to `t` at `now`: it stands there until the hub says more.
@@ -510,12 +515,10 @@ impl Pa {
     }
 
     /// Somebody looks at the page again: a hub that could not be heard while
-    /// it slept has its time from now on, and nothing of before begins to
-    /// sound. Its clock may have stood meanwhile, so it asks where its song
-    /// is.
+    /// it slept has its time from now on. Its socket may be dead and still
+    /// open, so it asks where its song is.
     pub fn seen(&mut self, now: f64) -> Option<HallAsk> {
         self.since = now;
-        self.picked = f64::NEG_INFINITY;
         if !self.on() || self.link == Link::Away {
             return None;
         }

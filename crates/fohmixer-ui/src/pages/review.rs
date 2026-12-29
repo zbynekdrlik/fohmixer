@@ -41,7 +41,7 @@ use crate::behave::review::song::Song;
 use crate::behave::review::view::Choice;
 use crate::{dom, net, raf};
 
-mod hall;
+pub mod hall;
 mod notes;
 mod player;
 mod sound;
@@ -223,7 +223,7 @@ impl Shown {
         };
         self.shut();
         let _ = self.file.try_set(Some(take.file.clone()));
-        self.load_song(nth, day, take, dom::now());
+        self.load_song(nth, day, take, dom::wall_now());
     }
 
     fn load_song(self, nth: u64, day: Arc<ReviewSongs>, take: ReviewTake, picked: f64) {
