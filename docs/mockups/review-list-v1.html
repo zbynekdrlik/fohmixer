@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- fohmixer #344 mockup v1: the review page's songs with their time of day, the rehearsal folded, what the page says
+     while the PA is muted, and where the PA stood that day. Invented names and values. The page: review-list-v1-page.html. -->
+<html lang="sk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>REVIEW: čas piesní a PA, návrh v1</title><link rel="icon" href="data:,">
+<style>body{margin:0;padding:16px;background:#07070c;color:#b9b9cc;font:16px/1.5 system-ui,sans-serif}main{max-width:1180px;margin:0 auto}h1{color:#fff;font-size:24px;margin:0 0 8px}h2{color:#4ecdc4;font-size:19px;margin:30px 0 6px}p{margin:0 0 10px}b{color:#fff}
+.f{overflow:hidden;border:1px solid #2a2a44;border-radius:14px}.f iframe{display:block;border:0;transform-origin:top left}.ph{width:390px;max-width:100%;margin:0 auto}</style></head><body><main>
+<h1>REVIEW: čas pri piesňach a jasnejšie PA, návrh v1</h1>
+<p>Mená, piesne a čísla sú vymyslené. Všetko ostatné na stránke ostáva, ako je.</p>
+<h2>1. PA je stlmené</h2>
+<p>Pri každej piesni je <b>čas, kedy sa začala</b>. Skúška pred bohoslužbou je zbalená v riadku <b>REHEARSAL</b> a otvorí sa ťuknutím. Pod názvom piesne stránka povie, že <b>PA je stlmené</b> a čo podržať. Na živom fadri PA vpravo je žltá čiarka a pod ňou <b>SUN 0.0</b>: tam stál fader PA v nedeľu v tomto mieste piesne.</p>
+<div class="f"><iframe src="review-list-v1-page.html#muted" width="1180" height="820" title="PA stlmené"></iframe></div>
+<h2>2. PA je zapnuté</h2>
+<p>Rovnaká hlasitosť ako v nedeľu je tam, kde sa fader stretne so žltou čiarkou.</p>
+<div class="f"><iframe src="review-list-v1-page.html#open" width="1180" height="820" title="PA zapnuté"></iframe></div>
+<h2>3. Otvorená skúška</h2>
+<div class="f"><iframe src="review-list-v1-page.html#songs" width="1180" height="820" title="Otvorená skúška"></iframe></div>
+<h2>4. Telefón</h2>
+<div class="f ph"><iframe src="review-list-v1-page.html#muted" width="390" height="1100" title="Telefón"></iframe></div>
+</main><script>const fit=()=>document.querySelectorAll(".f").forEach(f=>{const i=f.firstElementChild,k=Math.min(1,f.clientWidth/i.width);i.style.transform=`scale(${k})`;f.style.height=i.height*k+"px"});addEventListener("resize",fit);fit()</script></body></html>
