@@ -446,6 +446,16 @@ fn a_page_whose_socket_goes_has_two_seconds_for_the_next_one() {
 }
 
 #[test]
+fn a_page_of_an_old_number_is_not_taken_for_a_hidden_one() {
+    let mut hall = clean();
+    hall.seen(PAGE, true, T);
+    hall.gone(PAGE);
+    hall.ask(PAGE, open(0, true), &quiet(T));
+    assert_ne!(hall.tick(T + SILENT_MS), []);
+    assert_eq!(phase(&hall), HallPhase::Off);
+}
+
+#[test]
 fn a_hidden_page_that_goes_leaves_its_song_and_takes_it_up_again() {
     let mut hall = playing();
     hall.seen(PAGE, true, T);
@@ -630,6 +640,10 @@ fn of_two_words_of_a_page_the_later_one_counts_whichever_comes_first() {
     assert_eq!(hall.ask(PAGE, open(0, true), &quiet(T)), []);
     assert_eq!(phase(&hall), HallPhase::Off);
     assert_eq!(hall.ask(PAGE, next(true), &quiet(T)).len(), 2);
+    // The song once more: it was opened.
+    let mut hall = playing();
+    assert_eq!(hall.ask(PAGE, open(0, true), &quiet(T)), []);
+    assert_eq!(phase(&hall), HallPhase::Playing);
     // The pause, then the song: it stands.
     let mut hall = clean();
     assert_eq!(hall.ask(OTHER, PAUSE, &quiet(T)), []);
