@@ -463,8 +463,8 @@
 /* Over the fill. */
 .strip-sel-word {
     position: relative;
-    font: 700 11px/1 var(--display);
-    letter-spacing: 0.04em;
+    font: 700 10px/1 var(--display);
+    letter-spacing: 0.02em;
     white-space: nowrap;
 }
 

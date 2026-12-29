@@ -35,7 +35,7 @@ use crate::arrange::GroupLabel;
 use crate::behave::db_text::db_text_at;
 use crate::behave::fader::{VolumeLaw, home_volume};
 use crate::behave::hold::{HINT_MS, HOLD_MS, Hold, Lift};
-use crate::behave::label::{mark_look, set_text, shown_label};
+use crate::behave::label::{line_room, mark_look, set_text, shown_label};
 use crate::behave::live_down::LiveWord;
 use crate::behave::lufs::{
     COIL, LufsLook, SpringLook, glyphs, kind_name, look as lufs_look_of, point_key, spring,
@@ -147,8 +147,14 @@ fn InfoColumn(
             .try_get()
             .flatten()
             .map(|GroupLabel { text, instance }| {
+                let room = line_room(&text);
                 view! {
-                    <span class="group-side" data-testid="group-side" data-instance=instance>
+                    <span
+                        class="group-side"
+                        data-testid="group-side"
+                        data-instance=instance
+                        style=room
+                    >
                         {text}
                     </span>
                 }

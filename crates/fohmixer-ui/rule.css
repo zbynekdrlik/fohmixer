@@ -103,8 +103,8 @@
 .btn-sub {
     overflow: hidden;
     color: var(--muted);
-    font: 600 9.5px/12px var(--ui);
-    letter-spacing: 0.2px;
+    font: 600 9px/12px var(--ui);
+    letter-spacing: 0;
     text-overflow: ellipsis;
     text-transform: none;
     white-space: nowrap;

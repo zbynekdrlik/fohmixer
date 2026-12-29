@@ -307,8 +307,8 @@
    trueLevel's green (`in`); never a shape (no fill, box, border or glow),
    no amber, no red. One span per character (`behave::lufs::glyph_class`),
    laid out on one line here. The size is the column's width (`--info`:
-   `strip-w − 38 px − cap-w / 2`) / 2.56, 9 to 21 px: Inter's three
-   digits, minus and point take 2.53 em set this close (#352), 11.4 px on
+   `strip-w − 38 px − cap-w / 2`) / 2.68, 8.5 to 21 px: Inter's three
+   digits, minus and point take 2.66 em set this close (#352), 10.9 px on
    the iPad's 83.16 px strip. Its row is the column's width / 1.8, kept with no
    reading (`min-height`), so the caption 8 + 8 + 2 + 27.5 px at most
    ends above the group's name at 52 px (group.css). */
@@ -319,16 +319,11 @@
     min-height: var(--row);
     overflow: hidden;
     color: var(--lufs-text);
-    font: 700 clamp(9px, calc(var(--info) / 2.56), 21px) / var(--row) var(--display);
+    font: 700 clamp(8.5px, calc(var(--info) / 2.68), 21px) / var(--row) var(--display);
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.04em;
     text-align: center;
     white-space: nowrap;
-}
-
-/* The minus without the room it has in the letters. */
-.lufs .g.sign {
-    margin: 0 -0.06em;
 }
 
 .lufs[data-l="in"] {
@@ -812,15 +807,17 @@
     font: 700 8.5px/10px var(--ui);
 }
 
-/* MUTED (v8: a muted, darker red of lower contrast, 7 px; text only). */
+/* MUTED (v8: a muted, darker red of lower contrast, 6.5 px, on a narrow
+   strip 6 px, as wide as it was in narrower letters, #352; text only). */
 .strip-marks .mute-mark {
     margin: 0 0 0 auto;
     color: #a8474f;
-    font: 700 7px/10px var(--ui);
-    letter-spacing: 0.5px;
+    font: 700 6.5px/10px var(--ui);
+    letter-spacing: 0.1px;
 }
 
 :is([data-narrow="true"] .strip:not(.wide), [data-narrow-wide="true"] .strip.wide) .strip-marks .mute-mark {
+    font-size: 6px;
     letter-spacing: 0.3px;
 }
 
