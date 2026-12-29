@@ -3,8 +3,11 @@
 //!
 //! The page has no socket until the key is pressed: [`Now`], which stands
 //! for as long as the key is on, opens the mixer's own and closes it as it
-//! goes, and the hub ends the sound with the page that asked for it. Over
-//! the same socket goes the one live strip of the page, the PA's.
+//! goes, and the hub ends the sound with the page that asked for it, unless
+//! that is only hidden. Over the same socket goes the one live strip of the
+//! page, the PA's, with a line where it stood in the recording.
+
+use std::sync::Arc;
 
 use fohmixer_proto::layout::Strip;
 use fohmixer_proto::review::hall::{HallAsk, HallState};
@@ -14,17 +17,21 @@ use leptos::prelude::*;
 use super::sound::Sound;
 use crate::auth::Session;
 use crate::behave::review::hall::Pa;
+use crate::behave::review::song::Song;
+use crate::behave::review::strips::{Stood, stood};
 use crate::binding::strip_subs;
 use crate::components::Settings;
 use crate::components::strip::StripView;
 use crate::dom;
-use crate::store::LiveStore;
+use crate::store::{LiveStore, Slot};
 
 /// Where the open song plays: with the key off on this page, with it on in
 /// the hall. One of the two at a time, and one place in the song for both.
 #[derive(Clone, Copy)]
 pub struct Hall {
     pub pa: RwSignal<Pa>,
+    /// The real PA is muted; false while the key is off.
+    pub muted: RwSignal<bool>,
     /// The mixer's store while the key is on.
     store: StoredValue<Option<LiveStore>>,
     pub sound: Sound,
@@ -34,6 +41,7 @@ impl Hall {
     pub fn new(sound: Sound) -> Self {
         Self {
             pa: RwSignal::new(Pa::default()),
+            muted: RwSignal::new(false),
             store: StoredValue::new(None),
             sound,
         }
@@ -58,7 +66,8 @@ impl Hall {
     /// Where the open song is, ms; also what is due with the key.
     pub fn now(self) -> u64 {
         let now = dom::now();
-        if self.pa.try_with_untracked(|pa| pa.due(now)) == Some(true) {
+        // Nobody waits in front of a hidden page, and its song plays on.
+        if !dom::hidden() && self.pa.try_with_untracked(|pa| pa.due(now)) == Some(true) {
             self.change(|pa, now| {
                 pa.tick(now);
                 None
@@ -71,7 +80,7 @@ impl Hall {
     /// The PA key of `song`.
     pub fn press(self, song: &ReviewTake) {
         if self.on_now() {
-            self.change(|pa, _| Some(pa.release()));
+            self.change(|pa, _| pa.release());
             return;
         }
         let (at, plays) = (self.sound.now(), self.plays_now());
@@ -128,8 +137,15 @@ impl Hall {
     }
 
     fn lost(self) {
-        self.change(|pa, _| {
-            pa.lost();
+        self.change(|pa, now| {
+            pa.lost(now);
+            None
+        });
+    }
+
+    fn seen(self) {
+        self.change(|pa, now| {
+            pa.seen(now);
             None
         });
     }
@@ -156,15 +172,34 @@ impl Hall {
 }
 
 /// The key's socket, and the PA's strip as it stands now: the only one here
-/// that can be touched.
+/// that can be touched. The line on it is where it stood in `song`, of
+/// `day`, at `at`.
 #[component]
-pub fn Now(hall: Hall, session: RwSignal<Session>) -> impl IntoView {
+pub fn Now(
+    hall: Hall,
+    session: RwSignal<Session>,
+    song: RwSignal<Option<Arc<Song>>>,
+    day: RwSignal<Option<String>>,
+    at: Memo<u64>,
+) -> impl IntoView {
     let store = LiveStore::new(session);
     provide_context(store);
     let _ = hall.store.try_set_value(Some(store));
     store.start();
+    // A page that is closed or left says so: hidden, it would only be away.
+    let left = window_event_listener_untyped("pagehide", move |_| {
+        hall.change(|pa, _| pa.release());
+    });
+    let seen = window_event_listener_untyped("visibilitychange", move |_| {
+        if !dom::hidden() {
+            hall.seen();
+        }
+    });
     on_cleanup(move || {
+        left.remove();
+        seen.remove();
         let _ = hall.store.try_set_value(None);
+        let _ = hall.muted.try_set(false);
         store.stop();
     });
     Effect::new(move |_| match store.hall.try_get() {
@@ -193,13 +228,32 @@ pub fn Now(hall: Hall, session: RwSignal<Session>) -> impl IntoView {
             .map(|(strip, settings)| strip_subs(&strip, settings.meter_source).shown());
         store.set_wanted(subs.unwrap_or_default());
     });
+    let muted = Memo::new(move |_| {
+        let (strip, settings) = strip.try_get().flatten()?;
+        let mute = strip_subs(&strip, settings.meter_source).mute?;
+        store.slot(&mute).try_with(Slot::flag).flatten()
+    });
+    Effect::new(move |_| {
+        let _ = hall.muted.try_set(muted.try_get().flatten() == Some(true));
+    });
+    let that_day = Memo::new(move |_| -> Option<Stood> {
+        let pa = store.hall.try_with(|hall| hall.as_ref()?.strip.clone());
+        let (pa, day, at) = (pa.flatten()?, day.try_get().flatten()?, at.try_get()?);
+        let stood = song.try_with(|song| stood(&song.as_ref()?.history, &pa, &day, at));
+        stood.flatten()
+    });
+    let level = Signal::derive(move || that_day.try_get().flatten().map(|stood| stood.volume));
+    let text = move || that_day.try_get().flatten().map(|stood| stood.text);
     move || {
         let (strip, settings) = strip.try_get().flatten()?;
         Some(view! {
             <div class="nowp" data-testid="pa-strip">
                 <div class="slot">
-                    <StripView strip=strip settings=settings />
-                    <span class="who">"NOW"</span>
+                    <StripView strip=strip settings=settings stood=level />
+                    <div class="foot">
+                        <span class="who">"NOW"</span>
+                        <span class="that" data-testid="that-day">{text}</span>
+                    </div>
                 </div>
             </div>
         })

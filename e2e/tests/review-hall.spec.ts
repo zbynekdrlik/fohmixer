@@ -68,6 +68,8 @@ const clip = () => live.get("master", `${PLAYER} clip_slots 0`, "has_clip");
 /** Where in the file the master Live plays, seconds. */
 const plays = async (): Promise<number> => ((await live.get("master", CLIP, "is_playing")) ? live.get("master", CLIP, "playing_position") : -1);
 
+/** The song is in the hall; the site's PA is muted unless a test opens it. */
+const THERE = /^(In the hall now, not here · \d\d:\d\d:\d\d|PA is muted · hold MUTED to open it)$/;
 const key = (page: Page) => page.getByTestId("pa-key");
 const wall = (page: Page) => page.getByTestId("wall");
 const said = (page: Page) => page.getByTestId("pa-said");
@@ -77,7 +79,7 @@ const here = (page: Page): Promise<{ paused: boolean; at: number }> =>
 /** Presses PA on a page and waits until its song is the hall's. */
 async function toHall(page: Page) {
   await key(page).click();
-  await expect(wall(page)).toHaveText(/^In the hall now, not here · /);
+  await expect(wall(page)).toHaveText(THERE);
   await expect(key(page)).toHaveAttribute("aria-pressed", "true");
 }
 
@@ -171,9 +173,9 @@ test("the real PA stands beside the recorded one, and is the only one a hand mov
   await expect(now.getByTestId("db")).not.toHaveText(readout!);
   await expect(recorded).toHaveText("0.0");
   // Another song leaves it where it is.
-  await page.getByTestId("song").nth(7).click();
+  await page.getByTestId("song").nth(4).click();
   await expect(page.getByTestId("song-title")).toHaveText("144 New Day");
-  await expect(wall(page)).toHaveText(/^In the hall now, not here · /);
+  await expect(wall(page)).toHaveText(THERE);
   await expect(now).toBeVisible();
   await key(page).click();
   await isBack(page);
@@ -199,7 +201,7 @@ test("a band that plays refuses the hall, and one that starts ends it", async ({
   await page.getByTestId("play").click();
   await expect(async () => {
     if ((await key(page).getAttribute("aria-pressed")) === "false") await key(page).click();
-    await expect(wall(page)).toHaveText(/^In the hall now, not here · /, { timeout: 2000 });
+    await expect(wall(page)).toHaveText(THERE, { timeout: 2000 });
   }).toPass({ timeout: 10_000 });
   await until(plays, (s) => s > 0, "the clip in the master Live");
   await live.call("band", "live_set", "start_playing");
@@ -249,6 +251,41 @@ test("the song's end gives the hall back", async ({ page }) => {
   expect(await live.get("master", "live_set", "is_playing")).toBe(false);
 });
 
+/** The page hidden (another app, a locked iPad) or seen again, as eq.spec.ts does it. */
+async function hide(page: Page, hidden: boolean) {
+  await page.evaluate((hidden) => {
+    const doc = document as any;
+    if (hidden) {
+      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
+      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
+    } else {
+      delete doc.hidden;
+      delete doc.visibilityState;
+    }
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  }, hidden);
+}
+
+test("a song goes on while its page is hidden, and ends with a page that is left", async ({ page }) => {
+  await openRiver(page);
+  await page.getByTestId("play").click();
+  await toHall(page);
+  await until(plays, (s) => s > 0, "the clip in the master Live");
+  await hide(page, true);
+  // Nothing of the page reaches the hub, as from a tab whose timers sleep.
+  const at = await plays();
+  await impair.stall(3_500);
+  await page.waitForTimeout(4_500);
+  expect(await plays()).toBeGreaterThan(at + 4);
+  await hide(page, false);
+  await expect(key(page)).toHaveAttribute("aria-pressed", "true");
+  expect(await plays()).toBeGreaterThan(at + 4);
+  // Left while nobody looks at it, it says so.
+  await hide(page, true);
+  await page.goto("about:blank");
+  await silent();
+});
+
 test.describe("the hub is lost", () => {
   // A reset of an open socket is a console error in WebKit only (e2e.md).
   test.use({ allowedConsole: [/^WebSocket connection to '.*' failed/] });
@@ -262,12 +299,102 @@ test.describe("the hub is lost", () => {
     await toHall(page);
     await impair.block(true);
     await impair.drop();
-    await expect(said(page)).toHaveText("Stopped in the hall: the hub does not answer");
+    // The key waits five seconds for the hub.
+    await expect(wall(page)).toHaveText(/^Waiting for the hub · /);
+    const lost = "The hub does not answer: the song may still play in the hall";
+    await expect(said(page)).toHaveText(lost, { timeout: 10_000 });
     await isBack(page);
     // Loaded, never played: the page has the song where the click put it.
     expect(await timeOf(page)).toBe(at);
     await silent();
   });
+});
+
+test.describe("a page that slept", () => {
+  test.use({ allowedConsole: [/^WebSocket connection to '.*' failed/] });
+
+  test("takes its song up again, and what was pressed first counts", async ({ page }) => {
+    await openRiver(page);
+    await page.getByTestId("play").click();
+    await toHall(page);
+    await until(plays, (s) => s > 0, "the clip in the master Live");
+    // A locked iPad's socket closes.
+    await hide(page, true);
+    await impair.block(true);
+    await impair.drop();
+    const at = await plays();
+    await page.waitForTimeout(6_000);
+    expect(await plays(), "the song goes on").toBeGreaterThan(at + 5);
+    await impair.block(false);
+    await hide(page, false);
+    await until(inHall, (hall) => hall.phase === "playing", "the hall playing on");
+    await expect(wall(page)).toHaveText(THERE);
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
+    const [there, shown] = [await plays(), await timeOf(page)];
+    expect(Math.abs(there - shown)).toBeLessThan(2);
+    // It holds it again: its pause is the hall's.
+    await page.getByTestId("play").click();
+    await until(plays, (s) => s < 0, "a pause in the hall");
+    await page.getByTestId("play").click();
+    await until(plays, (s) => s > 0, "the hall going on");
+
+    // The key pressed before the hub is there again.
+    await hide(page, true);
+    await impair.block(true);
+    await impair.drop();
+    await expect(wall(page)).toHaveText(/^Waiting for the hub · /);
+    await hide(page, false);
+    await key(page).click();
+    expect(await clip(), "nobody told the hub yet").toBe(true);
+    await impair.block(false);
+    await isBack(page);
+    await silent();
+    await expect(said(page)).toHaveCount(0);
+  });
+});
+
+test("the page says that the PA is muted, and where it stood that day", async ({ page }) => {
+  await openRiver(page);
+  await toHall(page);
+  const now = page.getByTestId("pa-strip");
+  await expect(wall(page)).toHaveText("PA is muted · hold MUTED to open it");
+  await expect(now.getByTestId("that-day")).toHaveText("SUN 0.0");
+  // The line stands where the cap does at the same level.
+  await live.set("master", volume(PA), "value", 0.85);
+  await expect(now.getByTestId("db")).toHaveText("0.0");
+  const middle = async (id: string) => {
+    const { y, height } = (await now.getByTestId(id).boundingBox())!;
+    return y + height / 2;
+  };
+  await expect.poll(async () => Math.abs((await middle("stood")) - (await middle("fader-cap")))).toBeLessThan(1.5);
+  const line = await middle("stood");
+  await live.set("master", volume(PA), "value", 0.5);
+  await expect.poll(async () => (await middle("fader-cap")) - line).toBeGreaterThan(50);
+  expect(await middle("stood")).toBe(line);
+  // It moves with the recording: the PA was down from 1:00 to 1:10. The
+  // words stay beside the meter, a longer level under its day.
+  const words = async () => (await now.getByTestId("that-day").boundingBox())!;
+  const beside = async () => {
+    const [{ x, width }, meter] = [await words(), (await now.getByTestId("meter").boundingBox())!];
+    expect(x + width).toBeLessThanOrEqual(meter.x);
+  };
+  expect((await words()).height).toBeLessThan(15);
+  await beside();
+  await seek(page, 62);
+  await expect(now.getByTestId("that-day")).toHaveText("SUN −6.0");
+  expect(await middle("stood")).toBeGreaterThan(line + 20);
+  await beside();
+  await seek(page, 0.5);
+  await expect(now.getByTestId("that-day")).toHaveText("SUN 0.0");
+  try {
+    await live.set("master", PA, "mute", false);
+    await expect(wall(page)).toHaveText(/^In the hall now, not here · 10:04:\d\d$/);
+  } finally {
+    await live.set("master", PA, "mute", true);
+  }
+  await expect(wall(page)).toHaveText("PA is muted · hold MUTED to open it");
+  await key(page).click();
+  await isBack(page);
 });
 
 test("the mixer says while it plays, whoever plays it", async ({ page }) => {
@@ -336,6 +463,10 @@ for (const [what, width, height] of [
       expect(pa.x + pa.width).toBeLessThan(title.x);
       expect(title.x + title.width).toBeLessThanOrEqual(time.x);
       expect(Math.min(play.width, pa.width)).toBeGreaterThanOrEqual(44);
+      // A muted PA is said on the phone too.
+      await expect(wall(page)).toBeVisible();
+      const words = await box("wall");
+      expect(words.x + words.width).toBeLessThanOrEqual(time.x);
       await key(page).click();
       await isBack(page);
     });

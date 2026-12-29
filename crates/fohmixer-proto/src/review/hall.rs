@@ -4,14 +4,15 @@
 //! with [`HallState`] (`ServerMsg::Hall`), at attach and at every change.
 //!
 //! One page holds the hall: the last one that opened a recording. When it
-//! goes, the sound ends.
+//! goes while somebody looks at it, the sound ends; a hidden page's song
+//! plays on, and the page takes it up again ([`HallAsk::Back`]).
 
 use serde::{Deserialize, Serialize};
 
 use crate::sectors::StripRef;
 
-/// What a page asks of the hall. All but [`HallAsk::Open`] count only from
-/// the page that holds it.
+/// What a page asks of the hall. All but [`HallAsk::Open`] and
+/// [`HallAsk::Back`] count only from the page that holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "ask")]
 pub enum HallAsk {
@@ -27,6 +28,11 @@ pub enum HallAsk {
     /// Go on from there.
     Place {
         at_ms: u64,
+    },
+    /// The page has a new socket and held this recording before: it holds it
+    /// again, if it is still there.
+    Back {
+        file: String,
     },
     /// The hall is given back.
     Off,
@@ -122,6 +128,10 @@ mod tests {
             json!({"ask": "place", "at_ms": 7})
         );
         assert_eq!(ask(&HallAsk::Off), json!({"ask": "off"}));
+        let back = HallAsk::Back {
+            file: "song-1".into(),
+        };
+        assert_eq!(ask(&back), json!({"ask": "back", "file": "song-1"}));
         assert_eq!(serde_json::from_value::<HallAsk>(ask(&open)).unwrap(), open);
     }
 

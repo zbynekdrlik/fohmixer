@@ -686,6 +686,9 @@ fn handle_text(hub: &Hub, conn: &mut Conn, text: &str) {
             hub.events
                 .record("idle", idle_fields(client, &conn.who.peer, on, pace));
             log_idle(client, pace);
+            // A hidden page asks for no meters at all (#344).
+            let hidden = on && meter_ms == Some(0);
+            hub.route(RouterMsg::Hall(HallMsg::Seen { client, hidden }));
         }
         // Through the outbox like every answer: a pong proves the writer
         // still reaches the client.

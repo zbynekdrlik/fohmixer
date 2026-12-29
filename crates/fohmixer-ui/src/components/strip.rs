@@ -394,6 +394,9 @@ pub fn StripView(
     settings: Settings,
     #[prop(optional, into)] group_name: Signal<Option<GroupLabel>>,
     #[prop(optional)] read_only: bool,
+    /// Live's volume the fader stood at in a recording: a line there (#344).
+    #[prop(optional, into)]
+    stood: Signal<Option<f64>>,
 ) -> impl IntoView {
     let store = expect_context::<LiveStore>();
     // The strip its SEL opens the detail of (#71, #151).
@@ -615,6 +618,15 @@ pub fn StripView(
     let unity = unity_style(law, home_level);
     // Where no channel detail can open (#344: the review's page), no SEL.
     let detail = use_context::<DetailStrip>();
+    let stood = move || {
+        let volume = stood.try_get().flatten()?;
+        let top = format!("top:{:.3}%", (1.0 - law.to_pos(volume)) * 100.0);
+        Some(view! {
+            <div class="strip-stood" aria-hidden="true">
+                <i data-testid="stood" style=top></i>
+            </div>
+        })
+    };
     let keys = (!read_only).then(|| {
         view! {
             {detail.map(|detail| view! { <DetailKey strip=key_strip detail=detail /> })}
@@ -667,6 +679,7 @@ pub fn StripView(
                 <ScaleView law=law home_db=home_db />
                 {spring_view}
                 {fader}
+                {stood}
                 {keys}
             </div>
         </div>

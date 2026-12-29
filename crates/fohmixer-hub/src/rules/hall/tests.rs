@@ -368,6 +368,93 @@ fn a_page_is_silent_after_two_seconds_without_a_word() {
     assert_eq!(SILENT_MS as f64, crate::deck::SILENT_MS);
 }
 
+fn back(file: &str) -> HallAsk {
+    HallAsk::Back { file: file.into() }
+}
+
+/// More than three minutes, with the song not at its end yet.
+const LONG: u64 = 200_000;
+
+#[test]
+fn a_hidden_pages_song_plays_on_heard_or_not() {
+    let mut hall = playing();
+    hall.seen(OTHER, true, T);
+    hall.seen(PAGE, true, T);
+    let looks = |acts: Vec<Act>| acts.iter().all(|act| matches!(act, Act::Look { .. }));
+    assert!(looks(hall.tick(T + LONG)));
+    assert_eq!(phase(&hall), HallPhase::Playing);
+    // Seen again it was heard then, and has to be from then on.
+    hall.seen(PAGE, false, T + LONG);
+    assert!(looks(hall.tick(T + LONG + SILENT_MS - 1)));
+    assert_eq!(phase(&hall), HallPhase::Playing);
+    let acts = hall.tick(T + LONG + SILENT_MS);
+    assert_eq!(acts, ended(Some(HallWhy::Gone)));
+}
+
+#[test]
+fn a_hidden_page_that_goes_leaves_its_song_and_takes_it_up_again() {
+    let mut hall = playing();
+    hall.seen(PAGE, true, T);
+    assert_eq!(hall.gone(PAGE, T + 10), []);
+    assert!(!hall.tick(T + LONG).contains(&Act::Forget));
+    assert_eq!(phase(&hall), HallPhase::Playing);
+    // Another song's page is not this one's.
+    let refused = hall.ask(OTHER, back("song-2"), &quiet(T + LONG));
+    assert_eq!(refused, [Act::Refuse(OTHER, HallWhy::Taken)]);
+    let again = hall.ask(OTHER, back(SONG), &busy(T + LONG, HallWhy::Music));
+    assert_eq!(again, [Act::Tell(None)]);
+    let state = hall.state(OTHER, T + LONG);
+    assert_eq!((state.mine, state.at_ms), (true, 60_000 + LONG));
+    // It is a page like any other from now on.
+    assert!(!hall.tick(T + LONG + SILENT_MS - 1).contains(&Act::Forget));
+    let acts = hall.gone(OTHER, T + LONG + SILENT_MS - 1);
+    assert_eq!(acts.len(), 3);
+    assert_eq!(phase(&hall), HallPhase::Off);
+    let refused = hall.ask(PAGE, back(SONG), &quiet(T + LONG));
+    assert_eq!(refused, [Act::Refuse(PAGE, HallWhy::Gone)]);
+}
+
+#[test]
+fn a_page_seen_again_before_it_went_ends_its_song() {
+    let mut hall = playing();
+    hall.seen(PAGE, true, T);
+    hall.seen(PAGE, false, T + 5);
+    assert_eq!(hall.gone(PAGE, T + 10), ended(Some(HallWhy::Gone)));
+}
+
+#[test]
+fn a_song_that_stands_is_given_back_ten_minutes_after_its_page_was_heard() {
+    for left in [false, true] {
+        let mut hall = paused();
+        hall.seen(PAGE, true, T + 100);
+        if left {
+            assert_eq!(hall.gone(PAGE, T + 200), []);
+        }
+        assert_eq!(hall.tick(T + 100 + AWAY_MS - 1), []);
+        let acts = hall.tick(T + 100 + AWAY_MS);
+        assert_eq!(acts, ended(Some(HallWhy::Gone)));
+    }
+}
+
+#[test]
+fn a_hidden_pages_song_ends_as_any_other() {
+    let mut hall = playing();
+    hall.seen(PAGE, true, T);
+    assert_eq!(hall.gone(PAGE, T), []);
+    assert_eq!(hall.band(Some(true), T + 5), ended(Some(HallWhy::Band)));
+    let mut hall = playing();
+    hall.seen(PAGE, true, T);
+    let over = Some(Look {
+        plays: false,
+        at_ms: 0,
+    });
+    assert_eq!(hall.looked(1, over, T + LEN), ended(None));
+    let mut hall = playing();
+    hall.seen(PAGE, true, T);
+    let acts = hall.ask(PAGE, HallAsk::Off, &quiet(T + 5));
+    assert_eq!(acts, ended(None));
+}
+
 #[test]
 fn a_hub_that_starts_ends_what_the_one_before_left() {
     for (found, acts) in [

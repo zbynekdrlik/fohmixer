@@ -84,16 +84,16 @@ fn held() -> Pa {
 fn a_press_asks_for_the_song_once_the_hub_is_heard() {
     let off = Pa::default();
     assert!(!off.on() && !off.plays());
-    assert_eq!((off.place(0.0), off.sounds()), (None, HERE));
+    assert_eq!((off.place(0.0), off.sounds(false)), (None, HERE));
     let pa = pressed();
     assert!(pa.on() && pa.plays());
-    assert_eq!((pa.place(5_000.0), pa.sounds()), (Some(60_000), SOON));
+    assert_eq!((pa.place(5_000.0), pa.sounds(false)), (Some(60_000), SOON));
     let mut pa = asked();
     assert!(pa.on() && pa.plays());
-    assert_eq!((pa.place(5_000.0), pa.sounds()), (Some(60_000), SOON));
+    assert_eq!((pa.place(5_000.0), pa.sounds(false)), (Some(60_000), SOON));
     // Another page's news is no answer to it.
     assert_eq!(pa.told(&not_mine(None), 1_100.0), None);
-    assert_eq!(pa.sounds(), SOON);
+    assert_eq!(pa.sounds(false), SOON);
     // Pressed while it stood here, it is loaded and stands there.
     let mut stands = Pa::default();
     stands.press(&song(SONG), 7, false, 0.0);
@@ -105,19 +105,19 @@ fn a_press_asks_for_the_song_once_the_hub_is_heard() {
 #[test]
 fn the_place_goes_on_from_the_hubs_word_while_it_plays() {
     let mut pa = held();
-    assert_eq!(pa.sounds(), THERE);
+    assert_eq!(pa.sounds(false), THERE);
     assert_eq!(pa.place(2_000.0), Some(60_100));
     assert_eq!(pa.place(3_500.9), Some(61_600));
     assert_eq!(pa.place(1_990.0), Some(60_100), "never back");
     assert_eq!(pa.place(1e9), Some(LEN), "never past its end");
     pa.told(&state(HallPhase::Paused, SONG, 61_000), 3_000.0);
     assert!(!pa.plays());
-    assert_eq!((pa.place(9_000.0), pa.sounds()), (Some(61_000), THERE));
+    assert_eq!((pa.place(9_000.0), pa.sounds(false)), (Some(61_000), THERE));
     // Loading says nothing of what it will do.
     let mut pa = asked();
     pa.told(&state(HallPhase::Loading, SONG, 5), 1_100.0);
     assert!(pa.plays());
-    assert_eq!((pa.place(9_000.0), pa.sounds()), (Some(5), SOON));
+    assert_eq!((pa.place(9_000.0), pa.sounds(false)), (Some(5), SOON));
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn an_end_is_said_until_the_next_press() {
     assert!(!pa.on() && !pa.plays() && !pa.refused());
     assert_eq!((pa.said(), pa.place(3_000.0)), (None, None));
     let mut pa = held();
-    assert_eq!(pa.release(), HallAsk::Off);
+    assert_eq!(pa.release(), Some(HallAsk::Off));
     assert_eq!(pa, Pa::default());
     // What the hub says of the hall later is not this page's.
     assert_eq!(pa.told(&not_mine(Some(HallWhy::Band)), 4_000.0), None);
@@ -190,22 +190,26 @@ fn an_end_is_said_until_the_next_press() {
 }
 
 #[test]
-fn a_hub_that_goes_ends_it_and_one_that_never_answers_too() {
-    let lost = "Stopped in the hall: the hub does not answer";
-    for mut pa in [asked(), held()] {
-        pa.lost();
-        assert!(!pa.on() && !pa.refused());
-        assert_eq!(pa.said(), Some(lost));
-        pa.lost();
-        assert_eq!(pa.said(), Some(lost));
+fn a_muted_pa_is_said_while_the_song_is_there() {
+    let pa = held();
+    assert_eq!(pa.sounds(true), "PA is muted");
+    assert!(pa.shut(true) && !pa.shut(false));
+    // Before that there is nothing to open it for.
+    for pa in [Pa::default(), pressed(), asked()] {
+        assert_eq!(pa.sounds(true), pa.sounds(false));
+        assert!(!pa.shut(true));
     }
+}
+
+#[test]
+fn a_hub_that_never_answers_is_said() {
     let mut pa = Pa::default();
-    pa.lost();
+    pa.lost(1.0);
     assert_eq!(pa, Pa::default());
     // A socket that did not open at once is no loss: it is tried again.
     let mut pa = pressed();
-    pa.lost();
-    assert!(pa.on());
+    pa.lost(901.0);
+    assert_eq!(pa, pressed());
     for (mut pa, since) in [(pressed(), 900.0), (asked(), 1_000.0)] {
         let last = since + NO_HUB_MS - 0.5;
         assert!(!pa.due(last));
@@ -218,6 +222,135 @@ fn a_hub_that_goes_ends_it_and_one_that_never_answers_too() {
     }
     // A song may play for long.
     assert!(!held().due(1e9));
+}
+
+/// It plays since 2 s, and the socket went at 10 s.
+fn lost() -> Pa {
+    let mut pa = held();
+    pa.lost(10_000.0);
+    pa
+}
+
+fn back() -> Option<HallAsk> {
+    Some(HallAsk::Back { file: SONG.into() })
+}
+
+/// The song goes on there, for another page or for none.
+fn there() -> HallState {
+    HallState {
+        mine: false,
+        ..state(HallPhase::Playing, SONG, 70_000)
+    }
+}
+
+#[test]
+fn a_page_whose_socket_went_asks_for_its_song_back() {
+    let mut pa = lost();
+    assert!(pa.on() && pa.plays() && pa.said().is_none());
+    assert_eq!(pa.sounds(true), "Waiting for the hub");
+    // The song goes on there, as far as the page knows.
+    assert_eq!(pa.place(11_000.0), Some(69_100));
+    assert_eq!(pa.told(&there(), 12_000.0), back());
+    // Told to every page, it is no answer.
+    assert_eq!(pa.told(&there(), 12_010.0), None);
+    let mine = state(HallPhase::Playing, SONG, 70_200);
+    assert_eq!(pa.told(&mine, 12_100.0), None);
+    assert!(pa.on() && pa.plays());
+    assert_eq!(
+        (pa.place(12_200.0), pa.sounds(false)),
+        (Some(70_300), THERE)
+    );
+    // One that had not begun yet too.
+    let mut pa = asked();
+    pa.lost(1_500.0);
+    assert_eq!((pa.place(9_000.0), pa.plays()), (Some(60_000), true));
+    assert_eq!(pa.told(&there(), 1_600.0), back());
+}
+
+#[test]
+fn a_hub_that_stays_away_has_five_seconds() {
+    let mut pa = lost();
+    // A socket that goes again has no longer.
+    pa.lost(12_000.0);
+    assert!(!pa.due(10_000.0 + NO_HUB_MS - 0.5));
+    assert!(pa.due(10_000.0 + NO_HUB_MS));
+    pa.tick(10_000.0 + NO_HUB_MS);
+    assert!(!pa.on() && !pa.refused());
+    let words = "The hub does not answer: the song may still play in the hall";
+    assert_eq!(pa.said(), Some(words));
+    // A page nobody saw for ten minutes has it from then on.
+    let mut pa = lost();
+    pa.seen(600_000.0);
+    assert!(!pa.due(600_000.0 + NO_HUB_MS - 0.5));
+    assert!(pa.due(600_000.0 + NO_HUB_MS));
+    // So has the question for the song.
+    let mut pa = lost();
+    pa.told(&there(), 14_000.0);
+    assert!(!pa.due(14_000.0 + NO_HUB_MS - 0.5));
+    assert!(pa.due(14_000.0 + NO_HUB_MS));
+    let mut pa = held();
+    pa.seen(5_000.0);
+    assert_eq!(pa, held());
+}
+
+#[test]
+fn a_song_that_is_gone_meanwhile_is_said_unless_it_was_over() {
+    let over = 2_000.0 + (LEN - 60_100) as f64;
+    for asked in [false, true] {
+        let gone = not_mine(asked.then_some(HallWhy::Gone));
+        let mut early = lost();
+        let mut late = lost();
+        if asked {
+            assert_eq!(early.told(&there(), 11_000.0), back());
+            assert_eq!(late.told(&there(), 11_000.0), back());
+        }
+        assert_eq!(early.told(&gone, over - 1.0), None);
+        assert!(!early.on() && !early.refused());
+        assert_eq!(early.said(), Some("It does not play in the hall any more"));
+        let before = late.clone();
+        assert_eq!(late.told(&gone, over), None);
+        assert_eq!((late.on(), late.said()), (false, None));
+        assert_eq!(late.left(&before, over), Some(LEN));
+    }
+    // Another page has the hall by now.
+    let mut pa = lost();
+    assert_eq!(pa.told(&there(), 11_000.0), back());
+    pa.told(&not_mine(Some(HallWhy::Taken)), 11_100.0);
+    let words = "Stopped in the hall: another page plays there";
+    assert_eq!(pa.said(), Some(words));
+}
+
+#[test]
+fn what_is_pressed_with_no_hub_counts_once_it_is_there() {
+    let mine = state(HallPhase::Playing, SONG, 70_200);
+    let mut pa = lost();
+    assert_eq!(pa.toggle(), None);
+    assert!(!pa.plays());
+    assert_eq!(pa.told(&there(), 12_000.0), back());
+    assert_eq!(pa.told(&mine, 12_100.0), Some(HallAsk::Pause));
+    assert!(pa.on() && !pa.plays());
+    // The key: on until the hub took it.
+    let mut pa = lost();
+    assert_eq!(pa.release(), None);
+    assert!(pa.on() && !pa.plays());
+    assert_eq!(pa.told(&there(), 12_000.0), back());
+    assert_eq!(pa.told(&mine, 12_100.0), Some(HallAsk::Off));
+    assert_eq!(pa, Pa::default());
+    // With nothing there any more it is off, and nothing is said.
+    let mut pa = lost();
+    assert_eq!(pa.release(), None);
+    assert_eq!(pa.told(&not_mine(None), 12_000.0), None);
+    assert_eq!(pa, Pa::default());
+    // Another song is asked for as after a press.
+    let mut pa = lost();
+    assert_eq!(pa.release(), None);
+    assert_eq!(pa.open(&song(NEXT), true, 12_000.0), None);
+    assert_eq!((pa.place(13_000.0), pa.sounds(false)), (Some(0), SOON));
+    let ask = pa.told(&there(), 13_000.0);
+    assert_eq!(ask, Some(open(NEXT, 0, true)));
+    let next = state(HallPhase::Playing, NEXT, 0);
+    assert_eq!(pa.told(&next, 13_100.0), None);
+    assert!(pa.on() && pa.plays());
 }
 
 #[test]
@@ -306,13 +439,13 @@ fn another_song_goes_to_the_hall_too() {
     let mut pa = held();
     let ask = pa.open(&next, true, 3_000.0);
     assert_eq!(ask, Some(open(NEXT, 0, true)));
-    assert_eq!((pa.place(4_000.0), pa.sounds()), (Some(0), SOON));
+    assert_eq!((pa.place(4_000.0), pa.sounds(false)), (Some(0), SOON));
     // The hub's last word of the song before it.
     pa.told(&state(HallPhase::Paused, SONG, 61_000), 3_010.0);
     assert!(pa.plays());
-    assert_eq!((pa.place(4_000.0), pa.sounds()), (Some(0), SOON));
+    assert_eq!((pa.place(4_000.0), pa.sounds(false)), (Some(0), SOON));
     pa.told(&state(HallPhase::Playing, NEXT, 0), 5_000.0);
-    assert_eq!((pa.place(6_000.0), pa.sounds()), (Some(1_000), THERE));
+    assert_eq!((pa.place(6_000.0), pa.sounds(false)), (Some(1_000), THERE));
     let ask = pa.open(&song(SONG), false, 7_000.0);
     assert_eq!(ask, Some(open(SONG, 0, false)));
     assert!(!pa.plays());

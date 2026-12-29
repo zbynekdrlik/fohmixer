@@ -46,6 +46,11 @@ pub enum HallMsg {
         client: ClientId,
         ask: HallAsk,
     },
+    /// A page says whether it is hidden (its `idle`, #51).
+    Seen {
+        client: ClientId,
+        hidden: bool,
+    },
     Made {
         run: u64,
         file: Result<Ready, String>,
@@ -235,6 +240,10 @@ impl Router {
                 self.hall_record("ask", json!({"client": client, "ask": &ask}));
                 self.hall_with(|rule, facts| rule.ask(client, ask, facts));
             }
+            HallMsg::Seen { client, hidden } => self.hall_with(|rule, facts| {
+                rule.seen(client, hidden, facts.now);
+                Vec::new()
+            }),
             HallMsg::Made { run, file } => {
                 match &file {
                     Ok(ready) => {

@@ -349,12 +349,16 @@ fn a_song_whose_page_is_hidden_plays_on() {
         assert_eq!(status.phase, HallPhase::Playing);
         assert!((13_000..20_000).contains(&status.at_ms), "{status:?}");
 
-        // Any page can end it: it takes the hall and gives it back.
-        let mut other = rig.hub.client().await;
-        ask(&mut other, open(SONG, 0)).await;
-        sounds(&mut other).await;
-        ask(&mut other, HallAsk::Off).await;
-        rig.silent(&mut other).await;
+        // It is back with another socket, and ends it.
+        let mut again = rig.hub.client().await;
+        let state = told(&mut again, |_| true).await;
+        assert_eq!((state.phase, state.mine), (HallPhase::Playing, false));
+        let file = SONG.into();
+        ask(&mut again, HallAsk::Back { file }).await;
+        let state = told(&mut again, |s| s.mine).await;
+        assert_eq!(state.phase, HallPhase::Playing);
+        ask(&mut again, HallAsk::Off).await;
+        rig.silent(&mut again).await;
         rig.stop().await;
     });
 }
