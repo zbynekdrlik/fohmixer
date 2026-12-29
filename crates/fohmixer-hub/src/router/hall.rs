@@ -29,6 +29,7 @@ use crate::config::ReviewCfg;
 use crate::eq::walk::refused;
 use crate::live::client::LiveError;
 use crate::live::subs::ClientId;
+use crate::live::wall_ms;
 use crate::outbox::Outbox;
 use crate::review::hall_file::{Maker, Ready};
 use crate::rules::hall::{Act, Facts, Found, Hall, Look};
@@ -42,6 +43,7 @@ use wire::{Track, fire_answer, load_answer, look_answer, pause_answer, sweep_ans
 /// the disk.
 #[derive(Debug)]
 pub enum HallMsg {
+    /// `client` 0: a page without a socket.
     Ask {
         client: ClientId,
         ask: HallAsk,
@@ -115,7 +117,7 @@ impl HallIo {
             track: Track::named(track),
             songs: cfg.songs.clone(),
             maker: Arc::new(maker),
-            rule: Hall::default(),
+            rule: Hall::born(wall_ms().unwrap_or(0.0) as u64),
             strip: None,
         }
     }
@@ -216,7 +218,9 @@ impl Router {
     }
 
     pub(super) fn hall_gone(&mut self, client: ClientId) {
-        self.hall_with(|rule, facts| rule.gone(client, facts.now));
+        if let Some(io) = &mut self.hall {
+            io.rule.gone(client);
+        }
     }
 
     pub(super) fn hall_tick(&mut self) {

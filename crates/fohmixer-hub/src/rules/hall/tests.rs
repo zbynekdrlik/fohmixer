@@ -6,6 +6,7 @@ const OTHER: ClientId = 8;
 /// Five minutes.
 const LEN: u64 = 300_000;
 const T: u64 = 100_000;
+const OFF: HallAsk = HallAsk::Off { run: None };
 
 fn quiet(now: u64) -> Facts {
     Facts {
@@ -117,6 +118,7 @@ fn a_song_is_made_loaded_and_played_from_its_place() {
         hall.state(PAGE, T + 1_500),
         HallState {
             phase: HallPhase::Playing,
+            run: Some(1),
             file: Some(SONG.into()),
             at_ms: 61_500,
             mine: true,
@@ -250,14 +252,14 @@ fn our_own_sound_is_no_reason_not_to_go_on() {
     assert_eq!(hall.ask(PAGE, open(0, true), &speech(T)).len(), 4);
     for (after, ok) in [(OWN_MS - 1, true), (OWN_MS, false)] {
         let mut hall = playing();
-        hall.ask(PAGE, HallAsk::Off, &quiet(T + 500));
+        hall.ask(PAGE, OFF, &quiet(T + 500));
         hall.ask(PAGE, open(0, true), &speech(T + 500 + after));
         let phase = phase(&hall);
         assert_eq!(phase == HallPhase::Loading, ok, "{phase:?}");
     }
     // What never sounded gives no such time.
     let mut hall = paused();
-    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    hall.ask(PAGE, OFF, &quiet(T));
     assert_eq!(
         hall.ask(PAGE, open(0, true), &speech(T)),
         [Act::Refuse(PAGE, HallWhy::Speech)]
@@ -280,9 +282,13 @@ fn every_reason_to_stop_ends_it_and_is_said() {
     let ends: [(End, Option<HallWhy>); 9] = [
         (|h| h.band(Some(true), T), Some(HallWhy::Band)),
         (|h| h.band(None, T), Some(HallWhy::BandUnknown)),
-        (|h| h.gone(PAGE, T), Some(HallWhy::Gone)),
         (|h| h.tick(T + SILENT_MS), Some(HallWhy::Gone)),
-        (|h| h.ask(PAGE, HallAsk::Off, &quiet(T)), None),
+        (|h| h.ask(PAGE, OFF, &quiet(T)), None),
+        // From a page without a socket, or with another one.
+        (
+            |h| h.ask(OTHER, HallAsk::Off { run: Some(1) }, &quiet(T)),
+            None,
+        ),
         (
             |h| {
                 let look = Look {
@@ -343,9 +349,10 @@ fn a_master_that_goes_ends_it_and_the_next_connection_sweeps() {
 fn a_band_that_stands_or_a_page_that_holds_nothing_ends_nothing() {
     let mut hall = playing();
     assert_eq!(hall.band(Some(false), T), []);
-    assert_eq!(hall.gone(OTHER, T), []);
+    hall.gone(OTHER);
     for ask in [
-        HallAsk::Off,
+        OFF,
+        HallAsk::Off { run: Some(2) },
         HallAsk::Pause,
         HallAsk::Play,
         HallAsk::Place { at_ms: 0 },
@@ -368,79 +375,142 @@ fn a_page_is_silent_after_two_seconds_without_a_word() {
     assert_eq!(SILENT_MS as f64, crate::deck::SILENT_MS);
 }
 
-fn back(file: &str) -> HallAsk {
-    HallAsk::Back { file: file.into() }
+fn back(run: u64) -> HallAsk {
+    HallAsk::Back { run }
 }
 
 /// More than three minutes, with the song not at its end yet.
 const LONG: u64 = 200_000;
+
+/// Nothing ended by then: a look at Live at most.
+fn goes_on(hall: &mut Hall, now: u64) {
+    let acts = hall.tick(now);
+    let look = |act: &Act| matches!(act, Act::Look { .. });
+    assert!(acts.iter().all(look), "{acts:?}");
+    assert_eq!(phase(hall), HallPhase::Playing);
+}
 
 #[test]
 fn a_hidden_pages_song_plays_on_heard_or_not() {
     let mut hall = playing();
     hall.seen(OTHER, true, T);
     hall.seen(PAGE, true, T);
-    let looks = |acts: Vec<Act>| acts.iter().all(|act| matches!(act, Act::Look { .. }));
-    assert!(looks(hall.tick(T + LONG)));
-    assert_eq!(phase(&hall), HallPhase::Playing);
+    goes_on(&mut hall, T + LONG);
     // Seen again it was heard then, and has to be from then on.
     hall.seen(PAGE, false, T + LONG);
-    assert!(looks(hall.tick(T + LONG + SILENT_MS - 1)));
-    assert_eq!(phase(&hall), HallPhase::Playing);
+    goes_on(&mut hall, T + LONG + SILENT_MS - 1);
     let acts = hall.tick(T + LONG + SILENT_MS);
     assert_eq!(acts, ended(Some(HallWhy::Gone)));
+}
+
+#[test]
+fn a_page_whose_socket_goes_has_two_seconds_for_the_next_one() {
+    let mut hall = playing();
+    hall.heard(PAGE, T + 500);
+    hall.gone(PAGE);
+    goes_on(&mut hall, T + 500 + SILENT_MS - 1);
+    let again = hall.ask(OTHER, back(1), &quiet(T + 500 + SILENT_MS - 1));
+    assert_eq!(again, [Act::Tell(None)]);
+    // The first socket's last words are nobody's any more.
+    hall.seen(PAGE, true, T + 3_000);
+    hall.gone(PAGE);
+    goes_on(&mut hall, T + 500 + 2 * SILENT_MS - 2);
+    let acts = hall.tick(T + 500 + 2 * SILENT_MS - 1);
+    let told = Act::Tell(Some((OTHER, HallWhy::Gone)));
+    assert_eq!(acts, [Act::Forget, Act::Sweep, told]);
+    // One that has none in time.
+    let mut hall = playing();
+    hall.gone(PAGE);
+    assert_eq!(hall.tick(T + SILENT_MS), ended(Some(HallWhy::Gone)));
+    let refused = hall.ask(OTHER, back(1), &quiet(T + SILENT_MS));
+    assert_eq!(refused, [Act::Refuse(OTHER, HallWhy::Gone)]);
 }
 
 #[test]
 fn a_hidden_page_that_goes_leaves_its_song_and_takes_it_up_again() {
     let mut hall = playing();
     hall.seen(PAGE, true, T);
-    assert_eq!(hall.gone(PAGE, T + 10), []);
-    assert!(!hall.tick(T + LONG).contains(&Act::Forget));
-    assert_eq!(phase(&hall), HallPhase::Playing);
-    // Another song's page is not this one's.
-    let refused = hall.ask(OTHER, back("song-2"), &quiet(T + LONG));
+    hall.gone(PAGE);
+    goes_on(&mut hall, T + LONG);
+    // The same recording, but not what is held.
+    let refused = hall.ask(OTHER, back(2), &quiet(T + LONG));
     assert_eq!(refused, [Act::Refuse(OTHER, HallWhy::Taken)]);
-    let again = hall.ask(OTHER, back(SONG), &busy(T + LONG, HallWhy::Music));
+    let again = hall.ask(OTHER, back(1), &busy(T + LONG, HallWhy::Music));
     assert_eq!(again, [Act::Tell(None)]);
     let state = hall.state(OTHER, T + LONG);
     assert_eq!((state.mine, state.at_ms), (true, 60_000 + LONG));
     // It is a page like any other from now on.
-    assert!(!hall.tick(T + LONG + SILENT_MS - 1).contains(&Act::Forget));
-    let acts = hall.gone(OTHER, T + LONG + SILENT_MS - 1);
-    assert_eq!(acts.len(), 3);
+    goes_on(&mut hall, T + LONG + SILENT_MS - 1);
+    assert_ne!(hall.tick(T + LONG + SILENT_MS), []);
     assert_eq!(phase(&hall), HallPhase::Off);
-    let refused = hall.ask(PAGE, back(SONG), &quiet(T + LONG));
-    assert_eq!(refused, [Act::Refuse(PAGE, HallWhy::Gone)]);
 }
 
 #[test]
-fn a_page_seen_again_before_it_went_ends_its_song() {
+fn a_song_whose_page_is_away_is_any_other_pages_to_end() {
     let mut hall = playing();
     hall.seen(PAGE, true, T);
-    hall.seen(PAGE, false, T + 5);
-    assert_eq!(hall.gone(PAGE, T + 10), ended(Some(HallWhy::Gone)));
+    hall.gone(PAGE);
+    let acts = hall.ask(OTHER, open(0, true), &busy(T + 5, HallWhy::Music));
+    assert_eq!(acts.len(), 4);
+    let state = hall.state(OTHER, T + 5);
+    assert_eq!((state.mine, state.run), (true, Some(2)));
+    // It is looked at, so it is not away.
+    assert_ne!(hall.tick(T + 5 + SILENT_MS), []);
+    assert_eq!(phase(&hall), HallPhase::Off);
 }
 
 #[test]
-fn a_song_that_stands_is_given_back_ten_minutes_after_its_page_was_heard() {
+fn a_song_that_stands_is_given_back_ten_minutes_after_its_page_was_hidden() {
     for left in [false, true] {
         let mut hall = paused();
         hall.seen(PAGE, true, T + 100);
         if left {
-            assert_eq!(hall.gone(PAGE, T + 200), []);
+            hall.gone(PAGE);
         }
+        // Heard once a minute, or said again with the next socket.
+        hall.heard(PAGE, T + 60_000);
+        hall.seen(PAGE, true, T + 90_000);
         assert_eq!(hall.tick(T + 100 + AWAY_MS - 1), []);
         let acts = hall.tick(T + 100 + AWAY_MS);
         assert_eq!(acts, ended(Some(HallWhy::Gone)));
     }
+    // One that a hidden page opened or took up again.
+    for again in [false, true] {
+        let mut hall = if again { paused() } else { clean() };
+        hall.seen(OTHER, true, T);
+        let ask = if again { back(1) } else { open(0, false) };
+        hall.ask(OTHER, ask, &quiet(T + 100));
+        assert_eq!(hall.tick(T + 100 + AWAY_MS - 1), []);
+        assert_ne!(hall.tick(T + 100 + AWAY_MS), []);
+        assert_eq!(phase(&hall), HallPhase::Off);
+    }
+}
+
+#[test]
+fn a_song_that_stops_while_its_page_is_away_has_ten_minutes_from_then_on() {
+    let mut hall = playing();
+    hall.seen(PAGE, true, T);
+    goes_on(&mut hall, T + LONG);
+    hall.ask(PAGE, HallAsk::Pause, &quiet(T + LONG + 5));
+    assert_eq!(hall.tick(T + LONG + AWAY_MS - 1), []);
+    let acts = hall.tick(T + LONG + AWAY_MS);
+    assert_eq!(acts, ended(Some(HallWhy::Gone)));
+}
+
+#[test]
+fn the_next_hubs_runs_are_not_those_of_the_one_before() {
+    let mut hall = Hall::born(1_798_537_000_000);
+    hall.connected();
+    hall.ask(PAGE, open(0, true), &quiet(T));
+    let run = hall.state(OTHER, T).run;
+    assert_eq!(run, Some(1_798_537_000_001));
 }
 
 #[test]
 fn a_hidden_pages_song_ends_as_any_other() {
     let mut hall = playing();
     hall.seen(PAGE, true, T);
-    assert_eq!(hall.gone(PAGE, T), []);
+    hall.gone(PAGE);
     assert_eq!(hall.band(Some(true), T + 5), ended(Some(HallWhy::Band)));
     let mut hall = playing();
     hall.seen(PAGE, true, T);
@@ -451,7 +521,7 @@ fn a_hidden_pages_song_ends_as_any_other() {
     assert_eq!(hall.looked(1, over, T + LEN), ended(None));
     let mut hall = playing();
     hall.seen(PAGE, true, T);
-    let acts = hall.ask(PAGE, HallAsk::Off, &quiet(T + 5));
+    let acts = hall.ask(PAGE, OFF, &quiet(T + 5));
     assert_eq!(acts, ended(None));
 }
 
@@ -495,7 +565,7 @@ fn a_transport_that_ran_before_us_runs_on() {
     let mut hall = loaded(true);
     hall.loaded(1, Ok(()), &quiet(T));
     hall.fired(1, Ok(true), T);
-    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    hall.ask(PAGE, OFF, &quiet(T));
     assert_eq!(hall.swept(Some(OURS), T), []);
     // One that nobody here fired since is not ours either.
     assert_eq!(hall.swept(Some(OURS), T), []);
@@ -505,7 +575,7 @@ fn a_transport_that_ran_before_us_runs_on() {
 fn a_song_that_only_stood_there_stops_nobodys_transport() {
     let mut hall = loaded(false);
     hall.loaded(1, Ok(()), &quiet(T));
-    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    hall.ask(PAGE, OFF, &quiet(T));
     assert_eq!(hall.swept(Some(OURS), T), []);
     // Nor one whose Live went and came back.
     let mut hall = loaded(false);
@@ -526,7 +596,7 @@ fn a_song_whose_track_is_not_there_any_more_ends_with_the_transport() {
         let mut hall = loaded(true);
         hall.loaded(1, Ok(()), &quiet(T));
         hall.fired(1, Ok(ran), T);
-        hall.ask(PAGE, HallAsk::Off, &quiet(T));
+        hall.ask(PAGE, OFF, &quiet(T));
         assert_eq!(hall.swept(Some(lost), T), [Act::Halt], "{ran}");
         assert_eq!(hall.swept(Some(lost), T), [], "once");
     }
@@ -552,7 +622,7 @@ fn the_first_fires_answer_says_whether_the_transport_is_ours() {
     assert_eq!(hall.state(PAGE, T + 100).at_ms, 9_000);
     assert_eq!(hall.fired(2, Ok(true), T + 60), [Act::Tell(None)]);
     assert_eq!(hall.state(PAGE, T + 100).at_ms, 9_040);
-    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    hall.ask(PAGE, OFF, &quiet(T));
     assert_eq!(hall.swept(Some(OURS), T), [Act::Halt]);
 }
 
@@ -567,7 +637,7 @@ fn a_fires_answer_after_the_end_says_only_whose_the_transport_is() {
     ] {
         let mut hall = loaded(true);
         hall.loaded(1, Ok(()), &quiet(T));
-        hall.ask(PAGE, HallAsk::Off, &quiet(T));
+        hall.ask(PAGE, OFF, &quiet(T));
         if let Some(ran) = answer {
             assert_eq!(hall.fired(1, ran, T), []);
         }
@@ -576,7 +646,7 @@ fn a_fires_answer_after_the_end_says_only_whose_the_transport_is() {
     // One that comes after the sweep is of no use any more.
     let mut hall = loaded(true);
     hall.loaded(1, Ok(()), &quiet(T));
-    hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    hall.ask(PAGE, OFF, &quiet(T));
     hall.swept(Some(NOTHING), T);
     hall.fired(1, Ok(false), T);
     assert_eq!(hall.swept(Some(OURS), T), []);
@@ -633,7 +703,8 @@ fn a_second_page_takes_it_over_and_the_first_is_told() {
     let told = Act::Tell(Some((PAGE, HallWhy::Taken)));
     assert_eq!(acts, [Act::Forget, Act::Sweep, make, told]);
     assert!(hall.state(OTHER, T).mine);
-    assert_eq!(hall.gone(PAGE, T), [], "it holds nothing any more");
+    hall.gone(PAGE);
+    assert!(hall.state(OTHER, T).mine, "it held nothing any more");
     // The first song's answers are void.
     assert_eq!(hall.made(1, Ok(ready()), T), []);
     assert_eq!(hall.looked(1, plays(0), T), []);
@@ -662,7 +733,7 @@ fn the_same_page_opens_the_next_song() {
     // Before the file is made Live has nothing to be cleaned of.
     let mut hall = clean();
     hall.ask(PAGE, open(0, true), &quiet(T));
-    let acts = hall.ask(PAGE, HallAsk::Off, &quiet(T));
+    let acts = hall.ask(PAGE, OFF, &quiet(T));
     assert_eq!(acts, [Act::Forget, Act::Tell(None)]);
 }
 

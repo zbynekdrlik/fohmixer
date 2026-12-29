@@ -7,13 +7,17 @@
 //! it can ask for is [`Act`], and nothing else.
 //!
 //! - **One page holds it**: the last one that opened a recording. When that
-//!   page goes while somebody looks at it (its socket closed, or
-//!   [`SILENT_MS`] without a word), the sound ends.
+//!   page is not heard for [`SILENT_MS`] while somebody looks at it, the
+//!   sound ends. A closed socket alone ends nothing: the page may have
+//!   another one by then, and takes its song up again with it
+//!   ([`HallAsk::Back`]). A page that is left gives the hall back itself.
 //! - **A hidden page's song plays on**, to its end: a browser lets such a
 //!   page's timers run once a minute only, and a locked iPad's socket
-//!   closes. A song that stands is given back [`AWAY_MS`] after the page was
-//!   heard last. The page takes it up again with its next socket
-//!   ([`HallAsk::Back`]); any other page ends it by opening one of its own.
+//!   closes. One that stands is given back [`AWAY_MS`] after the page was
+//!   hidden, or after it stopped if that was later; any other page ends it
+//!   by opening one of its own.
+//! - **A hold has a number** of its own, its run, no other one has it, not
+//!   even after the hub's restart: with it a page names what it held.
 //! - **It starts only** while the band's Live stands and the hall is quiet
 //!   ([`Facts`]); not knowing is no. The quiet is asked at a start only, and
 //!   not while our own sound is heard, nor [`OWN_MS`] after it: the hall is
@@ -42,7 +46,7 @@ use crate::review::hall_file::Ready;
 
 /// A holding page silent this long is gone, as for the Stream Deck's keys.
 pub const SILENT_MS: u64 = 2_000;
-/// A hidden one is, once its song does not sound.
+/// A hidden one's song may stand so long.
 pub const AWAY_MS: u64 = 600_000;
 /// So long after our own sound the hall may still not read as quiet: a
 /// loudness is of the last 3 s, and #334's rule then waits 8 s for the end of
@@ -158,8 +162,10 @@ struct Hold {
     page: ClientId,
     /// When the page was heard last.
     heard: u64,
-    /// The page went while it was hidden: it may come back.
-    left: bool,
+    /// Since when nobody looks at the page; none: somebody does.
+    away: Option<u64>,
+    /// When it sounded last, or was opened.
+    sounded: u64,
     run: u64,
     file: String,
     /// It sounds as soon as it is ready.
@@ -253,6 +259,15 @@ impl Default for Hall {
 }
 
 impl Hall {
+    /// The rule of a hub that started at `born`, its runs counted from
+    /// there.
+    pub fn born(born: u64) -> Self {
+        Self {
+            runs: born,
+            ..Self::default()
+        }
+    }
+
     /// The state at `now` as `page` is told it.
     pub fn state(&self, page: ClientId, now: u64) -> HallState {
         let Some(hold) = &self.hold else {
@@ -260,6 +275,7 @@ impl Hall {
         };
         HallState {
             phase: hold.phase(),
+            run: Some(hold.run),
             file: Some(hold.file.clone()),
             at_ms: hold.place(now),
             mine: hold.page == page,
@@ -321,20 +337,16 @@ impl Hall {
         } else {
             self.hidden.remove(&page);
         }
-        self.heard(page, now);
+        if let Some(hold) = self.held_by(page) {
+            hold.heard = now;
+            hold.away = hidden.then(|| hold.away.unwrap_or(now));
+        }
     }
 
-    /// `page` closed its socket.
-    pub fn gone(&mut self, page: ClientId, now: u64) -> Vec<Act> {
-        let hidden = self.hidden.remove(&page);
-        match self.held_by(page) {
-            Some(hold) if hidden => {
-                hold.left = true;
-                Vec::new()
-            }
-            Some(_) => self.release(Some(HallWhy::Gone), now),
-            None => Vec::new(),
-        }
+    /// `page` closed its socket: what it holds waits for its next one, as
+    /// long as for its next word.
+    pub fn gone(&mut self, page: ClientId) {
+        self.hidden.remove(&page);
     }
 
     fn held_by(&mut self, page: ClientId) -> Option<&mut Hold> {
@@ -348,10 +360,12 @@ impl Hall {
             HallAsk::Play => self.play(page, facts),
             HallAsk::Pause => self.pause(page, facts.now),
             HallAsk::Place { at_ms } => self.place(page, at_ms),
-            HallAsk::Back { file } => self.back(page, &file, facts.now),
-            HallAsk::Off => match self.held_by(page) {
-                Some(_) => self.release(None, facts.now),
-                None => Vec::new(),
+            HallAsk::Back { run } => self.back(page, run, facts.now),
+            HallAsk::Off { run } => match &self.hold {
+                Some(hold) if hold.page == page || run == Some(hold.run) => {
+                    self.release(None, facts.now)
+                }
+                _ => Vec::new(),
             },
         }
     }
@@ -376,7 +390,8 @@ impl Hall {
         self.hold = Some(Hold {
             page,
             heard: facts.now,
-            left: false,
+            away: self.hidden.contains(&page).then_some(facts.now),
+            sounded: facts.now,
             run: self.runs,
             file: file.clone(),
             play,
@@ -392,12 +407,13 @@ impl Hall {
         acts
     }
 
-    /// `page` held `file` with a socket before this one.
-    fn back(&mut self, page: ClientId, file: &str, now: u64) -> Vec<Act> {
+    /// `page` held `run` with a socket before this one.
+    fn back(&mut self, page: ClientId, run: u64, now: u64) -> Vec<Act> {
+        let hidden = self.hidden.contains(&page);
         match &mut self.hold {
-            Some(hold) if hold.file == file => {
+            Some(hold) if hold.run == run => {
                 hold.page = page;
-                hold.left = false;
+                hold.away = hidden.then(|| hold.away.unwrap_or(now));
                 hold.heard = now;
                 vec![Act::Tell(None)]
             }
@@ -650,11 +666,12 @@ impl Hall {
         let Some(hold) = &mut self.hold else {
             return acts;
         };
-        let silent = now.saturating_sub(hold.heard);
-        let gone = if hold.left || self.hidden.contains(&hold.page) {
-            silent >= AWAY_MS && !hold.stage.sounds()
-        } else {
-            silent >= SILENT_MS
+        if hold.stage.sounds() {
+            hold.sounded = now;
+        }
+        let gone = match hold.away {
+            Some(away) => now.saturating_sub(away.max(hold.sounded)) >= AWAY_MS,
+            None => now.saturating_sub(hold.heard) >= SILENT_MS,
         };
         if gone {
             acts.extend(self.release(Some(HallWhy::Gone), now));

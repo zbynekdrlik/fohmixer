@@ -5,14 +5,24 @@
 //!
 //! One page holds the hall: the last one that opened a recording. When it
 //! goes while somebody looks at it, the sound ends; a hidden page's song
-//! plays on, and the page takes it up again ([`HallAsk::Back`]).
+//! plays on, and the page takes it up again ([`HallAsk::Back`]). A page that
+//! is left tells the hub so without a socket too ([`OFF`]).
 
 use serde::{Deserialize, Serialize};
 
 use crate::sectors::StripRef;
 
-/// What a page asks of the hall. All but [`HallAsk::Open`] and
-/// [`HallAsk::Back`] count only from the page that holds it.
+/// `POST` of a [`HallEnd`]: the hall is given back.
+pub const OFF: &str = "/api/review/hall/off";
+
+/// The hold that ends ([`HallState::run`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HallEnd {
+    pub run: u64,
+}
+
+/// What a page asks of the hall. Play, pause and a place count only from the
+/// page that holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "ask")]
 pub enum HallAsk {
@@ -29,13 +39,17 @@ pub enum HallAsk {
     Place {
         at_ms: u64,
     },
-    /// The page has a new socket and held this recording before: it holds it
-    /// again, if it is still there.
+    /// The page has a new socket and held the hall before
+    /// ([`HallState::run`]): it holds it again, if nobody else does.
     Back {
-        file: String,
+        run: u64,
     },
-    /// The hall is given back.
-    Off,
+    /// The hall is given back by the page that holds it, or that did with a
+    /// socket before: then `run` says what it held.
+    Off {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<u64>,
+    },
 }
 
 /// Whether a recording sounds in the hall.
@@ -82,6 +96,10 @@ pub enum HallWhy {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HallState {
     pub phase: HallPhase,
+    /// Every opened recording has another one, also after the hub's restart;
+    /// none with [`HallPhase::Off`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<u64>,
     /// The recording; none with [`HallPhase::Off`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
@@ -127,11 +145,17 @@ mod tests {
             ask(&HallAsk::Place { at_ms: 7 }),
             json!({"ask": "place", "at_ms": 7})
         );
-        assert_eq!(ask(&HallAsk::Off), json!({"ask": "off"}));
-        let back = HallAsk::Back {
-            file: "song-1".into(),
-        };
-        assert_eq!(ask(&back), json!({"ask": "back", "file": "song-1"}));
+        assert_eq!(ask(&HallAsk::Off { run: None }), json!({"ask": "off"}));
+        let off = HallAsk::Off { run: Some(9) };
+        assert_eq!(ask(&off), json!({"ask": "off", "run": 9}));
+        assert_eq!(
+            ask(&HallAsk::Back { run: 9 }),
+            json!({"ask": "back", "run": 9})
+        );
+        assert_eq!(
+            serde_json::to_value(HallEnd { run: 9 }).unwrap(),
+            json!({"run": 9})
+        );
         assert_eq!(serde_json::from_value::<HallAsk>(ask(&open)).unwrap(), open);
     }
 
@@ -148,6 +172,7 @@ mod tests {
         );
         let playing = HallState {
             phase: HallPhase::Playing,
+            run: Some(9),
             file: Some("song-1".into()),
             at_ms: 61_500,
             mine: true,
@@ -157,7 +182,7 @@ mod tests {
             }),
             why: Some(HallWhy::BandUnknown),
         };
-        let told = json!({"phase": "playing", "file": "song-1", "at_ms": 61500, "mine": true,
+        let told = json!({"phase": "playing", "run": 9, "file": "song-1", "at_ms": 61500, "mine": true,
             "strip": {"instance": "master", "label": "PA"}, "why": "band_unknown"});
         assert_eq!(serde_json::to_value(&playing).unwrap(), told);
         assert_eq!(serde_json::from_value::<HallState>(told).unwrap(), playing);

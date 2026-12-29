@@ -202,6 +202,32 @@ pub async fn put_json(url: &str, body: &str) -> Result<(u16, String), String> {
     text_of(&response).await
 }
 
+/// POSTs `body`, a JSON text, without waiting for the answer: `keepalive`,
+/// so it arrives also from a page that is being left or reloaded. The answer
+/// is awaited only so a failed request is no unhandled rejection.
+pub fn tell(url: &str, body: &str) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_body(&wasm_bindgen::JsValue::from_str(body));
+    // web-sys 0.3.91's RequestInit has no keepalive setter.
+    let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &true.into());
+    let Ok(headers) = web_sys::Headers::new() else {
+        return;
+    };
+    let _ = headers.set("content-type", "application/json");
+    init.set_headers(&headers);
+    let Ok(request) = web_sys::Request::new_with_str_and_init(url, &init) else {
+        return;
+    };
+    let answer = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request));
+    wasm_bindgen_futures::spawn_local(async move {
+        let _ = answer.await;
+    });
+}
+
 /// A GET of a binary answer (a Pro-Q 4 card's last picture, #71 PR E): its
 /// status and, for a 200, its body as a blob; the error of a request that
 /// never got an answer.

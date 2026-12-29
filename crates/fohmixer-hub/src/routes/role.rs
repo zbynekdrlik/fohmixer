@@ -64,6 +64,7 @@ pub const API_PATHS: &[&str] = &[
     review::SOUND,
     review::LOOKS,
     review::VIEW,
+    review::OFF,
     lock::LOCK,
     "/ws",
     "/ws/audio",
@@ -84,13 +85,15 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
         "/api/markers/migration" | "/api/eq/picture" | "/api/songmap" | "/api/ui-usage/summary" => {
             Some(RouteAccess::EngineerOnly)
         }
-        // The recordings of the band's mix (#320), to read.
+        // The recordings of the band's mix (#320), and what their page
+        // writes (#344).
         review::DAYS
         | review::SONGS
         | review::HISTORY
         | review::SOUND
         | review::LOOKS
-        | review::VIEW => Some(RouteAccess::EngineerOnly),
+        | review::VIEW
+        | review::OFF => Some(RouteAccess::EngineerOnly),
         // The sound engineer's hold of the Ableton sets (#346).
         lock::LOCK => Some(RouteAccess::EngineerOnly),
         "/api/scene" | "/api/mbc/stream-proof" | happening::PATH => Some(RouteAccess::Automation),

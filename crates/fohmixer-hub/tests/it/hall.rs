@@ -12,7 +12,7 @@ use fohmixer_hub::config::{Config, HappeningCfg, HappeningStripCfg, ReviewCfg, R
 use fohmixer_hub::review::keep;
 use fohmixer_hub::review::opus_file::{OpusFile, SILENCE};
 use fohmixer_proto::client::{ClientMsg, ServerMsg};
-use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy};
+use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy, OFF};
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewSong};
 use fohmixer_proto::roles::Role;
 use serde_json::{Value, json};
@@ -288,8 +288,8 @@ fn a_song_plays_from_its_place_until_something_ends_it() {
         refused(&mut other, HallWhy::Band).await;
         assert!(!rig.band.transport(false));
 
-        // Its page closes the socket: our own sound was just heard, so it
-        // may start again at once.
+        // Its page closes the socket and has no other one: our own sound was
+        // just heard, so it may start again at once.
         tokio::time::sleep(Duration::from_millis(300)).await;
         ask(&mut other, open(SONG, 0)).await;
         sounds(&mut other).await;
@@ -349,15 +349,30 @@ fn a_song_whose_page_is_hidden_plays_on() {
         assert_eq!(status.phase, HallPhase::Playing);
         assert!((13_000..20_000).contains(&status.at_ms), "{status:?}");
 
-        // It is back with another socket, and ends it.
+        // It is back with another socket.
         let mut again = rig.hub.client().await;
         let state = told(&mut again, |_| true).await;
         assert_eq!((state.phase, state.mine), (HallPhase::Playing, false));
-        let file = SONG.into();
-        ask(&mut again, HallAsk::Back { file }).await;
+        let run = state.run.unwrap();
+        ask(&mut again, HallAsk::Back { run }).await;
         let state = told(&mut again, |s| s.mine).await;
-        assert_eq!(state.phase, HallPhase::Playing);
-        ask(&mut again, HallAsk::Off).await;
+        assert_eq!((state.phase, state.run), (HallPhase::Playing, Some(run)));
+
+        // Left without a socket it says so with a request.
+        let login = rig.hub.login_as(Role::Engineer).await;
+        let end = async |login: Option<&str>, body: Value| {
+            let (code, _) = http(rig.hub.addr, "POST", OFF, login, Some(&body)).await;
+            code
+        };
+        assert_eq!(end(None, json!({"run": run})).await, 401);
+        assert_eq!(end(Some(&login), json!({"run": "x"})).await, 400);
+        // Of another song it ends nothing.
+        assert_eq!(end(Some(&login), json!({"run": run + 1})).await, 204);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let status = rig.hub.status().await.hall.unwrap();
+        assert_eq!(status.phase, HallPhase::Playing);
+        hidden(&mut again, true).await;
+        assert_eq!(end(Some(&login), json!({"run": run})).await, 204);
         rig.silent(&mut again).await;
         rig.stop().await;
     });

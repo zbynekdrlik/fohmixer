@@ -49,6 +49,7 @@ pub fn Player(
     let muted = move || hall.muted.try_get().unwrap_or(false);
     let sounds = move || hall.pa.try_with(|pa| pa.sounds(muted()));
     let shut = Memo::new(move |_| hall.pa.try_with(|pa| pa.shut(muted())) == Some(true));
+    let waits = Memo::new(move |_| hall.pa.try_with(Pa::waits) == Some(true));
     let more = move || {
         if shut.try_get() == Some(true) {
             " · hold MUTED to open it".to_string()
@@ -99,6 +100,7 @@ pub fn Player(
                     <span
                         class:hall=move || hall.on()
                         class:shut=move || shut.try_get() == Some(true)
+                        class:waits=move || waits.try_get() == Some(true)
                         data-testid="wall"
                     >
                         {sounds}

@@ -728,12 +728,15 @@
         display: none;
     }
 
-    /* Only this one line has room under the name: a muted PA. */
-    .rv .ti span.shut {
+    /* Only one line has room under the name: a muted PA, or a hub that is
+       not heard. */
+    .rv .ti span.shut,
+    .rv .ti span.waits {
         display: block;
     }
 
-    .rv .ti .shut i {
+    .rv .ti .shut i,
+    .rv .ti .waits i {
         display: none;
     }
 

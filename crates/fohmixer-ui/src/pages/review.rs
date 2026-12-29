@@ -358,10 +358,10 @@ pub fn Review(session: RwSignal<Session>) -> impl IntoView {
         Some(view! { <Strips song=song at=at session=session choice=shown.choice /> })
     };
     // It outlives the song: with it goes the page's hold on the hall.
-    let key_on = Memo::new(move |_| hall.on());
+    let holds = Memo::new(move |_| hall.holds());
     let now = move || {
-        let on = key_on.try_get().unwrap_or(false);
-        on.then(|| view! { <Now hall=hall session=session song=song day=shown.day at=at /> })
+        let holds = holds.try_get().unwrap_or(false);
+        holds.then(|| view! { <Now hall=hall session=session song=song day=shown.day at=at /> })
     };
     let notes = move || {
         let song = song.try_get().flatten()?;

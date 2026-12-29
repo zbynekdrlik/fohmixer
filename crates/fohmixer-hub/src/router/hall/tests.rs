@@ -464,14 +464,19 @@ async fn each_end_stops_the_sound_and_tells_its_page_why() {
 }
 
 #[tokio::test]
-async fn a_page_that_closes_its_socket_leaves_a_silent_hall() {
+async fn a_page_that_stays_away_leaves_a_silent_hall() {
     let (mut rig, _page, other) = Rig::playing().await;
     rig.router.handle(RouterMsg::Detach { client: OTHER });
     rig.no_call();
     let other_again = attach(&mut rig.router, OTHER);
     assert_eq!(told(&other).len(), 4, "a page that went is told no more");
-    told(&other_again);
+    // As no hub before this one counted it.
+    let run = told(&other_again)[0].run.unwrap();
+    assert!(run > 1_788_000_000_000, "{run}");
     rig.router.handle(RouterMsg::Detach { client: PAGE });
+    rig.no_call();
+    rig.router.started -= Duration::from_secs(2);
+    rig.router.handle(RouterMsg::Tick);
     rig.next(&track().sweep());
     assert_eq!(told(&other_again)[0].phase, HallPhase::Off);
     assert_eq!(rig.step("ended")[0]["why"], "gone");
