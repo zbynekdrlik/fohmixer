@@ -16,13 +16,15 @@
 //! - **With a lost one the key stays on** until the hub is heard again and
 //!   says what became of the song; after [`NO_HUB_MS`] the page says that it
 //!   waits. A song that is still there is the page's again.
-//! - **Every song the page takes to the hall has a number**, which no other
-//!   page's has: the hub's word is about it or about something else, however
-//!   late it comes.
+//! - **Everything the page asks has a number**, higher than all before it and
+//!   no other page's, and a song in the hall that of its ask: the hub's word
+//!   is about it or about something else, and the hub knows the page's last
+//!   word, however late each of them comes.
 //! - **Nothing begins to sound late.** What was not asked for within
 //!   [`NO_HUB_MS`] of its press, or was picked while no hub was heard, is
 //!   made ready in the hall and stands. A play and a jump with no hub are
-//!   refused.
+//!   refused. What is on its way for longer the hub refuses: a press goes
+//!   with its time on the hub's clock.
 //! - **What makes silence is never lost.** The key's end and a pause are kept
 //!   for the hub until it says that they are done; the glue tells it without
 //!   the socket too ([`Pa::hush`]).
@@ -46,9 +48,8 @@ const LOST_HUB: &str = "The hub does not answer: the song may still play in the 
 const OVER: &str = "It does not play in the hall any more";
 
 /// The open song with the key on; times are the page's clock, ms.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Stage {
-    #[default]
     Off,
     /// The hub does not say yet that it has it.
     Asks,
@@ -57,10 +58,9 @@ enum Stage {
 }
 
 /// The page's socket.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Link {
     /// No hub is heard with it.
-    #[default]
     Away,
     /// The hub is asked for the song of before the loss, or the sleep.
     Back,
@@ -77,12 +77,16 @@ struct Said {
 }
 
 /// The key.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Pa {
     stage: Stage,
     link: Link,
-    /// The number of the open song's hold; the page's next one is one more.
+    /// The number of what the page asked last, and of the ask for the open
+    /// song; that one is 0 as long as the hub was not asked for it.
+    count: u64,
     hold: u64,
+    /// The hub's clock is ahead of the page's by so much at least.
+    ahead: f64,
     /// The hub was asked for a song: it may have one of this page's.
     there: bool,
     /// When the open song was picked, or the key pressed.
@@ -95,10 +99,11 @@ pub struct Pa {
     at_ms: u64,
     /// The song plays, or will as soon as it can.
     plays: bool,
-    /// It was paused here: only a play here makes it sound again.
-    stands: bool,
-    /// The key is off, and the hub does not say so yet.
-    leaves: bool,
+    /// The number of a pause here: only a play here makes it sound again.
+    stands: Option<u64>,
+    /// The key is off, by the ask of this number, and the hub does not say
+    /// so yet.
+    leaves: Option<u64>,
     said: Option<Said>,
     /// The song came to its end in the hall: its length.
     over: Option<u64>,
@@ -122,6 +127,7 @@ fn reason(why: HallWhy) -> &'static str {
         HallWhy::Refused => "the master Live does not take the song",
         HallWhy::Taken => "another page plays there",
         HallWhy::Gone => "the hub did not hear this page",
+        HallWhy::Late => "the press came too late",
     }
 }
 
@@ -138,22 +144,46 @@ fn ending(why: HallWhy) -> String {
 }
 
 impl Pa {
-    /// The key of a page whose holds are numbered from `first` on
-    /// ([`fohmixer_proto::review::hall::first_hold`]).
+    /// The key of a page whose asks are numbered from `first` on
+    /// ([`fohmixer_proto::review::hall::first_number`]).
     pub fn new(first: u64) -> Self {
         Self {
-            hold: first,
-            ..Self::default()
+            stage: Stage::Off,
+            link: Link::Away,
+            count: first,
+            hold: 0,
+            ahead: f64::NEG_INFINITY,
+            there: false,
+            picked: 0.0,
+            since: 0.0,
+            file: String::new(),
+            len_ms: 0,
+            at_ms: 0,
+            plays: false,
+            stands: None,
+            leaves: None,
+            said: None,
+            over: None,
         }
     }
 
     fn clear(&mut self) {
-        *self = Self::new(self.hold);
+        *self = Self::new(self.count);
+    }
+
+    fn next(&mut self) -> u64 {
+        self.count += 1;
+        self.count
+    }
+
+    /// The page's time `at` on the hub's clock.
+    fn hubs(&self, at: f64) -> i64 {
+        (at + self.ahead) as i64
     }
 
     /// The key is on: the page's own player is silent.
     pub fn on(&self) -> bool {
-        self.holds() && !self.leaves
+        self.holds() && self.leaves.is_none()
     }
 
     /// The page needs its socket: the key is on, or the hub does not say
@@ -169,14 +199,24 @@ impl Pa {
     /// What has to be silent there, and the hub does not say that it is. It
     /// may be told so any number of times, however late.
     pub fn hush(&self) -> Option<HallAsk> {
-        let hold = self.hold;
-        if self.leaves {
-            Some(HallAsk::Off { hold })
-        } else if self.stands && !matches!(self.stage, Stage::Held(HallPhase::Paused, _)) {
-            Some(HallAsk::Pause { hold })
-        } else {
-            None
+        if let Some(n) = self.leaves {
+            return Some(HallAsk::Off { n });
         }
+        let n = self.stands?;
+        let silent = matches!(self.stage, Stage::Held(HallPhase::Paused, _));
+        (!silent).then_some(HallAsk::Pause { n })
+    }
+
+    /// Whether `ask`, which was to be heard once, is still to be: a pause
+    /// until a play, an end for ever, as it is of the songs before it only.
+    pub fn wants(&self, ask: &HallAsk) -> bool {
+        matches!(ask, HallAsk::Off { .. }) || self.hush().as_ref() == Some(ask)
+    }
+
+    /// The hub may have a song of this page: what ends it when the page goes
+    /// without a word, as [`HallAsk::Off`]'s number.
+    pub fn kept(&self) -> Option<u64> {
+        (self.there && self.holds()).then_some(self.count)
     }
 
     /// The hub that may have the song is not heard, or did not give it back
@@ -261,7 +301,7 @@ impl Pa {
             self.picked = picked;
             return self.takes(song, 0, play, now);
         }
-        if !self.leaves {
+        if self.leaves.is_none() {
             self.said = None;
         }
         None
@@ -271,7 +311,7 @@ impl Pa {
         *self = Self {
             stage: Stage::Asks,
             link: self.link,
-            hold: self.hold + 1,
+            ahead: self.ahead,
             there: self.there,
             picked: self.picked,
             since: now,
@@ -279,9 +319,11 @@ impl Pa {
             len_ms: song.len_ms,
             at_ms,
             plays: play && !self.lost_now(),
-            ..Self::default()
+            stands: self.stands,
+            ..Self::new(self.count)
         };
-        (self.link != Link::Away).then(|| self.asks(now))
+        // After a sleep the hub's next word tells its clock first.
+        (self.link == Link::Here).then(|| self.asks(now))
     }
 
     /// The hub is asked for the song. One picked too long ago stands.
@@ -291,11 +333,15 @@ impl Pa {
         self.since = now;
         self.said = None;
         self.plays &= !passed(self.picked, now, NO_HUB_MS);
+        // It is asked for as it stands, and ends the one before.
+        self.stands = None;
+        self.hold = self.next();
         HallAsk::Open {
-            hold: self.hold,
+            n: self.hold,
             file: self.file.clone(),
             at_ms: self.at_ms,
             play: self.plays,
+            asked_ms: self.hubs(if self.plays { self.picked } else { now }),
         }
     }
 
@@ -309,13 +355,13 @@ impl Pa {
             self.clear();
             return None;
         }
-        self.leaves = true;
+        let n = self.next();
+        self.leaves = Some(n);
         self.plays = false;
-        self.stands = false;
+        self.stands = None;
         self.said = None;
         self.since = now;
-        let hold = self.hold;
-        (self.link != Link::Away).then_some(HallAsk::Off { hold })
+        (self.link != Link::Away).then_some(HallAsk::Off { n })
     }
 
     /// The hub that may have the song is not heard.
@@ -324,24 +370,31 @@ impl Pa {
     }
 
     /// Play or pause.
-    pub fn toggle(&mut self) -> Option<HallAsk> {
-        if !self.on() || (self.lost_now() && !self.plays) {
+    pub fn toggle(&mut self, now: f64) -> Option<HallAsk> {
+        if !self.on() || (self.waits() && !self.plays) {
             return None;
         }
         self.plays = !self.plays;
-        self.stands = self.there && !self.plays;
-        let hold = self.hold;
+        self.stands = None;
+        if !self.there {
+            // It is how the song will begin.
+            self.picked = now;
+            return None;
+        }
+        let n = self.next();
         let ask = if self.plays {
-            HallAsk::Play
+            let asked_ms = self.hubs(now);
+            HallAsk::Play { n, asked_ms }
         } else {
-            HallAsk::Pause { hold }
+            self.stands = Some(n);
+            HallAsk::Pause { n }
         };
         (self.link != Link::Away).then_some(ask)
     }
 
     /// The page's song goes: silence.
-    pub fn pause(&mut self) -> Option<HallAsk> {
-        if self.plays { self.toggle() } else { None }
+    pub fn pause(&mut self, now: f64) -> Option<HallAsk> {
+        if self.plays { self.toggle(now) } else { None }
     }
 
     /// A jump to `t` at `now`: it stands there until the hub says more.
@@ -358,9 +411,13 @@ impl Pa {
 
     /// The hub's word: what to ask for now.
     pub fn told(&mut self, state: &HallState, now: f64) -> Option<HallAsk> {
+        if self.holds() {
+            // The word that was the shortest on its way is the nearest.
+            self.ahead = self.ahead.max(state.now_ms as f64 - now);
+        }
         let ours = state.hold == Some(self.hold);
-        if self.leaves {
-            return self.leaving(state);
+        if let Some(n) = self.leaves {
+            return self.leaving(n, state);
         }
         match (self.stage, self.link) {
             (Stage::Off, _) => {}
@@ -370,6 +427,7 @@ impl Pa {
                 return Some(HallAsk::Back { hold: self.hold });
             }
             (Stage::Asks, Link::Away) => return Some(self.asks(now)),
+            (Stage::Asks, _) if self.hold == 0 => return Some(self.asks(now)),
             (Stage::Held(..), Link::Away) => self.is_gone(now),
             _ if ours && state.mine => return self.held(state, now),
             // The hub's last word of the song before it.
@@ -378,7 +436,7 @@ impl Pa {
                 let why = state.why?;
                 self.ends(refusal(why), Some(now));
                 // It may be why the song before it ended, and not heard yet.
-                return Some(HallAsk::Off { hold: self.hold });
+                return Some(HallAsk::Off { n: self.count });
             }
             (Stage::Held(..), Link::Here) => match state.why {
                 Some(why) => self.ends(ending(why), None),
@@ -393,8 +451,8 @@ impl Pa {
     }
 
     /// The key is off; the hub is told once it is heard.
-    fn leaving(&mut self, state: &HallState) -> Option<HallAsk> {
-        if !state.hold.is_some_and(|hold| reaches(self.hold, hold)) {
+    fn leaving(&mut self, n: u64, state: &HallState) -> Option<HallAsk> {
+        if !state.hold.is_some_and(|hold| reaches(n, hold)) {
             let said = self.said.take().filter(|said| said.refused.is_some());
             self.clear();
             self.said = said;
@@ -402,8 +460,7 @@ impl Pa {
         }
         let tells = self.link == Link::Away;
         self.link = Link::Here;
-        let hold = self.hold;
-        tells.then_some(HallAsk::Off { hold })
+        tells.then_some(HallAsk::Off { n })
     }
 
     /// It came to its end there.
@@ -430,7 +487,7 @@ impl Pa {
         self.stage = Stage::Held(state.phase, now);
         self.at_ms = state.at_ms;
         match state.phase {
-            HallPhase::Playing => self.plays = !self.stands,
+            HallPhase::Playing => self.plays = self.stands.is_none(),
             HallPhase::Paused => self.plays = false,
             HallPhase::Loading | HallPhase::Off => {}
         }
@@ -448,6 +505,8 @@ impl Pa {
             self.since = now;
         }
         self.link = Link::Away;
+        // The next one may be of a hub that started again.
+        self.ahead = f64::NEG_INFINITY;
     }
 
     /// Somebody looks at the page again: a hub that could not be heard while
@@ -474,7 +533,7 @@ impl Pa {
         let waits = match self.stage {
             Stage::Off => false,
             Stage::Asks => true,
-            Stage::Held(..) => self.leaves || self.link != Link::Here,
+            Stage::Held(..) => self.leaves.is_some() || self.link != Link::Here,
         };
         // It is said once.
         waits && self.said.is_none() && passed(self.since, now, NO_HUB_MS)
@@ -494,7 +553,7 @@ impl Pa {
         if !self.unanswered(now) {
             return None;
         }
-        if self.leaves || self.waits() {
+        if self.leaves.is_some() || self.waits() {
             self.say(LOST_HUB.to_string(), None);
             return None;
         }

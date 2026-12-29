@@ -179,6 +179,23 @@ pub fn storage_get(key: &str) -> Option<String> {
     storage()?.get_item(key).ok()?
 }
 
+/// A value this tab stored, also before a reload.
+pub fn session_get(key: &str) -> Option<String> {
+    let storage = web_sys::window()?.session_storage().ok()??;
+    storage.get_item(key).ok()?
+}
+
+/// Stores a value for this tab, or drops it.
+pub fn session_set(key: &str, value: Option<&str>) {
+    let Some(Ok(Some(storage))) = web_sys::window().map(|window| window.session_storage()) else {
+        return;
+    };
+    let _ = match value {
+        Some(value) => storage.set_item(key, value),
+        None => storage.remove_item(key),
+    };
+}
+
 /// Stores a local-storage value (a failure is only logged).
 pub fn storage_set(key: &str, value: &str) {
     if storage().is_none_or(|s| s.set_item(key, value).is_err()) {

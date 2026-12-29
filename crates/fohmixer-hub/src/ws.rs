@@ -307,6 +307,9 @@ async fn session(
         }
     };
     outbox.close();
+    if reason == LOGIN_OVER {
+        hub.route(RouterMsg::Hall(HallMsg::Barred { client }));
+    }
     hub.route(RouterMsg::Detach { client });
     log_socket("client disconnected", client, &who);
     hub.events

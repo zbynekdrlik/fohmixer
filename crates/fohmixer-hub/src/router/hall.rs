@@ -52,6 +52,10 @@ pub enum HallMsg {
         client: ClientId,
         hidden: bool,
     },
+    /// A page's login is over.
+    Barred {
+        client: ClientId,
+    },
     Made {
         run: u64,
         file: Result<Ready, String>,
@@ -247,6 +251,9 @@ impl Router {
                 rule.seen(client, hidden, facts.now);
                 Vec::new()
             }),
+            HallMsg::Barred { client } => {
+                self.hall_with(|rule, facts| rule.barred(client, facts.now));
+            }
             HallMsg::Made { run, file } => {
                 match &file {
                     Ok(ready) => {

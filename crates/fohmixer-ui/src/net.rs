@@ -202,17 +202,22 @@ pub async fn put_json(url: &str, body: &str) -> Result<(u16, String), String> {
     text_of(&response).await
 }
 
+/// Whether the hub took what it was told, or refused it for good. It did not
+/// while it is broken, and a login that is over may be there again.
+fn answers(status: u16) -> bool {
+    status < 500 && status != 401
+}
+
 /// POSTs `body`, a JSON text, right now: `keepalive`, so it arrives also
 /// from a page that is being left or reloaded. Await what it gives, or a
-/// failed request is an unhandled rejection: whether the hub took it or
-/// refused it for good.
+/// failed request is an unhandled rejection: whether the hub [`answers`].
 pub fn tell(url: &str, body: &str) -> impl Future<Output = bool> + use<> {
     let answer = posted(url, body).map(wasm_bindgen_futures::JsFuture::from);
     async move {
         let Some(answer) = answer else { return false };
         let response = answer.await.ok();
         let response = response.and_then(|response| response.dyn_into::<web_sys::Response>().ok());
-        response.is_some_and(|response| response.status() < 500)
+        response.is_some_and(|response| answers(response.status()))
     }
 }
 
@@ -265,6 +270,21 @@ pub fn reload(now: f64, why: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_broken_hub_and_one_that_knows_nobody_did_not_answer() {
+        for (status, is) in [
+            (204, true),
+            (400, true),
+            (401, false),
+            (403, true),
+            (499, true),
+            (500, false),
+            (502, false),
+        ] {
+            assert_eq!(answers(status), is, "{status}");
+        }
+    }
 
     #[test]
     fn reconnects_start_at_half_a_second_and_stay_under_two() {

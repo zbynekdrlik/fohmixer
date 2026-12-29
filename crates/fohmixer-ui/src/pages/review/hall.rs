@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fohmixer_proto::layout::Strip;
-use fohmixer_proto::review::hall::{HUSH, HallAsk, HallState, first_hold};
+use fohmixer_proto::review::hall::{HUSH, HallAsk, HallState, first_number};
 use fohmixer_proto::review::reads::ReviewTake;
 use fohmixer_proto::sectors::StripRef;
 use leptos::prelude::*;
@@ -31,12 +31,19 @@ use crate::components::strip::StripView;
 use crate::store::{LiveStore, Slot};
 use crate::{dom, net};
 
-/// A pause the hub does not confirm for so long goes without the socket.
-const CONFIRM: Duration = Duration::from_millis(400);
 /// The wait for an answer before the next request, and how many there are: no
 /// song is longer than all of them together.
 const AGAIN: Duration = Duration::from_secs(3);
 const TIMES: u32 = 300;
+/// Where this tab keeps, for its next page, what ends the song that this one
+/// has in the hall: a page may go without a word, or with one that is lost.
+const KEPT: &str = "review-hall";
+
+/// The number of what ends the song of the page before, while it may be
+/// needed.
+fn kept() -> Option<u64> {
+    dom::session_get(KEPT)?.parse().ok()
+}
 
 /// Asks for silence until the hub answers, as long as it is `still` wanted.
 fn insist(ask: HallAsk, still: impl Fn(&HallAsk) -> bool + 'static, times: u32) {
@@ -45,8 +52,13 @@ fn insist(ask: HallAsk, still: impl Fn(&HallAsk) -> bool + 'static, times: u32) 
     }
     let body = serde_json::to_string(&ask).unwrap_or_default();
     let (told, answered) = (net::tell(HUSH, &body), Rc::new(Cell::new(false)));
-    let answers = answered.clone();
-    leptos::task::spawn_local(async move { answers.set(told.await) });
+    let (answers, of) = (answered.clone(), ask.clone());
+    leptos::task::spawn_local(async move {
+        answers.set(told.await);
+        if answers.get() && kept().is_some_and(|n| of == HallAsk::Off { n }) {
+            dom::session_set(KEPT, None);
+        }
+    });
     // A request on a dead connection may hang for minutes.
     let next = move || {
         if !answered.get() {
@@ -70,9 +82,12 @@ pub struct Hall {
 
 impl Hall {
     pub fn new(sound: Sound) -> Self {
+        if let Some(n) = kept() {
+            insist(HallAsk::Off { n }, |_| true, TIMES);
+        }
         let page = js_sys::Math::random() * (1u64 << 33) as f64;
         Self {
-            pa: RwSignal::new(Pa::new(first_hold(page as u64))),
+            pa: RwSignal::new(Pa::new(first_number(page as u64))),
             muted: RwSignal::new(false),
             store: StoredValue::new(None),
             sound,
@@ -125,7 +140,7 @@ impl Hall {
     /// Play or pause, in the press itself.
     pub fn toggle(self) {
         if self.on_now() {
-            self.change(|pa, _| pa.toggle());
+            self.change(Pa::toggle);
         } else {
             self.sound.toggle();
         }
@@ -154,7 +169,7 @@ impl Hall {
     /// The open song goes: silence in both places.
     pub fn pause(self) {
         self.sound.pause();
-        self.change(|pa, _| pa.pause());
+        self.change(Pa::pause);
     }
 
     /// Another song, `picked` then, is open; whether it is the hall's to
@@ -169,20 +184,15 @@ impl Hall {
         self.change(Pa::release);
     }
 
-    /// What has to be silent goes without the socket too.
+    /// What has to be silent goes without the socket too, and at once: the
+    /// page may sleep or be gone in a moment.
     fn hush(self, ask: HallAsk) {
-        if let HallAsk::Off { .. } = ask {
-            // At once: the page may be gone in a moment. It is of songs up
-            // to that one only, so it is wanted for ever.
-            insist(ask, |_| true, TIMES);
-            return;
-        }
-        // A play may come right after a pause, over the socket.
         let still = move |ask: &HallAsk| {
-            let wanted = self.pa.try_with_untracked(Pa::hush).flatten();
-            wanted.as_ref() == Some(ask)
+            let wanted = self.pa.try_with_untracked(|pa| pa.wants(ask));
+            // A page that is left goes on asking for its end.
+            wanted.unwrap_or(matches!(ask, HallAsk::Off { .. }))
         };
-        set_timeout(move || insist(ask, still, TIMES), CONFIRM);
+        insist(ask, still, TIMES);
     }
 
     fn told(self, state: &HallState) {
@@ -215,13 +225,17 @@ impl Hall {
         if let (Some(ask), Some(Some(store))) = (ask, self.store.try_get_value()) {
             store.ask_hall(ask);
         }
-        if let Some(ask) = pa.hush()
-            && before.hush().as_ref() != Some(&ask)
-        {
-            self.hush(ask);
+        if pa.kept() != before.kept() {
+            let n = pa.kept().map(|n| n.to_string());
+            dom::session_set(KEPT, n.as_deref());
         }
+        let hush = pa.hush().filter(|ask| before.hush().as_ref() != Some(ask));
         if pa != before {
             let _ = self.pa.try_set(pa);
+        }
+        // Whether it is still wanted is read from what was just set.
+        if let Some(ask) = hush {
+            self.hush(ask);
         }
     }
 }
