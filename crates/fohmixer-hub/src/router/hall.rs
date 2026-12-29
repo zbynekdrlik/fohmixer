@@ -29,7 +29,6 @@ use crate::config::ReviewCfg;
 use crate::eq::walk::refused;
 use crate::live::client::LiveError;
 use crate::live::subs::ClientId;
-use crate::live::wall_ms;
 use crate::outbox::Outbox;
 use crate::review::hall_file::{Maker, Ready};
 use crate::rules::hall::{Act, Facts, Found, Hall, Look};
@@ -117,7 +116,7 @@ impl HallIo {
             track: Track::named(track),
             songs: cfg.songs.clone(),
             maker: Arc::new(maker),
-            rule: Hall::born(wall_ms().unwrap_or(0.0) as u64),
+            rule: Hall::default(),
             strip: None,
         }
     }

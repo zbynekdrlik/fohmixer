@@ -3,16 +3,19 @@
 //!
 //! The page has no socket until the key is pressed: [`Now`], which stands
 //! for as long as the key is on and until the hub knows that it is off,
-//! opens the mixer's own and closes it as it goes. A page that is left gives
-//! the hall back over that socket, and with a request of its own besides:
-//! the socket of a page that slept may be dead. Over the same socket goes
-//! the one live strip of the page, the PA's, with a line where it stood in
-//! the recording.
+//! opens the mixer's own and closes it as it goes. What has to be silent
+//! there goes as a request too ([`insist`]), as the socket of a page that
+//! slept may be dead: again and again until it is answered, also once this
+//! page is left. Over the socket comes the one live strip of the page, the
+//! PA's, with a line where it stood in the recording.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fohmixer_proto::layout::Strip;
-use fohmixer_proto::review::hall::{HallAsk, HallEnd, HallState, OFF};
+use fohmixer_proto::review::hall::{HUSH, HallAsk, HallState, first_hold};
 use fohmixer_proto::review::reads::ReviewTake;
 use fohmixer_proto::sectors::StripRef;
 use leptos::prelude::*;
@@ -28,6 +31,31 @@ use crate::components::strip::StripView;
 use crate::store::{LiveStore, Slot};
 use crate::{dom, net};
 
+/// A pause the hub does not confirm for so long goes without the socket.
+const CONFIRM: Duration = Duration::from_millis(400);
+/// The wait for an answer before the next request, and how many there are: no
+/// song is longer than all of them together.
+const AGAIN: Duration = Duration::from_secs(3);
+const TIMES: u32 = 300;
+
+/// Asks for silence until the hub answers, as long as it is `still` wanted.
+fn insist(ask: HallAsk, still: impl Fn(&HallAsk) -> bool + 'static, times: u32) {
+    if times == 0 || !still(&ask) {
+        return;
+    }
+    let body = serde_json::to_string(&ask).unwrap_or_default();
+    let (told, answered) = (net::tell(HUSH, &body), Rc::new(Cell::new(false)));
+    let answers = answered.clone();
+    leptos::task::spawn_local(async move { answers.set(told.await) });
+    // A request on a dead connection may hang for minutes.
+    let next = move || {
+        if !answered.get() {
+            insist(ask, still, times - 1);
+        }
+    };
+    set_timeout(next, AGAIN);
+}
+
 /// Where the open song plays: with the key off on this page, with it on in
 /// the hall. One of the two at a time, and one place in the song for both.
 #[derive(Clone, Copy)]
@@ -42,8 +70,9 @@ pub struct Hall {
 
 impl Hall {
     pub fn new(sound: Sound) -> Self {
+        let page = js_sys::Math::random() * (1u64 << 33) as f64;
         Self {
-            pa: RwSignal::new(Pa::default()),
+            pa: RwSignal::new(Pa::new(first_hold(page as u64))),
             muted: RwSignal::new(false),
             store: StoredValue::new(None),
             sound,
@@ -85,7 +114,7 @@ impl Hall {
     /// The PA key of `song`.
     pub fn press(self, song: &ReviewTake) {
         if self.on_now() {
-            self.change(|pa, _| pa.release());
+            self.change(Pa::release);
             return;
         }
         let (at, plays) = (self.sound.now(), self.plays_now());
@@ -128,21 +157,32 @@ impl Hall {
         self.change(|pa, _| pa.pause());
     }
 
-    /// Another song is open; whether it is the hall's to play.
-    pub fn open(self, song: &ReviewTake, play: bool) -> bool {
-        self.change(|pa, now| pa.open(song, play, now));
+    /// Another song, `picked` then, is open; whether it is the hall's to
+    /// play.
+    pub fn open(self, song: &ReviewTake, play: bool, picked: f64) -> bool {
+        self.change(|pa, now| pa.open(song, play, picked, now));
         self.on_now()
     }
 
     /// The page is left.
     fn leave(self) {
-        let held = self.pa.try_with_untracked(|pa| (pa.holds(), pa.run()));
-        let Some((true, run)) = held else { return };
-        self.change(|pa, _| pa.release());
-        if let Some(run) = run {
-            let end = serde_json::to_string(&HallEnd { run });
-            net::tell(OFF, &end.unwrap_or_default());
+        self.change(Pa::release);
+    }
+
+    /// What has to be silent goes without the socket too.
+    fn hush(self, ask: HallAsk) {
+        if let HallAsk::Off { .. } = ask {
+            // At once: the page may be gone in a moment. It is of songs up
+            // to that one only, so it is wanted for ever.
+            insist(ask, |_| true, TIMES);
+            return;
         }
+        // A play may come right after a pause, over the socket.
+        let still = move |ask: &HallAsk| {
+            let wanted = self.pa.try_with_untracked(Pa::hush).flatten();
+            wanted.as_ref() == Some(ask)
+        };
+        set_timeout(move || insist(ask, still, TIMES), CONFIRM);
     }
 
     fn told(self, state: &HallState) {
@@ -157,10 +197,7 @@ impl Hall {
     }
 
     fn seen(self) {
-        self.change(|pa, now| {
-            pa.seen(now);
-            None
-        });
+        self.change(Pa::seen);
     }
 
     /// Changes the key and asks the hub for what that needs. A key that went
@@ -177,6 +214,11 @@ impl Hall {
         }
         if let (Some(ask), Some(Some(store))) = (ask, self.store.try_get_value()) {
             store.ask_hall(ask);
+        }
+        if let Some(ask) = pa.hush()
+            && before.hush().as_ref() != Some(&ask)
+        {
+            self.hush(ask);
         }
         if pa != before {
             let _ = self.pa.try_set(pa);

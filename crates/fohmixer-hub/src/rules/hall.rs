@@ -16,8 +16,9 @@
 //!   closes. One that stands is given back [`AWAY_MS`] after the page was
 //!   hidden, or after it stopped if that was later; any other page ends it
 //!   by opening one of its own.
-//! - **A hold has a number** of its own, its run, no other one has it, not
-//!   even after the hub's restart: with it a page names what it held.
+//! - **A hold has the number its page gave it** ([`reaches`]): with it a
+//!   pause and an end reach what that page had then, whichever way and
+//!   however late they come.
 //! - **It starts only** while the band's Live stands and the hall is quiet
 //!   ([`Facts`]); not knowing is no. The quiet is asked at a start only, and
 //!   not while our own sound is heard, nor [`OWN_MS`] after it: the hall is
@@ -39,7 +40,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy};
+use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy, reaches};
 
 use crate::live::subs::ClientId;
 use crate::review::hall_file::Ready;
@@ -166,6 +167,8 @@ struct Hold {
     away: Option<u64>,
     /// When it sounded last, or was opened.
     sounded: u64,
+    /// The page's number for it, and the hub's own.
+    number: u64,
     run: u64,
     file: String,
     /// It sounds as soon as it is ready.
@@ -259,15 +262,6 @@ impl Default for Hall {
 }
 
 impl Hall {
-    /// The rule of a hub that started at `born`, its runs counted from
-    /// there.
-    pub fn born(born: u64) -> Self {
-        Self {
-            runs: born,
-            ..Self::default()
-        }
-    }
-
     /// The state at `now` as `page` is told it.
     pub fn state(&self, page: ClientId, now: u64) -> HallState {
         let Some(hold) = &self.hold else {
@@ -275,7 +269,7 @@ impl Hall {
         };
         HallState {
             phase: hold.phase(),
-            run: Some(hold.run),
+            hold: Some(hold.number),
             file: Some(hold.file.clone()),
             at_ms: hold.place(now),
             mine: hold.page == page,
@@ -353,19 +347,29 @@ impl Hall {
         self.hold.as_mut().filter(|hold| hold.page == page)
     }
 
+    /// The hold that a page means with `named`.
+    fn named(&mut self, named: u64) -> Option<&mut Hold> {
+        self.hold
+            .as_mut()
+            .filter(|hold| reaches(named, hold.number))
+    }
+
     /// What `page` asks for.
     pub fn ask(&mut self, page: ClientId, ask: HallAsk, facts: &Facts) -> Vec<Act> {
         match ask {
-            HallAsk::Open { file, at_ms, play } => self.open(page, file, at_ms, play, facts),
+            HallAsk::Open {
+                hold,
+                file,
+                at_ms,
+                play,
+            } => self.open(page, hold, (file, at_ms, play), facts),
             HallAsk::Play => self.play(page, facts),
-            HallAsk::Pause => self.pause(page, facts.now),
+            HallAsk::Pause { hold } => self.pause(hold, facts.now),
             HallAsk::Place { at_ms } => self.place(page, at_ms),
-            HallAsk::Back { run } => self.back(page, run, facts.now),
-            HallAsk::Off { run } => match &self.hold {
-                Some(hold) if hold.page == page || run == Some(hold.run) => {
-                    self.release(None, facts.now)
-                }
-                _ => Vec::new(),
+            HallAsk::Back { hold } => self.back(page, hold, facts.now),
+            HallAsk::Off { hold } => match self.named(hold) {
+                Some(_) => self.release(None, facts.now),
+                None => Vec::new(),
             },
         }
     }
@@ -373,9 +377,8 @@ impl Hall {
     fn open(
         &mut self,
         page: ClientId,
-        file: String,
-        at_ms: u64,
-        play: bool,
+        number: u64,
+        (file, at_ms, play): (String, u64, bool),
         facts: &Facts,
     ) -> Vec<Act> {
         if let Err(why) = self.gate(facts) {
@@ -392,6 +395,7 @@ impl Hall {
             heard: facts.now,
             away: self.hidden.contains(&page).then_some(facts.now),
             sounded: facts.now,
+            number,
             run: self.runs,
             file: file.clone(),
             play,
@@ -407,11 +411,11 @@ impl Hall {
         acts
     }
 
-    /// `page` held `run` with a socket before this one.
-    fn back(&mut self, page: ClientId, run: u64, now: u64) -> Vec<Act> {
+    /// `page` had that hold with a socket before this one.
+    fn back(&mut self, page: ClientId, number: u64, now: u64) -> Vec<Act> {
         let hidden = self.hidden.contains(&page);
         match &mut self.hold {
-            Some(hold) if hold.run == run => {
+            Some(hold) if hold.number == number => {
                 hold.page = page;
                 hold.away = hidden.then(|| hold.away.unwrap_or(now));
                 hold.heard = now;
@@ -436,9 +440,9 @@ impl Hall {
         self.fire()
     }
 
-    fn pause(&mut self, page: ClientId, now: u64) -> Vec<Act> {
+    fn pause(&mut self, number: u64, now: u64) -> Vec<Act> {
         let turn = self.turn + 1;
-        let Some(hold) = self.held_by(page) else {
+        let Some(hold) = self.named(number) else {
             return Vec::new();
         };
         hold.play = false;

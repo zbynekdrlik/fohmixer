@@ -1,8 +1,8 @@
 //! The recordings of the band's mix for the review's page (#320), to read
 //! only, and the two things that page writes (#344): what it leaves out
-//! ([`VIEW`]), and that it gives the hall back as it is left ([`OFF`], for a
-//! page whose socket is dead); for the engineer's login; the addresses and the answers are
-//! `fohmixer_proto::review::reads`. What is told is `review/read.rs`; every
+//! ([`VIEW`]), and what makes silence in the hall ([`HUSH`], for a page
+//! whose socket is dead); for the engineer's login; the addresses and the
+//! answers are `fohmixer_proto::review::reads`. What is told is `review/read.rs`; every
 //! file is read on the blocking pool, a recording's own two as they are
 //! sent, never whole in memory, with byte ranges (`206`, `416`).
 //!
@@ -21,7 +21,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use fohmixer_proto::layout::FaderLaw;
 use fohmixer_proto::review::Recording;
-use fohmixer_proto::review::hall::{HallAsk, HallEnd};
+use fohmixer_proto::review::hall::HallAsk;
 use fohmixer_proto::review::reads::{ReviewDays, ReviewLook, ReviewLooks, ReviewSongs};
 use fohmixer_proto::review::view::ReviewView;
 use fohmixer_proto::sectors::StripRef;
@@ -43,7 +43,7 @@ use crate::review::read::{self, Take};
 use crate::review::times::day_named;
 use crate::router::{HallMsg, RULES_CLIENT, RouterMsg};
 
-pub use fohmixer_proto::review::hall::OFF;
+pub use fohmixer_proto::review::hall::HUSH;
 pub use fohmixer_proto::review::reads::{DAYS, HISTORY, LOOKS, SONGS, SOUND};
 pub use fohmixer_proto::review::view::VIEW;
 
@@ -65,7 +65,7 @@ pub fn routes() -> Router<Hub> {
                 .put(put_view)
                 .layer(DefaultBodyLimit::max(VIEW_BYTES)),
         )
-        .route(OFF, post(hall_off))
+        .route(HUSH, post(hall_hush))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             no_store,
@@ -258,20 +258,21 @@ async fn put_view(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The hub ends that hold, or has another one by now: 204 for both.
-async fn hall_off(
+/// The hub stops that hold, or has another one by now: 204 for both.
+async fn hall_hush(
     State(hub): State<Hub>,
     headers: HeaderMap,
-    body: Result<Json<HallEnd>, JsonRejection>,
+    body: Result<Json<HallAsk>, JsonRejection>,
 ) -> Result<StatusCode, Rejection> {
     hub.login.require(&headers)?;
-    let Json(HallEnd { run }) = body.map_err(|why| {
-        let why = why.body_text();
-        Rejection::from(error_response(StatusCode::BAD_REQUEST, "BAD_END", &why))
-    })?;
+    let bad = |why: &str| Rejection::from(error_response(StatusCode::BAD_REQUEST, "BAD_ASK", why));
+    let Json(ask) = body.map_err(|why| bad(&why.body_text()))?;
+    if !matches!(ask, HallAsk::Pause { .. } | HallAsk::Off { .. }) {
+        return Err(bad("Only a pause or the end is asked for here"));
+    }
     hub.route(RouterMsg::Hall(HallMsg::Ask {
         client: RULES_CLIENT,
-        ask: HallAsk::Off { run: Some(run) },
+        ask,
     }));
     Ok(StatusCode::NO_CONTENT)
 }

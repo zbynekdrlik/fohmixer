@@ -15,15 +15,19 @@
 //!
 //! - **With a lost one the key stays on** until the hub is heard again and
 //!   says what became of the song; after [`NO_HUB_MS`] the page says that it
-//!   waits. A song that is still there is the page's again by its number
-//!   ([`HallState::run`]).
-//! - **Only what makes silence is kept** for a hub that is not heard: a
-//!   pause, and the key. A play and a jump are refused: they would come at
-//!   some later moment by themselves.
-//! - **The key's end is over when the hub says so**: until then the page
-//!   keeps its socket, with the key off already.
+//!   waits. A song that is still there is the page's again.
+//! - **Every song the page takes to the hall has a number**, which no other
+//!   page's has: the hub's word is about it or about something else, however
+//!   late it comes.
+//! - **Nothing begins to sound late.** What was not asked for within
+//!   [`NO_HUB_MS`] of its press, or was picked while no hub was heard, is
+//!   made ready in the hall and stands. A play and a jump with no hub are
+//!   refused.
+//! - **What makes silence is never lost.** The key's end and a pause are kept
+//!   for the hub until it says that they are done; the glue tells it without
+//!   the socket too ([`Pa::hush`]).
 
-use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy};
+use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy, reaches};
 use fohmixer_proto::review::reads::ReviewTake;
 
 /// A press the hub has not answered for so long has no hub, ms.
@@ -41,37 +45,26 @@ const NO_HUB: &str = "Not in the hall: the hub does not answer";
 const LOST_HUB: &str = "The hub does not answer: the song may still play in the hall";
 const OVER: &str = "It does not play in the hall any more";
 
-/// How far the page's press is with the hub; times are the page's clock, ms.
+/// The open song with the key on; times are the page's clock, ms.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 enum Stage {
     #[default]
     Off,
-    /// Pressed then: the hub is not heard yet.
-    Waits(f64),
-    /// The hub was asked for the song then, and did not answer yet.
-    Asked(f64),
-    /// The hub plays it for this page; when it said so last.
+    /// The hub does not say yet that it has it.
+    Asks,
+    /// It has it, and said so then.
     Held(HallPhase, f64),
-    /// The socket went while the hub had the song: what it said last, and
-    /// when.
-    Lost(HallPhase, f64, Wait),
 }
 
-/// The wait for a hub that had the song.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Wait {
-    /// It counts from then, ms.
-    since: f64,
-    /// The hub is heard again, and was asked for the song or told of its
-    /// end.
-    heard: bool,
-}
-
-impl Wait {
-    fn since(since: f64) -> Self {
-        let heard = false;
-        Self { since, heard }
-    }
+/// The page's socket.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Link {
+    /// No hub is heard with it.
+    #[default]
+    Away,
+    /// The hub is asked for the song of before the loss, or the sleep.
+    Back,
+    Here,
 }
 
 /// What the page says under its player.
@@ -83,25 +76,32 @@ struct Said {
     refused: Option<f64>,
 }
 
-/// The PA key.
+/// The key.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pa {
     stage: Stage,
+    link: Link,
+    /// The number of the open song's hold; the page's next one is one more.
+    hold: u64,
+    /// The hub was asked for a song: it may have one of this page's.
+    there: bool,
+    /// When the open song was picked, or the key pressed.
+    picked: f64,
+    /// The hub is waited for since then.
+    since: f64,
     /// The recording, its length, and the place asked for or told last.
     file: String,
     len_ms: u64,
     at_ms: u64,
     /// The song plays, or will as soon as it can.
     plays: bool,
+    /// It was paused here: only a play here makes it sound again.
+    stands: bool,
+    /// The key is off, and the hub does not say so yet.
+    leaves: bool,
     said: Option<Said>,
     /// The song came to its end in the hall: its length.
     over: Option<u64>,
-    /// The hub's number of the song that is, or was last, this page's there.
-    run: Option<u64>,
-    /// When the hub was asked for the open song; none once it has it.
-    opened: Option<f64>,
-    /// The key is off, and the hub does not say so yet.
-    leaves: bool,
 }
 
 /// Whether `ms` or more passed from `since` to `now`.
@@ -138,12 +138,25 @@ fn ending(why: HallWhy) -> String {
 }
 
 impl Pa {
+    /// The key of a page whose holds are numbered from `first` on
+    /// ([`fohmixer_proto::review::hall::first_hold`]).
+    pub fn new(first: u64) -> Self {
+        Self {
+            hold: first,
+            ..Self::default()
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::new(self.hold);
+    }
+
     /// The key is on: the page's own player is silent.
     pub fn on(&self) -> bool {
         self.holds() && !self.leaves
     }
 
-    /// The page needs its socket: the key is on, or the hub does not know
+    /// The page needs its socket: the key is on, or the hub does not say
     /// yet that it is off.
     pub fn holds(&self) -> bool {
         self.stage != Stage::Off
@@ -153,20 +166,33 @@ impl Pa {
         self.plays
     }
 
-    /// The number of the song that is, or was, this page's there.
-    pub fn run(&self) -> Option<u64> {
-        self.run
+    /// What has to be silent there, and the hub does not say that it is. It
+    /// may be told so any number of times, however late.
+    pub fn hush(&self) -> Option<HallAsk> {
+        let hold = self.hold;
+        if self.leaves {
+            Some(HallAsk::Off { hold })
+        } else if self.stands && !matches!(self.stage, Stage::Held(HallPhase::Paused, _)) {
+            Some(HallAsk::Pause { hold })
+        } else {
+            None
+        }
+    }
+
+    /// The hub that may have the song is not heard, or did not give it back
+    /// yet.
+    pub fn waits(&self) -> bool {
+        self.on() && self.there && self.link != Link::Here
     }
 
     /// Where the song sounds, or will soon; `muted`: the PA is.
     pub fn sounds(&self, muted: bool) -> &'static str {
         match self.stage {
             _ if !self.on() => HERE,
-            Stage::Off | Stage::Waits(_) | Stage::Asked(_) => SOON,
-            Stage::Held(HallPhase::Loading, _) => SOON,
+            _ if self.waits() => AGAIN,
+            Stage::Off | Stage::Asks | Stage::Held(HallPhase::Loading, _) => SOON,
             Stage::Held(..) if muted => MUTED,
             Stage::Held(..) => THERE,
-            Stage::Lost(..) => AGAIN,
         }
     }
 
@@ -174,11 +200,6 @@ impl Pa {
     /// opens.
     pub fn shut(&self, muted: bool) -> bool {
         self.sounds(muted) == MUTED
-    }
-
-    /// The hub that has the song is not heard.
-    pub fn waits(&self) -> bool {
-        self.sounds(false) == AGAIN
     }
 
     /// The line under the player.
@@ -198,9 +219,7 @@ impl Pa {
             return None;
         }
         let gone = match self.stage {
-            Stage::Held(HallPhase::Playing, since) | Stage::Lost(HallPhase::Playing, since, _) => {
-                (now - since).max(0.0) as u64
-            }
+            Stage::Held(HallPhase::Playing, said) => (now - said).max(0.0) as u64,
             _ => 0,
         };
         Some((self.at_ms + gone).min(self.len_ms))
@@ -225,46 +244,22 @@ impl Pa {
         plays: bool,
         now: f64,
     ) -> Option<HallAsk> {
-        self.file = song.file.clone();
-        self.len_ms = song.len_ms;
-        self.at_ms = at_ms;
-        self.plays = plays;
-        self.said = None;
-        self.over = None;
-        self.leaves = false;
-        if self.heard() {
-            return Some(self.asks(now));
-        }
-        match self.stage {
-            Stage::Off => self.stage = Stage::Waits(now),
-            Stage::Lost(..) => {
-                self.stage = Stage::Lost(HallPhase::Loading, now, Wait::since(now));
-                self.opened = Some(now);
-            }
-            Stage::Waits(_) | Stage::Asked(_) | Stage::Held(..) => {}
-        }
-        None
+        self.picked = now;
+        self.takes(song, at_ms, plays, now)
     }
 
-    /// The key is given back: what to tell the hub. One that is not heard is
-    /// told once it is.
-    pub fn release(&mut self) -> Option<HallAsk> {
-        if let Stage::Off | Stage::Waits(_) = self.stage {
-            *self = Self::default();
-            return None;
-        }
-        self.leaves = true;
-        self.plays = false;
-        self.said = None;
-        let run = self.run;
-        self.heard().then_some(HallAsk::Off { run })
-    }
-
-    /// Another song is open on the page: what to ask for. Nothing while the
-    /// key is off, or the hub is not heard.
-    pub fn open(&mut self, song: &ReviewTake, play: bool, now: f64) -> Option<HallAsk> {
+    /// Another song, `picked` then, is open on the page: what to ask for.
+    /// Nothing while the key is off.
+    pub fn open(
+        &mut self,
+        song: &ReviewTake,
+        play: bool,
+        picked: f64,
+        now: f64,
+    ) -> Option<HallAsk> {
         if self.on() {
-            return self.press(song, 0, play, now);
+            self.picked = picked;
+            return self.takes(song, 0, play, now);
         }
         if !self.leaves {
             self.said = None;
@@ -272,15 +267,60 @@ impl Pa {
         None
     }
 
-    /// The hub is asked for the song.
+    fn takes(&mut self, song: &ReviewTake, at_ms: u64, play: bool, now: f64) -> Option<HallAsk> {
+        *self = Self {
+            stage: Stage::Asks,
+            link: self.link,
+            hold: self.hold + 1,
+            there: self.there,
+            picked: self.picked,
+            since: now,
+            file: song.file.clone(),
+            len_ms: song.len_ms,
+            at_ms,
+            plays: play && !self.lost_now(),
+            ..Self::default()
+        };
+        (self.link != Link::Away).then(|| self.asks(now))
+    }
+
+    /// The hub is asked for the song. One picked too long ago stands.
     fn asks(&mut self, now: f64) -> HallAsk {
-        self.stage = Stage::Asked(now);
-        self.opened = Some(now);
+        self.link = Link::Here;
+        self.there = true;
+        self.since = now;
+        self.said = None;
+        self.plays &= !passed(self.picked, now, NO_HUB_MS);
         HallAsk::Open {
+            hold: self.hold,
             file: self.file.clone(),
             at_ms: self.at_ms,
             play: self.plays,
         }
+    }
+
+    /// The key is given back: what to tell the hub. One that is not heard is
+    /// told once it is.
+    pub fn release(&mut self, now: f64) -> Option<HallAsk> {
+        if !self.holds() {
+            return None;
+        }
+        if !self.there {
+            self.clear();
+            return None;
+        }
+        self.leaves = true;
+        self.plays = false;
+        self.stands = false;
+        self.said = None;
+        self.since = now;
+        let hold = self.hold;
+        (self.link != Link::Away).then_some(HallAsk::Off { hold })
+    }
+
+    /// The hub that may have the song is not heard.
+    fn lost_now(&self) -> bool {
+        self.there && self.link == Link::Away
     }
 
     /// Play or pause.
@@ -289,12 +329,14 @@ impl Pa {
             return None;
         }
         self.plays = !self.plays;
+        self.stands = self.there && !self.plays;
+        let hold = self.hold;
         let ask = if self.plays {
             HallAsk::Play
         } else {
-            HallAsk::Pause
+            HallAsk::Pause { hold }
         };
-        self.heard().then_some(ask)
+        (self.link != Link::Away).then_some(ask)
     }
 
     /// The page's song goes: silence.
@@ -308,121 +350,73 @@ impl Pa {
             return None;
         }
         self.at_ms = t;
-        if let Stage::Held(_, since) | Stage::Lost(_, since, _) = &mut self.stage {
-            *since = now;
+        if let Stage::Held(_, said) = &mut self.stage {
+            *said = now;
         }
-        self.heard().then_some(HallAsk::Place { at_ms: t })
-    }
-
-    /// The hub that had the song is not heard.
-    fn lost_now(&self) -> bool {
-        matches!(self.stage, Stage::Lost(_, _, Wait { heard: false, .. }))
-    }
-
-    /// The hub was asked for the song with the socket of now: it hears what
-    /// changes.
-    fn heard(&self) -> bool {
-        !matches!(self.stage, Stage::Off | Stage::Waits(_)) && !self.lost_now()
+        (self.link != Link::Away).then_some(HallAsk::Place { at_ms: t })
     }
 
     /// The hub's word: what to ask for now.
     pub fn told(&mut self, state: &HallState, now: f64) -> Option<HallAsk> {
+        let ours = state.hold == Some(self.hold);
         if self.leaves {
-            return self.leaving(state, now);
+            return self.leaving(state);
         }
-        match self.stage {
-            Stage::Off => {}
-            // The first word: the hub is there.
-            Stage::Waits(_) => return Some(self.asks(now)),
-            Stage::Lost(..) if self.lost_now() => return self.again(state, now),
-            // The hub's last word of the song before it.
-            Stage::Asked(_) if state.mine && state.run == self.run => {}
-            _ if state.mine => return self.held(state, now),
-            Stage::Asked(_) => {
-                if let Some(why) = state.why {
-                    self.ends(refusal(why), Some(now));
-                }
+        match (self.stage, self.link) {
+            (Stage::Off, _) => {}
+            (_, Link::Away) if ours => {
+                self.link = Link::Back;
+                self.since = now;
+                return Some(HallAsk::Back { hold: self.hold });
             }
-            Stage::Held(..) => match state.why {
+            (Stage::Asks, Link::Away) => return Some(self.asks(now)),
+            (Stage::Held(..), Link::Away) => self.is_gone(now),
+            _ if ours && state.mine => return self.held(state, now),
+            // The hub's last word of the song before it.
+            _ if state.mine => {}
+            (Stage::Asks, _) => {
+                let why = state.why?;
+                self.ends(refusal(why), Some(now));
+                // It may be why the song before it ended, and not heard yet.
+                return Some(HallAsk::Off { hold: self.hold });
+            }
+            (Stage::Held(..), Link::Here) => match state.why {
                 Some(why) => self.ends(ending(why), None),
                 None => self.is_over(),
             },
-            Stage::Lost(..) => match state.why {
-                Some(HallWhy::Gone) => self.is_gone(now),
-                Some(why) => self.ends(ending(why), None),
-                None => {}
+            (Stage::Held(..), Link::Back) => match state.why? {
+                HallWhy::Gone => self.is_gone(now),
+                why => self.ends(ending(why), None),
             },
         }
         None
     }
 
-    /// Whether the hub has this page's song: by its number, or by its name
-    /// while the hub did not say the number.
-    fn ours(&self, state: &HallState) -> bool {
-        let named = self.opened.is_some() && self.here(state);
-        state.run.is_some() && (state.run == self.run || named)
-    }
-
-    /// Whether the hub has the open song's recording.
-    fn here(&self, state: &HallState) -> bool {
-        state.file.as_ref() == Some(&self.file)
-    }
-
-    /// The first word after a lost socket. What was asked for a moment ago
-    /// may not have been heard, so it is asked for again.
-    fn again(&mut self, state: &HallState, now: f64) -> Option<HallAsk> {
-        let ours = state.run.filter(|_| self.ours(state));
-        let fresh = |opened| !passed(opened, now, NO_HUB_MS);
-        if self.opened.is_some_and(fresh) || (ours.is_some() && !self.here(state)) {
-            return Some(self.asks(now));
-        }
-        let Some(run) = ours else {
-            self.is_gone(now);
-            return None;
-        };
-        self.run = ours;
-        self.hears(now);
-        Some(HallAsk::Back { run })
-    }
-
-    /// The hub is heard again, and asked something.
-    fn hears(&mut self, now: f64) {
-        if let Stage::Lost(_, _, wait) = &mut self.stage {
-            let (since, heard) = (now, true);
-            *wait = Wait { since, heard };
-        }
-    }
-
     /// The key is off; the hub is told once it is heard.
-    fn leaving(&mut self, state: &HallState, now: f64) -> Option<HallAsk> {
-        if !self.ours(state) {
+    fn leaving(&mut self, state: &HallState) -> Option<HallAsk> {
+        if !state.hold.is_some_and(|hold| reaches(self.hold, hold)) {
             let said = self.said.take().filter(|said| said.refused.is_some());
-            *self = Self {
-                said,
-                ..Self::default()
-            };
+            self.clear();
+            self.said = said;
             return None;
         }
-        let tells = self.lost_now();
-        self.hears(now);
-        tells.then_some(HallAsk::Off { run: state.run })
+        let tells = self.link == Link::Away;
+        self.link = Link::Here;
+        let hold = self.hold;
+        tells.then_some(HallAsk::Off { hold })
     }
 
     /// It came to its end there.
     fn is_over(&mut self) {
         let over = Some(self.len_ms);
-        *self = Self {
-            over,
-            ..Self::default()
-        };
+        self.clear();
+        self.over = over;
     }
 
     /// The hub that is heard again does not have the song: it came to its
-    /// end meanwhile, something ended it, or it never came there.
+    /// end meanwhile, or something ended it.
     fn is_gone(&mut self, now: f64) {
-        if self.opened.is_some() {
-            self.ends(refusal(HallWhy::Gone), Some(now));
-        } else if self.place(now) == Some(self.len_ms) {
+        if self.place(now) == Some(self.len_ms) {
             self.is_over();
         } else {
             self.ends(OVER.to_string(), None);
@@ -430,15 +424,13 @@ impl Pa {
     }
 
     /// The song is the hall's, for this page. A pause pressed while no hub
-    /// was heard counts now.
+    /// was heard is told now.
     fn held(&mut self, state: &HallState, now: f64) -> Option<HallAsk> {
-        let stands = matches!(self.stage, Stage::Lost(..)) && !self.plays;
+        let back = std::mem::replace(&mut self.link, Link::Here) == Link::Back;
         self.stage = Stage::Held(state.phase, now);
-        self.run = state.run;
-        self.opened = None;
         self.at_ms = state.at_ms;
         match state.phase {
-            HallPhase::Playing => self.plays = !stands,
+            HallPhase::Playing => self.plays = !self.stands,
             HallPhase::Paused => self.plays = false,
             HallPhase::Loading | HallPhase::Off => {}
         }
@@ -447,25 +439,29 @@ impl Pa {
             words: refusal(why),
             refused: Some(now),
         });
-        (stands && state.phase != HallPhase::Paused).then_some(HallAsk::Pause)
+        self.hush().filter(|_| back)
     }
 
     /// The socket closed. What became of the song the next one tells.
     pub fn lost(&mut self, now: f64) {
-        self.stage = match self.stage {
-            Stage::Asked(_) => Stage::Lost(HallPhase::Loading, now, Wait::since(now)),
-            Stage::Held(phase, said) => Stage::Lost(phase, said, Wait::since(now)),
-            Stage::Lost(phase, said, wait) => Stage::Lost(phase, said, Wait::since(wait.since)),
-            Stage::Off | Stage::Waits(_) => return,
-        };
+        if self.link == Link::Here {
+            self.since = now;
+        }
+        self.link = Link::Away;
     }
 
     /// Somebody looks at the page again: a hub that could not be heard while
-    /// it slept has its time from now on.
-    pub fn seen(&mut self, now: f64) {
-        if let Stage::Asked(since) | Stage::Lost(_, _, Wait { since, .. }) = &mut self.stage {
-            *since = now;
+    /// it slept has its time from now on, and nothing of before begins to
+    /// sound. Its clock may have stood meanwhile, so it asks where its song
+    /// is.
+    pub fn seen(&mut self, now: f64) -> Option<HallAsk> {
+        self.since = now;
+        self.picked = f64::NEG_INFINITY;
+        if !self.on() || self.link == Link::Away {
+            return None;
         }
+        self.link = Link::Back;
+        Some(HallAsk::Back { hold: self.hold })
     }
 
     /// Something is over at `now`: a wait for the hub, or a refusal that was
@@ -475,16 +471,13 @@ impl Pa {
     }
 
     fn unanswered(&self, now: f64) -> bool {
-        match self.stage {
-            Stage::Waits(since) | Stage::Asked(since) if !self.leaves => {
-                passed(since, now, NO_HUB_MS)
-            }
-            // It is said once.
-            Stage::Lost(_, _, Wait { since, .. }) if self.said.is_none() => {
-                passed(since, now, NO_HUB_MS)
-            }
-            _ => false,
-        }
+        let waits = match self.stage {
+            Stage::Off => false,
+            Stage::Asks => true,
+            Stage::Held(..) => self.leaves || self.link != Link::Here,
+        };
+        // It is said once.
+        waits && self.said.is_none() && passed(self.since, now, NO_HUB_MS)
     }
 
     fn shown(&self, now: f64) -> bool {
@@ -501,12 +494,12 @@ impl Pa {
         if !self.unanswered(now) {
             return None;
         }
-        if let Stage::Lost(..) = self.stage {
+        if self.leaves || self.waits() {
             self.say(LOST_HUB.to_string(), None);
             return None;
         }
         // Asked, it may play all the same.
-        let ask = self.release();
+        let ask = self.release(now);
         self.say(NO_HUB.to_string(), Some(now));
         ask
     }
@@ -516,7 +509,7 @@ impl Pa {
     }
 
     fn ends(&mut self, words: String, refused: Option<f64>) {
-        *self = Self::default();
+        self.clear();
         self.say(words, refused);
     }
 }

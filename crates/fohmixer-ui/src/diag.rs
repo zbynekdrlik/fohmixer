@@ -807,7 +807,10 @@ fn post_report(kind: Kind, error: Option<&str>) {
         }
     }
     if let Ok(text) = serde_json::to_string(&body) {
-        crate::net::tell(REPORT_URL, &text);
+        let told = crate::net::tell(REPORT_URL, &text);
+        wasm_bindgen_futures::spawn_local(async move {
+            told.await;
+        });
     }
 }
 

@@ -223,14 +223,14 @@ impl Shown {
         };
         self.shut();
         let _ = self.file.try_set(Some(take.file.clone()));
-        self.load_song(nth, day, take);
+        self.load_song(nth, day, take, dom::now());
     }
 
-    fn load_song(self, nth: u64, day: Arc<ReviewSongs>, take: ReviewTake) {
+    fn load_song(self, nth: u64, day: Arc<ReviewSongs>, take: ReviewTake, picked: f64) {
         leptos::task::spawn_local(async move {
             let again = {
                 let (day, take) = (day.clone(), take.clone());
-                move || self.load_song(nth, day.clone(), take.clone())
+                move || self.load_song(nth, day.clone(), take.clone(), picked)
             };
             let history = format!("{}?file={}", reads::HISTORY, take.file);
             let history = self.ask(&history, History::read).await;
@@ -249,7 +249,7 @@ impl Shown {
             let _ = self.choice.try_update(|choice| choice.told(view));
             let song = Song::of(&day, &take, history, &looks);
             let play = self.asks.try_update_value(Asks::opened) == Some(true);
-            let there = self.hall.open(&take, play);
+            let there = self.hall.open(&take, play, picked);
             self.sound
                 .open(&take.file, song.heard.clone(), play && !there);
             let _ = self.song.try_set(Some(Arc::new(song)));
