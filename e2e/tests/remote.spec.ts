@@ -156,7 +156,7 @@ test.describe("The public name over HTTPS (the LAN path)", () => {
     expect(response.status()).toBe(200);
     expect((await response.json()).start_url).toBe("/");
     const worker = await page.request.get("/sw.js");
-    expect(worker.headers()["cache-control"]).toBe("no-cache, must-revalidate");
+    expect(worker.headers()["cache-control"]).toBe("no-cache");
     expect(await worker.text()).toContain("event.respondWith(fetch(event.request))");
   });
 

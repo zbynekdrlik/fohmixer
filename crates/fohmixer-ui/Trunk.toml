@@ -1,48 +1,23 @@
 [build]
 target = "index.html"
 dist = "dist"
-# The app loader (copied from iemmixer @ 22372bc), in place of Trunk's default
-# (`await init(...)` at module top level, which turns a failed download into
-# an uncaught error and leaves the shell spinning). Getting the code - the
-# bindings, and the WASM module, compiled while it streams in - is caught:
-# when it fails (the WiFi dropped, or the page was left before the module
-# arrived) the shell says so and offers a reload (`fohmixerLoadFailed` in
-# index.html). Starting the app is not caught: a panic in `main` stays a loud
-# error. Trunk fills in {base}, {js} and {wasm} by plain replacement, so no
-# other brace pair may spell one of them. CI checks the built index.html for
-# this loader (wasm job).
+# The app loader is the shared crate's (`wstack-page`, #361): the hub serves
+# it as `wstack-load.js`, so the page is looked at through the hub (`trunk
+# serve` has no such file). When the app's code does not come (the WiFi
+# dropped) or cannot start, it hides `loading` and shows `failed` of
+# index.html; `onerror` is for the loader itself. Trunk fills in {base}, {js}
+# and {wasm} by plain replacement. CI checks the built index.html (wasm job).
 pattern_script = '''
-<script type="module">
-let app;
-let wasmModule;
-try {
-    app = await import("{base}{js}");
-    const response = fetch("{base}{wasm}");
-    wasmModule = typeof WebAssembly.compileStreaming === "function"
-        ? await WebAssembly.compileStreaming(response)
-        : await WebAssembly.compile(await (await response).arrayBuffer());
-} catch (error) {
-    window.fohmixerLoadFailed(error);
-}
-if (wasmModule) {
-    const wasm = await app.default({ module_or_path: wasmModule });
-    window.wasmBindings = app;
-    dispatchEvent(new CustomEvent("TrunkApplicationStarted", { detail: { wasm: wasm } }));
-}
-</script>
+<script type="module" src="{base}wstack-load.js" data-js="{base}{js}" data-wasm="{base}{wasm}"
+  onerror="document.getElementById('loading').hidden = true; document.getElementById('failed').hidden = false"></script>
 '''
 # The app's preload: the bindings only. Trunk's default also preloads the
 # WASM module (`as="fetch"`); WebKit (the iPad) never matches that preload to
 # the loader's fetch and warns a few seconds after load that it was preloaded
 # for nothing, and the loader fetches the module at once anyway. CI checks
 # the built index.html has no WASM preload (wasm job).
-pattern_preload = '<link rel="modulepreload" href="{base}{js}" crossorigin="anonymous">'
+pattern_preload = '<link rel="modulepreload" href="{base}{js}">'
 
 [watch]
 watch = ["src", "index.html", "style.css", "page.css", "buttons.css", "strip.css", "group.css", "sectors.css", "link.css", "vca.css", "rule.css", "autotune.css", "detail.css", "listen.css", "sheet.css", "rec.css", "claps.css", "colour.css", "alarm.css", "scenes.css", "eq.css", "history.css", "states.css", "intent.css", "deck.css", "ableset.css", "iem.css", "presenter.css", "review.css", "sw.js"]
 ignore = ["./target", "./dist"]
-
-[serve]
-address = "127.0.0.1"
-port = 8080
-open = false

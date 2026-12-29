@@ -99,7 +99,7 @@ pub fn state_name(phase: &Phase) -> &'static str {
         Phase::Lost => "lost",
         Phase::Ended(why) if why == TAKEN => TAKEN,
         Phase::Ended(_) => REFUSED,
-        Phase::TooOld | Phase::NotSecure => "no_decoder",
+        Phase::TooOld | Phase::NotSecure | Phase::NotPlayable => "no_decoder",
         Phase::NoServer => "unavailable",
     }
 }
@@ -228,9 +228,14 @@ impl Listen {
         let Some(want) = self.want.as_ref().filter(|_| self.is_open) else {
             return Vec::new();
         };
-        // Until its own sound is there.
-        self.line.packet(Player::Starts);
-        vec![Act::Send(want.start())]
+        let start = want.start();
+        self.starts();
+        vec![Act::Send(start)]
+    }
+
+    /// It opens until its own sound is there; nothing is to be done for that.
+    fn starts(&mut self) {
+        let _ = self.line.packet(Player::Starts);
     }
 
     /// The audio socket opened: the wanted track is asked for, once its name
@@ -264,17 +269,22 @@ impl Listen {
         is_in && self.is_due(turn)
     }
 
-    /// The hub said something, be it only that it is there.
-    pub fn heard(&mut self) {
+    /// The hub said something, be it only that it is there: nothing is to be
+    /// done for that.
+    pub fn heard(&mut self) -> Vec<Act> {
         self.line.opened();
+        Vec::new()
     }
 
-    /// A packet came, and so it stands with the player.
-    pub fn packet(&mut self, player: Player) {
-        self.heard();
-        if self.is_answered {
-            self.line.packet(player);
+    /// A packet came, and so it stands with the player: one that never could
+    /// play what comes ends it (#361).
+    pub fn packet(&mut self, player: Player) -> Vec<Act> {
+        self.line.opened();
+        if !self.is_answered {
+            return Vec::new();
         }
+        let acts = self.line.packet(player);
+        self.over(acts)
     }
 
     /// The hub's `audio_status`. A status of another track (one asked
@@ -285,7 +295,7 @@ impl Listen {
         instance: Option<&str>,
         track: Option<&str>,
     ) -> Vec<Act> {
-        self.heard();
+        self.line.opened();
         let Some(want) = self.want.as_ref() else {
             return Vec::new();
         };
@@ -293,7 +303,7 @@ impl Listen {
         let ended = match state {
             AudioState::Listening if is_ours => {
                 self.is_answered = true;
-                self.line.packet(Player::Starts);
+                self.starts();
                 return Vec::new();
             }
             AudioState::NoSource if is_ours => {
@@ -360,7 +370,7 @@ pub fn foot_text(phase: &Phase, label: Option<&str>) -> Option<String> {
         Phase::TooOld => return Some("no audio decoder in this browser".to_string()),
         Phase::NotSecure => return Some("no sound on a page without https".to_string()),
         Phase::Stopped => "touch the screen to hear it",
-        Phase::Fault => "this browser cannot play it",
+        Phase::Fault | Phase::NotPlayable => "this browser cannot play it",
         Phase::Silent(_) => "no source",
         Phase::Lost => "reconnecting",
         Phase::Ended(why) if why == TAKEN => "taken by another page",

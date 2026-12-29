@@ -227,19 +227,23 @@ impl Listener {
         Some(out)
     }
 
-    /// What comes fifty times a second: a step of the machine that has no
-    /// acts, recorded only when the phase is another one then.
-    fn hear(self, step: impl FnOnce(&mut Listen)) {
+    /// What comes fifty times a second: recorded, shown and carried out only
+    /// when the phase is another one then.
+    fn hear(self, step: impl FnOnce(&mut Listen) -> Vec<Act>) {
         let new = self.inner.try_update_value(|i| {
-            let before = i.machine.phase().clone();
-            step(&mut i.machine);
-            (*i.machine.phase() != before).then(|| view_of(&i.machine))
+            let phase = i.machine.phase().clone();
+            let before = i.machine.want().cloned();
+            let acts = step(&mut i.machine);
+            (*i.machine.phase() != phase).then(|| (acts, view_of(&i.machine), before))
         });
-        if let Some(Some(view)) = new {
+        if let Some(Some((acts, view, before))) = new {
             self.record(None, |phase, track| {
                 diag::trace::listen(dom::epoch_now(), "sound", phase, track)
             });
             self.show(view);
+            for act in acts {
+                self.act(act, before.as_ref());
+            }
         }
     }
 

@@ -94,8 +94,8 @@
             @keyframes shell-spin { to { transform: rotate(360deg); } }
         </style>
         <h1>fohmixer</h1>
-        <div class="shell-spinner"></div>
-        <div class="shell-error" id="shell-error" data-testid="load-error" hidden>
+        <div class="shell-spinner" id="loading"></div>
+        <div class="shell-error" id="failed" data-testid="load-error" hidden>
             <p>The mixer did not load.<br />Make sure this device is on the same network as the Ableton PC.</p>
             <button type="button" id="shell-retry">Try Again</button>
         </div>
@@ -168,15 +168,8 @@
         }, { capture: true, passive: true });
         acquire();
     })();
-    // The app's code did not arrive (the loader in Trunk.toml calls this: the
-    // WiFi dropped, or the page was left while it loaded). The shell says so
-    // and offers a reload instead of spinning forever; a log line, not an
-    // error: the page shows the failure itself.
-    window.fohmixerLoadFailed = function (error) {
-        console.log('[load] the app did not load: ' + error);
-        document.querySelector('#app-shell .shell-spinner').hidden = true;
-        document.getElementById('shell-error').hidden = false;
-    };
+    // The shared loader (Trunk.toml) shows `failed` when the app's code did
+    // not arrive or cannot start; its key loads the page again.
     document.getElementById('shell-retry').addEventListener('click', function () {
         location.reload();
     });
