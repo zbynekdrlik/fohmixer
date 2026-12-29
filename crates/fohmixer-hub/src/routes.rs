@@ -941,7 +941,7 @@ mod tests {
             .copied()
             .filter(|p| route_role(p) == Some(RouteAccess::EngineerOnly))
             .collect();
-        assert_eq!(engineer_only.len(), 12);
+        assert_eq!(engineer_only.len(), 13);
         for path in engineer_only {
             for request in [Request::get(path), Request::post(path)] {
                 let response = send_as(&hub, Role::Mbc, request).await;
