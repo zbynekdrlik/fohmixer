@@ -6,13 +6,14 @@
 
 use std::net::UdpSocket;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use fohmixer_hub::config::{Config, HappeningCfg, HappeningStripCfg, ReviewCfg, ReviewWayCfg};
 use fohmixer_hub::review::keep;
 use fohmixer_hub::review::opus_file::{OpusFile, SILENCE};
 use fohmixer_proto::client::{ClientMsg, ServerMsg};
-use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy, OFF};
+use fohmixer_proto::review::hall::{HUSH, HallAsk, HallPhase, HallState, HallWhy};
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewSong};
 use fohmixer_proto::roles::Role;
 use serde_json::{Value, json};
@@ -189,8 +190,11 @@ async fn ask(page: &mut Client, ask: HallAsk) {
     page.send(&ClientMsg::Hall(ask)).await;
 }
 
+/// Every one has a number of its own.
 fn open(file: &str, at_ms: u64) -> HallAsk {
+    static HOLDS: AtomicU64 = AtomicU64::new(1 << 40);
     HallAsk::Open {
+        hold: HOLDS.fetch_add(1, Ordering::Relaxed),
         file: file.into(),
         at_ms,
         play: true,
@@ -260,7 +264,8 @@ fn a_song_plays_from_its_place_until_something_ends_it() {
         ask(&mut page, HallAsk::Place { at_ms: 50_000 }).await;
         let state = sounds(&mut page).await;
         assert!((50_000..50_500).contains(&state.at_ms), "{state:?}");
-        ask(&mut page, HallAsk::Pause).await;
+        let hold = state.hold.unwrap();
+        ask(&mut page, HallAsk::Pause { hold }).await;
         told(&mut page, |s| s.phase == HallPhase::Paused).await;
         assert_eq!(page.get("master", CLIP, "is_playing").await, false);
         assert_eq!(
@@ -353,26 +358,31 @@ fn a_song_whose_page_is_hidden_plays_on() {
         let mut again = rig.hub.client().await;
         let state = told(&mut again, |_| true).await;
         assert_eq!((state.phase, state.mine), (HallPhase::Playing, false));
-        let run = state.run.unwrap();
-        ask(&mut again, HallAsk::Back { run }).await;
+        let hold = state.hold.unwrap();
+        ask(&mut again, HallAsk::Back { hold }).await;
         let state = told(&mut again, |s| s.mine).await;
-        assert_eq!((state.phase, state.run), (HallPhase::Playing, Some(run)));
+        assert_eq!((state.phase, state.hold), (HallPhase::Playing, Some(hold)));
 
-        // Left without a socket it says so with a request.
+        // What makes silence comes with a request too, for a dead socket.
         let login = rig.hub.login_as(Role::Engineer).await;
-        let end = async |login: Option<&str>, body: Value| {
-            let (code, _) = http(rig.hub.addr, "POST", OFF, login, Some(&body)).await;
+        let post = async |login: Option<&str>, body: Value| {
+            let (code, _) = http(rig.hub.addr, "POST", HUSH, login, Some(&body)).await;
             code
         };
-        assert_eq!(end(None, json!({"run": run})).await, 401);
-        assert_eq!(end(Some(&login), json!({"run": "x"})).await, 400);
+        let say = |ask: &str, hold: u64| json!({"ask": ask, "hold": hold});
+        assert_eq!(post(None, say("off", hold)).await, 401);
+        for wrong in [json!({"hold": hold}), json!({"ask": "play"})] {
+            assert_eq!(post(Some(&login), wrong).await, 400);
+        }
         // Of another song it ends nothing.
-        assert_eq!(end(Some(&login), json!({"run": run + 1})).await, 204);
+        assert_eq!(post(Some(&login), say("off", hold + (1 << 20))).await, 204);
         tokio::time::sleep(Duration::from_millis(300)).await;
         let status = rig.hub.status().await.hall.unwrap();
         assert_eq!(status.phase, HallPhase::Playing);
         hidden(&mut again, true).await;
-        assert_eq!(end(Some(&login), json!({"run": run})).await, 204);
+        assert_eq!(post(Some(&login), say("pause", hold)).await, 204);
+        told(&mut again, |s| s.phase == HallPhase::Paused).await;
+        assert_eq!(post(Some(&login), say("off", hold)).await, 204);
         rig.silent(&mut again).await;
         rig.stop().await;
     });

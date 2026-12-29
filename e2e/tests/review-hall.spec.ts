@@ -1,6 +1,7 @@
 import type { WebSocket } from "@playwright/test";
 import { test, expect, type Page } from "./support/fixtures";
 import {
+  BASE,
   HUB_SOCKET,
   LiveClient,
   centre,
@@ -276,7 +277,13 @@ test("a song goes on while its page is hidden, and ends with a page that is left
 
 test.describe("the link", () => {
   // A reset of an open socket is a console error in WebKit only (e2e.md).
-  test.use({ allowedConsole: [/^WebSocket connection to '.*' failed/] });
+  // So is a request that a test loses on purpose.
+  test.use({
+    allowedConsole: [
+      [/^WebSocket connection to '.*' failed/, { text: /^Failed to load resource/, url: /\/api\/review\/hall\/hush$/ }],
+      { scope: "test" },
+    ],
+  });
 
   /** The open song plays in the hall. */
   async function there(page: Page) {
@@ -372,9 +379,33 @@ test.describe("the link", () => {
     await wokeOnADeadSocket(page);
     await key(page).click();
     await isBack(page);
-    await impair.drop();
-    expect(await plays(), "nobody told the hub yet").toBeGreaterThan(0);
     await silent();
+    await expect(said(page)).toHaveCount(0);
+  });
+
+  test("a pause and the key reach the hall with no socket at all, and try again", async ({ page }) => {
+    // Only these requests find a way around the shut link, every second one.
+    let tries = 0;
+    await page.route("**/api/review/hall/hush", async (route) => {
+      if (tries++ % 2 === 0) return route.abort();
+      const headers = { ...(await route.request().allHeaders()), origin: BASE };
+      await route.fulfill({ response: await route.fetch({ url: `${BASE}/api/review/hall/hush`, headers }) });
+    });
+    await there(page);
+    await setHidden(page, true);
+    await impair.block(true);
+    await impair.drop();
+    await expect(wall(page)).toHaveText(/^Waiting for the hub · /);
+    await setHidden(page, false);
+    await page.getByTestId("play").click();
+    await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "false");
+    await until(plays, (s) => s < 0, "a pause in the hall");
+    expect((await inHall()).phase).toBe("paused");
+    await key(page).click();
+    await isBack(page);
+    await silent();
+    expect(tries).toBe(4);
+    await impair.block(false);
     await expect(said(page)).toHaveCount(0);
   });
 

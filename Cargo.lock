@@ -1004,6 +1004,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "fohmixer-proto",
+ "fohmixer-ui",
  "fs4",
  "futures-util",
  "http-body-util",

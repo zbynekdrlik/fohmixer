@@ -83,7 +83,7 @@ fn mbc_may_not_touch_hub_values_deck_presenter_or_eq() {
         json!({"type": "clap_beat", "beat": 1, "on": true}),
         json!({"type": "clap_stop"}),
         // #344: so is the hall.
-        json!({"type": "hall", "ask": "off"}),
+        json!({"type": "hall", "ask": "off", "hold": 7}),
     ] {
         let msg = client(wire.clone());
         assert_eq!(inbound(Role::Mbc, &msg), Err(REFUSED), "{wire}");

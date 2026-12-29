@@ -23,6 +23,7 @@ mod fader_link;
 mod fanout;
 mod graceful_stop;
 mod hall;
+mod hall_page;
 mod happening;
 mod iem;
 mod instance_link;

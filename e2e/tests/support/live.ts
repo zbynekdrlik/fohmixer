@@ -561,6 +561,7 @@ export class LiveClient {
   /** What hears the hub's next words on the hall (#344: `ServerMsg::Hall`). */
   private hears: ((state: any) => void)[] = [];
   private holds: ReturnType<typeof setInterval> | undefined;
+  private hold = 0;
 
   private constructor(ws: WebSocket) {
     this.ws = ws;
@@ -673,12 +674,14 @@ export class LiveClient {
     const { songs } = await read(`songs?day=${days[0]}`);
     clearInterval(this.holds);
     this.holds = setInterval(() => this.ws.send(JSON.stringify({ type: "ping", n: 0, t: 0 })), 500);
-    return this.hall({ ask: "open", file: songs[songs.length - 1].file, at_ms: 0, play: false });
+    // A page's number is 33 bits and its count 20 (`review::hall`).
+    this.hold = Math.floor(Math.random() * 2 ** 33) * 2 ** 20 + 1;
+    return this.hall({ ask: "open", hold: this.hold, file: songs[songs.length - 1].file, at_ms: 0, play: false });
   }
 
   async leaveHall() {
     clearInterval(this.holds);
-    await this.hall({ ask: "off" });
+    await this.hall({ ask: "off", hold: this.hold });
   }
 }
 

@@ -136,9 +136,13 @@ impl Rig {
     }
 
     fn open(&mut self, client: ClientId, at_ms: u64) {
-        let file = NAME.to_string();
-        let play = true;
-        self.ask(client, HallAsk::Open { file, at_ms, play });
+        let open = HallAsk::Open {
+            hold: client,
+            file: NAME.into(),
+            at_ms,
+            play: true,
+        };
+        self.ask(client, open);
     }
 
     /// The hall's next own message, handed to the router; one that never
@@ -361,7 +365,7 @@ async fn a_song_is_played_and_every_page_is_told() {
 async fn a_pause_and_a_jump_are_lives_own() {
     let (mut rig, page, _other) = Rig::playing().await;
     told(&page);
-    rig.ask(PAGE, HallAsk::Pause);
+    rig.ask(PAGE, HallAsk::Pause { hold: PAGE });
     rig.answers(&track().pause(), vec![ok(json!(null))]).await;
     assert_eq!(told(&page).last().unwrap().phase, HallPhase::Paused);
     assert_eq!(rig.step("paused").len(), 1);
@@ -371,7 +375,7 @@ async fn a_pause_and_a_jump_are_lives_own() {
     rig.answers(&track().fire(200), fired(true)).await;
     assert_eq!(told(&page).last().unwrap().phase, HallPhase::Playing);
     // A pause that Live refuses ends all of it.
-    rig.ask(PAGE, HallAsk::Pause);
+    rig.ask(PAGE, HallAsk::Pause { hold: PAGE });
     rig.answers(&track().pause(), vec![no("e")]).await;
     assert_eq!(why(&page), Some(HallWhy::Refused));
 }
@@ -379,7 +383,7 @@ async fn a_pause_and_a_jump_are_lives_own() {
 #[tokio::test]
 async fn a_page_that_says_it_is_there_keeps_the_hall() {
     let (mut rig, page, _other) = Rig::playing().await;
-    rig.ask(PAGE, HallAsk::Pause);
+    rig.ask(PAGE, HallAsk::Pause { hold: PAGE });
     rig.answers(&track().pause(), vec![ok(json!(null))]).await;
     told(&page);
     for _ in 0..3 {
@@ -470,9 +474,7 @@ async fn a_page_that_stays_away_leaves_a_silent_hall() {
     rig.no_call();
     let other_again = attach(&mut rig.router, OTHER);
     assert_eq!(told(&other).len(), 4, "a page that went is told no more");
-    // As no hub before this one counted it.
-    let run = told(&other_again)[0].run.unwrap();
-    assert!(run > 1_788_000_000_000, "{run}");
+    assert_eq!(told(&other_again)[0].hold, Some(PAGE));
     rig.router.handle(RouterMsg::Detach { client: PAGE });
     rig.no_call();
     rig.router.started -= Duration::from_secs(2);
@@ -499,6 +501,7 @@ async fn what_live_or_the_disk_refuses_ends_it_with_its_reason() {
     let mut rig = Rig::ready().await;
     let page = attach(&mut rig.router, PAGE);
     let open = |file: &str| HallAsk::Open {
+        hold: PAGE,
         file: file.into(),
         at_ms: 0,
         play: true,
