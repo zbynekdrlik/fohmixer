@@ -67,6 +67,8 @@
 
 WebKit warns ("preloaded using link preload but not used within a few seconds") about Trunk's default `<link rel="preload">` of the WASM, which fails every iPad test on the console guard. `Trunk.toml` sets `pattern_preload` to a `modulepreload` of the JS only; the `wasm` CI job checks the built `index.html` has no WASM preload.
 
+**The loader and the files (#361)** are the shared crate `wstack-page`'s: the hub answers every embedded file by `wstack_page::answer` (`routes.rs` `serve_spa_route`), which serves its own `/wstack-load.js` too; `pattern_script` names the two files to it, and it shows the ids `loading` and `failed` of `index.html`. A failed load is one `console.error` ("the page did not load:"), so a spec that breaks the load declares that line. `index.html` stays the hub's own answer without an ETag: the page policy's revision is written into it at each answer, and an ETag of the bare file would keep an old revision and reload the page for ever.
+
 ## A live check walks every state of the mockup's captions (#172)
 
 A green E2E proves the states the spec named; the mockup's captions are what the owner approved. On the deployed page, drive each caption's state and compare the look. A hold or tap whose log says it worked but whose key does not change is a bug, not a timing issue: 1.33.0's foot `REC` showed `ready` from armed tracks while stopped, so holding it changed Live's record button and nothing on the surface (1.33.1 reads the button).
