@@ -60,7 +60,7 @@
 }
 
 .group-title:has(> .group-instance) {
-    --set: 52px;
+    --set: 55px;
 }
 
 /* The Live instance every strip of the group shares (#63). */

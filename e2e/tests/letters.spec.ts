@@ -270,7 +270,10 @@ test.describe("The hall's strips in the shared letters", () => {
       await expect(fader).toBeVisible();
       const title = page.getByTestId("group-title").filter({ hasText: "INSTRUMENTS ALL" });
       await expect(title).toBeVisible();
-      expect(await clipped(fader.locator(".param-fader-label")), "the label").toEqual([]);
+      const written = fader.locator(".param-fader-label");
+      expect(await clipped(written), "the label").toEqual([]);
+      // Too long for its strip at 10 px: it is whole because it got smaller.
+      expect(await written.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize)), "the label's size").toBeLessThan(10);
       expect(await clipped(title), "the title").toEqual([]);
     } finally {
       await place(NAMES);

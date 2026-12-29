@@ -1288,6 +1288,8 @@ test.describe("The Pro-Q 4 screen", () => {
         el.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 71, pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true })),
       );
       await expect(screen.getByTestId("eq-zoom")).toHaveAttribute("data-shown", "false");
+      // The hint over the picture is one line (a screen under 390 px breaks it).
+      if (size.width >= 390) expect((await screen.getByTestId("eq-hint").boundingBox())!.height, `the hint at ${size.width} px`).toBe(32);
       // 2.5×: one finger edits from 2× on.
       await pinch(area, await centre(area), 50, 125);
       await expect(screen.getByTestId("eq-factor"), `${size.width}x${size.height}`).toHaveText("2.5×");
