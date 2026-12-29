@@ -19,6 +19,7 @@ import {
   extraOnAPhone,
   resetSectors,
   rightHalfLive,
+  setHidden,
   setSectors,
   login,
   type SectorsDoc,
@@ -98,21 +99,6 @@ async function ablesetLoaded(page: Page): Promise<Locator> {
   await expect(body).toHaveAttribute("data-app", "loaded");
   await expect(body).toHaveAttribute("data-ws", "echo");
   return body;
-}
-
-/** The page hidden or shown, as an iPad's lock or app switch does (deck.spec.ts's `setHidden`). */
-async function setHidden(page: Page, hidden: boolean) {
-  await page.evaluate((on) => {
-    const doc = document as any;
-    if (on) {
-      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
-      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
-    } else {
-      delete doc.hidden;
-      delete doc.visibilityState;
-    }
-    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
-  }, hidden);
 }
 
 /** A layout page's tab: the mixer again. */

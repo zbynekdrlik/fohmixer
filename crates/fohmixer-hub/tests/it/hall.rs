@@ -6,13 +6,14 @@
 
 use std::net::UdpSocket;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use fohmixer_hub::config::{Config, HappeningCfg, HappeningStripCfg, ReviewCfg, ReviewWayCfg};
 use fohmixer_hub::review::keep;
 use fohmixer_hub::review::opus_file::{OpusFile, SILENCE};
 use fohmixer_proto::client::{ClientMsg, ServerMsg};
-use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy};
+use fohmixer_proto::review::hall::{HUSH, HallAsk, HallPhase, HallState, HallWhy};
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewSong};
 use fohmixer_proto::roles::Role;
 use serde_json::{Value, json};
@@ -189,8 +190,16 @@ async fn ask(page: &mut Client, ask: HallAsk) {
     page.send(&ClientMsg::Hall(ask)).await;
 }
 
+/// The next number: higher than all before.
+fn n() -> u64 {
+    static ASKS: AtomicU64 = AtomicU64::new(1 << 40);
+    ASKS.fetch_add(1, Ordering::Relaxed)
+}
+
 fn open(file: &str, at_ms: u64) -> HallAsk {
     HallAsk::Open {
+        n: n(),
+        asked_ms: i64::MAX,
         file: file.into(),
         at_ms,
         play: true,
@@ -260,7 +269,7 @@ fn a_song_plays_from_its_place_until_something_ends_it() {
         ask(&mut page, HallAsk::Place { at_ms: 50_000 }).await;
         let state = sounds(&mut page).await;
         assert!((50_000..50_500).contains(&state.at_ms), "{state:?}");
-        ask(&mut page, HallAsk::Pause).await;
+        ask(&mut page, HallAsk::Pause { n: n() }).await;
         told(&mut page, |s| s.phase == HallPhase::Paused).await;
         assert_eq!(page.get("master", CLIP, "is_playing").await, false);
         assert_eq!(
@@ -268,7 +277,9 @@ fn a_song_plays_from_its_place_until_something_ends_it() {
             true,
             "a pause leaves the transport"
         );
-        ask(&mut page, HallAsk::Play).await;
+        let now = state.now_ms as i64;
+        let play = |asked_ms| HallAsk::Play { n: n(), asked_ms };
+        ask(&mut page, play(now)).await;
         sounds(&mut page).await;
 
         // Another page takes it over.
@@ -288,8 +299,8 @@ fn a_song_plays_from_its_place_until_something_ends_it() {
         refused(&mut other, HallWhy::Band).await;
         assert!(!rig.band.transport(false));
 
-        // Its page closes the socket: our own sound was just heard, so it
-        // may start again at once.
+        // Its page closes the socket and has no other one: our own sound was
+        // just heard, so it may start again at once.
         tokio::time::sleep(Duration::from_millis(300)).await;
         ask(&mut other, open(SONG, 0)).await;
         sounds(&mut other).await;
@@ -316,6 +327,80 @@ fn a_song_plays_from_its_place_until_something_ends_it() {
         let fader = page.get("master", PA_FADER, "value").await;
         assert!((fader.as_f64().unwrap() - 0.5).abs() < 1e-6, "{fader}");
         assert_eq!(page.get("master", PA, "mute").await, true);
+        rig.stop().await;
+    });
+}
+
+/// The page says that it is hidden, or seen again (#51).
+async fn hidden(page: &mut Client, on: bool) {
+    let meter_ms = on.then_some(0);
+    page.send(&ClientMsg::Idle { on, meter_ms }).await;
+}
+
+#[test]
+fn a_song_whose_page_is_hidden_plays_on() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let rig = Rig::start().await;
+        let mut page = rig.hub.client().await;
+        tokio::time::sleep(Duration::from_millis(8_300)).await;
+        ask(&mut page, open(SONG, 10_000)).await;
+        sounds(&mut page).await;
+
+        // A browser lets a hidden page's timers run once a minute only.
+        hidden(&mut page, true).await;
+        tokio::time::sleep(Duration::from_millis(3_000)).await;
+        let status = rig.hub.status().await.hall.unwrap();
+        assert_eq!(status.phase, HallPhase::Playing);
+
+        // A locked iPad loses its socket too.
+        page.close().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let status = rig.hub.status().await.hall.unwrap();
+        assert_eq!(status.phase, HallPhase::Playing);
+        assert!((13_000..20_000).contains(&status.at_ms), "{status:?}");
+
+        // It is back with another socket.
+        let mut again = rig.hub.client().await;
+        let state = told(&mut again, |_| true).await;
+        assert_eq!((state.phase, state.mine), (HallPhase::Playing, false));
+        let hold = state.hold.unwrap();
+        ask(&mut again, HallAsk::Back { hold }).await;
+        let state = told(&mut again, |s| s.mine).await;
+        assert_eq!((state.phase, state.hold), (HallPhase::Playing, Some(hold)));
+
+        // What makes silence comes with a request too, for a dead socket.
+        let login = rig.hub.login_as(Role::Engineer).await;
+        let post = async |login: Option<&str>, body: Value| {
+            let (code, _) = http(rig.hub.addr, "POST", HUSH, login, Some(&body)).await;
+            code
+        };
+        let say = |ask: &str, n: u64| json!({"ask": ask, "n": n});
+        assert_eq!(post(None, say("off", hold)).await, 401);
+        let play = json!({"ask": "play", "n": hold + 1, "asked_ms": 0});
+        for wrong in [json!({"n": hold}), play] {
+            assert_eq!(post(Some(&login), wrong).await, 400);
+        }
+        // Of another song it ends nothing.
+        assert_eq!(post(Some(&login), say("off", hold + (1 << 20))).await, 204);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let status = rig.hub.status().await.hall.unwrap();
+        assert_eq!(status.phase, HallPhase::Playing);
+        hidden(&mut again, true).await;
+        assert_eq!(post(Some(&login), say("pause", n())).await, 204);
+        told(&mut again, |s| s.phase == HallPhase::Paused).await;
+        assert_eq!(post(Some(&login), say("off", n())).await, 204);
+        rig.silent(&mut again).await;
+
+        // A page whose login ends has the hall no more, seen or not.
+        let ended = rig.hub.login_as(Role::Engineer).await;
+        let mut guest = Client::connect(&rig.hub.ws_url(), &ended).await;
+        ask(&mut guest, open(SONG, 0)).await;
+        sounds(&mut guest).await;
+        hidden(&mut guest, true).await;
+        let out = http(rig.hub.addr, "POST", "/api/logout", Some(&ended), None).await;
+        assert!((200..400).contains(&out.0), "{}", out.0);
+        rig.silent(&mut again).await;
         rig.stop().await;
     });
 }

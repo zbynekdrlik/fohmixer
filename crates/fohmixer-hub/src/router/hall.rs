@@ -42,9 +42,19 @@ use wire::{Track, fire_answer, load_answer, look_answer, pause_answer, sweep_ans
 /// the disk.
 #[derive(Debug)]
 pub enum HallMsg {
+    /// `client` 0: a page without a socket.
     Ask {
         client: ClientId,
         ask: HallAsk,
+    },
+    /// A page says whether it is hidden (its `idle`, #51).
+    Seen {
+        client: ClientId,
+        hidden: bool,
+    },
+    /// A page's login is over.
+    Barred {
+        client: ClientId,
     },
     Made {
         run: u64,
@@ -211,7 +221,9 @@ impl Router {
     }
 
     pub(super) fn hall_gone(&mut self, client: ClientId) {
-        self.hall_with(|rule, facts| rule.gone(client, facts.now));
+        if let Some(io) = &mut self.hall {
+            io.rule.gone(client);
+        }
     }
 
     pub(super) fn hall_tick(&mut self) {
@@ -234,6 +246,13 @@ impl Router {
             HallMsg::Ask { client, ask } => {
                 self.hall_record("ask", json!({"client": client, "ask": &ask}));
                 self.hall_with(|rule, facts| rule.ask(client, ask, facts));
+            }
+            HallMsg::Seen { client, hidden } => self.hall_with(|rule, facts| {
+                rule.seen(client, hidden, facts.now);
+                Vec::new()
+            }),
+            HallMsg::Barred { client } => {
+                self.hall_with(|rule, facts| rule.barred(client, facts.now));
             }
             HallMsg::Made { run, file } => {
                 match &file {

@@ -2,6 +2,7 @@ import { test, expect, type Page } from "./support/fixtures";
 import type { Locator } from "@playwright/test";
 import {
   LiveClient,
+  setHidden,
   type PointerStep,
   centre,
   dbForm,
@@ -289,21 +290,6 @@ const NEXT = 902;
 
 /** The page's clock (`performance.timeOrigin + performance.now()`, the `t` of its records). */
 const pageNow = (page: Page) => page.evaluate(() => performance.timeOrigin + performance.now());
-
-/** The page hidden or shown, as iOS does around a system gesture (deck.spec's `setHidden`). */
-async function setHidden(page: Page, hidden: boolean) {
-  await page.evaluate((on) => {
-    const doc = document as any;
-    if (on) {
-      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
-      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
-    } else {
-      delete doc.hidden;
-      delete doc.visibilityState;
-    }
-    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
-  }, hidden);
-}
 
 /**
  * What followed the lost touch on the iPad: the link dropped (a 1006), the

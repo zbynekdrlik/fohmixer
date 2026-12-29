@@ -123,7 +123,7 @@
 				"box": {
 					"id": "obj-pack",
 					"maxclass": "newobj",
-					"text": "pack /fohmixer/lufs 2 0 v2.12.0 - - - - -700 -700 0",
+					"text": "pack /fohmixer/lufs 2 0 v2.13.0 - - - - -700 -700 0",
 					"numinlets": 11,
 					"numoutlets": 1,
 					"outlettype": [
@@ -440,7 +440,7 @@
 						60.0,
 						16.0
 					],
-					"text": "v2.12.0",
+					"text": "v2.13.0",
 					"varname": "version",
 					"fontsize": 9.0
 				}

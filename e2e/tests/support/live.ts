@@ -33,6 +33,24 @@ export const ret = (name: string) => `live_set return_tracks[name=${name}]`;
 export const volume = (target: string) => `${target} mixer_device volume`;
 export const panning = (target: string) => `${target} mixer_device panning`;
 
+/**
+ * The page hidden (another app, a locked iPad) or shown again, with the
+ * `visibilitychange` a browser fires: it bubbles to the window.
+ */
+export async function setHidden(page: Page, hidden: boolean) {
+  await page.evaluate((on) => {
+    const doc = document as any;
+    if (on) {
+      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
+      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
+    } else {
+      delete doc.hidden;
+      delete doc.visibilityState;
+    }
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  }, hidden);
+}
+
 /** Calls the harness's control API. */
 export async function harness(path: string, body: object = {}): Promise<any> {
   const response = await fetch(`${HARNESS}${path}`, {
@@ -527,6 +545,9 @@ const CMD_TIMEOUT_MS = 10_000;
  * A second client of the hub (the test's own): reads and writes Live the way
  * the surface does, to set up a state and to check what the surface wrote.
  */
+/** When a test asks for a sound in the hall, on the hub's clock. */
+const NEVER_LATE = Number.MAX_SAFE_INTEGER;
+
 export class LiveClient {
   private ws: WebSocket;
   private next = 0;
@@ -543,6 +564,7 @@ export class LiveClient {
   /** What hears the hub's next words on the hall (#344: `ServerMsg::Hall`). */
   private hears: ((state: any) => void)[] = [];
   private holds: ReturnType<typeof setInterval> | undefined;
+  private asks = 0;
 
   private constructor(ws: WebSocket) {
     this.ws = ws;
@@ -655,12 +677,17 @@ export class LiveClient {
     const { songs } = await read(`songs?day=${days[0]}`);
     clearInterval(this.holds);
     this.holds = setInterval(() => this.ws.send(JSON.stringify({ type: "ping", n: 0, t: 0 })), 500);
-    return this.hall({ ask: "open", file: songs[songs.length - 1].file, at_ms: 0, play: false });
+    // A page's number is 33 bits and its count 20 (`review::hall`).
+    const n = (this.asks = Math.floor(Math.random() * 2 ** 33) * 2 ** 20 + 1);
+    return this.hall({ ask: "open", n, file: songs[songs.length - 1].file, at_ms: 0, play: false, asked_ms: NEVER_LATE });
   }
+
+  /** What `playInHall` put there sounds. */
+  soundInHall = () => this.hall({ ask: "play", n: ++this.asks, asked_ms: NEVER_LATE });
 
   async leaveHall() {
     clearInterval(this.holds);
-    await this.hall({ ask: "off" });
+    await this.hall({ ask: "off", n: ++this.asks });
   }
 }
 

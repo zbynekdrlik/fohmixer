@@ -2,29 +2,87 @@
 //! decisions are `behave::review::hall`.
 //!
 //! The page has no socket until the key is pressed: [`Now`], which stands
-//! for as long as the key is on, opens the mixer's own and closes it as it
-//! goes, and the hub ends the sound with the page that asked for it. Over
-//! the same socket goes the one live strip of the page, the PA's.
+//! for as long as the key is on and until the hub knows that it is off,
+//! opens the mixer's own and closes it as it goes. What has to be silent
+//! there goes as a request too ([`insist`]), as the socket of a page that
+//! slept may be dead: again and again until it is answered, also once this
+//! page is left. Over the socket comes the one live strip of the page, the
+//! PA's, with a line where it stood in the recording.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
 use fohmixer_proto::layout::Strip;
-use fohmixer_proto::review::hall::{HallAsk, HallState};
+use fohmixer_proto::review::hall::{HUSH, HallAsk, HallState, first_number};
 use fohmixer_proto::review::reads::ReviewTake;
+use fohmixer_proto::sectors::StripRef;
 use leptos::prelude::*;
 
 use super::sound::Sound;
 use crate::auth::Session;
 use crate::behave::review::hall::Pa;
+use crate::behave::review::song::Song;
+use crate::behave::review::strips::{Stood, stood};
 use crate::binding::strip_subs;
 use crate::components::Settings;
 use crate::components::strip::StripView;
-use crate::dom;
-use crate::store::LiveStore;
+use crate::store::{LiveStore, Slot};
+use crate::{dom, net};
+
+/// The wait for an answer before the next request, and how many there are: no
+/// song is longer than all of them together.
+const AGAIN: Duration = Duration::from_secs(3);
+const TIMES: u32 = 300;
+/// Where this tab keeps, for its next page, what ends the song that this one
+/// has in the hall: a page may go without a word, or with one that is lost.
+const KEPT: &str = "review-hall";
+
+/// The number of what ends the song of the page before, while it may be
+/// needed.
+fn kept() -> Option<u64> {
+    dom::session_get(KEPT)?.parse().ok()
+}
+
+/// The program starts, on whichever of its pages: the song of the page before
+/// ends.
+pub fn settle() {
+    if let Some(n) = kept() {
+        insist(HallAsk::Off { n }, |_| true, TIMES);
+    }
+}
+
+/// Asks for silence until the hub answers, as long as it is `still` wanted.
+fn insist(ask: HallAsk, still: impl Fn(&HallAsk) -> bool + 'static, times: u32) {
+    if times == 0 || !still(&ask) {
+        return;
+    }
+    let body = serde_json::to_string(&ask).unwrap_or_default();
+    let (told, answered) = (net::tell(HUSH, &body), Rc::new(Cell::new(false)));
+    let (answers, of) = (answered.clone(), ask.clone());
+    leptos::task::spawn_local(async move {
+        answers.set(told.await);
+        if answers.get() && kept().is_some_and(|n| of == HallAsk::Off { n }) {
+            dom::session_set(KEPT, None);
+        }
+    });
+    // A request on a dead connection may hang for minutes.
+    let next = move || {
+        if !answered.get() {
+            insist(ask, still, times - 1);
+        }
+    };
+    set_timeout(next, AGAIN);
+}
 
 /// Where the open song plays: with the key off on this page, with it on in
 /// the hall. One of the two at a time, and one place in the song for both.
 #[derive(Clone, Copy)]
 pub struct Hall {
     pub pa: RwSignal<Pa>,
+    /// The real PA is muted; false while the key is off.
+    pub muted: RwSignal<bool>,
     /// The mixer's store while the key is on.
     store: StoredValue<Option<LiveStore>>,
     pub sound: Sound,
@@ -32,11 +90,18 @@ pub struct Hall {
 
 impl Hall {
     pub fn new(sound: Sound) -> Self {
+        let page = js_sys::Math::random() * (1u64 << 33) as f64;
         Self {
-            pa: RwSignal::new(Pa::default()),
+            pa: RwSignal::new(Pa::new(first_number(page as u64))),
+            muted: RwSignal::new(false),
             store: StoredValue::new(None),
             sound,
         }
+    }
+
+    /// Whether the page needs its socket (tracked).
+    pub fn holds(self) -> bool {
+        self.pa.try_with(Pa::holds).unwrap_or(false)
     }
 
     /// Whether the key is on (tracked).
@@ -57,12 +122,10 @@ impl Hall {
 
     /// Where the open song is, ms; also what is due with the key.
     pub fn now(self) -> u64 {
-        let now = dom::now();
-        if self.pa.try_with_untracked(|pa| pa.due(now)) == Some(true) {
-            self.change(|pa, now| {
-                pa.tick(now);
-                None
-            });
+        let now = dom::wall_now();
+        // Nobody waits in front of a hidden page, and its song plays on.
+        if !dom::hidden() && self.pa.try_with_untracked(|pa| pa.due(now)) == Some(true) {
+            self.change(Pa::tick);
         }
         let there = self.pa.try_with_untracked(|pa| pa.place(now)).flatten();
         there.unwrap_or_else(|| self.sound.now())
@@ -71,21 +134,18 @@ impl Hall {
     /// The PA key of `song`.
     pub fn press(self, song: &ReviewTake) {
         if self.on_now() {
-            self.change(|pa, _| Some(pa.release()));
+            self.change(Pa::release);
             return;
         }
         let (at, plays) = (self.sound.now(), self.plays_now());
         self.sound.pause();
-        self.change(|pa, now| {
-            pa.press(song, at, plays, now);
-            None
-        });
+        self.change(|pa, now| pa.press(song, at, plays, now));
     }
 
     /// Play or pause, in the press itself.
     pub fn toggle(self) {
         if self.on_now() {
-            self.change(|pa, _| pa.toggle());
+            self.change(Pa::toggle);
         } else {
             self.sound.toggle();
         }
@@ -114,13 +174,30 @@ impl Hall {
     /// The open song goes: silence in both places.
     pub fn pause(self) {
         self.sound.pause();
-        self.change(|pa, _| pa.pause());
+        self.change(Pa::pause);
     }
 
-    /// Another song is open; whether it is the hall's to play.
-    pub fn open(self, song: &ReviewTake, play: bool) -> bool {
-        self.change(|pa, now| pa.open(song, play, now));
+    /// Another song, `picked` then, is open; whether it is the hall's to
+    /// play.
+    pub fn open(self, song: &ReviewTake, play: bool, picked: f64) -> bool {
+        self.change(|pa, now| pa.open(song, play, picked, now));
         self.on_now()
+    }
+
+    /// The page is left.
+    fn leave(self) {
+        self.change(Pa::release);
+    }
+
+    /// What has to be silent goes without the socket too, and at once: the
+    /// page may sleep or be gone in a moment.
+    fn hush(self, ask: HallAsk) {
+        let still = move |ask: &HallAsk| {
+            let wanted = self.pa.try_with_untracked(|pa| pa.wants(ask));
+            // A page that is left goes on asking for its end.
+            wanted.unwrap_or(matches!(ask, HallAsk::Off { .. }))
+        };
+        insist(ask, still, TIMES);
     }
 
     fn told(self, state: &HallState) {
@@ -128,16 +205,20 @@ impl Hall {
     }
 
     fn lost(self) {
-        self.change(|pa, _| {
-            pa.lost();
+        self.change(|pa, now| {
+            pa.lost(now);
             None
         });
+    }
+
+    fn seen(self) {
+        self.change(Pa::seen);
     }
 
     /// Changes the key and asks the hub for what that needs. A key that went
     /// off leaves the page's own player where the song was in the hall.
     fn change(self, make: impl FnOnce(&mut Pa, f64) -> Option<HallAsk>) {
-        let now = dom::now();
+        let now = dom::wall_now();
         let Some(before) = self.pa.try_get_untracked() else {
             return;
         };
@@ -149,22 +230,51 @@ impl Hall {
         if let (Some(ask), Some(Some(store))) = (ask, self.store.try_get_value()) {
             store.ask_hall(ask);
         }
+        if before.kept(true).is_some() || pa.kept(true).is_some() {
+            let n = pa.kept(dom::hidden()).map(|n| n.to_string());
+            dom::session_set(KEPT, n.as_deref());
+        }
+        let hush = pa.hush().filter(|ask| before.hush().as_ref() != Some(ask));
         if pa != before {
             let _ = self.pa.try_set(pa);
+        }
+        // Whether it is still wanted is read from what was just set.
+        if let Some(ask) = hush {
+            self.hush(ask);
         }
     }
 }
 
 /// The key's socket, and the PA's strip as it stands now: the only one here
-/// that can be touched.
+/// that can be touched. The line on it is where it stood in `song`, of
+/// `day`, at `at`.
 #[component]
-pub fn Now(hall: Hall, session: RwSignal<Session>) -> impl IntoView {
+pub fn Now(
+    hall: Hall,
+    session: RwSignal<Session>,
+    song: RwSignal<Option<Arc<Song>>>,
+    day: RwSignal<Option<String>>,
+    at: Memo<u64>,
+) -> impl IntoView {
     let store = LiveStore::new(session);
     provide_context(store);
     let _ = hall.store.try_set_value(Some(store));
     store.start();
+    // A page that is closed says so: hidden, it would only be away.
+    let left = window_event_listener_untyped("pagehide", move |_| hall.leave());
+    let seen = window_event_listener_untyped("visibilitychange", move |_| {
+        if dom::hidden() {
+            hall.change(|_, _| None);
+        } else {
+            hall.seen();
+        }
+    });
     on_cleanup(move || {
+        hall.leave();
+        left.remove();
+        seen.remove();
         let _ = hall.store.try_set_value(None);
+        let _ = hall.muted.try_set(false);
         store.stop();
     });
     Effect::new(move |_| match store.hall.try_get() {
@@ -172,9 +282,13 @@ pub fn Now(hall: Hall, session: RwSignal<Session>) -> impl IntoView {
         Some(None) => hall.lost(),
         None => {}
     });
+    // It stays while the hub is lost.
+    let pa = Memo::new(move |before: Option<&Option<StripRef>>| {
+        let told = store.hall.try_with(Option::clone).flatten();
+        told.map_or_else(|| before.cloned().flatten(), |hall| hall.strip)
+    });
     let strip = Memo::new(move |_| -> Option<(Strip, Settings)> {
-        let pa = store.hall.try_with(|hall| hall.as_ref()?.strip.clone());
-        let pa = pa.flatten()?;
+        let pa = pa.try_get().flatten()?;
         let layout = store.layout.try_get().flatten()?;
         let (_, strip) = layout
             .strips_by_track()
@@ -193,13 +307,39 @@ pub fn Now(hall: Hall, session: RwSignal<Session>) -> impl IntoView {
             .map(|(strip, settings)| strip_subs(&strip, settings.meter_source).shown());
         store.set_wanted(subs.unwrap_or_default());
     });
+    let muted = Memo::new(move |_| {
+        let (strip, settings) = strip.try_get().flatten()?;
+        let mute = strip_subs(&strip, settings.meter_source).mute?;
+        store.slot(&mute).try_with(Slot::flag).flatten()
+    });
+    Effect::new(move |_| {
+        let _ = hall.muted.try_set(muted.try_get().flatten() == Some(true));
+    });
+    let that_day = Memo::new(move |_| -> Option<Stood> {
+        let (pa, day, at) = (
+            pa.try_get().flatten()?,
+            day.try_get().flatten()?,
+            at.try_get()?,
+        );
+        let stood = song.try_with(|song| stood(&song.as_ref()?.history, &pa, &day, at));
+        stood.flatten()
+    });
+    let level = Signal::derive(move || that_day.try_get().flatten().map(|stood| stood.volume));
+    let text = move || that_day.try_get().flatten().map(|stood| stood.text);
+    let on = Memo::new(move |_| hall.on());
     move || {
         let (strip, settings) = strip.try_get().flatten()?;
+        if on.try_get() != Some(true) {
+            return None;
+        }
         Some(view! {
             <div class="nowp" data-testid="pa-strip">
                 <div class="slot">
-                    <StripView strip=strip settings=settings />
-                    <span class="who">"NOW"</span>
+                    <StripView strip=strip settings=settings stood=level />
+                    <div class="foot">
+                        <span class="who">"NOW"</span>
+                        <span class="that" data-testid="that-day">{text}</span>
+                    </div>
                 </div>
             </div>
         })

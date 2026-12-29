@@ -46,7 +46,17 @@ pub fn Player(
     let time = Memo::new(move |_| show::length(t()));
     let of = song.clone();
     let bar = Memo::new(move |_| show::bar_text(show::bar(&of.history, t())));
-    let sounds = move || hall.pa.try_with(Pa::sounds);
+    let muted = move || hall.muted.try_get().unwrap_or(false);
+    let sounds = move || hall.pa.try_with(|pa| pa.sounds(muted()));
+    let shut = Memo::new(move |_| hall.pa.try_with(|pa| pa.shut(muted())) == Some(true));
+    let waits = Memo::new(move |_| hall.pa.try_with(Pa::waits) == Some(true));
+    let more = move || {
+        if shut.try_get() == Some(true) {
+            " · hold MUTED to open it".to_string()
+        } else {
+            format!(" · {}", wall.try_get().unwrap_or_default())
+        }
+    };
     let take = song.take.clone();
     let key = move || {
         let there = pa.try_get().unwrap_or(false);
@@ -87,10 +97,14 @@ pub fn Player(
                 {key}
                 <div class="ti">
                     <b data-testid="song-title">{title}</b>
-                    <span class:hall=move || hall.on() data-testid="wall">
+                    <span
+                        class:hall=move || hall.on()
+                        class:shut=move || shut.try_get() == Some(true)
+                        class:waits=move || waits.try_get() == Some(true)
+                        data-testid="wall"
+                    >
                         {sounds}
-                        " · "
-                        {wall}
+                        <i>{more}</i>
                     </span>
                 </div>
                 <div class="bar">

@@ -7,8 +7,19 @@
 //! it can ask for is [`Act`], and nothing else.
 //!
 //! - **One page holds it**: the last one that opened a recording. When that
-//!   page goes (its socket closed, or [`SILENT_MS`] without a word), the
-//!   sound ends.
+//!   page is not heard for [`SILENT_MS`] while somebody looks at it, the
+//!   sound ends. A closed socket alone ends nothing: the page may have
+//!   another one by then, and takes its song up again with it
+//!   ([`HallAsk::Back`]). A page that is left gives the hall back itself.
+//! - **A hidden page's song plays on**, to its end: a browser lets such a
+//!   page's timers run once a minute only, and a locked iPad's socket
+//!   closes. One that stands is given back [`AWAY_MS`] after the page was
+//!   hidden, or after it stopped if that was later; any other page ends it
+//!   by opening one of its own.
+//! - **Of two words of one page the later one counts**, whichever comes
+//!   first ([`Word`]): a socket its page closed may still bring old ones, and
+//!   a pause and an end come without one too. What asks for sound is void
+//!   [`LATE_MS`] after its press.
 //! - **It starts only** while the band's Live stands and the hall is quiet
 //!   ([`Facts`]); not knowing is no. The quiet is asked at a start only, and
 //!   not while our own sound is heard, nor [`OWN_MS`] after it: the hall is
@@ -27,15 +38,20 @@
 //! Times are the hub's own clock in ms. An answer names the run (a file) or
 //! the turn (a fire, a pause, a look) it is of; an older one is void.
 
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 
-use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy};
+use fohmixer_proto::review::hall::{
+    HallAsk, HallPhase, HallState, HallWhy, LATE_MS, page_of, reaches,
+};
 
 use crate::live::subs::ClientId;
 use crate::review::hall_file::Ready;
 
 /// A holding page silent this long is gone, as for the Stream Deck's keys.
 pub const SILENT_MS: u64 = 2_000;
+/// A hidden one's song may stand so long.
+pub const AWAY_MS: u64 = 600_000;
 /// So long after our own sound the hall may still not read as quiet: a
 /// loudness is of the last 3 s, and #334's rule then waits 8 s for the end of
 /// a pause.
@@ -48,6 +64,9 @@ pub const DRIFT_MS: u64 = 200;
 pub const END_MS: u64 = 3_000;
 /// The wait before a sweep that failed comes again.
 pub const RETRY_MS: u64 = 500;
+/// So many pages' last words are kept. One counts for a press at most
+/// [`LATE_MS`] old.
+const PAGES: usize = 64;
 
 /// What is known of the hall at a start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +169,12 @@ struct Hold {
     page: ClientId,
     /// When the page was heard last.
     heard: u64,
+    /// Since when nobody looks at the page; none: somebody does.
+    away: Option<u64>,
+    /// When it sounded last, or was opened.
+    sounded: u64,
+    /// The number of the ask that opened it, and the hub's own.
+    number: u64,
     run: u64,
     file: String,
     /// It sounds as soon as it is ready.
@@ -190,6 +215,15 @@ impl Hold {
     }
 }
 
+/// What a page asked last, by its own numbers.
+#[derive(Debug, Clone, Copy)]
+struct Word {
+    page: u64,
+    last: u64,
+    /// The last song it opened, or gave up: one up to here is not opened.
+    song: u64,
+}
+
 /// Whether the track is known to be clean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sweep {
@@ -215,6 +249,10 @@ enum Started {
 #[derive(Debug)]
 pub struct Hall {
     hold: Option<Hold>,
+    /// The pages that say they are hidden.
+    hidden: BTreeSet<ClientId>,
+    /// Of the pages that asked for something, the newest at the end.
+    words: VecDeque<Word>,
     runs: u64,
     turn: u64,
     /// The master Live is connected.
@@ -229,6 +267,8 @@ impl Default for Hall {
     fn default() -> Self {
         Self {
             hold: None,
+            hidden: BTreeSet::new(),
+            words: VecDeque::new(),
             runs: 0,
             turn: 0,
             online: false,
@@ -239,20 +279,52 @@ impl Default for Hall {
     }
 }
 
+/// Whether what was pressed then was on its way for too long.
+fn is_late(asked_ms: i64, facts: &Facts) -> bool {
+    (facts.now as i64).saturating_sub(asked_ms) > LATE_MS
+}
+
 impl Hall {
     /// The state at `now` as `page` is told it.
     pub fn state(&self, page: ClientId, now: u64) -> HallState {
         let Some(hold) = &self.hold else {
-            return HallState::default();
+            return HallState {
+                now_ms: now,
+                ..HallState::default()
+            };
         };
         HallState {
             phase: hold.phase(),
+            now_ms: now,
+            hold: Some(hold.number),
             file: Some(hold.file.clone()),
             at_ms: hold.place(now),
             mine: hold.page == page,
             strip: None,
             why: None,
         }
+    }
+
+    /// Why what was asked for then may not sound now, if so.
+    fn may(&self, asked_ms: i64, facts: &Facts) -> Result<(), HallWhy> {
+        if is_late(asked_ms, facts) {
+            return Err(HallWhy::Late);
+        }
+        self.gate(facts)
+    }
+
+    /// The same for a song. One that only stands may be of any time, as a
+    /// page asks for it once it hears the hub again; it takes the hall from
+    /// nobody then.
+    fn may_open(&self, n: u64, play: bool, asked_ms: i64, facts: &Facts) -> Result<(), HallWhy> {
+        let others = |hold: &Hold| page_of(hold.number) != page_of(n);
+        if !play && is_late(asked_ms, facts) {
+            return match self.hold.as_ref().is_some_and(others) {
+                true => Err(HallWhy::Taken),
+                false => self.gate(facts),
+            };
+        }
+        self.may(asked_ms, facts)
     }
 
     /// Why nothing may sound now, if so.
@@ -301,10 +373,29 @@ impl Hall {
         }
     }
 
-    /// `page` closed its socket.
-    pub fn gone(&mut self, page: ClientId, now: u64) -> Vec<Act> {
+    /// `page` says whether it is hidden.
+    pub fn seen(&mut self, page: ClientId, hidden: bool, now: u64) {
+        if hidden {
+            self.hidden.insert(page);
+        } else {
+            self.hidden.remove(&page);
+        }
+        if let Some(hold) = self.held_by(page) {
+            hold.heard = now;
+            hold.away = hidden.then(|| hold.away.unwrap_or(now));
+        }
+    }
+
+    /// `page` closed its socket: what it holds waits for its next one, as
+    /// long as for its next word.
+    pub fn gone(&mut self, page: ClientId) {
+        self.hidden.remove(&page);
+    }
+
+    /// `page` may ask for nothing any more: its login is over.
+    pub fn barred(&mut self, page: ClientId, now: u64) -> Vec<Act> {
         match self.held_by(page) {
-            Some(_) => self.release(Some(HallWhy::Gone), now),
+            Some(_) => self.release(None, now),
             None => Vec::new(),
         }
     }
@@ -313,40 +404,103 @@ impl Hall {
         self.hold.as_mut().filter(|hold| hold.page == page)
     }
 
+    /// The hold that a page's ask `n` is of.
+    fn named(&mut self, n: u64) -> Option<&mut Hold> {
+        self.hold.as_mut().filter(|hold| reaches(n, hold.number))
+    }
+
+    /// What the page of `n` asked before.
+    fn word(&mut self, n: u64) -> &mut Word {
+        let page = page_of(n);
+        let at = self.words.iter().position(|word| word.page == page);
+        let at = at.unwrap_or_else(|| {
+            if self.words.len() == PAGES {
+                self.words.pop_front();
+            }
+            self.words.push_back(Word {
+                page,
+                last: 0,
+                song: 0,
+            });
+            self.words.len() - 1
+        });
+        &mut self.words[at]
+    }
+
+    /// Whether that page asked for nothing after `n` that came here already.
+    fn is_last(&mut self, n: u64) -> bool {
+        let word = self.word(n);
+        word.last = word.last.max(n);
+        word.last == n
+    }
+
+    /// Whether the song `n` is to be opened: none after it was, and its page
+    /// did not give it up.
+    fn is_new(&mut self, n: u64) -> bool {
+        let word = self.word(n);
+        let new = n > word.song;
+        word.song = word.song.max(n);
+        new
+    }
+
     /// What `page` asks for.
     pub fn ask(&mut self, page: ClientId, ask: HallAsk, facts: &Facts) -> Vec<Act> {
         match ask {
-            HallAsk::Open { file, at_ms, play } => self.open(page, file, at_ms, play, facts),
-            HallAsk::Play => self.play(page, facts),
-            HallAsk::Pause => self.pause(page, facts.now),
+            HallAsk::Open {
+                n,
+                file,
+                at_ms,
+                play,
+                asked_ms,
+            } => {
+                // What it asked since is a pause then.
+                let play = self.is_last(n) && play;
+                if !self.is_new(n) {
+                    return Vec::new();
+                }
+                let may = self.may_open(n, play, asked_ms, facts);
+                self.open(page, n, (file, at_ms, play), may, facts.now)
+            }
+            HallAsk::Play { n, asked_ms } if self.is_last(n) => self.play(page, asked_ms, facts),
+            HallAsk::Pause { n } if self.is_last(n) => self.pause(n, facts.now),
+            HallAsk::Play { .. } | HallAsk::Pause { .. } => Vec::new(),
             HallAsk::Place { at_ms } => self.place(page, at_ms),
-            HallAsk::Off => match self.held_by(page) {
-                Some(_) => self.release(None, facts.now),
-                None => Vec::new(),
-            },
+            HallAsk::Back { hold } => self.back(page, hold, facts.now),
+            HallAsk::Off { n } => {
+                self.is_last(n);
+                self.is_new(n);
+                match self.named(n) {
+                    Some(_) => self.release(None, facts.now),
+                    // Its page waits for the word that it is over.
+                    None => vec![Act::Tell(None)],
+                }
+            }
         }
     }
 
     fn open(
         &mut self,
         page: ClientId,
-        file: String,
-        at_ms: u64,
-        play: bool,
-        facts: &Facts,
+        number: u64,
+        (file, at_ms, play): (String, u64, bool),
+        may: Result<(), HallWhy>,
+        now: u64,
     ) -> Vec<Act> {
-        if let Err(why) = self.gate(facts) {
+        if let Err(why) = may {
             // A page that holds another song shows this one already.
             return match self.held_by(page) {
-                Some(_) => self.release(Some(why), facts.now),
+                Some(_) => self.release(Some(why), now),
                 None => vec![Act::Refuse(page, why)],
             };
         }
-        let (before, mut acts) = self.take(facts.now);
+        let (before, mut acts) = self.take(now);
         self.runs += 1;
         self.hold = Some(Hold {
             page,
-            heard: facts.now,
+            heard: now,
+            away: self.hidden.contains(&page).then_some(now),
+            sounded: now,
+            number,
             run: self.runs,
             file: file.clone(),
             play,
@@ -362,23 +516,39 @@ impl Hall {
         acts
     }
 
-    fn play(&mut self, page: ClientId, facts: &Facts) -> Vec<Act> {
-        let Some(hold) = self.held_by(page) else {
-            return Vec::new();
-        };
-        hold.play = true;
-        let Stage::Paused(_) = hold.stage else {
-            return Vec::new();
-        };
-        if let Err(why) = self.gate(facts) {
-            return vec![Act::Refuse(page, why)];
+    /// `page` had that hold with a socket before this one.
+    fn back(&mut self, page: ClientId, number: u64, now: u64) -> Vec<Act> {
+        let hidden = self.hidden.contains(&page);
+        match &mut self.hold {
+            // A later socket of it was here already.
+            Some(hold) if hold.number == number && page < hold.page => Vec::new(),
+            Some(hold) if hold.number == number => {
+                hold.page = page;
+                hold.away = hidden.then(|| hold.away.unwrap_or(now));
+                hold.heard = now;
+                vec![Act::Tell(None)]
+            }
+            Some(_) => vec![Act::Refuse(page, HallWhy::Taken)],
+            None => vec![Act::Refuse(page, HallWhy::Gone)],
         }
-        self.fire()
     }
 
-    fn pause(&mut self, page: ClientId, now: u64) -> Vec<Act> {
-        let turn = self.turn + 1;
+    fn play(&mut self, page: ClientId, asked_ms: i64, facts: &Facts) -> Vec<Act> {
+        let may = self.may(asked_ms, facts);
         let Some(hold) = self.held_by(page) else {
+            return Vec::new();
+        };
+        hold.play |= may != Err(HallWhy::Late);
+        match (&hold.stage, may) {
+            (Stage::Paused(_), Ok(())) => self.fire(),
+            (Stage::Paused(_), Err(why)) => vec![Act::Refuse(page, why)],
+            _ => Vec::new(),
+        }
+    }
+
+    fn pause(&mut self, number: u64, now: u64) -> Vec<Act> {
+        let turn = self.turn + 1;
+        let Some(hold) = self.named(number) else {
             return Vec::new();
         };
         hold.play = false;
@@ -606,7 +776,14 @@ impl Hall {
         let Some(hold) = &mut self.hold else {
             return acts;
         };
-        if now.saturating_sub(hold.heard) >= SILENT_MS {
+        if hold.stage.sounds() {
+            hold.sounded = now;
+        }
+        let gone = match hold.away {
+            Some(away) => now.saturating_sub(away.max(hold.sounded)) >= AWAY_MS,
+            None => now.saturating_sub(hold.heard) >= SILENT_MS,
+        };
+        if gone {
             acts.extend(self.release(Some(HallWhy::Gone), now));
             return acts;
         }

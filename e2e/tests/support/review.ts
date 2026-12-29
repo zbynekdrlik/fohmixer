@@ -88,7 +88,7 @@ export async function openRiver(page: Page) {
   await page.goto("/review");
   await typePin(page, PIN);
   await expect(page.getByTestId("review")).toBeVisible();
-  await page.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
+  await page.getByTestId("song").filter({ hasText: "118 River Song" }).click();
   await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
   await songOpen(page);
 }

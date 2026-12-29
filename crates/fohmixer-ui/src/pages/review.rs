@@ -41,7 +41,7 @@ use crate::behave::review::song::Song;
 use crate::behave::review::view::Choice;
 use crate::{dom, net, raf};
 
-mod hall;
+pub mod hall;
 mod notes;
 mod player;
 mod sound;
@@ -57,6 +57,8 @@ struct Shown {
     days: RwSignal<Option<Vec<String>>>,
     day: RwSignal<Option<String>>,
     songs: RwSignal<Option<Arc<ReviewSongs>>>,
+    /// Whether somebody opened the rehearsal's songs, or folded them.
+    unfolded: RwSignal<Option<bool>>,
     /// The file picked, and its song once it is here.
     file: RwSignal<Option<String>>,
     song: RwSignal<Option<Arc<Song>>>,
@@ -81,6 +83,7 @@ impl Shown {
             days: RwSignal::new(None),
             day: RwSignal::new(None),
             songs: RwSignal::new(None),
+            unfolded: RwSignal::new(None),
             file: RwSignal::new(None),
             song: RwSignal::new(None),
             note: RwSignal::new(None),
@@ -180,6 +183,7 @@ impl Shown {
         };
         let _ = self.day.try_set(Some(day.clone()));
         let _ = self.songs.try_set(None);
+        let _ = self.unfolded.try_set(None);
         self.shut();
         let _ = self.file.try_set(None);
         self.load_songs(nth, day);
@@ -219,14 +223,14 @@ impl Shown {
         };
         self.shut();
         let _ = self.file.try_set(Some(take.file.clone()));
-        self.load_song(nth, day, take);
+        self.load_song(nth, day, take, dom::wall_now());
     }
 
-    fn load_song(self, nth: u64, day: Arc<ReviewSongs>, take: ReviewTake) {
+    fn load_song(self, nth: u64, day: Arc<ReviewSongs>, take: ReviewTake, picked: f64) {
         leptos::task::spawn_local(async move {
             let again = {
                 let (day, take) = (day.clone(), take.clone());
-                move || self.load_song(nth, day.clone(), take.clone())
+                move || self.load_song(nth, day.clone(), take.clone(), picked)
             };
             let history = format!("{}?file={}", reads::HISTORY, take.file);
             let history = self.ask(&history, History::read).await;
@@ -245,7 +249,7 @@ impl Shown {
             let _ = self.choice.try_update(|choice| choice.told(view));
             let song = Song::of(&day, &take, history, &looks);
             let play = self.asks.try_update_value(Asks::opened) == Some(true);
-            let there = self.hall.open(&take, play);
+            let there = self.hall.open(&take, play, picked);
             self.sound
                 .open(&take.file, song.heard.clone(), play && !there);
             let _ = self.song.try_set(Some(Arc::new(song)));
@@ -354,10 +358,10 @@ pub fn Review(session: RwSignal<Session>) -> impl IntoView {
         Some(view! { <Strips song=song at=at session=session choice=shown.choice /> })
     };
     // It outlives the song: with it goes the page's hold on the hall.
-    let key_on = Memo::new(move |_| hall.on());
+    let holds = Memo::new(move |_| hall.holds());
     let now = move || {
-        let on = key_on.try_get().unwrap_or(false);
-        on.then(|| view! { <Now hall=hall session=session /> })
+        let holds = holds.try_get().unwrap_or(false);
+        holds.then(|| view! { <Now hall=hall session=session song=song day=shown.day at=at /> })
     };
     let notes = move || {
         let song = song.try_get().flatten()?;
@@ -471,14 +475,24 @@ fn Bar(shown: Shown) -> impl IntoView {
     }
 }
 
-/// The day's songs in their parts.
+/// The day's songs in their parts, the rehearsal's behind one line.
 #[component]
 fn Songs(shown: Shown) -> impl IntoView {
     let list = move || {
         let day = shown.songs.try_get().flatten()?;
+        let picked = Memo::new({
+            let day = day.clone();
+            move |_| {
+                let file = shown.file.try_get().flatten()?;
+                day.songs.iter().position(|take| take.file == file)
+            }
+        });
         let blocks = show::blocks(&day.songs)
             .into_iter()
             .map(|block| {
+                if block.folds {
+                    return part_key(shown, day.clone(), block, picked).into_any();
+                }
                 let songs = block
                     .songs
                     .iter()
@@ -489,6 +503,7 @@ fn Songs(shown: Shown) -> impl IntoView {
                     <h3 data-testid="part">{block.part}<span>{block.from}</span></h3>
                     {songs}
                 }
+                .into_any()
             })
             .collect_view();
         Some(blocks)
@@ -512,16 +527,66 @@ fn Songs(shown: Shown) -> impl IntoView {
     view! { <nav class="songs" data-testid="songs" node_ref=nav>{list}</nav> }
 }
 
+/// A part that folds: its line, and its songs while it is open.
+fn part_key(
+    shown: Shown,
+    day: Arc<ReviewSongs>,
+    block: show::Block,
+    picked: Memo<Option<usize>>,
+) -> impl IntoView {
+    let (line, from) = (block.line(), block.from.clone());
+    let takes: Vec<ReviewTake> = block
+        .songs
+        .iter()
+        .filter_map(|at| day.songs.get(*at))
+        .cloned()
+        .collect();
+    let folded = Memo::new(move |_| {
+        let open = shown.unfolded.try_get().flatten();
+        block.folded(open, picked.try_get().flatten())
+    });
+    let is_folded = move || folded.try_get() != Some(false);
+    let arrow = move || if is_folded() { " ▸" } else { " ▾" };
+    let turn = move |_| {
+        let _ = shown.unfolded.try_set(folded.try_get_untracked());
+    };
+    let songs = move || {
+        (!is_folded()).then(|| {
+            takes
+                .iter()
+                .map(|take| song_key(shown, day.clone(), take.clone()))
+                .collect_view()
+        })
+    };
+    view! {
+        <button
+            type="button"
+            class="fold"
+            data-testid="fold"
+            aria-expanded=move || (!is_folded()).to_string()
+            on:click=turn
+        >
+            <span>{line}</span>
+            <i>{from}{arrow}</i>
+        </button>
+        {songs}
+    }
+}
+
 fn song_key(shown: Shown, day: Arc<ReviewSongs>, take: ReviewTake) -> impl IntoView {
     let file = take.file.clone();
     let on = move || shown.file.try_with(|open| open.as_ref() == Some(&file)) == Some(true);
     let title = take.song.title();
     let length = show::length(take.len_ms);
+    let from = show::hour(take.clock_s);
     let pick = move |_| shown.open_song(day.clone(), take.clone());
     view! {
         <button type="button" class="song" class:on=on data-testid="song" on:click=pick>
-            <b>{title}</b>
-            <span>{length}</span>
+            <span class="nm">
+                <b>{title}</b>
+                <time data-testid="song-from">{from}</time>
+            </span>
+            <span class="len">{length}</span>
         </button>
     }
 }

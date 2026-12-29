@@ -43,6 +43,12 @@ pub fn day(day: &str) -> String {
     }
 }
 
+/// The weekday alone: `SUN`.
+pub fn weekday(date: &str) -> String {
+    let day = day(date);
+    day.split(' ').next().unwrap_or_default().to_string()
+}
+
 /// A part of the day's list, and when it began.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
@@ -50,11 +56,34 @@ pub struct Block {
     pub from: String,
     /// Its songs' places in the day's list.
     pub songs: Vec<usize>,
+    /// It is one line until somebody opens it: the rehearsal of a day that
+    /// has a service.
+    pub folds: bool,
+}
+
+impl Block {
+    /// The words of a part that folds: `REHEARSAL · 3 SONGS`.
+    pub fn line(&self) -> String {
+        let songs = if self.songs.len() == 1 {
+            "SONG"
+        } else {
+            "SONGS"
+        };
+        format!("{} · {} {songs}", self.part, self.songs.len())
+    }
+
+    /// Whether its songs are away: as somebody left it (`open`), else unless
+    /// the song at `picked` in the day's list is one of them.
+    pub fn folded(&self, open: Option<bool>, picked: Option<usize>) -> bool {
+        let holds = || picked.is_some_and(|picked| self.songs.contains(&picked));
+        self.folds && !open.unwrap_or_else(holds)
+    }
 }
 
 /// The day's list in its parts.
 pub fn blocks(songs: &[ReviewTake]) -> Vec<Block> {
     let mut first = 0;
+    let service = songs.iter().any(|song| song.part == DayPart::Service);
     songs
         .chunk_by(|one, next| one.part == next.part)
         .map(|part| {
@@ -68,6 +97,7 @@ pub fn blocks(songs: &[ReviewTake]) -> Vec<Block> {
                 },
                 from: hour(part[0].clock_s),
                 songs: (from..first).collect(),
+                folds: service && part[0].part == DayPart::Rehearsal,
             }
         })
         .collect()
@@ -228,6 +258,8 @@ mod tests {
         ] {
             assert_eq!(day(date), says, "{date}");
         }
+        assert_eq!(weekday("2026-12-24"), "THU");
+        assert_eq!(weekday("yesterday"), "yesterday");
     }
 
     fn take(part: DayPart, clock_s: u32) -> ReviewTake {
@@ -257,6 +289,7 @@ mod tests {
             part,
             from: from.into(),
             songs: songs.to_vec(),
+            folds: part == "REHEARSAL",
         };
         assert_eq!(
             blocks(&day),
@@ -267,9 +300,32 @@ mod tests {
         );
         assert_eq!(blocks(&[take(Day, 0)]), [block("SONGS", "00:00", &[0])]);
         assert_eq!(blocks(&[]), []);
+        // Before the service there is nothing else to show.
+        assert!(!blocks(&day[..2])[0].folds);
         assert_eq!(first_song(&day).unwrap().clock_s, 36_060);
         assert_eq!(first_song(&day[..2]).unwrap().clock_s, 32_160);
         assert_eq!(first_song(&[]), None);
+    }
+
+    #[test]
+    fn the_rehearsal_is_one_line_until_somebody_opens_it() {
+        let day = [
+            take(Rehearsal, 32_160),
+            take(Rehearsal, 32_400),
+            take(Service, 36_060),
+        ];
+        let [rehearsal, service] = &blocks(&day)[..] else {
+            panic!("two parts");
+        };
+        assert_eq!(rehearsal.line(), "REHEARSAL · 2 SONGS");
+        assert_eq!(blocks(&day[1..])[0].line(), "REHEARSAL · 1 SONG");
+        assert!(rehearsal.folded(None, None) && rehearsal.folded(None, Some(2)));
+        // Its own song is open: that one is seen.
+        assert!(!rehearsal.folded(None, Some(1)));
+        // Somebody's own choice counts more.
+        assert!(!rehearsal.folded(Some(true), Some(2)));
+        assert!(rehearsal.folded(Some(false), Some(1)));
+        assert!(!service.folded(None, None) && !service.folded(Some(false), None));
     }
 
     #[test]

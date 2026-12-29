@@ -40,6 +40,7 @@ fn every_api_route_has_a_role_decision() {
         review::HISTORY,
         review::SOUND,
         review::LOOKS,
+        review::HUSH,
     ] {
         assert_eq!(route_role(path), Some(RouteAccess::EngineerOnly), "{path}");
     }

@@ -807,7 +807,10 @@ fn post_report(kind: Kind, error: Option<&str>) {
         }
     }
     if let Ok(text) = serde_json::to_string(&body) {
-        post(&text);
+        let told = crate::net::tell(REPORT_URL, &text);
+        wasm_bindgen_futures::spawn_local(async move {
+            told.await;
+        });
     }
 }
 
@@ -872,32 +875,6 @@ fn stack_of(value: &wasm_bindgen::JsValue) -> Option<String> {
     js_sys::Reflect::get(value, &"stack".into())
         .ok()
         .and_then(|stack| stack.as_string())
-}
-
-/// POSTs a report (`keepalive`: it survives a reload that follows). The
-/// answer is awaited only so a failed request is no unhandled rejection;
-/// nothing depends on it.
-fn post(body: &str) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let init = web_sys::RequestInit::new();
-    init.set_method("POST");
-    init.set_body(&wasm_bindgen::JsValue::from_str(body));
-    // web-sys 0.3.91's RequestInit has no keepalive setter.
-    let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &true.into());
-    let Ok(headers) = web_sys::Headers::new() else {
-        return;
-    };
-    let _ = headers.set("content-type", "application/json");
-    init.set_headers(&headers);
-    let Ok(request) = web_sys::Request::new_with_str_and_init(REPORT_URL, &init) else {
-        return;
-    };
-    let answer = wasm_bindgen_futures::JsFuture::from(window.fetch_with_request(&request));
-    wasm_bindgen_futures::spawn_local(async move {
-        let _ = answer.await;
-    });
 }
 
 #[cfg(test)]

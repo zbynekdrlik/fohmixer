@@ -95,8 +95,10 @@ exclude_re = [
   # finds the open song in the phone's row and the last move in its list).
   # #344 added edges (an element's box on the viewport, handed to the tested
   # behave::review::show::tapped; review.spec.ts taps a fader's way and its
-  # words, and reads where the song goes on).
-  "fohmixer-ui/src/dom\\.rs.*(replace|in) (now|epoch_now|event_epoch|hidden|wall_now|log|error|set_style|set_attr|remove_attr|viewport|current_element|child|storage|storage_get|storage_set|storage_remove|prevent_on|event_element|computed|meta_content|centre|edges)( |$)",
+  # words, and reads where the song goes on), and session_get and session_set
+  # (a value of this tab; review-hall.spec.ts reloads a page whose last word
+  # was lost, and the next one ends its song).
+  "fohmixer-ui/src/dom\\.rs.*(replace|in) (now|epoch_now|event_epoch|hidden|wall_now|log|error|set_style|set_attr|remove_attr|viewport|current_element|child|storage|storage_get|storage_set|storage_remove|prevent_on|event_element|computed|meta_content|centre|edges|session_get|session_set)( |$)",
   # net.rs: the browser's fetch (get, and get_text and get_blob on it: a
   # Pro-Q 4 card's last picture, #71 PR E; eq.spec.ts reads it after a
   # close), the layout asked for once the hub says that somebody is in
@@ -105,7 +107,10 @@ exclude_re = [
   # put_json and text_of (#344, #346: a PUT of a tested body, the answer's
   # status and text); review.spec.ts reads the choice of the faders back
   # after a reload, lock.spec.ts what the key took and a refusal's words.
-  "fohmixer-ui/src/net\\.rs.*(replace|in) (get|get_text|get_blob|put_json|text_of|fetch_layout|last_reload|reload)( |$)",
+  # tell and posted (#344: a POST that outlives its page, its status into the
+  # tested answers): review-hall.spec.ts pauses and ends a song without the
+  # socket, and tries a lost request again.
+  "fohmixer-ui/src/net\\.rs.*(replace|in) (get|get_text|get_blob|put_json|text_of|fetch_layout|last_reload|reload|tell|posted)( |$)",
   # raf.rs: requestAnimationFrame scheduling around the tested Registry, and
   # a component's registration of its frame function. #51 PR 2c: set_idle
   # (an idle page's pace on or off: a pending timer cleared and a frame
@@ -331,8 +336,10 @@ exclude_re = [
   # #344 added Shown::choose (the tested Choice's open, done and answered, its
   # PUT between them) and Sound::play_from (seek, then toggle unless it plays):
   # review.spec.ts hides faders, reloads and reads them back, and taps lines
-  # of the overview while the song plays and while it stands.
-  "fohmixer-ui/src/pages/review\\.rs.*(replace|in) (Shown::(ask|take|wants|later|come_back|load_days|told_days|open_day|shut|load_songs|open_song|load_song|choose)|song_key|parsed)( |$)",
+  # of the overview while the song plays and while it stands. And part_key
+  # (the tested Block's line and folded, its songs drawn while it is open):
+  # the spec opens the rehearsal with a tap and folds it with another.
+  "fohmixer-ui/src/pages/review\\.rs.*(replace|in) (Shown::(ask|take|wants|later|come_back|load_days|told_days|open_day|shut|load_songs|open_song|load_song|choose)|song_key|part_key|parsed)( |$)",
   "fohmixer-ui/src/pages/review/sound\\.rs.*(replace|in) (Sound::(hear|open|toggle|wake|pause|play|play_from|now|seek|follow|close)|Inner::(plays|place|knows|goes_to_begin|wake|goes)|way_out|trouble)( |$)",
   # components/lock.rs (#346): clock (js_sys::Date's local time into the
   # tested hh_mm) and send (the PUT, its answer into the store's signal or the
@@ -344,9 +351,13 @@ exclude_re = [
   # mixer's store and the tested behave::review::hall::Pa (a clone changed by
   # one of its functions, the ask it gives sent, the player put where the song
   # was in the hall); store/live/hall.rs: the ask onto the socket and whether
-  # the hub's last word says the hall is this page's.
-  # e2e/tests/review-hall.spec.ts drives them.
-  "fohmixer-ui/src/pages/review/hall\\.rs.*(replace|in) Hall::(on|on_now|plays_now|now|press|toggle|seek|play_from|pause|open|told|lost|change)( |$)",
+  # the hub's last word says the hall is this page's. insist and Hall::hush:
+  # a request that a timer repeats until the tested net::answers and
+  # Pa::wants say it is enough; kept and settle: the tested Pa::kept, in the
+  # tab, sent by the program's next page.
+  # e2e/tests/review-hall.spec.ts drives them: a pause and an end with every
+  # second request lost, a reload, a page that is left and one that slept.
+  "fohmixer-ui/src/pages/review/hall\\.rs.*(replace|in) (Hall::(on|on_now|holds|plays_now|now|press|toggle|seek|play_from|pause|open|leave|hush|told|lost|seen|change)|insist|kept|settle)( |$)",
   "fohmixer-ui/src/store/live/hall\\.rs.*(replace|in) LiveStore::(ask_hall|holds_hall)( |$)",
   "fohmixer-ui/src/pages/review/notes\\.rs.*(replace|in) cause( |$)",
   "fohmixer-ui/src/store/live/review\\.rs.*(replace|in) LiveStore::(stood|painted|sounded)( |$)",

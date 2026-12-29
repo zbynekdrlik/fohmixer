@@ -59,4 +59,7 @@ pub fn main() {
 
     // Every control's use goes to the hub (#291).
     usage::install();
+
+    // A recording that this tab left playing in the hall ends (#344).
+    pages::review::hall::settle();
 }

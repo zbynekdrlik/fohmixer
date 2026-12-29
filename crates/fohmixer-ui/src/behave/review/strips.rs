@@ -5,11 +5,14 @@ use std::collections::BTreeMap;
 
 use fohmixer_proto::colors::ColorsDoc;
 use fohmixer_proto::layout::{Anchor, Binding, Strip};
-use fohmixer_proto::review::history::{History, Track, Values};
+use fohmixer_proto::review::history::{History, Strip as HistoryStrip, Track, Values};
 use fohmixer_proto::review::reads::{ReviewLook, ReviewLooks};
+use fohmixer_proto::sectors::StripRef;
 use fohmixer_proto::volume::value2db;
 use serde_json::Value;
 
+use super::show::weekday;
+use crate::behave::db_text::db_text;
 use crate::binding::sectors::detail_ref;
 use crate::store::Slot;
 
@@ -86,6 +89,30 @@ pub fn volume_slot(values: &Values, t: u64) -> Slot {
 /// A strip's mute at `t`.
 pub fn mute_slot(values: &Values, t: u64) -> Slot {
     slot(&values.mute, t, |mute| (Value::from(mute), None))
+}
+
+/// Where a fader stood in the recording, beside the live one (#344).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stood {
+    /// Live's volume, 0 to 1.
+    pub volume: f64,
+    /// The day and the dB, `SUN 0.0`, or `SUN MUTED`.
+    pub text: String,
+}
+
+/// Where the strip `of` stood at `t` of a recording of `day` (`2026-12-27`);
+/// none: the recording has no such strip, or not yet.
+pub fn stood(history: &History, of: &StripRef, day: &str, t: u64) -> Option<Stood> {
+    let same = |strip: &&HistoryStrip| strip.instance == of.instance && strip.label == of.label;
+    let values = &history.strips.iter().find(same)?.values;
+    let volume = values.volume.held(t)?;
+    let level = if values.mute.held(t) == Some(true) {
+        "MUTED".to_string()
+    } else {
+        db_text(&live_db(volume))?.text
+    };
+    let text = format!("{} {level}", weekday(day));
+    Some(Stood { volume, text })
 }
 
 /// The value at `t`; one whose Live went away is the last one, stale; none
@@ -227,6 +254,35 @@ mod tests {
         let late = &history.strips[1].values;
         assert_eq!(volume_slot(late, 949), Slot::Pending);
         assert_eq!(volume_slot(late, 950), level(0.0, "-inf dB", 950.0));
+    }
+
+    #[test]
+    fn a_fader_of_that_day_is_told_with_its_day() {
+        let mute = json!({"t": 700, "c": [{"strip": 1, "p": "mute", "v": true, "by": "live"}]});
+        let gone = json!({"t": 900, "c": [
+            {"strip": 1, "p": "volume", "v": null, "by": "live"},
+            {"strip": 1, "p": "mute", "v": false, "by": "live"}]});
+        let history = history(
+            &[("VOX", 0.85), ("PA", 0.85)],
+            &[volume(500, 1, 0.6, "page 1"), mute, gone],
+        );
+        let of = |instance: &str, label: &str| StripRef {
+            instance: instance.into(),
+            label: label.into(),
+        };
+        let at = |t| stood(&history, &of("band", "PA"), "2026-12-27", t);
+        let says = |volume, text: &str| {
+            let text = text.into();
+            Some(Stood { volume, text })
+        };
+        assert_eq!(at(499), says(0.85, "SUN 0.0"));
+        assert_eq!(at(500), says(0.6, "SUN −10.0"));
+        assert_eq!(at(700), says(0.6, "SUN MUTED"));
+        // Its Live went away: where it stood last.
+        assert_eq!(at(900), says(0.6, "SUN −10.0"));
+        for other in [of("master", "PA"), of("band", "GONE")] {
+            assert_eq!(stood(&history, &other, "2026-12-27", 0), None);
+        }
     }
 
     #[test]

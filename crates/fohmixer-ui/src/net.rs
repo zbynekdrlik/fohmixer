@@ -202,6 +202,39 @@ pub async fn put_json(url: &str, body: &str) -> Result<(u16, String), String> {
     text_of(&response).await
 }
 
+/// Whether the hub took what it was told, or refused it for good. It did not
+/// while it is broken, and a login that is over may be there again.
+fn answers(status: u16) -> bool {
+    status < 500 && status != 401
+}
+
+/// POSTs `body`, a JSON text, right now: `keepalive`, so it arrives also
+/// from a page that is being left or reloaded. Await what it gives, or a
+/// failed request is an unhandled rejection: whether the hub [`answers`].
+pub fn tell(url: &str, body: &str) -> impl Future<Output = bool> + use<> {
+    let answer = posted(url, body).map(wasm_bindgen_futures::JsFuture::from);
+    async move {
+        let Some(answer) = answer else { return false };
+        let response = answer.await.ok();
+        let response = response.and_then(|response| response.dyn_into::<web_sys::Response>().ok());
+        response.is_some_and(|response| answers(response.status()))
+    }
+}
+
+fn posted(url: &str, body: &str) -> Option<js_sys::Promise> {
+    let window = web_sys::window()?;
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_body(&wasm_bindgen::JsValue::from_str(body));
+    // web-sys 0.3.91's RequestInit has no keepalive setter.
+    let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &true.into());
+    let headers = web_sys::Headers::new().ok()?;
+    let _ = headers.set("content-type", "application/json");
+    init.set_headers(&headers);
+    let request = web_sys::Request::new_with_str_and_init(url, &init).ok()?;
+    Some(window.fetch_with_request(&request))
+}
+
 /// A GET of a binary answer (a Pro-Q 4 card's last picture, #71 PR E): its
 /// status and, for a 200, its body as a blob; the error of a request that
 /// never got an answer.
@@ -237,6 +270,21 @@ pub fn reload(now: f64, why: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_broken_hub_and_one_that_knows_nobody_did_not_answer() {
+        for (status, is) in [
+            (204, true),
+            (400, true),
+            (401, false),
+            (403, true),
+            (499, true),
+            (500, false),
+            (502, false),
+        ] {
+            assert_eq!(answers(status), is, "{status}");
+        }
+    }
 
     #[test]
     fn reconnects_start_at_half_a_second_and_stay_under_two() {

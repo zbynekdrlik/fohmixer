@@ -58,6 +58,8 @@ struct Rig {
     _band: Script,
     master: Script,
     dir: tempfile::TempDir,
+    /// The number of what the pages asked last.
+    n: u64,
     _told: tokio::sync::watch::Receiver<Happening>,
     _heard: UnboundedReceiver<crate::review::Heard>,
 }
@@ -99,6 +101,7 @@ fn rig_with(hall: Option<&str>) -> Rig {
         _band,
         master,
         dir,
+        n: 0,
         _told,
         _heard,
     }
@@ -135,10 +138,26 @@ impl Rig {
             .handle(RouterMsg::Hall(HallMsg::Ask { client, ask }));
     }
 
+    /// Its number: every page's own, higher than all before.
+    fn number(&mut self, client: ClientId) -> u64 {
+        self.n += 1;
+        (client << 20) + self.n
+    }
+
+    fn pause(&mut self, client: ClientId) {
+        let n = self.number(client);
+        self.ask(client, HallAsk::Pause { n });
+    }
+
     fn open(&mut self, client: ClientId, at_ms: u64) {
-        let file = NAME.to_string();
-        let play = true;
-        self.ask(client, HallAsk::Open { file, at_ms, play });
+        let open = HallAsk::Open {
+            n: self.number(client),
+            asked_ms: i64::MAX,
+            file: NAME.into(),
+            at_ms,
+            play: true,
+        };
+        self.ask(client, open);
     }
 
     /// The hall's next own message, handed to the router; one that never
@@ -361,17 +380,24 @@ async fn a_song_is_played_and_every_page_is_told() {
 async fn a_pause_and_a_jump_are_lives_own() {
     let (mut rig, page, _other) = Rig::playing().await;
     told(&page);
-    rig.ask(PAGE, HallAsk::Pause);
+    rig.pause(PAGE);
     rig.answers(&track().pause(), vec![ok(json!(null))]).await;
     assert_eq!(told(&page).last().unwrap().phase, HallPhase::Paused);
     assert_eq!(rig.step("paused").len(), 1);
     rig.ask(PAGE, HallAsk::Place { at_ms: 200 });
     rig.no_call();
-    rig.ask(PAGE, HallAsk::Play);
+    let n = rig.number(PAGE);
+    rig.ask(
+        PAGE,
+        HallAsk::Play {
+            n,
+            asked_ms: i64::MAX,
+        },
+    );
     rig.answers(&track().fire(200), fired(true)).await;
     assert_eq!(told(&page).last().unwrap().phase, HallPhase::Playing);
     // A pause that Live refuses ends all of it.
-    rig.ask(PAGE, HallAsk::Pause);
+    rig.pause(PAGE);
     rig.answers(&track().pause(), vec![no("e")]).await;
     assert_eq!(why(&page), Some(HallWhy::Refused));
 }
@@ -379,7 +405,7 @@ async fn a_pause_and_a_jump_are_lives_own() {
 #[tokio::test]
 async fn a_page_that_says_it_is_there_keeps_the_hall() {
     let (mut rig, page, _other) = Rig::playing().await;
-    rig.ask(PAGE, HallAsk::Pause);
+    rig.pause(PAGE);
     rig.answers(&track().pause(), vec![ok(json!(null))]).await;
     told(&page);
     for _ in 0..3 {
@@ -458,23 +484,45 @@ async fn each_end_stops_the_sound_and_tells_its_page_why() {
         if wanted != HallWhy::Taken {
             let ended = rig.step("ended");
             assert_eq!(ended[0]["client"], PAGE);
-            assert_eq!(rig.router.hall_status(), Some(HallState::default()));
+            assert_eq!(rig.router.hall_status().unwrap().phase, HallPhase::Off);
         }
     }
 }
 
 #[tokio::test]
-async fn a_page_that_closes_its_socket_leaves_a_silent_hall() {
+async fn a_page_that_stays_away_leaves_a_silent_hall() {
     let (mut rig, _page, other) = Rig::playing().await;
     rig.router.handle(RouterMsg::Detach { client: OTHER });
     rig.no_call();
     let other_again = attach(&mut rig.router, OTHER);
     assert_eq!(told(&other).len(), 4, "a page that went is told no more");
-    told(&other_again);
+    assert_eq!(told(&other_again)[0].hold, Some((PAGE << 20) + 1));
     rig.router.handle(RouterMsg::Detach { client: PAGE });
+    rig.no_call();
+    rig.router.started -= Duration::from_secs(2);
+    rig.router.handle(RouterMsg::Tick);
     rig.next(&track().sweep());
     assert_eq!(told(&other_again)[0].phase, HallPhase::Off);
     assert_eq!(rig.step("ended")[0]["why"], "gone");
+}
+
+#[tokio::test]
+async fn what_a_page_said_of_itself_goes_with_its_socket() {
+    let mut rig = Rig::ready().await;
+    attach(&mut rig.router, PAGE);
+    let hidden = HallMsg::Seen {
+        client: PAGE,
+        hidden: true,
+    };
+    rig.router.handle(RouterMsg::Hall(hidden));
+    rig.router.handle(RouterMsg::Detach { client: PAGE });
+    // The next one of that number is looked at, and has to be heard.
+    let page = attach(&mut rig.router, PAGE);
+    rig.open(PAGE, 500);
+    assert_eq!(told(&page).last().unwrap().phase, HallPhase::Loading);
+    rig.router.started -= Duration::from_secs(2);
+    rig.router.handle(RouterMsg::Tick);
+    assert_eq!(told(&page)[0].phase, HallPhase::Off);
 }
 
 #[tokio::test]
@@ -493,12 +541,14 @@ async fn what_live_or_the_disk_refuses_ends_it_with_its_reason() {
     // No recording of that name.
     let mut rig = Rig::ready().await;
     let page = attach(&mut rig.router, PAGE);
-    let open = |file: &str| HallAsk::Open {
-        file: file.into(),
+    let none = HallAsk::Open {
+        n: rig.number(PAGE),
+        asked_ms: i64::MAX,
+        file: "song-2026-12-27-090000000".into(),
         at_ms: 0,
         play: true,
     };
-    rig.ask(PAGE, open("song-2026-12-27-090000000"));
+    rig.ask(PAGE, none);
     rig.turn().await;
     assert_eq!(why(&page), Some(HallWhy::File));
     let error = rig.step("made")[0]["error"].as_str().unwrap().to_string();

@@ -20,6 +20,7 @@ import {
   ready,
   runCheck,
   selectPage,
+  setHidden,
   strip,
   track,
   until,
@@ -89,20 +90,6 @@ test.describe("Solo buttons", () => {
 
 test.describe("The merged STAGE button (#104, D18)", () => {
   const mics = track("Mics Stage #");
-  /** The page hidden or shown, as an iPad's lock or app switch does (deck.spec's `setHidden`). */
-  async function setHidden(page: Page, hidden: boolean) {
-    await page.evaluate((on) => {
-      const doc = document as any;
-      if (on) {
-        Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
-        Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
-      } else {
-        delete doc.hidden;
-        delete doc.visibilityState;
-      }
-      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
-    }, hidden);
-  }
 
   test.afterEach(async () => {
     live.setHub("stage_aut", false);

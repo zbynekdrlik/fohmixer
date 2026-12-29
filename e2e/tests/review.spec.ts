@@ -293,7 +293,7 @@ test.describe("The way to the recordings", () => {
     await songOpen(page);
     const asked = new Set<string>();
     page.on("request", (r) => asked.add(`${r.method()} ${new URL(r.url()).pathname}`));
-    await page.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
+    await page.getByTestId("song").filter({ hasText: "118 River Song" }).click();
     await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
     await songOpen(page);
     await page.getByTestId("play").click();
@@ -331,18 +331,26 @@ test.describe("The recordings' page", () => {
     await page.goto("/review");
     await typePin(page, PIN);
     await expect(page.getByTestId("day")).toHaveText(dayText(days[0]));
-    await expect(page.getByTestId("part")).toHaveText(["REHEARSAL08:56", "SERVICE10:01"]);
+    // The service's songs with the time each began; the rehearsal is one line.
     // The take of 12 s is kept, and not in the list.
-    await expect(page.getByTestId("song")).toHaveText([
-      "031 Morning Light3:19",
-      "118 River Song3:28",
-      "072 Open Sky4:16",
-      "031 Morning Light3:20",
-      "118 River Song3:37",
-      "072 Open Sky4:17",
-      "205 Quiet Water4:17",
-      "144 New Day3:02",
-    ]);
+    const service = [
+      "031 Morning Light10:013:20",
+      "118 River Song10:043:37",
+      "072 Open Sky10:084:17",
+      "205 Quiet Water10:124:17",
+      "144 New Day10:173:02",
+    ];
+    const songs = page.getByTestId("song");
+    const fold = page.getByTestId("fold");
+    await expect(page.getByTestId("part")).toHaveText(["SERVICE10:01"]);
+    await expect(fold).toHaveText("REHEARSAL · 3 SONGS08:56 ▸");
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect(songs).toHaveText(service);
+    await fold.click();
+    await expect(fold).toHaveText("REHEARSAL · 3 SONGS08:56 ▾");
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    const rehearsal = ["031 Morning Light08:563:19", "118 River Song09:013:28", "072 Open Sky09:054:16"];
+    await expect(songs).toHaveText([...rehearsal, ...service]);
     // The service's first song is open.
     await expect(page.getByTestId("song-title")).toHaveText("031 Morning Light");
     await expect(page.getByTestId("wall")).toHaveText("Band mix to the PA · 10:01:02");
@@ -351,14 +359,32 @@ test.describe("The recordings' page", () => {
     await expect(page.getByTestId("day-newer")).toBeDisabled();
     await page.getByTestId("day-older").click();
     await expect(page.getByTestId("day")).toHaveText(dayText(days[1]));
-    await expect(page.getByTestId("song")).toHaveText(["072 Open Sky0:40"]);
+    await expect(songs).toHaveText(["072 Open Sky18:300:40"]);
     await expect(page.getByTestId("part")).toHaveText(["SONGS18:30"]);
+    await expect(fold).toHaveCount(0);
     await expect(page.getByTestId("day-older")).toBeDisabled();
     await page.getByTestId("day-newer").click();
-    await expect(page.getByTestId("song")).toHaveCount(8);
+    await expect(songs, "folded again on another day").toHaveCount(5);
     // One whose sound has a gap says so.
     await page.getByTestId("song").filter({ hasText: "205 Quiet Water" }).click();
     await expect(page.getByTestId("missing")).toHaveText("1.0 s of sound missing");
+  });
+
+  test("the rehearsal opens with a tap, folds with another, and its songs play", async ({ page }) => {
+    await page.goto("/review");
+    await typePin(page, PIN);
+    await songOpen(page);
+    const songs = page.getByTestId("song");
+    const fold = page.getByTestId("fold");
+    await fold.click();
+    await songs.nth(1).click();
+    await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
+    await expect(page.getByTestId("wall")).toHaveText(/^Band mix to the PA · 09:0/);
+    await expect(songs).toHaveCount(8);
+    await fold.click();
+    await expect(songs).toHaveCount(5);
+    await expect(page.getByTestId("song-title"), "the song stays open").toHaveText("118 River Song");
+    await expect(page.locator(".song.on")).toHaveCount(0);
   });
 
   test("shows what stood at the moment that plays", async ({ page }) => {
@@ -524,9 +550,9 @@ test.describe("The recordings' page", () => {
     await page.getByTestId("play").click();
     await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
     const songs = page.getByTestId("song");
-    await songs.nth(5).click();
-    await songs.nth(7).click();
-    await songs.nth(7).click();
+    await songs.nth(2).click();
+    await songs.nth(4).click();
+    await songs.nth(4).click();
     await expect(page.getByTestId("song-title")).toHaveText("144 New Day");
     await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
     await expect.poll(() => timeOf(page)).toBeGreaterThan(0);
@@ -539,7 +565,7 @@ test.describe("The recordings' page", () => {
     await page.mouse.down();
     await page.mouse.move(x + 60, y, { steps: 3 });
     await expect.poll(() => timeOf(page)).toBeGreaterThan(100);
-    await page.getByTestId("song").nth(7).dispatchEvent("click");
+    await page.getByTestId("song").nth(4).dispatchEvent("click");
     await expect(page.getByTestId("song-title")).toHaveText("144 New Day");
     await expect(page.getByTestId("time")).toHaveText("0:00");
     await page.mouse.up();
@@ -556,7 +582,7 @@ test.describe("The recordings' page", () => {
     await page.route("**/api/review/songs*", slow);
     await page.getByTestId("day-older").click();
     await page.getByTestId("day-newer").click();
-    await expect(songs).toHaveCount(8);
+    await expect(songs).toHaveCount(5);
     await songs.nth(2).click();
     await expect(page.getByTestId("song-title")).toHaveText("072 Open Sky");
     await page.waitForTimeout(900);
@@ -572,7 +598,7 @@ test.describe("The recordings' page", () => {
     await expect(page.getByTestId("day")).toHaveText("—");
     await page.unroute("**/api/review/days");
     await seenAgain(page);
-    await expect(page.getByTestId("song")).toHaveCount(8);
+    await expect(page.getByTestId("song")).toHaveCount(5);
     await songOpen(page);
     await expect(page.getByTestId("review-note")).toHaveCount(0);
   });
@@ -674,7 +700,7 @@ test.describe("The recordings' page", () => {
       await expect(db(page, "VOX 2")).toHaveText("−8.0");
       await expect(who(page, "REVERB")).toHaveText("RULE");
       // Another song, and another page.
-      await page.getByTestId("song").nth(7).click();
+      await page.getByTestId("song").nth(4).click();
       await expect(page.getByTestId("song-title")).toHaveText("144 New Day");
       await expect(strips(page)).toHaveCount(8);
       const other = await context.newPage();
@@ -682,7 +708,7 @@ test.describe("The recordings' page", () => {
       await expect(strips(other)).toHaveCount(8);
       expect(await labels(other)).toEqual(without("BAND", "PA"));
       // One that comes back stands where the song is.
-      await other.getByTestId("song").filter({ hasText: "118 River Song" }).nth(1).click();
+      await other.getByTestId("song").filter({ hasText: "118 River Song" }).click();
       await expect(other.getByTestId("song-title")).toHaveText("118 River Song");
       await expect(strips(other)).toHaveCount(8);
       await seek(other, 64);
@@ -787,7 +813,7 @@ test.describe("The recordings' page", () => {
       await page.waitForTimeout(2500);
       expect(asked).toBe(1);
       await page.unroute("**/api/review/history*");
-      await page.getByTestId("song").nth(4).click();
+      await page.getByTestId("song").nth(1).click();
       await expect(page.getByTestId("song-title")).toHaveText("118 River Song");
       await expect(page.getByTestId("review-note")).toHaveCount(0);
     });
@@ -797,7 +823,7 @@ test.describe("The recordings' page", () => {
       await page.goto("/review");
       await typePin(page, PIN);
       await expect(page.getByTestId("review-note")).toHaveText("The hub does not answer, asking again");
-      await expect(page.getByTestId("song")).toHaveCount(8);
+      await expect(page.getByTestId("song")).toHaveCount(5);
       await expect(page.getByTestId("review-note")).toHaveCount(0);
     });
   });
