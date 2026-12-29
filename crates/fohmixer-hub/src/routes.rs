@@ -11,12 +11,13 @@
 //! everyone; an MBC login gets 403 `ROLE` on an engineer-only route, and
 //! its layout and status hold only the Live set `mbc`.
 
+use std::borrow::Cow;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    extract::{DefaultBodyLimit, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -430,23 +431,35 @@ async fn serve_index(State(hub): State<Hub>) -> Response {
     serve_page(&hub.policy_rev)
 }
 
-async fn serve_spa_route(State(hub): State<Hub>, Path(path): Path<String>) -> Response {
-    if path.contains('.') {
-        serve_embedded_file(&path)
+/// A file goes out by the shared crate (#361, `wstack-page`): its kind, how
+/// long a browser keeps it, its `ETag`, and the loader the page names.
+async fn serve_spa_route(State(hub): State<Hub>, request: Request) -> Response {
+    if request.uri().path().contains('.') {
+        wstack_page::answer(embedded, &request).unwrap_or_else(|| not_found(request.uri().path()))
     } else {
         serve_page(&hub.policy_rev)
     }
 }
 
+fn embedded(name: &str) -> Option<Cow<'static, [u8]>> {
+    <Assets as RustEmbed>::get(name).map(|file| file.data)
+}
+
 /// The page: `index.html` with the revision of the page policy it is
-/// served with (#90, [`with_policy`]).
+/// served with (#90, [`with_policy`]). Without an `ETag`: the crate's would be
+/// that of the file, so after a change of the policy the browser would keep
+/// the page with the old revision, and that page would reload for ever.
 fn serve_page(policy_rev: &str) -> Response {
     const INDEX: &str = "index.html";
-    match <Assets as RustEmbed>::get(INDEX) {
-        Some(file) => {
-            let page = with_policy(&String::from_utf8_lossy(&file.data), policy_rev);
-            file_response(INDEX, page.into_bytes())
-        }
+    match embedded(INDEX) {
+        Some(file) => (
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            with_policy(&String::from_utf8_lossy(&file), policy_rev),
+        )
+            .into_response(),
         None => not_found(INDEX),
     }
 }
@@ -467,25 +480,6 @@ pub fn with_policy(page: &str, policy_rev: &str) -> String {
     }
 }
 
-/// Whether a file name carries a content hash (12 or more contiguous hex
-/// characters, as Trunk names the app's JS and WASM). Content-hashed files are
-/// safe to cache for good; anything else must be revalidated.
-fn has_content_hash(path: &str) -> bool {
-    let filename = path.rsplit('/').next().unwrap_or(path);
-    filename
-        .as_bytes()
-        .windows(12)
-        .any(|w| w.iter().all(u8::is_ascii_hexdigit))
-}
-
-/// One embedded file with its MIME type and cache policy, or 404.
-fn serve_embedded_file(path: &str) -> Response {
-    match <Assets as RustEmbed>::get(path) {
-        Some(file) => file_response(path, file.data.into_owned()),
-        None => not_found(path),
-    }
-}
-
 /// The 404 of a static file.
 fn not_found(path: &str) -> Response {
     tracing::debug!(path, "static file not found");
@@ -493,24 +487,6 @@ fn not_found(path: &str) -> Response {
         .status(StatusCode::NOT_FOUND)
         .body(Body::from("Not found"))
         .expect("a static 404 response is valid")
-}
-
-/// The answer of a static file at `path` with its MIME type and cache policy.
-fn file_response(path: &str, body: Vec<u8>) -> Response {
-    let mime = mime_guess::from_path(path)
-        .first_or_octet_stream()
-        .to_string();
-    let cache_control = if has_content_hash(path) {
-        "public, max-age=31536000, immutable"
-    } else {
-        "no-cache, must-revalidate"
-    };
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::CACHE_CONTROL, cache_control)
-        .body(Body::from(body))
-        .expect("an embedded file response is valid")
 }
 
 #[cfg(test)]
@@ -623,10 +599,7 @@ mod tests {
         let response = get_path("/").await;
         assert_eq!(response.status(), StatusCode::OK);
         assert!(header_of(&response, "content-type").starts_with("text/html"));
-        assert_eq!(
-            header_of(&response, "cache-control"),
-            "no-cache, must-revalidate"
-        );
+        assert_eq!(header_of(&response, "cache-control"), "no-cache");
         let index = <Assets as RustEmbed>::get("index.html").expect("dist/index.html");
         // With the policy's revision of a hub without [ableset] in it (#90;
         // the native builds' placeholder has no head, `with_policy` has its
@@ -684,8 +657,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_file_is_asked_for_again_and_comes_only_when_it_changed() {
+        // #361: the crate's own loader, which every build of the page has.
+        let response = get_path("/wstack-load.js").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(header_of(&response, "content-type").starts_with("text/javascript"));
+        assert_eq!(header_of(&response, "cache-control"), "no-cache");
+        let mark = header_of(&response, "etag").to_string();
+        assert!(!body_bytes(response).await.is_empty());
+        let ask = |mark: &str| {
+            Request::get("/wstack-load.js")
+                .header(header::IF_NONE_MATCH, mark)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let same = send(ask(&mark)).await;
+        assert_eq!(same.status(), StatusCode::NOT_MODIFIED);
+        assert!(body_bytes(same).await.is_empty());
+        assert_eq!(send(ask("\"other\"")).await.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_page_always_comes_whole() {
+        // #361: its policy's revision is written in at each answer. A browser
+        // told "still the same" would keep an old one and reload for ever.
+        for path in ["/", "/foo"] {
+            let response = get_path(path).await;
+            assert!(response.headers().get(header::ETAG).is_none(), "{path}");
+            let any = Request::get(path).header(header::IF_NONE_MATCH, "*");
+            let again = send(any.body(Body::empty()).unwrap()).await;
+            assert_eq!(again.status(), StatusCode::OK, "{path}");
+            assert!(!body_bytes(again).await.is_empty(), "{path}");
+        }
+    }
+
+    #[tokio::test]
     async fn every_response_carries_the_security_headers() {
-        for path in ["/", "/api/version", "/missing.js"] {
+        for path in ["/", "/api/version", "/missing.js", "/wstack-load.js"] {
             let response = get_path(path).await;
             assert_eq!(header_of(&response, "x-frame-options"), "DENY", "{path}");
             assert_eq!(
@@ -1321,27 +1329,5 @@ mod tests {
             "{body}"
         );
         hub.stop();
-    }
-
-    #[test]
-    fn content_hash_detection_hashed_files() {
-        assert!(has_content_hash("fohmixer-ui-2b1f3c4d5e6f7a8b.js"));
-        assert!(has_content_hash("fohmixer-ui-2b1f3c4d5e6f7a8b_bg.wasm"));
-        assert!(has_content_hash("0123456789ab"));
-    }
-
-    #[test]
-    fn content_hash_detection_unhashed_files() {
-        assert!(!has_content_hash("index.html"));
-        assert!(!has_content_hash("manifest.json"));
-        assert!(!has_content_hash("icon-192.png"));
-        assert!(!has_content_hash("0123456789a"));
-        assert!(!has_content_hash("0123456789a-bcdef"));
-    }
-
-    #[test]
-    fn content_hash_detection_looks_at_the_file_name_only() {
-        assert!(has_content_hash("icons/0123456789abcdef.png"));
-        assert!(!has_content_hash("0123456789abcdef/icon.png"));
     }
 }

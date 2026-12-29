@@ -372,9 +372,10 @@ jobs:
           test -f crates/fohmixer-ui/dist/manifest.json
           test -f crates/fohmixer-ui/dist/icons/icon-192.png
           test -f crates/fohmixer-ui/dist/icons/icon-512.png
-          # The app loader is ours (Trunk.toml pattern_script): every
-          # placeholder filled in, and not Trunk's default top-level init.
-          grep -q 'WebAssembly.compileStreaming' crates/fohmixer-ui/dist/index.html
+          # The app loader is the shared crate's (Trunk.toml pattern_script,
+          # #361): it is told the bindings and the module, every placeholder
+          # filled in, and is not Trunk's default top-level init.
+          grep -qE 'src="/wstack-load\.js" data-js="/fohmixer-ui-[0-9a-f]+\.js" data-wasm="/fohmixer-ui-[0-9a-f]+_bg\.wasm"' crates/fohmixer-ui/dist/index.html
           if grep -qE '\{(base|js|wasm)\}' crates/fohmixer-ui/dist/index.html; then
             echo "::error::dist/index.html has an unfilled loader placeholder"
             exit 1

@@ -338,10 +338,31 @@ fn what_the_player_says_is_shown() {
         (Player::Fault, "fault"),
         (Player::Sounds, "listening"),
     ] {
-        l.packet(player);
+        assert_eq!(l.packet(player), []);
         assert_eq!(state_name(l.phase()), name);
         assert!(l.is_on(), "{name}: a tap ends it");
     }
+}
+
+#[test]
+fn a_browser_that_never_plays_ends_it_and_names_the_track() {
+    // #361: it said that it plays Opus, tried, and never could.
+    let mut l = Listen::default();
+    tap_on(&mut l, "Vox 1");
+    l.opened();
+    // What still comes for the track before says nothing of this one.
+    assert_eq!(l.packet(Player::Never), []);
+    assert!(l.is_on());
+    say(&mut l, AudioState::Listening, "Vox 1");
+    assert_eq!(l.packet(Player::Never), END);
+    assert!(!l.is_on());
+    assert_eq!(l.want(), None);
+    assert_eq!(
+        (state_name(l.phase()), l.label()),
+        ("no_decoder", Some("VOX 1"))
+    );
+    assert_eq!(l.packet(Player::Never), [], "once");
+    assert_eq!(l.closed(), [], "and it is not opened again");
 }
 
 #[test]
@@ -535,6 +556,11 @@ fn the_foot_says_what_is_heard_or_why_not() {
             Phase::NotSecure,
             "no_decoder",
             Some("no sound on a page without https"),
+        ),
+        (
+            Phase::NotPlayable,
+            "no_decoder",
+            Some("VOX 1: this browser cannot play it"),
         ),
         (
             Phase::NoServer,

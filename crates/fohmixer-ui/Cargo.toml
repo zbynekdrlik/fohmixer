@@ -15,11 +15,11 @@ crate-type = ["cdylib", "rlib"]
 fohmixer-proto = { path = "../fohmixer-proto", default-features = false }
 
 # The login (#321): logs in and out, asks who is in
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.16.0", features = ["page"] }
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.16.0", features = ["page"] }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0", features = ["page"] }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0", features = ["page"] }
 
 # Listen (#210): the player in the browser and when it connects (#325)
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.16.0", features = ["play"] }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0", features = ["play"] }
 
 # Leptos with CSR (client-side rendering)
 leptos = { version = "0.8.23", features = ["csr"] }
