@@ -320,6 +320,45 @@ fn a_song_plays_from_its_place_until_something_ends_it() {
     });
 }
 
+/// The page says that it is hidden, or seen again (#51).
+async fn hidden(page: &mut Client, on: bool) {
+    let meter_ms = on.then_some(0);
+    page.send(&ClientMsg::Idle { on, meter_ms }).await;
+}
+
+#[test]
+fn a_song_whose_page_is_hidden_plays_on() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let rig = Rig::start().await;
+        let mut page = rig.hub.client().await;
+        tokio::time::sleep(Duration::from_millis(8_300)).await;
+        ask(&mut page, open(SONG, 10_000)).await;
+        sounds(&mut page).await;
+
+        // A browser lets a hidden page's timers run once a minute only.
+        hidden(&mut page, true).await;
+        tokio::time::sleep(Duration::from_millis(3_000)).await;
+        let status = rig.hub.status().await.hall.unwrap();
+        assert_eq!(status.phase, HallPhase::Playing);
+
+        // A locked iPad loses its socket too.
+        page.close().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let status = rig.hub.status().await.hall.unwrap();
+        assert_eq!(status.phase, HallPhase::Playing);
+        assert!((13_000..20_000).contains(&status.at_ms), "{status:?}");
+
+        // Any page can end it: it takes the hall and gives it back.
+        let mut other = rig.hub.client().await;
+        ask(&mut other, open(SONG, 0)).await;
+        sounds(&mut other).await;
+        ask(&mut other, HallAsk::Off).await;
+        rig.silent(&mut other).await;
+        rig.stop().await;
+    });
+}
+
 #[test]
 fn a_hall_in_use_starts_nothing() {
     let _serial = serial();
