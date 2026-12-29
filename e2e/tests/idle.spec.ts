@@ -3,6 +3,7 @@ import { test, expect } from "./support/fixtures";
 import {
   HUB_SOCKET,
   LiveClient,
+  setHidden,
   type PointerStep,
   dispatchPointer,
   hubEvents,
@@ -96,24 +97,6 @@ const meterAt = (link: Link, from: number) =>
 /** When the first value of Hand2's volume from `from` on reached the page. */
 const volumeAt = (link: Link, from: number) =>
   link.received.find((f) => f.at >= from && items(f.msg).some((i) => i.sub.startsWith(`${VOLUME_KEY}|`)))?.at;
-
-/**
- * The page hidden (`document.hidden`, `visibilityState`) or shown again, with
- * the `visibilitychange` a browser fires on the document (as deck.spec.ts).
- */
-async function setHidden(page: Page, hidden: boolean) {
-  await page.evaluate((on) => {
-    const doc = document as any;
-    if (on) {
-      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
-      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
-    } else {
-      delete doc.hidden;
-      delete doc.visibilityState;
-    }
-    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
-  }, hidden);
-}
 
 /**
  * Watches the dropout counter in the page every animation frame (a

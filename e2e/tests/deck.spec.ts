@@ -19,6 +19,7 @@ import {
   selectPage,
   servedLayout,
   login,
+  setHidden,
   until,
   fixtureLayout,
 } from "./support/live";
@@ -126,25 +127,6 @@ async function downAndRead(key: Locator, pointerId: number, primary: boolean, af
     },
     { clientX: x, clientY: y, id: pointerId, isPrimary: primary, waitDropout: afterDropout },
   );
-}
-
-/**
- * The page hidden (`document.hidden`, `visibilityState`) or shown again, with
- * the `visibilitychange` a browser fires: it bubbles to the window, where the
- * deck listens.
- */
-async function setHidden(page: Page, hidden: boolean) {
-  await page.evaluate((on) => {
-    const doc = document as any;
-    if (on) {
-      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
-      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
-    } else {
-      delete doc.hidden;
-      delete doc.visibilityState;
-    }
-    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
-  }, hidden);
 }
 
 /**

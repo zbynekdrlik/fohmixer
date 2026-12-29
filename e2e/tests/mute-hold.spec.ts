@@ -15,6 +15,7 @@ import {
   ready,
   runCheck,
   selectPage,
+  setHidden,
   strip,
   track,
   until,
@@ -61,21 +62,6 @@ async function muteSteps(since: number, ok: (steps: string[]) => boolean): Promi
     "the mute's steps uploaded",
     15_000,
   );
-}
-
-/** The page hidden or shown, as an iPad's lock or app switch does (deck.spec's `setHidden`). */
-async function setHidden(page: Page, hidden: boolean) {
-  await page.evaluate((on) => {
-    const doc = document as any;
-    if (on) {
-      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
-      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
-    } else {
-      delete doc.hidden;
-      delete doc.visibilityState;
-    }
-    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
-  }, hidden);
 }
 
 /**

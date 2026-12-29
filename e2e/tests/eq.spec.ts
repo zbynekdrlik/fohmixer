@@ -13,6 +13,7 @@ import {
   openSurface,
   pageEvents,
   resetLayout,
+  setHidden,
   setIdleAfter,
   simEq,
   until,
@@ -412,25 +413,6 @@ async function cardFits(c: Locator) {
   for (const id of ["eq-card-where", "eq-open"]) {
     expect(await clipped(c.getByTestId(id)), id).toEqual([]);
   }
-}
-
-/**
- * The page hidden (`document.hidden`, `visibilityState`) or shown again, with
- * the `visibilitychange` a browser fires (it bubbles to the window), as
- * deck.spec.ts does.
- */
-async function setHidden(page: Page, hidden: boolean) {
-  await page.evaluate((on) => {
-    const doc = document as any;
-    if (on) {
-      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
-      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
-    } else {
-      delete doc.hidden;
-      delete doc.visibilityState;
-    }
-    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
-  }, hidden);
 }
 
 /**
