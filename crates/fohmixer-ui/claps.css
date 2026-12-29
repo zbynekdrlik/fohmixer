@@ -31,8 +31,7 @@
     min-height: 24px;
     width: 100%;
     color: var(--faint);
-    font: 700 9px/12px var(--display);
-    letter-spacing: 0.04em;
+    font: 700 8.5px/12px var(--display);
     text-align: center;
     overflow-wrap: anywhere;
     pointer-events: none;
@@ -56,7 +55,7 @@
     padding: 0;
     border: 0;
     border-radius: 7px;
-    background: #20202e;
+    background: var(--hi);
     box-shadow: inset 0 0 0 1px var(--line);
     color: var(--muted);
     cursor: pointer;
@@ -82,7 +81,7 @@
 
 
 .claps-tap[data-state="tapping"] {
-    box-shadow: inset 0 0 0 1.5px rgba(78, 205, 196, 0.6);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent);
     color: var(--text);
 }
 
@@ -99,14 +98,14 @@
 .claps-tap[data-hit="true"]:not([data-holding="true"]) {
     background: var(--accent);
     box-shadow: none;
-    color: #0b0b12;
+    color: var(--on-accent);
 }
 
 /* A tap's flash after its lift (TAP_FLASH_MS), even one the hub refuses. */
 .claps-tap[data-tapped="true"]:not([data-holding="true"]) {
     background: var(--accent);
     box-shadow: none;
-    color: #0b0b12;
+    color: var(--on-accent);
 }
 
 .claps-tap-word {

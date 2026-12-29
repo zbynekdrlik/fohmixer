@@ -163,8 +163,16 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
   const host = document.createElement("div");
   host.id = "strip-sweep";
   host.style.cssText =
-    "position:fixed;inset:0;z-index:2147483647;overflow:auto;display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;padding:6px;background:#0b0b12";
+    "position:fixed;inset:0;z-index:2147483647;overflow:auto;display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px;padding:6px;background:var(--page)";
   document.body.appendChild(host);
+  /** What behave::label::line_room gives each name: its characters and its width as capitals (behave::letters). */
+  const room: Record<string, string> = {
+    "Vox 1": "--n:5;--em:2.926;",
+    "Vox 4": "--n:5;--em:3.171;",
+    "Klavir 2": "--n:8;--em:4.585;",
+    Stage: "--n:5;--em:3.429;",
+    "Backing vocals": "--n:14;--em:9.127;",
+  };
   /** LinkMark's `compact` (behave::mute::chain_compact): a count of four characters or more. */
   const compact = (text: string) => [...text].length >= 4;
   /** behave::marks::marks_look. */
@@ -204,7 +212,7 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
     s.innerHTML =
       `<div class="strip-head">` +
       `<div class="mute${muted ? "" : " lit"}" data-testid="mute" data-muted="${attr}" data-binding="ready" aria-disabled="false" style="--tc:#FFA529;--tt:#10101a;--hold-ms:500ms;">` +
-      `<span class="strip-label" data-testid="strip-label" style="--n:${[...c.label].length};">${c.label}</span>` +
+      `<span class="strip-label" data-testid="strip-label" style="${room[c.label]}">${c.label}</span>` +
       `<span class="strip-marks${l.crowd ? " crowd" : ""}" data-testid="strip-marks">${flag}${chain}${fader}<span class="mute-mark" data-testid="mute-mark" aria-hidden="true">MUTED</span></span>` +
       `<span class="hold" aria-hidden="true"></span>` +
       `</div>` +
@@ -214,7 +222,7 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
       `<div class="strip-zone" style="--u:0.85;">` +
       `<div class="strip-col" data-testid="strip-col" aria-hidden="true"><div class="lufs-cap" data-testid="lufs-cap" data-shown="false"><span></span><span></span></div><div class="lufs" data-testid="lufs" data-l="none"></div>` +
       `<div class="strip-side" data-testid="strip-side">` +
-      `${c.group ? `<span class="group-side" data-testid="group-side">${c.group}</span>` : ""}` +
+      `${c.group ? `<span class="group-side" data-testid="group-side" style="${room[c.group]}">${c.group}</span>` : ""}` +
       `${c.set ? `<span class="strip-set" data-testid="strip-set">${c.set}</span>` : ""}</div></div>` +
       `<div class="scale" data-testid="scale" aria-hidden="true">${scale}</div>` +
       `<div class="fader" data-testid="fader" style="--p:0;"><div class="fader-track" data-testid="meter">${bar}${bar}</div>` +
@@ -385,13 +393,13 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
       const countShown = getComputedStyle(count).display !== "none";
       if (countShown === muted) fail(`the chain's count ${countShown ? "shows on a muted strip" : "is hidden on a strip that plays"}`);
     }
-    // MUTED on every muted strip, quiet red, 7 px; never on another.
+    // MUTED on every muted strip, quiet red, 6.5 px (6 on a narrow one); never on another.
     if (muted) {
       if (!mb.seen) fail("MUTED is not seen");
       if (mmark.textContent !== "MUTED") fail(`the mute word is ${mmark.textContent}`);
       const cs = getComputedStyle(mmark);
       if (cs.color !== "rgb(168, 71, 79)") fail(`MUTED is ${cs.color}`);
-      if (cs.fontSize !== "7px") fail(`MUTED is ${cs.fontSize}`);
+      if (cs.fontSize !== (narrow ? "6px" : "6.5px")) fail(`MUTED is ${cs.fontSize}`);
       if (Math.abs(mb.right - (line.right)) > 0.5) fail("MUTED is not at the line's right end");
     } else if (mb.seen) fail("MUTED shows on a strip that plays");
     // No RET anywhere.
@@ -435,7 +443,7 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
       if (n.scrollWidth > n.clientWidth || n.scrollHeight > n.clientHeight) say(`scrolls (${n.scrollWidth} x ${n.scrollHeight} > ${n.clientWidth} x ${n.clientHeight})`);
       // Bold, the display face, nearly white; green only in target; no shape.
       if (ncs.fontWeight !== "700") say(`weight ${ncs.fontWeight}`);
-      if (!ncs.fontFamily.startsWith('"Barlow Condensed"')) say(`face ${ncs.fontFamily}`);
+      if (!/^"?Inter"?,/.test(ncs.fontFamily)) say(`face ${ncs.fontFamily}`);
       const colour = r.l === "in" ? "rgb(47, 199, 154)" : "rgb(226, 226, 236)";
       if (ncs.color !== colour) say(`colour ${ncs.color}, not ${colour}`);
       if (ncs.backgroundColor !== "rgba(0, 0, 0, 0)" || ncs.backgroundImage !== "none" || ncs.borderTopStyle !== "none" || ncs.boxShadow !== "none") say("drawn as a shape");
@@ -444,8 +452,9 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
       const capCs = getComputedStyle(colEl.querySelector(".lufs-cap")!);
       const side = colEl.querySelector(".group-side");
       if (!narrow) {
-        // The column's whole width; the size its width / 2.25, 9 to 22 px.
-        const want = Math.min(22, Math.max(9, column / 2.25));
+        // The column's whole width; the size its width / 2.68, 8.5 to 21 px
+        // (v10 A in the wider letters of #352).
+        const want = Math.min(21, Math.max(8.5, column / 2.68));
         if (Math.abs(size - want) > 0.05) say(`${at(size)} px, not ${at(want)}`);
         if (Math.abs(nb.width - col.width) > 0.5) say(`${at(nb.width)} px wide in a ${at(col.width)} px column`);
         if (clips(n)) say("its text passes its box");
@@ -517,8 +526,8 @@ async function sweep([list, readings]: [Case[], Reading[]]): Promise<Result> {
       const out = sb.left >= box.right - 0.01;
       const cs = getComputedStyle(setEl);
       if (setEl.textContent !== c.set) fail(`the set reads ${setEl.textContent}`);
-      if (cs.color !== "rgb(92, 92, 120)") fail(`the set is ${cs.color}, not --faint`);
-      if (!cs.fontFamily.startsWith('"Barlow Condensed"')) fail(`the set's face is ${cs.fontFamily}`);
+      if (cs.color !== "rgb(127, 127, 148)") fail(`the set is ${cs.color}, not --faint`);
+      if (!/^"?Inter"?,/.test(cs.fontFamily)) fail(`the set's face is ${cs.fontFamily}`);
       if (cs.backgroundColor !== "rgba(0, 0, 0, 0)" || cs.borderTopStyle !== "none" || cs.boxShadow !== "none") fail("the set is drawn as a shape");
       if (cs.writingMode !== "vertical-rl") fail(`the set's writing-mode is ${cs.writingMode}`);
       const wantOut = !!c.group && (c.h ?? 420) < 420;
@@ -628,9 +637,10 @@ test.describe("The v8 strip head and SEL", () => {
     expect(result.measures["83.16"].key).toMatch(/^33\.\d\dx36\.00$/);
     expect(result.measures["88"].key).toBe("36.00x36.00");
     // The LUFS checked at every width; on the iPad's 83 px strip a digit
-    // about half again as tall as 1.20.0's 6.3 px (mockup v10 A: 9.3 px).
+    // about a quarter taller than 1.20.0's 6.3 px (mockup v10 A's 9.3 px were
+    // in narrower letters; Inter fills the column's width at 8 px, #352).
     expect(Object.keys(result.digits).sort()).toEqual(WIDTHS.map(String).sort());
-    expect(result.digits["83.16"].digit).toBeGreaterThanOrEqual(9);
+    expect(result.digits["83.16"].digit).toBeGreaterThanOrEqual(7.9);
     expect(result.digits["64"].digit).toBeGreaterThanOrEqual(7);
   });
 });

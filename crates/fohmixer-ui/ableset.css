@@ -21,9 +21,9 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    border: 1px solid #1c1d2a;
+    border: 1px solid var(--line);
     border-radius: 10px;
-    background: #0f1016;
+    background: var(--bar);
     touch-action: auto;
 }
 
@@ -48,9 +48,9 @@
     padding: 28px;
     border: 1px solid var(--line);
     border-radius: 14px;
-    background: #15151f;
+    background: var(--panel);
     color: var(--text);
-    font: 600 17px/1.45 var(--ui);
+    font: 400 15px/24.65px var(--ui);
     text-align: center;
 }
 
@@ -70,10 +70,9 @@
     padding: 12px 18px;
     border: 1px solid var(--accent);
     border-radius: 10px;
-    background: #12302c;
+    background: var(--chosen);
     color: var(--text);
-    font: 700 16px/1 var(--display);
-    letter-spacing: 0.05em;
+    font: 700 13px/16px var(--display);
 }
 
 .ableset-addr {

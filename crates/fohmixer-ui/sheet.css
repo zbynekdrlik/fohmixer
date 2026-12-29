@@ -21,7 +21,7 @@
 .sheet-shade {
     position: absolute;
     inset: 0;
-    background: rgba(7, 7, 12, 0.6);
+    background: color-mix(in srgb, var(--bg) 60%, transparent);
 }
 
 .sheet-panel {
@@ -118,7 +118,9 @@
 
 .sheet-pick-name {
     overflow: hidden;
-    font: 600 15px/19px var(--display);
+    /* 15 px as long as the name fits the narrowest pick, 140 px less its
+       edges (`--em`, behave::label::line_room, #352). */
+    font: 700 clamp(9px, calc(120px / var(--em, 6)), 15px) / 19px var(--display);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -199,5 +201,5 @@
 }
 
 .sheet-pick .chan-np {
-    color: #f5a623;
+    color: var(--warn);
 }

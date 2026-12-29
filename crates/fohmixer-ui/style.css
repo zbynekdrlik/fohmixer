@@ -1,6 +1,8 @@
 /* fohmixer UI (the redesign, #21; spec docs/superpowers/specs/2026-09-28-
    ui-redesign-design.md §4): a dark FOH surface in the iemmixer design
-   language. A page is its two sides and the control column between them
+   language, in the tones and letters all our programs share (`wstack-look`,
+   #352: its sheet lies in a layer under these, so a rule here wins). A page
+   is its two sides and the control column between them
    (#63); `arrange.rs` decides where each control goes and the strip width
    every line shares (`--strip-w` on `.body`: keep its METRICS equal to the
    gaps in page.css, and surface.rs's BODY_PAD and BODY_GAP to `.body`'s
@@ -8,7 +10,7 @@
    writes (`--p` on a fader and a pan, a meter cover's transform).
 
    The stylesheets, linked in this order by index.html (the cascade is the
-   one file's they were split from, #43): style.css (fonts, tokens,
+   one file's they were split from, #43): style.css (tokens,
    surface, the tabs, the status), page.css (the page: its sides and the
    control column, #63), buttons.css (rail buttons,
    TechAlert), strip.css (strips, meter, fader, name button, parameter
@@ -28,48 +30,6 @@
    #166) and review.css (the review of the recordings, #320). */
 
 @font-face {
-    font-family: "Barlow Condensed";
-    font-weight: 700;
-    font-display: block;
-    src: url("/fonts/barlow-condensed-latin-700-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2212, U+221E;
-}
-@font-face {
-    font-family: "Barlow Condensed";
-    font-weight: 700;
-    font-display: block;
-    src: url("/fonts/barlow-condensed-latin-ext-700-normal.woff2") format("woff2");
-    unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-    font-family: "Barlow";
-    font-weight: 600;
-    font-display: block;
-    src: url("/fonts/barlow-latin-600-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2212, U+221E;
-}
-@font-face {
-    font-family: "Barlow";
-    font-weight: 600;
-    font-display: block;
-    src: url("/fonts/barlow-latin-ext-600-normal.woff2") format("woff2");
-    unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-    font-family: "Barlow";
-    font-weight: 700;
-    font-display: block;
-    src: url("/fonts/barlow-latin-700-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2212, U+221E;
-}
-@font-face {
-    font-family: "Barlow";
-    font-weight: 700;
-    font-display: block;
-    src: url("/fonts/barlow-latin-ext-700-normal.woff2") format("woff2");
-    unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
     font-family: "JetBrains Mono";
     font-weight: 500;
     font-display: block;
@@ -83,47 +43,16 @@
     src: url("/fonts/jetbrains-mono-latin-ext-500-normal.woff2") format("woff2");
     unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
-@font-face {
-    font-family: "JetBrains Mono";
-    font-weight: 600;
-    font-display: block;
-    src: url("/fonts/jetbrains-mono-latin-600-normal.woff2") format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2212, U+221E;
-}
-@font-face {
-    font-family: "JetBrains Mono";
-    font-weight: 600;
-    font-display: block;
-    src: url("/fonts/jetbrains-mono-latin-ext-600-normal.woff2") format("woff2");
-    unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
 
 :root {
-    color-scheme: dark;
-    /* Surfaces, darkest first. */
-    --bg: #07070c;
-    --page: #0b0b12;
-    --bar: #11111b;
-    --section: #151522;
-    --panel: #1a1a28;
-    --panel-mute: #12121b;
-    --panel-hi: #20203a;
-    --track: #0a0a14;
-    --line: #2a2a44;
+    /* What the mixer alone has; every other tone, the letters and what a
+       bare element looks like are wstack-look's (its page.css, #352). */
     --line-soft: rgba(255, 255, 255, 0.06);
-    /* One accent and its alphas; mute, solo, the instances. */
-    --accent: #4ecdc4;
-    --accent-dim: rgba(78, 205, 196, 0.28);
-    --accent-glow: rgba(78, 205, 196, 0.45);
-    --mute: #e63946;
-    --mute-dim: rgba(230, 57, 70, 0.22);
+    --accent-dim: color-mix(in srgb, var(--accent) 28%, transparent);
     --solo: #f4d35e;
-    --band: #4ecdc4;
+    /* The instances: the band is the accent. */
+    --band: var(--accent);
     --master: #8b7dff;
-    /* Text. */
-    --text: #eaeaf0;
-    --muted: #9a9ab4;
-    --faint: #5c5c78;
     /* A LUFS reading (#151 v10 A) and its band's green: the strip's and
        STREAM LUFS's (#184), one look. */
     --lufs-text: #e2e2ec;
@@ -132,32 +61,31 @@
     --m-green: #36d67a;
     --m-yellow: #f5d547;
     --m-red: #ff4757;
-    --off: #262636;
     --danger: #ff3b30;
-    --ok: #36d67a;
-    --warn: #f5a623;
-    --display: "Barlow Condensed", "Arial Narrow", sans-serif;
-    --ui: "Barlow", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
-}
-
-* {
-    box-sizing: border-box;
 }
 
 html,
 body {
-    margin: 0;
     height: 100%;
     overflow: hidden;
-    background: var(--bg);
-    color: var(--text);
-    font-family: var(--ui);
     /* A touch surface: no text selection, no callouts, no zoom. */
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
     touch-action: none;
+}
+
+/* A rule that names no height of a line has 1.2, the rows' measure, not the
+   1.45 the shared sheet gives a page of text. */
+body {
+    line-height: 1.2;
+}
+
+/* What names no weight is a label or a value: 600. A sentence (a note, a
+   question, the manual) says 400. */
+.surface,
+.rv {
+    font-weight: 600;
 }
 
 /* Nothing on the surface can be selected, called out or dragged (#43 PR G):
@@ -186,7 +114,7 @@ body {
     pointer-events: none;
 }
 
-/* The login page is wstack-look's, with its own sheet (#321). */
+/* The login page is wstack-look's (#321). */
 
 /* The hub has not said who is in (#321). */
 .unanswered {
@@ -216,6 +144,7 @@ body {
     justify-content: center;
     height: 100%;
     color: var(--muted);
+    font-weight: 400;
 }
 
 .mixer {
@@ -255,7 +184,7 @@ body {
 }
 
 .tab.selected {
-    background: var(--panel-hi);
+    background: var(--hi);
     color: var(--text);
     box-shadow: inset 0 -2px 0 var(--accent);
 }
@@ -272,7 +201,7 @@ body {
     border: 0;
     border-radius: 999px;
     background: var(--solo);
-    color: #1a1a28;
+    color: var(--page);
     font: 700 12px/1 var(--ui);
     letter-spacing: 1px;
     cursor: pointer;
@@ -333,7 +262,7 @@ body {
 }
 
 .badge[data-live="on"] .badge-word {
-    color: #2fc79a;
+    color: var(--ok);
 }
 
 .badge:is([data-live="off"], [data-live="noset"], .busy) .badge-word {

@@ -132,10 +132,13 @@ async function captionOf(s: Locator): Promise<string[]> {
   return s.getByTestId("lufs-cap").locator("span").allTextContents();
 }
 
-/** The reading's size (v10 A, strip.css): the info column's width (`strip-w − 38 − cap-w / 2`) / 2.25, 9 to 22 px; narrow × 0.8, 9 to 24 px. */
+/** The info column's width on a strip of `w` px (strip.css `--info`: `strip-w − 38 − cap-w / 2`). */
+const columnAt = (w: number) => w - 38 - Math.min(32, w - 38) / 2;
+
+/** The reading's size (v10 A in the wider letters of #352, strip.css): the info column's width / 2.68, 8.5 to 21 px; narrow × 0.8, 9 to 24 px. */
 function sizeAt(w: number, narrow: boolean): number {
-  const col = w - 38 - Math.min(32, w - 38) / 2;
-  return narrow ? Math.min(24, Math.max(9, col * 0.8)) : Math.min(22, Math.max(9, col / 2.25));
+  const col = columnAt(w);
+  return narrow ? Math.min(24, Math.max(9, col * 0.8)) : Math.min(21, Math.max(8.5, col / 2.68));
 }
 
 /** The reading's characters (`behave::lufs::glyph_class`), one under another on a narrow strip: their texts and any overlap. */
@@ -226,8 +229,8 @@ test.describe("The LUFS reading on a strip", () => {
     expect(await captionOf(s)).toEqual(["LUFS", "IN"]);
     const row = (await lufs.boundingBox())!.height;
     const caption = (await cap.boundingBox())!.height;
-    // v10 A: the row 1.25 em of the reading's size, the caption 8 + 8 px.
-    expect(row).toBeCloseTo(1.25 * sizeAt((await s.boundingBox())!.width, false), 0);
+    // v10 A: the row the column's width / 1.8, the caption 8 + 8 px.
+    expect(row).toBeCloseTo(Math.min(27.5, Math.max(11.25, columnAt((await s.boundingBox())!.width) / 1.8)), 0);
     expect(caption).toBeCloseTo(16, 1);
     // V never colours the number: V inside the band, S outside it, calm.
     expect(await hostLine("band", "lufs track 1 -330 -250")).toBe("LUFS 1");
@@ -355,7 +358,7 @@ test.describe("The LUFS reading on a strip", () => {
     await expect(out.getByTestId("strip-flag")).toHaveCount(0);
   });
 
-  test("the LUFS is bold and nearly white at the column's width, a digit half again as tall as 1.20.0's; a +LUFS strip's travel equals a plain strip's, at least 322 px", async ({ page }) => {
+  test("the LUFS is bold and nearly white at the column's width, a digit a quarter taller than 1.20.0's; a +LUFS strip's travel equals a plain strip's, at least 322 px", async ({ page }) => {
     // The owner's ruling of 29.10 (mockup v10 A): bigger and more prominent,
     // no longer quieter than Live's dB, which is unchanged.
     saved = await setUp(page, live);
@@ -405,11 +408,12 @@ test.describe("The LUFS reading on a strip", () => {
     console.log(`lufs look (${test.info().project.name}): ${JSON.stringify(looks)}`);
     for (const l of looks) {
       expect(l.weight, `${l.label}: bold`).toBe("700");
-      expect(l.family, `${l.label}: the display face`).toMatch(/^"Barlow Condensed"/);
+      expect(l.family, `${l.label}: the display face`).toMatch(/^"?Inter"?,/);
       expect(Math.abs(l.width - l.col), `${l.label}: the column's width`).toBeLessThan(0.5);
       expect(l.size, `${l.label}: the size`).toBeCloseTo(sizeAt(l.strip, false), 1);
-      // 1.20.0's digit was 6.3 px on the iPad's strip, v10 A's 9.3 px.
-      expect(l.digit, `${l.label}: a digit's height`).toBeGreaterThanOrEqual(9);
+      // 1.20.0's digit was 6.3 px on the iPad's strip, v10 A's 9.3 px in
+      // narrower letters: Inter fills the column's width at 8 px (#352).
+      expect(l.digit, `${l.label}: a digit's height`).toBeGreaterThanOrEqual(7.9);
       // Live's dB as before.
       expect(l.db[1], `${l.label}: the dB's weight`).toBe("600");
     }
@@ -565,7 +569,7 @@ test.describe("The LUFS reading on a strip", () => {
       await dispatchPointer(vox.getByTestId("detail-key"), [{ type: "pointerdown" }, { wait: 600 }, { type: "pointerup" }]);
       const detail = page.getByTestId("detail");
       await expect(detail).toBeVisible();
-      await expect(detail.getByTestId("meter").locator(".meter-zones").first()).toHaveCSS("background-color", "rgb(92, 92, 120)");
+      await expect(detail.getByTestId("meter").locator(".meter-zones").first()).toHaveCSS("background-color", "rgb(105, 105, 128)");
       await live.set("band", IN_TRACK, "mute", false);
       await expect.poll(() => zones.evaluate((e) => getComputedStyle(e).backgroundImage)).toContain("gradient");
     } finally {

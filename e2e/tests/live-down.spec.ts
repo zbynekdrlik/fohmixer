@@ -125,7 +125,7 @@ test.describe("A Live that is down (#178)", () => {
         inside: box.left >= zone.left - 0.5 && box.right <= zone.right + 0.5 && box.top >= zone.top && box.bottom <= zone.bottom,
       };
     });
-    expect(look).toEqual({ color: "rgb(154, 154, 180)", background: "rgba(0, 0, 0, 0)", border: "0px", opacity: "1", inside: true });
+    expect(look).toEqual({ color: "rgb(142, 142, 163)", background: "rgba(0, 0, 0, 0)", border: "0px", opacity: "1", inside: true });
     await expect(page.getByTestId("column-foot").getByTestId("strip-hint")).toHaveCount(0);
     await roomKept(page);
     // Not red: no control, no TechAlert frame, no status light, no badge dot.
@@ -135,7 +135,7 @@ test.describe("A Live that is down (#178)", () => {
     // The word is in the marks line's place: no height moved.
     expect((await masterZone.boundingBox())!.height).toBe(travel);
     const why = await first.getByTestId("strip-why").evaluate((e) => getComputedStyle(e).color);
-    expect(why).toBe("rgb(245, 166, 35)");
+    expect(why).toBe("rgb(221, 176, 73)");
     // Nothing covers the left side: an extra tab opens as usual.
     await pickFromMore(page, "presenter-tab");
     await expect(page.getByTestId("page")).toHaveAttribute("data-extra", "presenter");

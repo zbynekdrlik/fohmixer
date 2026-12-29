@@ -13,7 +13,7 @@ import { LiveClient, centre, frames, hubEvents, impair, openDetail, openSurface,
 const HAND2 = track("Hand2 #");
 const PAN = panning(HAND2);
 /** `--warn` and `--danger`. */
-const AMBER = "rgb(245, 166, 35)";
+const AMBER = "rgb(221, 176, 73)";
 const RED = "rgb(255, 59, 48)";
 
 let live: LiveClient;

@@ -66,8 +66,8 @@ async function drawn(page: import("@playwright/test").Page, bars: string): Promi
 /** Hand2 #'s two meter bars, as CSS for `drawn`. */
 const HAND2_BARS = '[data-testid="strip"][data-track="Hand2 #"][data-instance="band"] [data-testid="meter"] [data-testid="meter-bar"]';
 
-/** A strip's calm name button (#151, mockup v8: `#15151f`). */
-const CALM = "rgb(21, 21, 31)";
+/** A strip's calm name button (#151; `--bar`). */
+const CALM = "rgb(15, 15, 25)";
 /** NONE's calm grey (#164): the edge of a strip with no colour chosen. */
 const NONE = "rgb(115, 115, 138)";
 
@@ -354,7 +354,7 @@ test.describe("A strip", () => {
         return { color: after.backgroundColor, width: after.width };
       };
       await expect(mute).toHaveCSS("background-color", CALM);
-      await expect(mute).toHaveCSS("color", "rgb(234, 234, 240)");
+      await expect(mute).toHaveCSS("color", "rgb(239, 239, 245)");
       await expect.poll(() => mute.evaluate(edge)).toEqual({ color: NONE, width: "3px" });
       // A colour change in Live reaches nothing.
       await live.set("band", HAND2, "color", 0x1e3a8a);
@@ -364,7 +364,7 @@ test.describe("A strip", () => {
       await setColors({ colors: { band: { "Hand2 #": "blue" } } });
       await expect.poll(() => mute.evaluate(edge)).toEqual({ color: "rgb(109, 143, 226)", width: "3px" });
       await expect(mute).toHaveCSS("background-color", CALM);
-      await expect(mute).toHaveCSS("color", "rgb(234, 234, 240)");
+      await expect(mute).toHaveCSS("color", "rgb(239, 239, 245)");
       // Another strip keeps its own: NONE.
       const other = strip(page, "B-Main repro #").getByTestId("mute");
       await ready(other);
@@ -390,7 +390,7 @@ test.describe("A strip", () => {
       await mute.click();
       await until(() => live.get("band", HAND2, "mute"), (v) => v === true, "muted");
       await expect(mute).toHaveAttribute("data-muted", "true");
-      await expect(mute).toHaveCSS("background-color", "rgb(16, 16, 24)");
+      await expect(mute).toHaveCSS("background-color", "rgb(12, 12, 22)");
       // One task inside the page (#198): a strip the page re-creates between
       // `evaluateAll`'s query and its read has an empty computed style.
       const looks = await page.evaluate(() => {
@@ -464,8 +464,8 @@ test.describe("A strip", () => {
     // a removed label's computed style is empty and its box all zeros.
     const TICKS = '[data-testid="strip"][data-track="Hand2 #"][data-instance="band"] [data-testid="scale"] .tick';
     const colours = await page.evaluate((selector) => [...document.querySelectorAll(selector)].map((t) => getComputedStyle(t).color), TICKS);
-    expect(colours[1], "the 0 dB label").toBe("rgb(196, 196, 214)");
-    for (const [i, c] of colours.entries()) if (i !== 1) expect(c, `label ${i}`).toBe("rgb(154, 154, 180)");
+    expect(colours[1], "the 0 dB label").toBe("rgb(181, 182, 199)");
+    for (const [i, c] of colours.entries()) if (i !== 1) expect(c, `label ${i}`).toBe("rgb(142, 142, 163)");
     const fader = s.getByTestId("fader");
     await ready(fader);
     await until(() => shown(fader), (v) => Math.abs(v - 0.85) < 0.001, "the fader at 0 dB");

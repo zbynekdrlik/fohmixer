@@ -28,7 +28,7 @@ const HAND2 = track("Hand2 #");
 const BRIGHT = "rgb(229, 72, 77)";
 const DARK = "rgb(74, 16, 21)";
 /** The calm muted name button (strip.css). */
-const CALM_MUTED = "rgb(16, 16, 24)";
+const CALM_MUTED = "rgb(12, 12, 22)";
 
 let live: LiveClient;
 test.beforeEach(async () => {

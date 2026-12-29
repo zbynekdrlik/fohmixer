@@ -37,7 +37,7 @@ const LAYOUT = join(__dirname, "..", "..", "tools", "import-tosc", "fixtures", "
 const HAND2 = track("Hand2 #");
 /** `--mute` (a muted detail's mute) and the detail's dark mute. */
 const RED = "rgb(230, 57, 70)";
-const DARK = "rgb(24, 24, 38)";
+const DARK = "rgb(18, 17, 28)";
 
 let live: LiveClient;
 test.beforeEach(async () => {

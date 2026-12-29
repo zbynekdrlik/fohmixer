@@ -23,6 +23,7 @@ use crate::behave::column::{
     ABLESET, DECK, Rank, is_wide, more_dot, page_pick_same, rank, whole_rows,
 };
 use crate::behave::iem::tab_dot as iem_dot;
+use crate::behave::label::line_room;
 use crate::behave::solo::soloed;
 use crate::binding::{SubSpec, page_solos, solo_sub};
 use crate::components::fold::ColumnFold;
@@ -441,6 +442,7 @@ fn PageTab(
         }
         nav.select(level, index);
     };
+    let room = line_room(&title);
     // A tab owns its touches (#43 PR G); it writes no key.
     let no_keys: Vec<String> = Vec::new();
     view! {
@@ -451,6 +453,7 @@ fn PageTab(
             class:page-tab=page_tab
             class:whole=move || whole.try_get().unwrap_or(false)
             class:selected=lit
+            style=room
             data-testid="tab"
             data-page=id
             data-selected=move || lit().to_string()

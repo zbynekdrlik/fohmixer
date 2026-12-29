@@ -13,7 +13,7 @@
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: #101218;
+    background: var(--bar);
 }
 
 .pst-head {
@@ -56,7 +56,7 @@
 }
 
 .pst-stage[data-preview="down"] {
-    background: #0c0c12;
+    background: var(--page);
 }
 
 .pst-frame {
@@ -87,7 +87,7 @@
 
 .pst-down-text {
     color: var(--muted);
-    font: 600 13px/1.2 var(--ui);
+    font: 400 13px/1.2 var(--ui);
 }
 
 .pst-caption {
@@ -99,6 +99,9 @@
 }
 
 .pst-keys {
+    /* What a name has in a key: a third of the pane (page.css), its edges
+       and padding off. */
+    --key: calc(((100vw - 24px - var(--col)) / 2 - 32px) / 3 - 25px);
     display: grid;
     flex: 1;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -131,8 +134,9 @@
     position: relative;
     overflow: hidden;
     color: var(--text);
-    font: 700 17px/1.1 var(--display);
-    letter-spacing: 0.05em;
+    /* 17 px as long as the name fits its key (`--em`,
+       behave::label::line_room, #352). */
+    font: 700 clamp(9px, calc(var(--key) / var(--em, 6)), var(--most, 17px)) / 18.7px var(--display);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -142,20 +146,20 @@
     margin-top: 3px;
     overflow: hidden;
     color: var(--faint);
-    font: 600 10.5px/1.25 var(--ui);
+    font: 400 9.5px/13.125px var(--ui);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 /* The one on stage: lit, the mockup's teal. */
 .pst-key[data-state="on"] {
-    border-color: #2fc79a;
-    background: #1d1f33;
-    box-shadow: inset 0 -3px 0 #2fc79a;
+    border-color: var(--ok);
+    background: var(--hi);
+    box-shadow: inset 0 -3px 0 var(--ok);
 }
 
 .pst-key[data-state="on"] .pst-note {
-    color: #2fc79a;
+    color: var(--ok);
 }
 
 /* Presenter (or the page's link) down: dim, and no touch acts. */
@@ -190,8 +194,13 @@
         display: none;
     }
 
+    .pst-keys {
+        --key: calc((100vw - 50px - var(--col)) / 3 - 25px);
+    }
+
     .pst-name {
-        font-size: 14px;
+        --most: 14px;
+        line-height: 15.4px;
     }
 }
 
@@ -212,7 +221,7 @@
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 9px;
-    background: #101218;
+    background: var(--bar);
     cursor: pointer;
     touch-action: none;
 }
@@ -223,7 +232,7 @@
     gap: 4px;
     overflow: hidden;
     color: var(--faint);
-    font: 600 9px/11px var(--ui);
+    font: 600 8px/11px var(--ui);
     letter-spacing: 0.1em;
     white-space: nowrap;
 }

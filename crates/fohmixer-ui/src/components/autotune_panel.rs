@@ -34,6 +34,7 @@ use crate::behave::autotune::{
     panel_style, switch_acts, switch_press, switch_value, tap_opens_panel,
 };
 use crate::behave::hold::Lift;
+use crate::behave::label::written_room;
 use crate::behave::rail::AUT_BADGE;
 use crate::dom;
 use crate::store::LiveStore;
@@ -188,6 +189,7 @@ fn SingerRow(at: RowKey, rows: Memo<Vec<PanelRow>>) -> impl IntoView {
     let id_attr = at.0.clone();
     let row_id = at.0.clone();
     let label = at.1.clone();
+    let room = written_room(&label);
     let me = Memo::new(move |_| {
         rows.try_with(|r| r.iter().find(|x| x.id == at.0 && x.label == at.1).cloned())
             .flatten()
@@ -305,7 +307,7 @@ fn SingerRow(at: RowKey, rows: Memo<Vec<PanelRow>>) -> impl IntoView {
             data-off=move || flag(|r| r.off).to_string()
             data-ok=move || flag(|r| r.ok).to_string()
         >
-            <span class="tp-name">{label}</span>
+            <span class="tp-name" style=room>{label}</span>
             <span class="tp-chips">
                 <span class=stream_class data-testid="autotune-chip-stream">
                     {stream_text}

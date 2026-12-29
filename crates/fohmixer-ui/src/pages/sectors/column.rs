@@ -15,6 +15,7 @@ use super::{Carrier, change_mode};
 use crate::behave::arrange_drag::{Arrange, NoteTimer, Tap, tap_act};
 use crate::behave::arrange_edit::{REMOVE_ASK, TabRow, TabTap, field_text, tab_rows};
 use crate::behave::column::layout_pick_same;
+use crate::behave::label::line_room;
 use crate::binding::sectors::sector_name;
 use crate::components::owns_touches;
 use crate::diag;
@@ -385,6 +386,7 @@ fn LayoutTab(sector: SectorId, layout: String, rows: Memo<Vec<TabRow>>) -> impl 
                 use:owns_touches=tab_keys
                 class:selected=lit
                 class:confirm=asks
+                style=move || line_room(&text())
                 data-testid="sector-tab"
                 data-layout=tab_attr
                 aria-pressed=move || lit().to_string()

@@ -48,7 +48,7 @@ use wstack_look::finger::{Down, Pointer, Start};
 
 use crate::arrange::GroupLabel;
 use crate::behave::fader::VolumeLaw;
-use crate::behave::label::longest_word_chars;
+use crate::behave::label::word_room;
 use crate::behave::vca::draws_vca;
 use crate::binding::SubSpec;
 use crate::diag::trace::moves::{self, Press, Trail};
@@ -354,10 +354,11 @@ pub fn ControlView(
 }
 
 /// A button's text: in the rail its font follows its longest word (`--n`,
-/// the stylesheet's `.rail .btn-text`), so a word is never broken (#21).
+/// `--em`, the stylesheet's `.rail .btn-text`), so a word is never broken
+/// (#21).
 #[component]
 pub fn BtnText(text: String) -> impl IntoView {
-    let length = format!("--n:{};", longest_word_chars(&text));
+    let length = word_room(&text);
     view! { <span class="btn-text" style=length>{text}</span> }
 }
 

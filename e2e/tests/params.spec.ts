@@ -312,7 +312,7 @@ test.describe("The backing-tracks fader", () => {
   /** The mockup's colours: a groove at 0 dB, a track off it, the panel and the amber-tinted panel. */
   const TEAL = "rgb(60, 200, 180)";
   const AMBER = "rgb(255, 176, 32)";
-  const PANEL = "rgb(26, 26, 40)";
+  const PANEL = "rgb(20, 19, 31)";
   const AMBER_PANEL = "rgb(63, 50, 39)";
   let before: number[] = [];
 

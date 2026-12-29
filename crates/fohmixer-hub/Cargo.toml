@@ -37,10 +37,10 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 
 # The login (#321): the PINs, who is in, and the cookie, as in our other
 # programs with a page
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.13.0", features = ["serve"] }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.16.0", features = ["serve"] }
 # The certificates of the public names (#321): Let's Encrypt by a record at
 # Cloudflare, kept sealed and renewed in time
-wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.13.0", features = ["serve"] }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.16.0", features = ["serve"] }
 
 # JWT of the Access check and the instance link, random secrets
 jsonwebtoken = "9"
@@ -77,7 +77,7 @@ jpeg-encoder = { version = "0.7", features = ["simd"] }
 # Listen (#210): the tracks' audio to the pages as Opus (libopus 1.6 built from
 # source with CMake by opusic-sys) and what a page is sent so that it hears
 # nothing late, both from the crate our programs share (#325)
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.13.0", features = ["encode", "send"] }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.16.0", features = ["encode", "send"] }
 # The recording of the band's mix (#320): the same packets in an Ogg file (pure Rust),
 # and the free space of the disk they go to
 ogg = "0.9"

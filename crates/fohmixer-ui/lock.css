@@ -11,7 +11,7 @@
 
 /* No AUTO pill beside its name: the base size of a rail button's words. */
 .rail .lock-key .btn-text {
-    font-size: min(11.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / (var(--n, 5) * 0.65)));
+    font-size: min(11.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / var(--em, 3.6)));
 }
 
 .lock-key[data-state="mine"] {

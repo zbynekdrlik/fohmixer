@@ -8,6 +8,7 @@ import {
   clipped,
   dispatchSnapped,
   dispatchPointer,
+  frames,
   harness,
   hostLine,
   hubEvents,
@@ -438,6 +439,23 @@ test.describe("AUTOTUNE and its singers' panel", () => {
     expect(dry).toEqual(DRY);
     console.log(`autotune: every selector on DRY ${Date.now() - stopped} ms after the stop`);
     await expect(button.getByTestId("btn-sub")).toHaveText("stopped · C");
+  });
+
+  test("a singer's name wider than its column gets smaller letters, on a phone too; a short one keeps its size (#352)", async ({ page }) => {
+    const button = await setUp(page);
+    expect(await hostLine("band", `tuner track 8 set '"Backing vox" +AUTOTUNE'`)).toBe("TUNER 1");
+    await targetsFound(3);
+    await showsServedLayout(layouts);
+    await openRules(page);
+    await button.click();
+    const names = page.getByTestId("autotune-panel").locator(".tp-name");
+    await expect(names).toHaveText(["Vox 1", "Backing vox"]);
+    for (const size of [page.viewportSize()!, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size);
+      await frames(page, 3);
+      await expect(names.first()).toHaveCSS("font-size", "14px");
+      for (const name of await names.all()) expect(await clipped(name), `${await name.textContent()} at ${size.width} px`).toEqual([]);
+    }
   });
 
   test("a tap opens the singers' panel with every singer beside the column; a tap outside it or on AUTOTUNE again closes it; it sends nothing", async ({ page }) => {
