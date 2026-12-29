@@ -151,8 +151,8 @@
     border-radius: 9px;
     background: var(--panel);
     color: var(--text);
-    font: 700 12px/15px var(--display);
-    letter-spacing: 0.02em;
+    font: 700 11px/15px var(--display);
+    letter-spacing: 0.03em;
     white-space: nowrap;
     cursor: pointer;
     touch-action: manipulation;
@@ -626,7 +626,7 @@
         height: 36px;
         padding: 0 10px;
         font-size: 9.5px;
-        letter-spacing: 0;
+        letter-spacing: 0.03em;
     }
 
     .am {

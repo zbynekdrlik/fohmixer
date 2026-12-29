@@ -78,13 +78,13 @@
 
 .rv .day.out {
     margin-left: 6px;
-    font-size: 10.5px;
-    letter-spacing: 0.02em;
+    font-size: 10px;
+    letter-spacing: 0.015em;
 }
 
 .rv .day.key {
-    font-size: 10.5px;
-    letter-spacing: 0.02em;
+    font-size: 10px;
+    letter-spacing: 0.015em;
 }
 
 .rv .day.key.lit {

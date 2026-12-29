@@ -73,8 +73,10 @@
 }
 
 .tp-row {
+    --name: 80px;
+
     display: grid;
-    grid-template-columns: 80px minmax(0, 1fr) 44px 64px;
+    grid-template-columns: var(--name) minmax(0, 1fr) 44px 64px;
     align-items: center;
     gap: 8px;
     min-height: 44px;
@@ -90,9 +92,11 @@
 .tp-name {
     min-width: 0;
     overflow: hidden;
-    /* 18 px: the face's content area at 14 px is 17 px (CI's Chromium),
-       above the mockup's 1.2 line, and the clip must cut no glyph. */
-    font: 700 14px/18px var(--ui);
+    /* 14 px as long as the name fits its column (`--em`,
+       behave::label::written_room, #352). 18 px: the face's content area at
+       14 px is 17 px (CI's Chromium), above the mockup's 1.2 line, and the
+       clip must cut no glyph. */
+    font: 700 clamp(8px, calc(var(--name) / var(--em, 4)), 14px) / 18px var(--ui);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -200,14 +204,18 @@
     }
 
     .tp-row {
-        grid-template-columns: 64px minmax(0, 1fr) 36px 56px;
+        --name: 64px;
+
+        grid-template-columns: var(--name) minmax(0, 1fr) 36px 56px;
         gap: 6px;
     }
 }
 
 @media (max-height: 520px) {
     .tp-row {
-        grid-template-columns: 64px minmax(0, 1fr) 36px 56px;
+        --name: 64px;
+
+        grid-template-columns: var(--name) minmax(0, 1fr) 36px 56px;
         gap: 6px;
     }
 }

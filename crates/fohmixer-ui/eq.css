@@ -273,8 +273,8 @@
     border-radius: 10px;
     background: #2a1626;
     color: var(--eq);
-    font: 700 16px/1 var(--display);
-    letter-spacing: 0.06em;
+    font: 700 12.5px/1 var(--display);
+    letter-spacing: 0.02em;
     white-space: nowrap;
     cursor: pointer;
     touch-action: none;

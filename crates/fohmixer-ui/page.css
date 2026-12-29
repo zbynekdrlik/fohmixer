@@ -227,8 +227,8 @@
     border-radius: 10px;
     background: var(--panel);
     color: var(--text);
-    font: 700 11.5px/1.15 var(--ui);
-    letter-spacing: 0.6px;
+    font: 700 10.5px/1.15 var(--ui);
+    letter-spacing: 0.5px;
     cursor: pointer;
     touch-action: none;
 }

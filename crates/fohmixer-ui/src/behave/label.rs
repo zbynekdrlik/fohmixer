@@ -37,7 +37,13 @@ pub fn label_chars(label: &str) -> usize {
 /// strip shows it: at its full size as long as it fits, smaller when it is
 /// longer. An empty name counts as one letter (nothing divides by zero).
 pub fn line_room(text: &str) -> String {
-    room(label_chars(text), text_em(&text.to_uppercase()))
+    written_room(&text.to_uppercase())
+}
+
+/// The same for a name that is shown as it is written, not as capitals (a
+/// singer's row of the AUTOTUNE panel).
+pub fn written_room(text: &str) -> String {
+    room(label_chars(text), text_em(text))
 }
 
 /// The same for a text that breaks between its words, never in one (a key of
@@ -112,6 +118,13 @@ mod tests {
         assert_eq!(line_room("Klavír"), line_room("KLAVÍR"));
         // Nothing to show divides by a letter, not by nothing.
         assert_eq!(line_room(""), "--n:1;--em:1.000;");
+    }
+
+    #[test]
+    fn a_name_shown_as_it_is_written_needs_the_room_of_its_own_letters() {
+        assert_eq!(written_room("BACKING"), line_room("BACKING"));
+        assert_eq!(written_room("Backing vox"), "--n:11;--em:5.971;");
+        assert_eq!(written_room(""), "--n:1;--em:1.000;");
     }
 
     #[test]

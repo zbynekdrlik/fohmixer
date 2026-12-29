@@ -27,13 +27,15 @@
 }
 
 .group-title {
+    --run: calc(var(--strip-w, 76px) * var(--units, 1) + (var(--n, 1) - 1) * 4px);
+
     position: absolute;
     top: -16px;
     left: 0;
     display: flex;
     align-items: center;
     gap: 5px;
-    width: calc(var(--strip-w, 76px) * var(--units, 1) + (var(--n, 1) - 1) * 4px);
+    width: var(--run);
     height: 14px;
     margin: 0;
     padding: 0 4px;
@@ -46,10 +48,19 @@
     white-space: nowrap;
 }
 
+/* 9.5 px as long as the title fits over its run, beside its mark (20 px
+   with the edges) and its set's word (`--em` and `--n` the title's own,
+   behave::label::line_room, #352). */
 .group-title > [data-testid="group-title"] {
     min-width: 0;
+    font-size: clamp(7px, calc((var(--run) - 20px - var(--set, 0px)) / (var(--em, 6) + var(--n, 8) * 0.13)), 9.5px);
+    letter-spacing: 0.126em;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.group-title:has(> .group-instance) {
+    --set: 52px;
 }
 
 /* The Live instance every strip of the group shares (#63). */

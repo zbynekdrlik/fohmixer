@@ -1277,6 +1277,7 @@ test.describe("The Pro-Q 4 screen", () => {
     const canvas = screen.getByTestId("eq-canvas");
     for (const size of [
       { width: 844, height: 390 },
+      { width: 375, height: 667 },
       { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(size);

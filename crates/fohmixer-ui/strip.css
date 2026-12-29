@@ -522,7 +522,9 @@
     will-change: transform;
 }
 
-/* `--cap-w` wide (`.strip`: 32 px, narrower on a strip under 70 px so it
+/* Its light from above is the mixer's own drawing: two tones each side of
+   the shared `--cap`, which has no names for them.
+   `--cap-w` wide (`.strip`: 32 px, narrower on a strip under 70 px so it
    stays inside it; 32 px outside a strip). */
 .fader-cap {
     position: absolute;
@@ -873,6 +875,12 @@
     text-align: center;
     text-transform: uppercase;
     white-space: nowrap;
+}
+
+/* 10 px as long as the label fits its strip (behave::label::line_room, #352). */
+.param-fader-label {
+    font-size: clamp(6.5px, calc((var(--strip-w, 76px) - 10px) / var(--em, 6)), 10px);
+    line-height: 12px;
 }
 
 .param-fader-display {

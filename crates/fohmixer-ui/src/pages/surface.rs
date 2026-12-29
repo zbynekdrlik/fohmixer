@@ -28,6 +28,7 @@ use crate::arrange::{
 use crate::auth::Session;
 use crate::behave::arrange_drag::Arrange;
 use crate::behave::iem::alive_after;
+use crate::behave::label::line_room;
 use crate::binding::sectors::{PICKS_KEY, Picks, Sectored, parse_picks, sectors_on};
 use crate::binding::{
     DetailChange, choose, detail_strip, detail_update, group_title, selected_path, stored_pages,
@@ -1012,10 +1013,11 @@ fn ItemView(list: Memo<Vec<Item>>, model: Arc<PageModel>, item: Item) -> impl In
                             </span>
                         }
                     });
+                    let room = line_room(&title);
                     view! {
                         <h2 class="group-title">
                             <i class="group-mark"></i>
-                            <span data-testid="group-title">{title.clone()}</span>
+                            <span data-testid="group-title" style=room>{title.clone()}</span>
                             {instance}
                         </h2>
                     }

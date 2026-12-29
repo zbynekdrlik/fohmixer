@@ -443,7 +443,7 @@
 
 /* STREAM LUFS (#184, the approved mockup mbc-layout-v3.html): the stream's
    loudness under ARRANGE, read only, #151's look (the display face, nearly
-   white, green only within ±1.0 LU of its target). 40 px on a page of one
+   white, green only within ±1.0 LU of its target). 39 px on a page of one
    Live set's faders (the MBC hub), 30 px on the FOH column. Every line is a
    px line above its face's content area (clipped()). */
 .column .slufs {

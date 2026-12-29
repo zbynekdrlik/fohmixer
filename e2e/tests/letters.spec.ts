@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { columnTakesTouches, openMore, openRules, wholeKeys } from "./support/column";
 import { expect, test } from "./support/fixtures";
 import {
+  clipped,
   dispatchPointer,
   fixtureLayout,
   harness,
@@ -122,6 +123,23 @@ async function strangeLetters(page: Page): Promise<string[]> {
   });
 }
 
+/** The mixer's words and values thinner than 600, the weight the least of them has: only a sentence is 400 (🎧 is a picture, the mono's 500 our own). */
+async function thinWords(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    let texts = 0;
+    for (const el of document.querySelectorAll('[data-testid="stage"] *')) {
+      const own = [...el.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent!.trim());
+      const style = getComputedStyle(el);
+      if (!/[\p{L}\p{N}]/u.test(own.join("")) || el.getClientRects().length === 0 || !/^"?Inter/.test(style.fontFamily)) continue;
+      texts += 1;
+      if (Number(style.fontWeight) < 600) out.push(`${el.className || el.tagName} "${own.join(" ")}": ${style.fontWeight}`);
+    }
+    if (texts === 0) out.push("no word on the page");
+    return out;
+  });
+}
+
 /** A tone of the page as it is computed. */
 const tone = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
 
@@ -135,6 +153,10 @@ test.describe("The letters and tones of every page", () => {
     await openSurface(page);
     await expect(page.getByTestId("strip").first()).toBeVisible();
     expect(await strangeLetters(page), "the mixer").toEqual([]);
+    await openRules(page);
+    expect(await thinWords(page), "the mixer and its rules").toEqual([]);
+    await openMore(page);
+    expect(await thinWords(page), "MORE").toEqual([]);
     // The tones: the shared accent, its ground in the browser's own frame too.
     expect(await tone(page, "--accent")).toBe("#4bcfc4");
     const ground = await tone(page, "--bg");
@@ -226,6 +248,34 @@ test.describe("The hall's strips in the shared letters", () => {
       expect(await wordsWiderThanTheirBox(page), "MORE's words").toEqual([]);
     });
   }
+
+  test("over a parameter's fader, one strip wide, its label and its group's title are whole", async ({ page }) => {
+    const layout = fixtureLayout();
+    const foh = layout.pages.find((p: any) => p.id === "foh");
+    const volume = { instance: "band", anchor: { kind: "track", name: "Drums #" }, path: "mixer_device volume" };
+    const label = "BACKING TRACKS ALL";
+    foh.rows[1].sections.push({
+      kind: "group",
+      id: "one-fader",
+      title: "INSTRUMENTS ALL",
+      controls: [{ kind: "param_fader", label, targets: [{ binding: volume, prop: "value", scale: "cc_linear" }] }],
+    });
+    await resetSectors();
+    await harness("/hub/layout", { layout });
+    await until(servedLayout, (l: any) => JSON.stringify(l).includes(JSON.stringify(label)), "the hub serving the parameter's fader");
+    try {
+      await page.setViewportSize({ width: 1194, height: 790 });
+      await openSurface(page);
+      const fader = page.locator(`[data-testid="param-fader"][data-label="${label}"]`);
+      await expect(fader).toBeVisible();
+      const title = page.getByTestId("group-title").filter({ hasText: "INSTRUMENTS ALL" });
+      await expect(title).toBeVisible();
+      expect(await clipped(fader.locator(".param-fader-label")), "the label").toEqual([]);
+      expect(await clipped(title), "the title").toEqual([]);
+    } finally {
+      await place(NAMES);
+    }
+  });
 
   test("a name's width is known before it is drawn: the table is of these letters", async ({ page }) => {
     // Every letter a name can have, in names of the fixture's strips.
