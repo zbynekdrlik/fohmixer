@@ -28,7 +28,9 @@ to make in Live (it never edits Live's preferences). Then, in order:
      [takes] table, the vocal takes' tracks (#299), after that, and a
      [review] table, the recording of the band's mix (#320), after that, and
      a [happening] table, what goes on in the hall (#334), after that, and
-     a [lock] table, who works in the Ableton sets (#346), after that);
+     a [lock] table, who works in the Ableton sets (#346), after that, and
+     a [voice] table, the preacher's voice recorded in a silent hall (#360),
+     after that);
   4. copies -Layout (the import's output) to <DataDir>\layout.json;
   5. installs FohMixer into each Live user's User Library\Remote Scripts with
      that user's INSTANCE, PORT and FIRST_START in Config.py (replaced only when version.py
@@ -247,13 +249,15 @@ try {
     $happening = Resolve-FohHappening -DataDir $DataDir
     # Who works in the Ableton sets (#346): an installed [lock] table is kept as it is.
     $lock = Resolve-FohLock -DataDir $DataDir
+    # The preacher's voice recorded in a silent hall (#360): an installed [voice] table is kept as it is.
+    $voice = Resolve-FohVoice -DataDir $DataDir
     # The MBC Live through its link (#184): checked before any change, kept when not given.
     $linked = Resolve-FohMbcLink -DataDir $DataDir -MbcLink $MbcLink
     $result = Invoke-FohInstall -BundleZip $BundleZip -BandUser $BandUser -MasterUser $MasterUser -DataDir $DataDir `
         -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Layout $Layout `
         -BandUserLibrary $BandUserLibrary -MasterUserLibrary $MasterUserLibrary `
         -BandAbletonPrefs $BandAbletonPrefs -MasterAbletonPrefs $MasterAbletonPrefs -NoTask:$NoTask -Companion $companion `
-        -Eq $eq -Presenter $presenter -Claps $claps -Takes $takes -Review $review -Happening $happening -Lock $lock `
+        -Eq $eq -Presenter $presenter -Claps $claps -Takes $takes -Review $review -Happening $happening -Lock $lock -Voice $voice `
         -Remote $remote -Linked $linked
     ConvertTo-Json -InputObject $result -Depth 5
 } catch {
