@@ -276,7 +276,7 @@ test.describe("Presenter's stage miniature in the column", () => {
       await expect(page.getByTestId("mini-note")).toHaveText("WORSHIP");
       await expect(box).toHaveAttribute("data-offline", "false");
       // Calm: dim text, no fill.
-      expect(await box.evaluate((b) => getComputedStyle(b).backgroundColor)).toBe("rgb(16, 18, 24)");
+      expect(await box.evaluate((b) => getComputedStyle(b).backgroundColor)).toBe("rgb(15, 15, 25)");
       // The stage page through the hub, scaled from 1920 x 1080, no touch.
       const frame = page.getByTestId("mini-frame");
       await expect(frame).toHaveAttribute("src", "/stage?preview=1");

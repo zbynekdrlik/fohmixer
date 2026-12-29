@@ -187,7 +187,7 @@ test.describe("The control link's resilience (L1-L4)", () => {
     const amber = after.filter(([, , state]) => state === "unconfirmed");
     expect(amber.length, "unconfirmed while the stall held the ack past 1 s").toBeGreaterThan(0);
     for (const [, , , outline, ghost] of amber) {
-      expect(outline).toBe("rgb(245, 166, 35)");
+      expect(outline).toBe("rgb(221, 176, 73)");
       expect(ghost).toBe("block");
     }
     const [, , lastState, , lastGhost] = after[after.length - 1];

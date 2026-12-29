@@ -352,7 +352,7 @@ test.describe("The fader sectors", () => {
         await columnShows(page, "nothing");
         expect(await fohTab.evaluate((t) => getComputedStyle(t).fontSize)).toBe("19px");
         for (const id of ["deck-tab", "ableset-tab"]) {
-          expect(await page.getByTestId(id).evaluate((t) => getComputedStyle(t).fontSize), id).toBe("11.5px");
+          expect(await page.getByTestId(id).evaluate((t) => getComputedStyle(t).fontSize), id).toBe("10.5px");
         }
         // The selected FOH tab keeps today's mark.
         await expect(fohTab).toHaveAttribute("data-selected", "true");

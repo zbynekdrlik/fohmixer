@@ -9,7 +9,7 @@ import { BASE, PIN, countLoads, harness, loginOf, openSurface, pinPage, typePin 
 /** The dots of the digits that are typed. */
 const typed = (page: Page) => pinPage(page).locator(".ws-dots .ws-on");
 
-/** The sheets the login page put on; the mixer has only its own files. */
+/** The sheets put on the page beside its own files: the look all our programs share, the login page's and the mixer's (#352). */
 const worn = (page: Page) => page.evaluate(() => document.adoptedStyleSheets.length);
 
 /** The page, loaded once, shows the login within `timeout` ms and stays on it. */
@@ -34,7 +34,7 @@ test.describe("The engineer login", () => {
     // What logs it in is nothing that a program of the page could give away.
     expect(await loginOf(page)).not.toBe("");
     expect(await page.evaluate(() => document.cookie)).toBe("");
-    expect(await worn(page), "it went with the login page").toBe(0);
+    expect(await worn(page), "the same look, once").toBe(1);
     // A reload keeps the device logged in: no login during a service.
     await page.reload();
     await expect(page.getByTestId("stage")).toBeVisible();
@@ -99,10 +99,10 @@ test.describe("A login that is over", () => {
     const cookie = await loginOf(page);
     expect((await fetch(`${BASE}/api/logout`, { method: "POST", headers: { cookie } })).status).toBe(204);
     await expectLoginOnce(page, loads, 10_000);
-    expect(await worn(page), "the look came back with the login page").toBe(1);
+    expect(await worn(page), "the login page put on no second one").toBe(1);
     await typePin(page, PIN);
     await expect(page.getByTestId("surface")).toHaveAttribute("data-connected", "true");
-    expect(await worn(page)).toBe(0);
+    expect(await worn(page)).toBe(1);
   });
 });
 

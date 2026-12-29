@@ -52,12 +52,12 @@ const LINKED = [OWN, TRACK, RETURN];
 const KEYS = LINKED.map((t) => `band|${t}|mute`).sort();
 
 /** The chain's colours (link.css): grey, red, amber. */
-const GREY = "rgb(214, 214, 226)";
-const RED = "rgb(255, 90, 103)";
-const AMBER = "rgb(245, 166, 35)";
-/** A strip's background (style.css `--panel`), and a muted strip's (`--panel-mute`). */
-const PANEL = "rgb(26, 26, 40)";
-const PANEL_MUTE = "rgb(18, 18, 27)";
+const GREY = "rgb(181, 182, 199)";
+const RED = "rgb(255, 107, 120)";
+const AMBER = "rgb(221, 176, 73)";
+/** A strip's background (`--panel`), and a muted strip's (`--bar`). */
+const PANEL = "rgb(20, 19, 31)";
+const PANEL_MUTE = "rgb(15, 15, 25)";
 
 /** The hub's write batches since `since` (hub ms) that carry any of the linked mutes. */
 async function linkedBatches(since: number): Promise<any[]> {
