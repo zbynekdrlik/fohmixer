@@ -646,8 +646,16 @@ fn play_and_pause_are_the_halls() {
     plays(pa.toggle(3_000.0), THREE);
     assert!(pa.plays());
     assert_eq!(pa.pause(3_000.0), pause(FIRST + 4));
-    assert_eq!(pa.pause(3_000.0), None, "it stands");
     assert!(!pa.plays());
+    // Played, and the hub's word is of before that: it will play yet.
+    let mut pa = held();
+    pa.told(&state(HallPhase::Paused, ONE, 5), 3_000.0);
+    plays(pa.toggle(3_100.0), TWO);
+    pa.told(&state(HallPhase::Paused, ONE, 5), 3_110.0);
+    assert_eq!(pa.pause(3_120.0), pause(THREE));
+    pa.told(&state(HallPhase::Playing, ONE, 5), 3_130.0);
+    assert_eq!((pa.plays(), pa.hush()), (false, pause(THREE)));
+    assert_eq!(new().pause(3_000.0), None);
     let mut pa = asked();
     assert_eq!(pa.toggle(3_000.0), pause(TWO));
     // Before the hub is heard it is how the song will begin.
@@ -706,7 +714,10 @@ fn another_song_goes_to_the_hall_too() {
     // The hub's last word of the song before it.
     let before = state(HallPhase::Paused, ONE, 61_000);
     assert_eq!(pa.told(&before, 3_010.0), None);
-    assert!(pa.plays());
+    // Why that one does not play is nothing to this one.
+    let why = Some(HallWhy::Late);
+    assert_eq!(pa.told(&HallState { why, ..before }, 3_020.0), None);
+    assert!(pa.plays() && pa.said().is_none());
     assert_eq!((pa.place(4_000.0), pa.sounds(false)), (Some(0), SOON));
     pa.told(&state(HallPhase::Playing, TWO, 0), 5_000.0);
     assert_eq!((pa.place(6_000.0), pa.sounds(false)), (Some(1_000), THERE));
@@ -746,11 +757,11 @@ fn what_makes_sound_says_when_it_was_asked_for_on_the_hubs_clock() {
     let mut pa = pressed();
     let ask = pa.told(&at(not_mine(None), 1_000.0), 1_000.0);
     assert_eq!(when(ask), 900 + AHEAD);
-    // One that only stands is asked for now, however long ago it was picked.
+    // One that only stands says so too: it takes the hall from nobody then.
     let stands = pa.open(&song(NEXT), false, 1_500.0, 9_000.0);
-    assert_eq!(when(stands), 9_000 + AHEAD);
+    assert_eq!(when(stands), 1_500 + AHEAD);
     let late = pa.open(&song(NEXT), true, 1_500.0, 9_000.0);
-    assert_eq!(when(late), 9_000 + AHEAD);
+    assert_eq!(when(late), 1_500 + AHEAD);
     let soon = pa.open(&song(NEXT), true, 6_500.0, 9_000.0);
     assert_eq!(when(soon), 6_500 + AHEAD);
     pa.toggle(9_500.0);
@@ -761,7 +772,7 @@ fn what_makes_sound_says_when_it_was_asked_for_on_the_hubs_clock() {
         14_000.0,
     );
     assert_eq!(when(pa.toggle(14_500.0)), 14_500 + AHEAD);
-    // The page's clock stood for a minute: the hub's goes on.
+    // The page's clock was put back by a minute.
     let mut pa = held();
     pa.told(&at(state(HallPhase::Paused, ONE, 5), 3_000.0), 3_000.0);
     pa.told(&at(state(HallPhase::Paused, ONE, 5), 64_000.0), 4_000.0);
@@ -774,7 +785,7 @@ fn what_makes_sound_says_when_it_was_asked_for_on_the_hubs_clock() {
         now_ms: 100,
         ..not_mine(None)
     };
-    assert_eq!(when(pa.told(&new, 5_200.0)), 100);
+    assert_eq!(when(pa.told(&new, 5_200.0)), 0, "before that one began");
 }
 
 #[test]
@@ -838,18 +849,29 @@ fn a_pause_is_asked_for_until_a_play_and_an_end_for_ever() {
 
 #[test]
 fn what_ends_its_songs_is_kept_for_the_page_after_it() {
-    assert_eq!((new().kept(), pressed().kept()), (None, None));
+    assert_eq!((new().kept(true), pressed().kept(true)), (None, None));
     let mut pa = held();
-    assert_eq!((asked().kept(), pa.kept()), (Some(ONE), Some(ONE)));
+    assert_eq!((asked().kept(true), pa.kept(true)), (Some(ONE), Some(ONE)));
+    // A tab made as a copy of one in use must not end its song.
+    assert_eq!((asked().kept(false), pa.kept(false)), (None, None));
     pa.toggle(3_000.0);
-    assert_eq!(pa.kept(), Some(TWO));
+    assert_eq!((pa.kept(true), pa.kept(false)), (Some(TWO), None));
+    // Seen again, and the hub may take it for hidden still.
+    pa.seen(3_010.0);
+    assert_eq!(pa.kept(false), Some(TWO));
+    pa.told(&state(HallPhase::Paused, ONE, 5), 3_020.0);
+    assert_eq!(pa.kept(false), None);
     pa.lost(3_100.0);
     pa.release(3_200.0);
-    assert_eq!(pa.kept(), Some(THREE));
+    assert_eq!((pa.kept(true), pa.kept(false)), (Some(THREE), Some(THREE)));
     // A press before the hub's word: it may have the one before still.
     pa.press(&song(NEXT), 0, true, 3_300.0);
-    assert_eq!(pa.kept(), Some(THREE));
+    assert_eq!(pa.kept(true), Some(THREE));
     pa.release(3_400.0);
     pa.told(&not_mine(None), 3_500.0);
-    assert_eq!(pa.kept(), None);
+    assert_eq!(pa.kept(true), None);
+    // Given back in use, but not confirmed yet.
+    let mut pa = held();
+    pa.release(3_000.0);
+    assert_eq!(pa.kept(false), Some(TWO));
 }

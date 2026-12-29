@@ -281,11 +281,11 @@ test("a song goes on while its page is hidden, and ends with a page that is left
 
 test.describe("the link", () => {
   // A reset of an open socket is a console error in WebKit only (e2e.md).
-  // So is a request that a test loses on purpose, and the page's own count
-  // of its uses that a cut link takes along.
+  // So is a request that a test loses on purpose, and what the page tells
+  // the hub of itself and of its uses, which a cut link takes along.
   test.use({
     allowedConsole: [
-      [/^WebSocket connection to '.*' failed/, { text: /^Failed to load resource/, url: /\/api\/(review\/hall\/hush|ui-usage)$/ }],
+      [/^WebSocket connection to '.*' failed/, { text: /^Failed to load resource/, url: /\/api\/(review\/hall\/hush|ui-usage|client-report)$/ }],
       { scope: "test" },
     ],
   });
@@ -429,6 +429,41 @@ test.describe("the link", () => {
     lost = false;
     await silent();
     await expect(key(page)).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("the mixer opened in the same tab ends it too", async ({ page }) => {
+    await there(page);
+    await setHidden(page, true);
+    await impair.block(true);
+    await impair.drop();
+    await expect(wall(page)).toHaveText(/^Waiting for the hub · /);
+    await impair.block(false);
+    await page.route("**/api/review/hall/hush", (route) => route.abort());
+    await page.goto(new URL("/", page.url()).href);
+    expect(await plays(), "nobody told the hub").toBeGreaterThan(0);
+    await page.unroute("**/api/review/hall/hush");
+    await silent();
+  });
+
+  test("a second tab made of the page leaves its song alone", async ({ page, context }) => {
+    await there(page);
+    const asked: string[] = [];
+    context.on("request", (request) => {
+      if (request.url().includes("/api/review/hall/hush")) asked.push(request.postData() ?? "");
+    });
+    // It gets a copy of what the tab keeps.
+    await page.evaluate(() => sessionStorage.setItem("copied", "yes"));
+    const [copy] = await Promise.all([
+      context.waitForEvent("page"),
+      page.evaluate(() => void window.open(location.href)),
+    ]);
+    await expect(key(copy)).toHaveAttribute("aria-pressed", "false");
+    expect(await copy.evaluate(() => sessionStorage.getItem("copied"))).toBe("yes");
+    expect(asked).toEqual([]);
+    expect(await plays()).toBeGreaterThan(0);
+    await copy.close();
+    await key(page).click();
+    await silent();
   });
 
   test("leaving for the mixer with the hub lost ends the song", async ({ page }) => {

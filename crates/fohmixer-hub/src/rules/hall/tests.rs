@@ -598,6 +598,31 @@ fn a_press_that_was_on_its_way_for_over_five_seconds_is_void() {
 }
 
 #[test]
+fn a_page_heard_again_takes_the_hall_from_nobody() {
+    let last = quiet(T + LATE_MS as u64);
+    let past = quiet(T + LATE_MS as u64 + 1);
+    // Its song was picked long ago, and stands now.
+    let mut hall = playing();
+    let old = asked(asks(NEXT, 0, false), T);
+    let taken = [Act::Refuse(OTHER, HallWhy::Taken)];
+    assert_eq!(hall.ask(OTHER, old, &past), taken);
+    assert_eq!(phase(&hall), HallPhase::Playing);
+    // Picked now, it ends the other one's.
+    let new = asked(asks(NEXT + 1, 0, false), T);
+    assert_eq!(hall.ask(OTHER, new, &last).len(), 4);
+    // An empty hall takes it, and its own page's song goes for it.
+    let own = || asked(next(false), T);
+    assert_eq!(clean().ask(PAGE, own(), &past).len(), 2);
+    assert_eq!(playing().ask(PAGE, own(), &past).len(), 4);
+    let refused = [Act::Refuse(PAGE, HallWhy::Speech)];
+    let speech = Facts {
+        quiet: Err(HallWhy::Speech),
+        ..past
+    };
+    assert_eq!(clean().ask(PAGE, own(), &speech), refused);
+}
+
+#[test]
 fn of_two_words_of_a_page_the_later_one_counts_whichever_comes_first() {
     // The end, then the song it is of.
     let mut hall = clean();
