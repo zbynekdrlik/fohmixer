@@ -12,20 +12,23 @@ use std::path::PathBuf;
 use fohmixer_hub::review::hall_file::Ready;
 use fohmixer_hub::rules::hall::{Act, Facts, Found, Hall, Look};
 use fohmixer_proto::review::ReviewSong;
-use fohmixer_proto::review::hall::{HallAsk, HallPhase, HallState, HallWhy, first_hold, reaches};
+use fohmixer_proto::review::hall::{
+    HallAsk, HallPhase, HallState, HallWhy, LATE_MS, first_number, page_of, reaches,
+};
 use fohmixer_proto::review::reads::{DayPart, ReviewTake};
-use fohmixer_ui::behave::review::hall::{NO_HUB_MS, Pa};
+use fohmixer_ui::behave::review::hall::Pa;
 
 const STEP: u64 = 20;
 /// No song ends within one run.
 const LEN: u64 = 1_000_000;
 /// A page replaces a socket that says nothing for so long.
 const SILENCE: u64 = 3_000;
-/// The glue's times of a request (`pages/review/hall.rs`).
-const CONFIRM: u64 = 400;
+/// The glue's wait before a request comes again (`pages/review/hall.rs`).
 const AGAIN: u64 = 3_000;
-/// Nothing passes for so long at most.
+/// Nothing passes for so long at most, and for a page that sleeps, or on a
+/// socket that its page has closed.
 const STALL: u64 = 10_000;
+const LONG: u64 = 80_000;
 
 struct Rng(u64);
 
@@ -66,6 +69,8 @@ struct Socket {
     dead: bool,
     /// The page closed it.
     left: bool,
+    /// What its page said last comes from then on.
+    late: u64,
 }
 
 /// One request for silence, again and again until it is answered.
@@ -74,6 +79,8 @@ struct Post {
     of: u64,
     ask: HallAsk,
     at: u64,
+    /// It went once, in the press itself.
+    sent: bool,
     answered: Option<u64>,
 }
 
@@ -98,14 +105,17 @@ struct Page {
     stopped: bool,
     /// Since when it is awake with a network that works.
     well: u64,
-    /// Since when it wants silence.
+    /// Since when it wants silence, and when the hub was last told so.
     quiet: u64,
+    told: u64,
+    /// What the tab keeps for the page after this one.
+    kept: Option<u64>,
 }
 
 impl Page {
     fn new(of: u64, stands: bool, now: u64) -> Self {
         Self {
-            pa: Pa::new(first_hold(of)),
+            pa: Pa::new(first_number(of)),
             of,
             socket: None,
             connects: 0,
@@ -121,7 +131,28 @@ impl Page {
             stopped: false,
             well: now,
             quiet: now,
+            told: 0,
+            kept: None,
         }
+    }
+
+    /// The page after this one in the same tab: `Hall::new` of the glue. The
+    /// requests of one that is only left inside the program go on.
+    fn next(&mut self, of: u64, reloads: bool, now: u64) -> Self {
+        let mut next = Self::new(of, self.stands, now);
+        next.stall = self.stall;
+        next.kept = self.kept;
+        if !reloads {
+            next.posts = std::mem::take(&mut self.posts);
+        }
+        next.posts.extend(self.kept.map(|n| Post {
+            of: page_of(n),
+            ask: HallAsk::Off { n },
+            at: now + 500,
+            sent: false,
+            answered: None,
+        }));
+        next
     }
 
     fn clock(&self, now: u64) -> f64 {
@@ -136,14 +167,17 @@ impl Page {
         if let (Some(ask), Some(socket)) = (ask, &mut self.socket) {
             socket.up.push_back((now + lag, Up::Ask(ask)));
         }
+        if self.pa.kept() != before.kept() {
+            self.kept = self.pa.kept();
+        }
         if let Some(ask) = self.pa.hush()
             && before.hush().as_ref() != Some(&ask)
         {
-            let off = matches!(ask, HallAsk::Off { .. });
             self.posts.push(Post {
                 of: self.of,
                 ask,
-                at: now + if off { 0 } else { CONFIRM },
+                at: now,
+                sent: false,
                 answered: None,
             });
         }
@@ -162,7 +196,9 @@ struct World {
     now: u64,
     hall: Hall,
     /// The hub's starts so far: what Live answers to one before is nobody's.
+    /// Its clock counts from the last one.
     hub: u64,
+    born: u64,
     /// What Live has to do, in order.
     live: VecDeque<(u64, u64, Act)>,
     /// The files that are being made.
@@ -208,6 +244,7 @@ impl World {
             now: 0,
             hall: Hall::default(),
             hub: 0,
+            born: 0,
             live: VecDeque::new(),
             files: Vec::new(),
             clip: false,
@@ -238,9 +275,18 @@ impl World {
         panic!("seed {} at {}: {why}", self.seed, self.now);
     }
 
+    fn clock(&self) -> u64 {
+        self.now - self.born
+    }
+
+    /// The hall as the page of `client` is told it.
+    fn state(&self, client: u64) -> HallState {
+        self.hall.state(client, self.clock())
+    }
+
     fn facts(&self) -> Facts {
         Facts {
-            now: self.now,
+            now: self.clock(),
             band: Some(self.band),
             quiet: Ok(()),
         }
@@ -278,7 +324,7 @@ impl World {
             if only.is_some_and(|only| only != socket.client) {
                 continue;
             }
-            let mut state = self.hall.state(socket.client, self.now);
+            let mut state = self.hall.state(socket.client, self.now - self.born);
             state.why = why
                 .filter(|(to, _)| *to == socket.client)
                 .map(|(_, why)| why);
@@ -298,7 +344,7 @@ impl World {
                 len_ms: LEN,
             };
             if hub == self.hub {
-                let acts = self.hall.made(run, Ok(ready), self.now);
+                let acts = self.hall.made(run, Ok(ready), self.clock());
                 self.act(acts);
             }
         }
@@ -307,13 +353,14 @@ impl World {
                 return;
             };
             let (now, facts, ran) = (self.now, self.facts(), self.sounds.is_some());
+            let clock = facts.now;
             let place = self.sounds.map(|(at, since)| at + now - since);
             let ours = hub == self.hub;
             let acts = match act {
                 Act::Sweep => {
                     let clip = Some(std::mem::take(&mut self.clip));
                     self.sounds = None;
-                    ours.then(|| self.hall.swept(Some(Found { clip, ran }), now))
+                    ours.then(|| self.hall.swept(Some(Found { clip, ran }), clock))
                 }
                 Act::Load { run, .. } => {
                     self.clip = true;
@@ -325,18 +372,18 @@ impl World {
                         self.fail("fired with no clip");
                     }
                     self.sounds = Some((at_ms, now));
-                    ours.then(|| self.hall.fired(turn, Ok(ran), now))
+                    ours.then(|| self.hall.fired(turn, Ok(ran), clock))
                 }
                 Act::Pause { turn } => {
                     self.sounds = None;
-                    ours.then(|| self.hall.paused(turn, Ok(()), now))
+                    ours.then(|| self.hall.paused(turn, Ok(()), clock))
                 }
                 Act::Look { turn } => {
                     let look = Look {
                         plays: ran,
                         at_ms: place.unwrap_or_default(),
                     };
-                    ours.then(|| self.hall.looked(turn, Some(look), now))
+                    ours.then(|| self.hall.looked(turn, Some(look), clock))
                 }
                 _ => None,
             };
@@ -346,11 +393,10 @@ impl World {
 
     /// Nothing begins to sound that nobody asked for just now.
     fn fires(&self) {
-        let hold = self.hall.state(0, self.now).hold;
+        let hold = self.state(0).hold;
         let owns = |page: &&Page| hold.is_some_and(|hold| page.owns(hold));
-        // What the page may take, a stall of a socket that lives on (its page
-        // sleeps), and the file.
-        let late = NO_HUB_MS as u64 + STALL + 1_500;
+        // On its way at most, and the file.
+        let late = LATE_MS as u64 + 1_500;
         if let Some(page) = self.pages.iter().find(owns)
             && self.sounds.is_none()
             && self.now - page.wanted > late
@@ -362,18 +408,18 @@ impl World {
     /// A page's word comes to the hub.
     fn heard(&mut self, client: u64, of: Option<u64>, up: Up) {
         let ask = match up {
-            Up::Heard => return self.hall.heard(client, self.now),
-            Up::Hidden(hidden) => return self.hall.seen(client, hidden, self.now),
+            Up::Heard => return self.hall.heard(client, self.clock()),
+            Up::Hidden(hidden) => return self.hall.seen(client, hidden, self.clock()),
             Up::Ask(ask) => ask,
         };
         self.note(format!("hub hears of {of:?} by {client}: {ask:?}"));
-        let before = self.hall.state(client, self.now);
+        let before = self.state(client);
         let opens = matches!(ask, HallAsk::Open { .. });
         let facts = self.facts();
         let acts = self.hall.ask(client, ask, &facts);
-        let after = self.hall.state(client, self.now);
+        let after = self.state(client);
         let others = match (before.hold, of) {
-            (Some(hold), Some(of)) => !reaches(first_hold(of) + (1 << 20) - 1, hold),
+            (Some(hold), Some(of)) => !reaches(first_number(of) + (1 << 20) - 1, hold),
             _ => false,
         };
         if others && !opens && before != after {
@@ -385,6 +431,7 @@ impl World {
     fn hub_starts_again(&mut self) {
         self.note("the hub starts again".into());
         self.hub += 1;
+        self.born = self.now;
         self.hall = Hall::default();
         for page in &mut self.pages {
             if let Some(socket) = &mut page.socket {
@@ -432,7 +479,8 @@ impl World {
         }
         // A closed socket's last words still come.
         for mut socket in std::mem::take(&mut self.old) {
-            while !socket.dead && socket.up.front().is_some_and(|(at, _)| *at <= now) {
+            let passes = !socket.dead && socket.late <= now;
+            while passes && socket.up.front().is_some_and(|(at, _)| *at <= now) {
                 if let Some((_, up)) = socket.up.pop_front() {
                     self.heard(socket.client, None, up);
                 }
@@ -445,7 +493,7 @@ impl World {
         }
         let come: Vec<_> = self.posts.extract_if(.., |(at, ..)| *at <= now).collect();
         for (_, of, ask) in come {
-            self.heard(u64::MAX, Some(of), Up::Ask(ask));
+            self.heard(0, Some(of), Up::Ask(ask));
         }
     }
 
@@ -456,9 +504,43 @@ impl World {
             "page {of} is told {:?} {:?} mine {} {:?}",
             state.phase, state.hold, state.mine, state.why
         ));
+        let wanted = self.pages[n].wanted;
         self.pages[n].change(now, lag, |pa, clock| pa.told(state, clock));
+        self.pages[n].wanted = wanted;
         if self.pages[n].stopped && self.pages[n].pa.plays() {
             self.fail("a song that was stopped plays again by itself");
+        }
+    }
+
+    /// The requests of one page: the first in the press itself, also when it
+    /// sleeps right after, the next ones while it is awake.
+    fn requests(&mut self, n: usize, late: bool, lag: u64) {
+        let now = self.now;
+        let page = &mut self.pages[n];
+        let (stall, asleep) = (page.stall, page.asleep);
+        let mut kept = page.kept;
+        page.posts.retain(|post| {
+            let answered = !asleep && post.answered.is_some_and(|at| at <= now);
+            if answered && kept.is_some_and(|n| post.ask == HallAsk::Off { n }) {
+                kept = None;
+            }
+            !answered && (!post.sent || page.pa.wants(&post.ask))
+        });
+        page.kept = kept;
+        let due = |post: &&mut Post| post.at <= now && !(asleep && post.sent);
+        for post in page.posts.iter_mut().filter(due) {
+            post.at = now + AGAIN;
+            post.sent = true;
+            if stall <= now {
+                self.posts.push((now + lag, post.of, post.ask.clone()));
+                post.answered = Some(now + 2 * lag);
+                if post.of == page.of {
+                    page.told = now;
+                }
+            } else if late {
+                // It hangs, and comes all the same; its answer does not.
+                self.posts.push((stall + lag, post.of, post.ask.clone()));
+            }
         }
     }
 
@@ -466,6 +548,7 @@ impl World {
     fn page(&mut self, n: usize) {
         let (now, lag) = (self.now, self.rng.lag());
         let late = self.rng.one_in(4);
+        self.requests(n, late, lag);
         let page = &mut self.pages[n];
         if page.asleep {
             page.behind += if page.stands { STEP } else { 0 };
@@ -490,8 +573,9 @@ impl World {
                 down: VecDeque::new(),
                 dead: false,
                 left: false,
+                late: 0,
             };
-            let first = self.hall.state(self.clients, now);
+            let first = self.hall.state(self.clients, now - self.born);
             socket.down.push_back((now + lag, first));
             page.heard = now;
             page.socket = Some(socket);
@@ -502,8 +586,16 @@ impl World {
                 pa.lost(clock);
                 None
             });
+            // It may still bring what the page said into it, for as long as
+            // the net tries.
+            let stall = page.stall;
+            let (dead, more) = (self.rng.one_in(3), self.rng.upto(3));
+            let more = [0, STALL, LONG][more as usize];
+            let more = if more > 0 { self.rng.upto(more) } else { 0 };
             self.old.extend(old.map(|socket| Socket {
-                dead: true,
+                dead: socket.dead || dead,
+                left: true,
+                late: stall.max(now) + more,
                 ..socket
             }));
         }
@@ -514,24 +606,6 @@ impl World {
         {
             page.said = now;
             socket.up.push_back((now + lag, Up::Heard));
-        }
-        // The requests.
-        let wanted = page.pa.hush();
-        page.posts.retain(|post| {
-            let off = matches!(post.ask, HallAsk::Off { .. });
-            let answered = post.answered.is_some_and(|at| at <= now);
-            !answered && (off || post.at > now || wanted.as_ref() == Some(&post.ask))
-        });
-        let stall = page.stall;
-        for post in page.posts.iter_mut().filter(|post| post.at <= now) {
-            post.at = now + AGAIN;
-            if stall <= now {
-                self.posts.push((now + lag, post.of, post.ask.clone()));
-                post.answered = Some(now + 2 * lag);
-            } else if late {
-                // It hangs, and comes all the same; its answer does not.
-                self.posts.push((stall + lag, post.of, post.ask.clone()));
-            }
         }
         if !page.hidden && page.pa.due(page.clock(now)) {
             page.change(now, lag, Pa::tick);
@@ -566,13 +640,13 @@ impl World {
                 "key on"
             }
             4..=7 if page.pa.on() => {
-                page.change(now, lag, |pa, _| pa.toggle());
+                page.change(now, lag, Pa::toggle);
                 "play or pause"
             }
             8..=10 if page.pa.on() => {
                 // Its day is read for a while first.
                 let picked = page.clock(now) - (900 * some) as f64;
-                page.change(now, lag, |pa, _| pa.pause());
+                page.change(now, lag, Pa::pause);
                 page.change(now, lag, |pa, clock| pa.open(&song, plays, picked, clock));
                 if page.pa.plays() {
                     page.wanted = now.saturating_sub(900 * some);
@@ -587,19 +661,27 @@ impl World {
                 "a jump"
             }
             13..=14 => {
-                // The page is left; its requests go on, in the next one.
-                page.change(now, lag, Pa::release);
+                // Its page is left inside the program, loaded again, or gone
+                // without a word, as one that the iPad ended in its sleep.
+                let (reloads, crashes) = (some > 2, some > 6);
+                if !crashes {
+                    page.change(now, lag, Pa::release);
+                }
+                let late = self.rng.one_in(4);
+                self.requests(n, late, lag);
+                let next_of = of + 50 + self.rng.upto(1 << 20);
+                let page = &mut self.pages[n];
                 let old = page.socket.take();
-                let mut next = Page::new(of + 50 + self.rng.upto(1 << 20), page.stands, now);
-                next.posts = std::mem::take(&mut page.posts);
-                next.stall = page.stall;
-                let next_of = next.of;
-                *page = next;
+                let late = page.stall;
+                *page = page.next(next_of, reloads, now);
                 self.old.extend(old.map(|socket| Socket {
                     left: true,
+                    late,
                     ..socket
                 }));
-                self.note(format!("page {of} is left for {next_of}"));
+                self.note(format!(
+                    "page {of} is left for {next_of}, reloads {reloads}, crashes {crashes}"
+                ));
                 return;
             }
             15..=17 if page.stall <= now => {
@@ -620,6 +702,10 @@ impl World {
                     // What it said last comes yet, or not.
                     socket.dead |= page.asleep && some < 3;
                 }
+                if page.asleep && some > 5 {
+                    // Its last words are on their way for long.
+                    page.stall = page.stall.max(now + LONG * (some - 5) / 3);
+                }
                 if page.asleep { "sleeps" } else { "is hidden" }
             }
             _ => return,
@@ -633,6 +719,7 @@ impl World {
     fn shows(&mut self, n: usize) {
         let (now, lag) = (self.now, self.rng.lag());
         let page = &mut self.pages[n];
+        page.stall = page.stall.min(now + STALL);
         if !page.hidden {
             return;
         }
@@ -656,7 +743,7 @@ impl World {
             self.page(n);
         }
         if self.now.is_multiple_of(100) {
-            let acts = self.hall.tick(self.now);
+            let acts = self.hall.tick(self.clock());
             self.act(acts);
         }
         self.checks();
@@ -664,7 +751,7 @@ impl World {
 
     /// A page that can reach the hub has the silence it wants soon.
     fn checks(&self) {
-        let hub = self.hall.state(0, self.now);
+        let hub = self.state(0);
         let plays = hub.hold.filter(|_| hub.phase == HallPhase::Playing);
         for page in &self.pages {
             let well = self.now.saturating_sub(page.well.max(page.quiet));
@@ -672,13 +759,26 @@ impl World {
             if sounds && !page.pa.plays() && well > AGAIN + 1_000 {
                 self.fail(&format!("page {} is not silent in the hall", page.of));
             }
+            // Told so, the hub does it whether the page is awake or not.
+            let told = page.told >= page.quiet && self.now > page.told + 1_000;
+            if sounds && !page.pa.plays() && told {
+                self.fail(&format!("page {} told the hub, and it plays on", page.of));
+            }
+        }
+        // And one that is gone is silent once the next one can say so.
+        let well = self.pages.iter().map(|page| page.well).max();
+        let well = self.now.saturating_sub(well.unwrap_or_default());
+        if plays.is_some_and(|hold| !self.pages.iter().any(|page| page.owns(hold)))
+            && well > AGAIN + 1_500
+        {
+            self.fail("a page that is gone plays on");
         }
     }
 
     /// Nothing happens for a while and all is well: the pages and the hall
     /// say the same.
     fn settled(&self) {
-        let hub = self.hall.state(0, self.now);
+        let hub = self.state(0);
         if hub.hold.is_none() && (self.sounds.is_some() || self.clip) {
             self.fail("nobody holds the hall and it is not clean");
         }
@@ -727,7 +827,7 @@ impl World {
                 if self.rng.one_in(1_500) {
                     self.note("the band starts".into());
                     self.band = true;
-                    let acts = self.hall.band(Some(true), self.now);
+                    let acts = self.hall.band(Some(true), self.clock());
                     self.act(acts);
                 } else if self.rng.one_in(100) {
                     self.band = false;
@@ -750,7 +850,7 @@ impl World {
 
 impl Page {
     fn owns(&self, hold: u64) -> bool {
-        reaches(first_hold(self.of) + (1 << 20) - 1, hold)
+        reaches(first_number(self.of) + (1 << 20) - 1, hold)
     }
 }
 

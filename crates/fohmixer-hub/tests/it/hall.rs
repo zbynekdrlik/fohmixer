@@ -190,11 +190,16 @@ async fn ask(page: &mut Client, ask: HallAsk) {
     page.send(&ClientMsg::Hall(ask)).await;
 }
 
-/// Every one has a number of its own.
+/// The next number: higher than all before.
+fn n() -> u64 {
+    static ASKS: AtomicU64 = AtomicU64::new(1 << 40);
+    ASKS.fetch_add(1, Ordering::Relaxed)
+}
+
 fn open(file: &str, at_ms: u64) -> HallAsk {
-    static HOLDS: AtomicU64 = AtomicU64::new(1 << 40);
     HallAsk::Open {
-        hold: HOLDS.fetch_add(1, Ordering::Relaxed),
+        n: n(),
+        asked_ms: i64::MAX,
         file: file.into(),
         at_ms,
         play: true,
@@ -264,8 +269,7 @@ fn a_song_plays_from_its_place_until_something_ends_it() {
         ask(&mut page, HallAsk::Place { at_ms: 50_000 }).await;
         let state = sounds(&mut page).await;
         assert!((50_000..50_500).contains(&state.at_ms), "{state:?}");
-        let hold = state.hold.unwrap();
-        ask(&mut page, HallAsk::Pause { hold }).await;
+        ask(&mut page, HallAsk::Pause { n: n() }).await;
         told(&mut page, |s| s.phase == HallPhase::Paused).await;
         assert_eq!(page.get("master", CLIP, "is_playing").await, false);
         assert_eq!(
@@ -273,7 +277,9 @@ fn a_song_plays_from_its_place_until_something_ends_it() {
             true,
             "a pause leaves the transport"
         );
-        ask(&mut page, HallAsk::Play).await;
+        let now = state.now_ms as i64;
+        let play = |asked_ms| HallAsk::Play { n: n(), asked_ms };
+        ask(&mut page, play(now)).await;
         sounds(&mut page).await;
 
         // Another page takes it over.
@@ -369,9 +375,10 @@ fn a_song_whose_page_is_hidden_plays_on() {
             let (code, _) = http(rig.hub.addr, "POST", HUSH, login, Some(&body)).await;
             code
         };
-        let say = |ask: &str, hold: u64| json!({"ask": ask, "hold": hold});
+        let say = |ask: &str, n: u64| json!({"ask": ask, "n": n});
         assert_eq!(post(None, say("off", hold)).await, 401);
-        for wrong in [json!({"hold": hold}), json!({"ask": "play"})] {
+        let play = json!({"ask": "play", "n": hold + 1, "asked_ms": 0});
+        for wrong in [json!({"n": hold}), play] {
             assert_eq!(post(Some(&login), wrong).await, 400);
         }
         // Of another song it ends nothing.
@@ -380,9 +387,19 @@ fn a_song_whose_page_is_hidden_plays_on() {
         let status = rig.hub.status().await.hall.unwrap();
         assert_eq!(status.phase, HallPhase::Playing);
         hidden(&mut again, true).await;
-        assert_eq!(post(Some(&login), say("pause", hold)).await, 204);
+        assert_eq!(post(Some(&login), say("pause", n())).await, 204);
         told(&mut again, |s| s.phase == HallPhase::Paused).await;
-        assert_eq!(post(Some(&login), say("off", hold)).await, 204);
+        assert_eq!(post(Some(&login), say("off", n())).await, 204);
+        rig.silent(&mut again).await;
+
+        // A page whose login ends has the hall no more, seen or not.
+        let ended = rig.hub.login_as(Role::Engineer).await;
+        let mut guest = Client::connect(&rig.hub.ws_url(), &ended).await;
+        ask(&mut guest, open(SONG, 0)).await;
+        sounds(&mut guest).await;
+        hidden(&mut guest, true).await;
+        let out = http(rig.hub.addr, "POST", "/api/logout", Some(&ended), None).await;
+        assert!((200..400).contains(&out.0), "{}", out.0);
         rig.silent(&mut again).await;
         rig.stop().await;
     });

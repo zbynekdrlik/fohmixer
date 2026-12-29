@@ -6,11 +6,16 @@ const OTHER: ClientId = 8;
 /// Five minutes.
 const LEN: u64 = 300_000;
 const T: u64 = 100_000;
-/// The number of [`PAGE`]'s hold, and of one of [`OTHER`].
+/// The number of [`PAGE`]'s song, and of one of [`OTHER`].
 const HOLD: u64 = (3 << 20) + 5;
 const NEXT: u64 = (4 << 20) + 9;
-const OFF: HallAsk = HallAsk::Off { hold: HOLD };
-const PAUSE: HallAsk = HallAsk::Pause { hold: HOLD };
+const OFF: HallAsk = HallAsk::Off { n: HOLD + 9 };
+const PAUSE: HallAsk = HallAsk::Pause { n: HOLD + 1 };
+/// Never late.
+const PLAY: HallAsk = HallAsk::Play {
+    n: HOLD + 2,
+    asked_ms: i64::MAX,
+};
 
 fn quiet(now: u64) -> Facts {
     Facts {
@@ -32,9 +37,15 @@ fn open(at_ms: u64, play: bool) -> HallAsk {
     asks(HOLD, at_ms, play)
 }
 
-fn asks(hold: u64, at_ms: u64, play: bool) -> HallAsk {
+/// The next song of that page.
+fn next(play: bool) -> HallAsk {
+    asks(HOLD + 20, 0, play)
+}
+
+fn asks(n: u64, at_ms: u64, play: bool) -> HallAsk {
     HallAsk::Open {
-        hold,
+        n,
+        asked_ms: i64::MAX,
         file: SONG.into(),
         at_ms,
         play,
@@ -127,6 +138,7 @@ fn a_song_is_made_loaded_and_played_from_its_place() {
         hall.state(PAGE, T + 1_500),
         HallState {
             phase: HallPhase::Playing,
+            now_ms: T + 1_500,
             hold: Some(HOLD),
             file: Some(SONG.into()),
             at_ms: 61_500,
@@ -137,7 +149,11 @@ fn a_song_is_made_loaded_and_played_from_its_place() {
     );
     assert!(!hall.state(OTHER, T).mine);
     assert_eq!(hall.state(PAGE, T + LEN).at_ms, LEN, "never past its end");
-    assert_eq!(clean().state(PAGE, T), HallState::default());
+    let off = HallState {
+        now_ms: T,
+        ..HallState::default()
+    };
+    assert_eq!(clean().state(PAGE, T), off);
 }
 
 #[test]
@@ -162,17 +178,14 @@ fn opened_paused_it_waits_for_play() {
         turn: 1,
         at_ms: 60_000,
     };
-    assert_eq!(
-        hall.ask(PAGE, HallAsk::Play, &quiet(T)),
-        [fire, Act::Tell(None)]
-    );
-    assert_eq!(hall.ask(PAGE, HallAsk::Play, &quiet(T)), [], "it plays");
+    assert_eq!(hall.ask(PAGE, PLAY, &quiet(T)), [fire, Act::Tell(None)]);
+    assert_eq!(hall.ask(PAGE, PLAY, &quiet(T)), [], "it plays");
 }
 
 #[test]
 fn play_and_pause_while_it_loads_say_how_it_begins() {
     let mut hall = loaded(false);
-    assert_eq!(hall.ask(PAGE, HallAsk::Play, &quiet(T)), []);
+    assert_eq!(hall.ask(PAGE, PLAY, &quiet(T)), []);
     assert_eq!(hall.loaded(1, Ok(()), &quiet(T)).len(), 2);
     assert_eq!(phase(&hall), HallPhase::Playing);
     let mut hall = loaded(true);
@@ -183,9 +196,11 @@ fn play_and_pause_while_it_loads_say_how_it_begins() {
 
 #[test]
 fn every_reason_not_to_start_is_said_to_who_asked_and_nothing_else_happens() {
-    let refused = |hall: &mut Hall, facts: Facts, why: HallWhy| {
+    let mut n = NEXT;
+    let mut refused = |hall: &mut Hall, facts: Facts, why: HallWhy| {
+        n += 1;
         assert_eq!(
-            hall.ask(OTHER, asks(NEXT, 0, true), &facts),
+            hall.ask(OTHER, asks(n, 0, true), &facts),
             [Act::Refuse(OTHER, why)]
         );
         assert_eq!(hall.state(OTHER, facts.now).phase, HallPhase::Off);
@@ -215,12 +230,9 @@ fn a_resume_is_a_start() {
         ),
     ] {
         let mut hall = paused();
-        assert_eq!(
-            hall.ask(PAGE, HallAsk::Play, &facts),
-            [Act::Refuse(PAGE, why)]
-        );
+        assert_eq!(hall.ask(PAGE, PLAY, &facts), [Act::Refuse(PAGE, why)]);
         assert_eq!(phase(&hall), HallPhase::Paused, "the page still holds it");
-        assert_eq!(hall.ask(PAGE, HallAsk::Play, &quiet(T)).len(), 2);
+        assert_eq!(hall.ask(PAGE, PLAY, &quiet(T)).len(), 2);
     }
 }
 
@@ -253,16 +265,16 @@ fn our_own_sound_is_no_reason_not_to_go_on() {
     for (after, ok) in [(OWN_MS - 1, true), (OWN_MS, false)] {
         let mut hall = playing();
         hall.ask(PAGE, PAUSE, &quiet(T + 500));
-        let acts = hall.ask(PAGE, HallAsk::Play, &speech(T + 500 + after));
+        let acts = hall.ask(PAGE, PLAY, &speech(T + 500 + after));
         assert_eq!(acts.len() == 2, ok, "{acts:?}");
     }
     // The next song, while one plays and after its end.
     let mut hall = playing();
-    assert_eq!(hall.ask(PAGE, open(0, true), &speech(T)).len(), 4);
+    assert_eq!(hall.ask(PAGE, next(true), &speech(T)).len(), 4);
     for (after, ok) in [(OWN_MS - 1, true), (OWN_MS, false)] {
         let mut hall = playing();
         hall.ask(PAGE, OFF, &quiet(T + 500));
-        hall.ask(PAGE, open(0, true), &speech(T + 500 + after));
+        hall.ask(PAGE, next(true), &speech(T + 500 + after));
         let phase = phase(&hall);
         assert_eq!(phase == HallPhase::Loading, ok, "{phase:?}");
     }
@@ -270,7 +282,7 @@ fn our_own_sound_is_no_reason_not_to_go_on() {
     let mut hall = paused();
     hall.ask(PAGE, OFF, &quiet(T));
     assert_eq!(
-        hall.ask(PAGE, open(0, true), &speech(T)),
+        hall.ask(PAGE, next(true), &speech(T)),
         [Act::Refuse(PAGE, HallWhy::Speech)]
     );
     // The band ends it all the same.
@@ -357,13 +369,15 @@ fn a_band_that_stands_or_a_page_that_holds_nothing_ends_nothing() {
     assert_eq!(hall.band(Some(false), T), []);
     hall.gone(OTHER);
     for ask in [
-        HallAsk::Off { hold: NEXT },
-        HallAsk::Pause { hold: NEXT },
-        HallAsk::Play,
+        HallAsk::Pause { n: NEXT },
+        PLAY,
         HallAsk::Place { at_ms: 0 },
     ] {
         assert_eq!(hall.ask(OTHER, ask, &quiet(T)), []);
     }
+    // An end is confirmed all the same.
+    let off = HallAsk::Off { n: NEXT };
+    assert_eq!(hall.ask(OTHER, off, &quiet(T)), [Act::Tell(None)]);
     assert_eq!(phase(&hall), HallPhase::Playing);
     assert_eq!(clean().band(Some(true), T), []);
     assert_eq!(clean().band(None, T), []);
@@ -483,7 +497,7 @@ fn a_song_that_stands_is_given_back_ten_minutes_after_its_page_was_hidden() {
     for again in [false, true] {
         let mut hall = if again { paused() } else { clean() };
         hall.seen(OTHER, true, T);
-        let ask = if again { back(HOLD) } else { open(0, false) };
+        let ask = if again { back(HOLD) } else { next(false) };
         hall.ask(OTHER, ask, &quiet(T + 100));
         assert_eq!(hall.tick(T + 100 + AWAY_MS - 1), []);
         assert_ne!(hall.tick(T + 100 + AWAY_MS), []);
@@ -505,16 +519,16 @@ fn a_song_that_stops_while_its_page_is_away_has_ten_minutes_from_then_on() {
 #[test]
 fn what_comes_late_of_a_hold_before_reaches_no_other_one() {
     let mut hall = playing();
-    let next = HOLD + 1;
-    hall.ask(PAGE, asks(next, 0, true), &quiet(T));
-    for ask in [OFF, PAUSE, back(HOLD)] {
+    hall.ask(PAGE, next(true), &quiet(T));
+    for ask in [OFF, PAUSE, back(HOLD), open(0, true)] {
         let nothing = hall.ask(OTHER, ask, &quiet(T));
-        assert!(matches!(nothing[..], [] | [Act::Refuse(OTHER, _)]));
+        let told = [Act::Tell(None)];
+        assert!(nothing == told || matches!(nothing[..], [] | [Act::Refuse(OTHER, _)]));
     }
     let state = hall.state(PAGE, T);
-    assert_eq!((state.mine, state.hold), (true, Some(next)));
+    assert_eq!((state.mine, state.hold), (true, Some(HOLD + 20)));
     // The end of one that never came here is of the one before it too.
-    let never = HallAsk::Off { hold: next + 1 };
+    let never = HallAsk::Off { n: HOLD + 21 };
     // Nothing of it was in Live yet: no sweep.
     let ended = hall.ask(PAGE, never, &quiet(T));
     assert_eq!(ended, [Act::Forget, Act::Tell(None)]);
@@ -525,6 +539,123 @@ fn what_comes_late_of_a_hold_before_reaches_no_other_one() {
     assert_eq!(acts, [Act::Pause { turn: 2 }, Act::Tell(None)]);
     let state = hall.state(PAGE, T + 900);
     assert_eq!((state.mine, state.at_ms), (true, 60_500));
+}
+
+/// The same, asked for at `at`.
+fn asked(ask: HallAsk, at: u64) -> HallAsk {
+    let at = at as i64;
+    match ask {
+        HallAsk::Open {
+            n,
+            file,
+            at_ms,
+            play,
+            ..
+        } => HallAsk::Open {
+            n,
+            file,
+            at_ms,
+            play,
+            asked_ms: at,
+        },
+        HallAsk::Play { n, .. } => HallAsk::Play { n, asked_ms: at },
+        ask => ask,
+    }
+}
+
+#[test]
+fn a_press_that_was_on_its_way_for_over_five_seconds_is_void() {
+    let last = quiet(T + LATE_MS as u64);
+    let past = quiet(T + LATE_MS as u64 + 1);
+    // It neither sounds nor ends what another page plays.
+    let mut hall = playing();
+    let other = asked(asks(NEXT, 0, true), T);
+    let refused = hall.ask(OTHER, other, &past);
+    assert_eq!(refused, [Act::Refuse(OTHER, HallWhy::Late)]);
+    assert_eq!(phase(&hall), HallPhase::Playing);
+    let other = asked(asks(NEXT + 1, 0, false), T);
+    assert_eq!(hall.ask(OTHER, other, &last).len(), 4);
+    // Pressed before the hub started.
+    let old = HallAsk::Play {
+        n: HOLD + 2,
+        asked_ms: 1 - LATE_MS,
+    };
+    let acts = paused().ask(PAGE, old, &quiet(2));
+    assert_eq!(acts, [Act::Refuse(PAGE, HallWhy::Late)]);
+    // Its own page shows that song already, so the one before ends.
+    let mut hall = playing();
+    let acts = hall.ask(PAGE, asked(next(true), T), &past);
+    assert_eq!(acts, ended(Some(HallWhy::Late)));
+    // A play: the song stands on.
+    let mut hall = paused();
+    let acts = hall.ask(PAGE, asked(PLAY, T), &past);
+    assert_eq!(acts, [Act::Refuse(PAGE, HallWhy::Late)]);
+    assert_eq!(phase(&hall), HallPhase::Paused);
+    assert_eq!(hall.ask(PAGE, asked(PLAY, T), &last).len(), 2);
+    let mut hall = loaded(false);
+    assert_eq!(hall.ask(PAGE, asked(PLAY, T), &past), []);
+    assert_eq!(hall.loaded(1, Ok(()), &past), [Act::Tell(None)]);
+}
+
+#[test]
+fn of_two_words_of_a_page_the_later_one_counts_whichever_comes_first() {
+    // The end, then the song it is of.
+    let mut hall = clean();
+    assert_eq!(hall.ask(OTHER, OFF, &quiet(T)), [Act::Tell(None)]);
+    assert_eq!(hall.ask(PAGE, open(0, true), &quiet(T)), []);
+    assert_eq!(phase(&hall), HallPhase::Off);
+    assert_eq!(hall.ask(PAGE, next(true), &quiet(T)).len(), 2);
+    // The pause, then the song: it stands.
+    let mut hall = clean();
+    assert_eq!(hall.ask(OTHER, PAUSE, &quiet(T)), []);
+    hall.ask(PAGE, open(0, true), &quiet(T));
+    hall.made(1, Ok(ready()), T);
+    assert_eq!(hall.loaded(1, Ok(()), &quiet(T)), [Act::Tell(None)]);
+    // A play, then the pause before it.
+    let mut hall = playing();
+    hall.ask(PAGE, PLAY, &quiet(T));
+    assert_eq!(hall.ask(OTHER, PAUSE, &quiet(T)), []);
+    assert_eq!(phase(&hall), HallPhase::Playing);
+    // The pause, then a play before it, and the pause again.
+    let after = HallAsk::Pause { n: HOLD + 3 };
+    assert_eq!(hall.ask(OTHER, after.clone(), &quiet(T)).len(), 2);
+    assert_eq!(hall.ask(PAGE, PLAY, &quiet(T)), []);
+    assert_eq!(hall.ask(OTHER, after, &quiet(T)), []);
+    assert_eq!(phase(&hall), HallPhase::Paused);
+}
+
+#[test]
+fn the_words_of_so_many_pages_are_kept_and_no_more() {
+    let mut hall = clean();
+    hall.ask(PAGE, OFF, &quiet(T));
+    let end = |page: u64| HallAsk::Off { n: page << 20 };
+    for other in 1..PAGES as u64 {
+        hall.ask(OTHER, end(1_000 + other), &quiet(T));
+    }
+    assert_eq!(hall.ask(PAGE, open(0, true), &quiet(T)), []);
+    hall.ask(OTHER, end(2_000), &quiet(T));
+    assert_eq!(hall.words.len(), PAGES);
+    assert_eq!(hall.ask(PAGE, open(0, true), &quiet(T)).len(), 2);
+}
+
+#[test]
+fn an_old_socket_never_gets_its_song_back() {
+    let mut hall = playing();
+    let facts = quiet(T);
+    assert_eq!(hall.ask(OTHER, back(HOLD), &facts), [Act::Tell(None)]);
+    assert_eq!(hall.ask(PAGE, back(HOLD), &facts), []);
+    assert!(hall.state(OTHER, T).mine);
+    // The same one asks again after a sleep.
+    assert_eq!(hall.ask(OTHER, back(HOLD), &facts), [Act::Tell(None)]);
+}
+
+#[test]
+fn a_page_whose_login_ends_has_the_hall_no_more() {
+    let mut hall = playing();
+    hall.seen(PAGE, true, T);
+    assert_eq!(hall.barred(OTHER, T), []);
+    assert_eq!(hall.barred(PAGE, T), ended(None));
+    assert_eq!(hall.barred(PAGE, T), []);
 }
 
 #[test]
@@ -684,7 +815,7 @@ fn a_pause_keeps_the_place_and_play_goes_on_from_it() {
     assert_eq!(hall.state(PAGE, T + 9_000).at_ms, 62_500);
     assert_eq!(hall.ask(PAGE, PAUSE, &quiet(T)), [], "it stands");
     assert_eq!(
-        hall.ask(PAGE, HallAsk::Play, &quiet(T + 9_000))[0],
+        hall.ask(PAGE, PLAY, &quiet(T + 9_000))[0],
         Act::Fire {
             turn: 3,
             at_ms: 62_500
@@ -743,12 +874,12 @@ fn a_second_page_takes_it_over_and_the_first_is_told() {
 #[test]
 fn the_same_page_opens_the_next_song() {
     let mut hall = playing();
-    let acts = hall.ask(PAGE, open(0, true), &quiet(T));
+    let acts = hall.ask(PAGE, next(true), &quiet(T));
     assert_eq!(acts[3], Act::Tell(None), "nobody took it from it");
     // Refused, it holds nothing: the page shows the new song already.
     let mut hall = paused();
     assert_eq!(
-        hall.ask(PAGE, open(0, true), &busy(T, HallWhy::Speech)),
+        hall.ask(PAGE, next(true), &busy(T, HallWhy::Speech)),
         ended(Some(HallWhy::Speech))
     );
     // Before the file is made Live has nothing to be cleaned of.
@@ -763,7 +894,7 @@ fn a_refused_pause_of_the_song_before_leaves_the_next_one_alone() {
     let mut hall = playing();
     let acts = hall.ask(PAGE, PAUSE, &quiet(T));
     assert_eq!(acts, [Act::Pause { turn: 2 }, Act::Tell(None)]);
-    hall.ask(PAGE, open(0, true), &quiet(T));
+    hall.ask(PAGE, next(true), &quiet(T));
     assert_eq!(hall.paused(2, Err(HallWhy::Refused), T), []);
     assert_eq!(phase(&hall), HallPhase::Loading);
 }

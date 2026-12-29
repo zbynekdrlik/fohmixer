@@ -2841,7 +2841,10 @@ fn the_halls_messages_carry_their_words_beside_the_type() {
     assert_eq!(serde_json::from_value::<ClientMsg>(json).unwrap(), ask);
     let told = ServerMsg::Hall(HallState::default());
     let json = serde_json::to_value(&told).unwrap();
-    assert_eq!(json, json!({"type": "hall", "phase": "off", "at_ms": 0}));
+    assert_eq!(
+        json,
+        json!({"type": "hall", "phase": "off", "now_ms": 0, "at_ms": 0})
+    );
     assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), told);
 }
 

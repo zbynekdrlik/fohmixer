@@ -8,6 +8,7 @@ import {
   harness,
   hubStatus,
   impair,
+  login,
   openSurface,
   resetLayout,
   ret,
@@ -30,6 +31,8 @@ const PLAYER = track("Hall Play");
 const CLIP = `${PLAYER} clip_slots 0 clip`;
 
 let live: LiveClient;
+/** One login for all reads of the state: the hub keeps only so many. */
+let cookie: string;
 
 test.beforeAll(async () => {
   await harness("/host/master/start", { site: "hall" });
@@ -37,6 +40,7 @@ test.beforeAll(async () => {
   await harness("/hub/layout", { layout: reviewedLayout({ kind: "return", name: "PA" }) });
   await until(servedLayout, (l) => JSON.stringify(l).includes("REVIEWED"), "the hub serving the recordings' strips");
   await showAll();
+  cookie = await login();
   live = await LiveClient.open();
   await until(() => live.playInHall(), (hall) => hall.mine, "a hall that is known to be quiet", 20_000);
   await live.leaveHall();
@@ -60,7 +64,7 @@ test.afterEach(async () => {
   await silent();
 });
 
-const inHall = async () => (await hubStatus()).hall;
+const inHall = async () => (await hubStatus(cookie)).hall;
 /** Nobody holds the hall, and nothing of it is left in the master Live. */
 async function silent() {
   await until(inHall, (hall) => hall.phase === "off", "nobody in the hall");
@@ -277,10 +281,11 @@ test("a song goes on while its page is hidden, and ends with a page that is left
 
 test.describe("the link", () => {
   // A reset of an open socket is a console error in WebKit only (e2e.md).
-  // So is a request that a test loses on purpose.
+  // So is a request that a test loses on purpose, and the page's own count
+  // of its uses that a cut link takes along.
   test.use({
     allowedConsole: [
-      [/^WebSocket connection to '.*' failed/, { text: /^Failed to load resource/, url: /\/api\/review\/hall\/hush$/ }],
+      [/^WebSocket connection to '.*' failed/, { text: /^Failed to load resource/, url: /\/api\/(review\/hall\/hush|ui-usage)$/ }],
       { scope: "test" },
     ],
   });
@@ -409,6 +414,23 @@ test.describe("the link", () => {
     await expect(said(page)).toHaveCount(0);
   });
 
+  test("a page that is loaded again ends the song it had, though its last word was lost", async ({ page }) => {
+    let lost = true;
+    await page.route("**/api/review/hall/hush", (route) => (lost ? route.abort() : route.continue()));
+    await there(page);
+    // A hidden page is not missed.
+    await setHidden(page, true);
+    await impair.block(true);
+    await impair.drop();
+    await expect(wall(page)).toHaveText(/^Waiting for the hub · /);
+    expect(await plays(), "nobody told the hub").toBeGreaterThan(0);
+    await impair.block(false);
+    await page.reload();
+    lost = false;
+    await silent();
+    await expect(key(page)).toHaveAttribute("aria-pressed", "false");
+  });
+
   test("leaving for the mixer with the hub lost ends the song", async ({ page }) => {
     await there(page);
     await setHidden(page, true);
@@ -491,7 +513,7 @@ test("the mixer says while it plays, whoever plays it", async ({ page }) => {
   // Loaded is not played.
   await until(inHall, (hall) => hall.phase === "paused", "the song in the master Live");
   await expect(line).toHaveCount(0);
-  await live.hall({ ask: "play" });
+  await live.soundInHall();
   await expect(line).toHaveText("review plays in PA");
   expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth), "not cut").toBe(true);
   // It stands where what goes on in the hall is told, so no key moves.

@@ -545,6 +545,9 @@ const CMD_TIMEOUT_MS = 10_000;
  * A second client of the hub (the test's own): reads and writes Live the way
  * the surface does, to set up a state and to check what the surface wrote.
  */
+/** When a test asks for a sound in the hall, on the hub's clock. */
+const NEVER_LATE = Number.MAX_SAFE_INTEGER;
+
 export class LiveClient {
   private ws: WebSocket;
   private next = 0;
@@ -561,7 +564,7 @@ export class LiveClient {
   /** What hears the hub's next words on the hall (#344: `ServerMsg::Hall`). */
   private hears: ((state: any) => void)[] = [];
   private holds: ReturnType<typeof setInterval> | undefined;
-  private hold = 0;
+  private asks = 0;
 
   private constructor(ws: WebSocket) {
     this.ws = ws;
@@ -675,13 +678,16 @@ export class LiveClient {
     clearInterval(this.holds);
     this.holds = setInterval(() => this.ws.send(JSON.stringify({ type: "ping", n: 0, t: 0 })), 500);
     // A page's number is 33 bits and its count 20 (`review::hall`).
-    this.hold = Math.floor(Math.random() * 2 ** 33) * 2 ** 20 + 1;
-    return this.hall({ ask: "open", hold: this.hold, file: songs[songs.length - 1].file, at_ms: 0, play: false });
+    const n = (this.asks = Math.floor(Math.random() * 2 ** 33) * 2 ** 20 + 1);
+    return this.hall({ ask: "open", n, file: songs[songs.length - 1].file, at_ms: 0, play: false, asked_ms: NEVER_LATE });
   }
+
+  /** What `playInHall` put there sounds. */
+  soundInHall = () => this.hall({ ask: "play", n: ++this.asks, asked_ms: NEVER_LATE });
 
   async leaveHall() {
     clearInterval(this.holds);
-    await this.hall({ ask: "off", hold: this.hold });
+    await this.hall({ ask: "off", n: ++this.asks });
   }
 }
 
