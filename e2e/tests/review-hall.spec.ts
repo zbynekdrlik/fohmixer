@@ -11,6 +11,7 @@ import {
   resetLayout,
   ret,
   servedLayout,
+  setHidden,
   track,
   until,
   volume,
@@ -251,46 +252,52 @@ test("the song's end gives the hall back", async ({ page }) => {
   expect(await live.get("master", "live_set", "is_playing")).toBe(false);
 });
 
-/** The page hidden (another app, a locked iPad) or seen again, as eq.spec.ts does it. */
-async function hide(page: Page, hidden: boolean) {
-  await page.evaluate((hidden) => {
-    const doc = document as any;
-    if (hidden) {
-      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
-      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
-    } else {
-      delete doc.hidden;
-      delete doc.visibilityState;
-    }
-    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
-  }, hidden);
-}
-
 test("a song goes on while its page is hidden, and ends with a page that is left", async ({ page }) => {
   await openRiver(page);
   await page.getByTestId("play").click();
   await toHall(page);
   await until(plays, (s) => s > 0, "the clip in the master Live");
-  await hide(page, true);
+  await setHidden(page, true);
   // Nothing of the page reaches the hub, as from a tab whose timers sleep.
   const at = await plays();
   await impair.stall(3_500);
   await page.waitForTimeout(4_500);
   expect(await plays()).toBeGreaterThan(at + 4);
-  await hide(page, false);
+  await setHidden(page, false);
+  // Seen again it has to be heard, and is.
+  await page.waitForTimeout(3_000);
   await expect(key(page)).toHaveAttribute("aria-pressed", "true");
-  expect(await plays()).toBeGreaterThan(at + 4);
+  expect(await plays()).toBeGreaterThan(at + 7);
   // Left while nobody looks at it, it says so.
-  await hide(page, true);
+  await setHidden(page, true);
   await page.goto("about:blank");
   await silent();
 });
 
-test.describe("the hub is lost", () => {
+test.describe("the link", () => {
   // A reset of an open socket is a console error in WebKit only (e2e.md).
   test.use({ allowedConsole: [/^WebSocket connection to '.*' failed/] });
 
-  test("the sound ends, and the page keeps the song's place", async ({ page }) => {
+  /** The open song plays in the hall. */
+  async function there(page: Page) {
+    await openRiver(page);
+    await page.getByTestId("play").click();
+    await toHall(page);
+    await until(plays, (s) => s > 0, "the clip in the master Live");
+  }
+
+  /**
+   * The page seen again after a sleep in which its socket died: it does not
+   * know that yet, so what it says now is lost.
+   */
+  async function wokeOnADeadSocket(page: Page) {
+    await setHidden(page, true);
+    await page.waitForTimeout(300);
+    await impair.stall(3_000);
+    await setHidden(page, false);
+  }
+
+  test("a hub that stays away is said, and what became of the song once it is back", async ({ page }) => {
     await openRiver(page);
     // A click is a whole pixel, so the place is up to a pixel before 0:20.
     await seek(page, 20);
@@ -299,39 +306,47 @@ test.describe("the hub is lost", () => {
     await toHall(page);
     await impair.block(true);
     await impair.drop();
-    // The key waits five seconds for the hub.
     await expect(wall(page)).toHaveText(/^Waiting for the hub · /);
     const lost = "The hub does not answer: the song may still play in the hall";
     await expect(said(page)).toHaveText(lost, { timeout: 10_000 });
+    await expect(key(page)).toHaveAttribute("aria-pressed", "true");
+    // Somebody looked at the page, so the hub gave the hall back.
+    await silent();
+    await impair.block(false);
+    await expect(said(page)).toHaveText("It does not play in the hall any more");
     await isBack(page);
     // Loaded, never played: the page has the song where the click put it.
     expect(await timeOf(page)).toBe(at);
+  });
+
+  test("a short gap of it leaves the song in the hall", async ({ page }) => {
+    await there(page);
+    const at = await plays();
+    await impair.drop();
+    await page.waitForTimeout(3_000);
+    expect(await plays()).toBeGreaterThan(at + 2.5);
+    await expect(wall(page)).toHaveText(THERE);
+    await key(page).click();
+    await isBack(page);
     await silent();
   });
-});
 
-test.describe("a page that slept", () => {
-  test.use({ allowedConsole: [/^WebSocket connection to '.*' failed/] });
-
-  test("takes its song up again, and what was pressed first counts", async ({ page }) => {
-    await openRiver(page);
-    await page.getByTestId("play").click();
-    await toHall(page);
-    await until(plays, (s) => s > 0, "the clip in the master Live");
+  test("a page that slept takes its song up again, and what was pressed first counts", async ({ page }) => {
+    await there(page);
     // A locked iPad's socket closes.
-    await hide(page, true);
+    await setHidden(page, true);
     await impair.block(true);
     await impair.drop();
     const at = await plays();
     await page.waitForTimeout(6_000);
     expect(await plays(), "the song goes on").toBeGreaterThan(at + 5);
     await impair.block(false);
-    await hide(page, false);
+    await setHidden(page, false);
     await until(inHall, (hall) => hall.phase === "playing", "the hall playing on");
     await expect(wall(page)).toHaveText(THERE);
     await expect(page.getByTestId("play")).toHaveAttribute("data-playing", "true");
-    const [there, shown] = [await plays(), await timeOf(page)];
-    expect(Math.abs(there - shown)).toBeLessThan(2);
+    const [there_, shown] = [await plays(), await timeOf(page)];
+    expect(Math.abs(there_ - shown)).toBeLessThan(2);
     // It holds it again: its pause is the hall's.
     await page.getByTestId("play").click();
     await until(plays, (s) => s < 0, "a pause in the hall");
@@ -339,17 +354,42 @@ test.describe("a page that slept", () => {
     await until(plays, (s) => s > 0, "the hall going on");
 
     // The key pressed before the hub is there again.
-    await hide(page, true);
+    await setHidden(page, true);
     await impair.block(true);
     await impair.drop();
     await expect(wall(page)).toHaveText(/^Waiting for the hub · /);
-    await hide(page, false);
+    await setHidden(page, false);
     await key(page).click();
+    await isBack(page);
     expect(await clip(), "nobody told the hub yet").toBe(true);
     await impair.block(false);
-    await isBack(page);
     await silent();
     await expect(said(page)).toHaveCount(0);
+  });
+
+  test("the key pressed on a dead socket ends the song all the same", async ({ page }) => {
+    await there(page);
+    await wokeOnADeadSocket(page);
+    await key(page).click();
+    await isBack(page);
+    await impair.drop();
+    expect(await plays(), "nobody told the hub yet").toBeGreaterThan(0);
+    await silent();
+    await expect(said(page)).toHaveCount(0);
+  });
+
+  test("leaving for the mixer with the hub lost ends the song", async ({ page }) => {
+    await there(page);
+    await setHidden(page, true);
+    await impair.block(true);
+    await impair.drop();
+    await expect(wall(page)).toHaveText(/^Waiting for the hub · /);
+    await setHidden(page, false);
+    await page.getByTestId("to-mixer").click();
+    await expect(page.getByTestId("review")).toHaveCount(0);
+    expect(await plays(), "nobody told the hub yet").toBeGreaterThan(0);
+    await impair.block(false);
+    await silent();
   });
 });
 

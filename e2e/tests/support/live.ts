@@ -33,6 +33,24 @@ export const ret = (name: string) => `live_set return_tracks[name=${name}]`;
 export const volume = (target: string) => `${target} mixer_device volume`;
 export const panning = (target: string) => `${target} mixer_device panning`;
 
+/**
+ * The page hidden (another app, a locked iPad) or shown again, with the
+ * `visibilitychange` a browser fires: it bubbles to the window.
+ */
+export async function setHidden(page: Page, hidden: boolean) {
+  await page.evaluate((on) => {
+    const doc = document as any;
+    if (on) {
+      Object.defineProperty(doc, "hidden", { configurable: true, get: () => true });
+      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => "hidden" });
+    } else {
+      delete doc.hidden;
+      delete doc.visibilityState;
+    }
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  }, hidden);
+}
+
 /** Calls the harness's control API. */
 export async function harness(path: string, body: object = {}): Promise<any> {
   const response = await fetch(`${HARNESS}${path}`, {
