@@ -56,7 +56,9 @@ test.describe("A failed app download", () => {
   // failed request (Chromium: net::ERR_CONNECTION_FAILED; WebKit words it its
   // own way), so exactly that resource-load line is declared, and the shared
   // loader's own (#361).
-  test.use({ allowedConsole: [/^Failed to load resource: /, /^the page did not load: /] });
+  test.use({
+    allowedConsole: [[/^Failed to load resource: /, /^the page did not load: /], { scope: "test" }],
+  });
 
   test("the shell shows the network hint and a retry that loads the app, with no uncaught error", async ({ page }) => {
     let blocked = true;
