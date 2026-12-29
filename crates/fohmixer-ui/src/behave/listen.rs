@@ -269,15 +269,17 @@ impl Listen {
         is_in && self.is_due(turn)
     }
 
-    /// The hub said something, be it only that it is there.
-    pub fn heard(&mut self) {
+    /// The hub said something, be it only that it is there: nothing is to be
+    /// done for that.
+    pub fn heard(&mut self) -> Vec<Act> {
         self.line.opened();
+        Vec::new()
     }
 
     /// A packet came, and so it stands with the player: one that never could
     /// play what comes ends it (#361).
     pub fn packet(&mut self, player: Player) -> Vec<Act> {
-        self.heard();
+        self.line.opened();
         if !self.is_answered {
             return Vec::new();
         }
@@ -293,7 +295,7 @@ impl Listen {
         instance: Option<&str>,
         track: Option<&str>,
     ) -> Vec<Act> {
-        self.heard();
+        self.line.opened();
         let Some(want) = self.want.as_ref() else {
             return Vec::new();
         };

@@ -247,14 +247,6 @@ impl Listener {
         }
     }
 
-    /// The hub said that it is there, and nothing more.
-    fn is_there(self) {
-        self.hear(|m| {
-            m.heard();
-            Vec::new()
-        });
-    }
-
     /// An event of `heard`, else of the track wanted.
     fn record(
         self,
@@ -479,7 +471,7 @@ impl Listener {
     fn on_text(self, text: &str) {
         if text.is_empty() {
             // It is there, and nothing more.
-            return self.is_there();
+            return self.hear(Listen::heard);
         }
         match serde_json::from_str::<AudioServerMsg>(text) {
             Ok(AudioServerMsg::AudioStatus {
@@ -488,7 +480,7 @@ impl Listener {
                 track,
             }) => {
                 if self.inner.try_with_value(|i| i.machine.knows(status)) == Some(true) {
-                    return self.is_there();
+                    return self.hear(Listen::heard);
                 }
                 dom::log(&format!("listen: the hub says {status:?}"));
                 self.run("status", move |m| {
