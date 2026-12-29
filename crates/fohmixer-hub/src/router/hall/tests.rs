@@ -507,6 +507,25 @@ async fn a_page_that_stays_away_leaves_a_silent_hall() {
 }
 
 #[tokio::test]
+async fn what_a_page_said_of_itself_goes_with_its_socket() {
+    let mut rig = Rig::ready().await;
+    attach(&mut rig.router, PAGE);
+    let hidden = HallMsg::Seen {
+        client: PAGE,
+        hidden: true,
+    };
+    rig.router.handle(RouterMsg::Hall(hidden));
+    rig.router.handle(RouterMsg::Detach { client: PAGE });
+    // The next one of that number is looked at, and has to be heard.
+    let page = attach(&mut rig.router, PAGE);
+    rig.open(PAGE, 500);
+    assert_eq!(told(&page).last().unwrap().phase, HallPhase::Loading);
+    rig.router.started -= Duration::from_secs(2);
+    rig.router.handle(RouterMsg::Tick);
+    assert_eq!(told(&page)[0].phase, HallPhase::Off);
+}
+
+#[tokio::test]
 async fn a_master_that_goes_is_swept_when_it_is_back() {
     let (mut rig, page, _other) = Rig::playing().await;
     told(&page);
