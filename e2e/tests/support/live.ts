@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { expect, type BrowserContext, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 // The E2E world: the hub (E2E_BASE_URL) with two SimLive hosts (band, master)
@@ -255,12 +256,6 @@ export async function setIdleAfter(seconds: number) {
   await until(servedLayout, (l) => l.config?.idle_after_s === seconds, "the hub serving the touch-idle layout");
 }
 
-/** The fixture layout back, served by the hub when this returns (no touch-idle). */
-export async function resetLayout() {
-  await harness("/hub/layout/reset");
-  await until(servedLayout, (l) => l.config?.idle_after_s === undefined, "the hub serving the fixture layout again");
-}
-
 /** Every group of a layout: the rows' and every pager sub-page's. */
 function allGroups(layout: any): any[] {
   return layout.pages.flatMap((page: any) =>
@@ -268,6 +263,28 @@ function allGroups(layout: any): any[] {
       row.sections.flatMap((s: any) => (s.kind === "pager" ? s.pages.flatMap((sub: any) => sub.sections) : [s])),
     ),
   );
+}
+
+/**
+ * What the tests change in a layout, on the fixture's own pages (the served
+ * layout has the views the markers made too): touch-idle, the rails, the
+ * groups' titles and colours.
+ */
+function changeable(layout: any, fixture: any) {
+  const pages = fixture.pages.map((own: any) => layout.pages.find((p: any) => p.id === own.id) ?? { rail: [], rows: [] });
+  return {
+    idle: layout.config?.idle_after_s,
+    rails: pages.map((p: any) => p.rail),
+    groups: allGroups({ pages }).map((g: any) => [g.id, g.title, g.color]),
+  };
+}
+
+/** The fixture layout back, served by the hub when this returns: the hub polls the file, so the layout before it is served a while longer. */
+export async function resetLayout() {
+  await harness("/hub/layout/reset");
+  const fixture = fixtureLayout();
+  const own = changeable(fixture, fixture);
+  await until(servedLayout, (l) => isDeepStrictEqual(changeable(l, fixture), own), "the hub serving the fixture layout again");
 }
 
 /** What a test gives a fixture group: a title, a colour. */
