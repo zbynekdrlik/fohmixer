@@ -645,6 +645,16 @@ try {
     $badLock = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Lock $wantLock.Replace('instance = "master"', 'instance = "nobody"')
     $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badLock -Dir $checkDir }
     Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[lock]')) 'hub-toml-check-refuses-the-lock-of-an-unknown-live-set'
+    # ---- the preacher's voice in a silent hall (#360): an installed [voice] table is kept after [lock] ----
+    $wantVoice = "`r`n[voice]`r`ninstance = `"master`"`r`ntrack = `"VOICE IN`"`r`nfolder = 'D:\voice'`r`nevents = `"https://rig.example.org/api/events`"`r`nsilence = [`r`n  { anchor = { kind = `"return`", name = `"PA`" } },`r`n  { anchor = { kind = `"track`", name = `"Ceiling`" }, path = `"devices[name=Utility] parameters[name=Mute]`" },`r`n]`r`n"
+    $withVoice = New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3 -Happening $wantHappening -Lock $wantLock -Voice $wantVoice -Remote $gotRemote
+    Assert ($withVoice -ceq ($baseToml + $wantHappening + $wantLock + $wantVoice + $gotRemote)) 'voice-table-after-lock-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withVoice -Name 'voice') -ceq $wantVoice) 'installed-voice-table-read-back-before-tls'
+    Assert ((Get-FohInstalledHandTable -Text $withVoice -Name 'lock') -ceq $wantLock) 'installed-lock-table-unchanged-by-voice'
+    $voiceToml = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Happening $wantHappening -Lock $wantLock -Voice $wantVoice
+    Assert ((Test-FohHubToml -Exe $HubExe -Text $voiceToml -Dir $checkDir) -like '*: OK*') 'hub-toml-check-accepts-the-voice-table'
+    $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $voiceToml.Replace('VOICE IN', '') -Dir $checkDir }
+    Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[voice]')) 'hub-toml-check-refuses-a-voice-without-a-track'
     Assert (@(Get-ChildItem -LiteralPath $checkDir -Force).Count -eq 0) 'hub-toml-check-of-the-eq-table-leaves-no-file'
     # The hosts file keeps its encoding: ANSI (a non-ASCII byte in a comment), UTF-8 with a byte order mark.
     $ansiHosts = Join-Path $base 'hosts-ansi'
@@ -891,6 +901,22 @@ try {
     Assert (-not $hubLog.Contains([string][char]27)) 'hub-log-without-colour-codes'
     Assert ([IO.File]::ReadAllText((Join-Path $data 'logs\hub-stop.log')) -like "*Ctrl-Break sent to pid $($hubs[0].pid)*") 'stop-log-names-the-pid'
     Assert ([IO.File]::ReadAllText((Join-Path $data 'logs\hub-launch.log')) -like "*pid $($hubs[0].pid) exited with 0*") 'hub-exit-code-0-in-the-launch-log'
+
+    # ---- a hub that dies at work is started again (#360) ----
+    Assert (Test-FohHubBack -ExitCode 1 -Seconds 60 -MinSeconds 60) 'a-hub-that-dies-at-work-comes-back'
+    Assert (Test-FohHubBack -ExitCode -1073740791 -Seconds 3600 -MinSeconds 60) 'a-hub-that-crashes-comes-back'
+    Assert (-not (Test-FohHubBack -ExitCode 0 -Seconds 3600 -MinSeconds 60)) 'a-hub-that-was-stopped-stays-down'
+    Assert (-not (Test-FohHubBack -ExitCode 2 -Seconds 59.9 -MinSeconds 60)) 'a-hub-that-refuses-its-config-is-not-tried-for-ever'
+    # The launcher itself, over a hub that dies the first time and is stopped the second.
+    $diesDir = Join-Path $base 'dies'
+    $diesData = Join-Path $base 'dies-data'
+    New-Item -ItemType Directory -Force -Path $diesDir, $diesData | Out-Null
+    Get-ChildItem -LiteralPath $appV1 -File | Where-Object { $_.Extension -in '.ps1', '.psm1' } | Copy-Item -Destination $diesDir
+    Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $diesDir 'fohmixer-hub.exe') -TypeDefinition 'public static class Dies { public static int Main() { string f = System.IO.Path.Combine(System.Environment.GetEnvironmentVariable("FOHMIXER_DATA"), "runs"); System.IO.File.AppendAllText(f, "x"); return System.IO.File.ReadAllText(f).Length == 1 ? 3 : 0; } }'
+    $dies = Invoke-Ps (Join-Path $diesDir 'Start-FohmixerHub.ps1') @('-DataDir', $diesData, '-BackAfterSeconds', '0')
+    $diesLog = [IO.File]::ReadAllText((Join-Path $diesData 'logs\hub-launch.log'))
+    Assert ($dies.code -eq 0 -and [IO.File]::ReadAllText((Join-Path $diesData 'runs')) -ceq 'xx') "launcher-starts-a-hub-that-died-once-more ($($dies.out) $diesLog)"
+    Assert ($diesLog -like '*exited with 3*started again*exited with 0*') "launch-log-says-that-the-hub-came-back ($diesLog)"
 
     # ---- the tray (#39), started and ended exactly as its tasks do it ----
     $idleTray = Stop-FohTray -DataDir $data -TaskPath $taskFolder
@@ -1172,6 +1198,13 @@ try {
     Assert ($r11e.code -eq 0 -and $r11e.out.Contains('the [happening] table kept as installed')) "install-11e-with-a-happening-table-exits-0 ($($r11e.out))"
     Assert ([IO.File]::ReadAllText($tomlC) -ceq $wantHappeningC) 'install-11e-keeps-the-happening-table-after-review'
     Assert ($r11e.out -match '"happening":\s*true') 'install-11e-result-says-happening'
+    # ---- install 11f (#360): a [voice] table written by hand is kept too ----
+    $wantVoiceC = $wantHappeningC + $wantLock + $wantVoice
+    [IO.File]::WriteAllText($tomlC, $wantVoiceC)
+    $r11f = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataC })
+    Assert ($r11f.code -eq 0 -and $r11f.out.Contains('the [voice] table kept as installed')) "install-11f-with-a-voice-table-exits-0 ($($r11f.out))"
+    Assert ([IO.File]::ReadAllText($tomlC) -ceq $wantVoiceC) 'install-11f-keeps-the-voice-table-after-lock'
+    Assert ($r11f.out -match '"voice":\s*true') 'install-11f-result-says-voice'
     # Back to the toml the later steps expect.
     [IO.File]::WriteAllText($tomlC, $wantEqC)
     # A config the hub refuses stops the install before any change: checked

@@ -720,6 +720,10 @@ pub enum ServerMsg {
     /// A recording played in the hall (#344), at attach and at every change;
     /// sent only by a hub with `[review]` `hall`.
     Hall(HallState),
+    /// How the recording of the preacher's voice stands (#360), at attach
+    /// and at every change; sent only by a hub with `[voice]` (a page
+    /// without it has no key `REC VOICE`).
+    Voice(crate::voice::VoiceState),
     /// A message of a newer hub that this page does not know (#90 B3): any
     /// other `type` reads as this, and the page ignores it, so a new
     /// message never breaks an older page.
@@ -1822,6 +1826,10 @@ pub struct HubStatus {
     /// answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hall: Option<HallState>,
+    /// The recording of the preacher's voice (#360); none without `[voice]`
+    /// (and in an older hub's answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<crate::voice::VoiceState>,
     /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
     /// defaults in an older hub's answer.
     #[serde(default)]

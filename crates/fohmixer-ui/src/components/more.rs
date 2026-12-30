@@ -12,6 +12,7 @@ use leptos::prelude::*;
 
 use super::fold::ColumnFold;
 use super::params::{targets_of, toggle_state};
+use super::voice::VoiceKey;
 use super::{ControlView, owns_touches, readiness, slot_of};
 use crate::behave::column::{MORE, MoreDot, Opened, flag_on, more_lit, stands, toggle_on};
 use crate::binding::{mute_sub, solo_sub};
@@ -59,7 +60,7 @@ pub fn MoreKey(
 }
 
 /// MORE's keys, in three groups: the `pages`, the column's `controls` that
-/// are off most of the time, and the `tools`.
+/// are off most of the time with REC VOICE (#360) after them, and the `tools`.
 #[component]
 pub fn MoreKeys(pages: AnyView, controls: Vec<Control>, tools: AnyView) -> impl IntoView {
     let controls = controls
@@ -70,7 +71,10 @@ pub fn MoreKeys(pages: AnyView, controls: Vec<Control>, tools: AnyView) -> impl 
         <div class="more-keys" data-testid="more-keys">
             <div class="more-group">{pages}</div>
             <hr />
-            <div class="more-group">{controls}</div>
+            <div class="more-group">
+                {controls}
+                <VoiceKey />
+            </div>
             <hr />
             <div class="more-group">{tools}</div>
         </div>

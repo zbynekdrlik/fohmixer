@@ -45,6 +45,11 @@ class Locks:
     def get(self):
         return 200, {"now": NOW, "locks": [self.lock(i) for i in self.ids]}
 
+    def events(self):
+        """`GET /api/events`, what is read of it: an event runs, also when
+        a person has every set."""
+        return 200, {"now": NOW, "stop": self.event is not None, "next": None, "unread": 0}
+
     def take(self, ask):
         for lock_id in ask["locks"]:
             lock = self.lock(lock_id)
@@ -97,7 +102,8 @@ def serving(locks=None, port=0):
 
         def do_GET(self):
             locks.asked.append(self.path)
-            self._send(*locks.get())
+            plan = self.path == "/api/events"
+            self._send(*(locks.events() if plan else locks.get()))
 
         def do_POST(self):
             locks.asked.append(self.path)

@@ -63,4 +63,5 @@ mod takes;
 mod token_cli;
 mod trim;
 mod unfold;
+mod voice;
 mod ws_log;

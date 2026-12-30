@@ -39,6 +39,7 @@ mod sheet;
 pub mod stream_lufs;
 pub mod strip;
 mod trim_change;
+pub mod voice;
 
 use fohmixer_proto::client::set_key;
 use fohmixer_proto::layout::{Control, Layout, MeterSource};

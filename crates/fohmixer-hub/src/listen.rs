@@ -65,7 +65,7 @@ use fohmixer_proto::listen::{ListenDeviceStatus, ListenStatus};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot, watch};
 
-pub use slots::{Packet, Packets, Slot, Start, Target, start_of};
+pub use slots::{Packet, Packets, Raw, Slot, Start, Target, start_of};
 
 use crate::events::EventLog;
 use crate::poll_ports::{PortKey, PortTable};
@@ -293,8 +293,10 @@ pub fn target_fields(what: &str, slot: Slot, target: &Target, turn: i32) -> Valu
         "track": target.track,
         "turn": turn,
     });
-    if slot == Slot::Review {
-        fields["slot"] = json!("review");
+    match slot {
+        Slot::Pages => {}
+        Slot::Review => fields["slot"] = json!("review"),
+        Slot::Voice => fields["slot"] = json!("voice"),
     }
     fields
 }
@@ -451,6 +453,14 @@ impl Listen {
         self.start_in(&mut state, Slot::Review, (instance, set, track), |_, _| {})
     }
 
+    /// The recording of the preacher's voice starts listening to `track` of
+    /// `instance` (#360): its samples go to `to` as they come.
+    pub fn start_voice(self: &Arc<Self>, instance: &str, set: &str, track: &str, to: Raw) -> Lease {
+        let mut state = self.state();
+        state.voice_to = Some(to);
+        self.start_in(&mut state, Slot::Voice, (instance, set, track), |_, _| {})
+    }
+
     /// A start in `slot`; `taken` hears the target it took the slot from.
     fn start_in(
         self: &Arc<Self>,
@@ -468,8 +478,7 @@ impl Listen {
         let from = state.held(slot).target.as_ref();
         let start = start_of(from, instance, set, track);
         let switches = rack::start_switches(start, from, &to);
-        let other = state.held(slot.other()).target.as_ref();
-        let rack = self.switch(rack::kept_on(switches, other), true);
+        let rack = self.switch(rack::kept_on(switches, state.others(slot)), true);
         let held = state.held_mut(slot);
         match start {
             Start::Join => {
@@ -519,14 +528,15 @@ impl Listen {
         }
         if let Some(target) = held.target.take() {
             let off = rack::leave_switch(&target).into_iter().collect();
-            let other = state.held(slot.other()).target.as_ref();
-            self.switch(rack::kept_on(off, other), false);
+            self.switch(rack::kept_on(off, state.others(slot)), false);
             tracing::info!(slot = ?slot, instance = ?target.instance, track = ?target.track, turn, "listen: stopped");
             self.events
                 .record("listen", target_fields("stop", slot, &target, turn));
         }
-        if slot == Slot::Review {
-            state.review_to = None;
+        match slot {
+            Slot::Pages => {}
+            Slot::Review => state.review_to = None,
+            Slot::Voice => state.voice_to = None,
         }
     }
 
@@ -566,7 +576,7 @@ impl Listen {
     }
 
     /// Whether `device`'s stream is one listened to at `now`, by the pages
-    /// or by the recording.
+    /// or by a recording.
     pub fn accepts(&self, device: i32, now: Instant) -> bool {
         self.state().chosen(now).contains(&device)
     }
@@ -603,6 +613,17 @@ impl Listen {
             .filter_map(|id| state.devices.get(id))
             .map(|h| h.announce.port)
             .collect()
+    }
+
+    /// Where the samples of `device` go at `now` as they come (#360), and
+    /// whether anybody wants its packets.
+    pub fn wants(&self, device: i32, now: Instant) -> (Option<Raw>, bool) {
+        let state = self.state();
+        let chose = |slot| state.device_of(slot, now) == Some(device);
+        (
+            state.voice_to.clone().filter(|_| chose(Slot::Voice)),
+            chose(Slot::Pages) || chose(Slot::Review),
+        )
     }
 
     /// The packets of a matrix of `device` that came at `now`, to each slot that

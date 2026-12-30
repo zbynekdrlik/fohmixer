@@ -1126,6 +1126,7 @@ fn api_bodies_round_trip() {
             error: Some("no answer".into()),
         }),
         hall: Some(HallState::default()),
+        voice: Some(crate::voice::VoiceState::default()),
         happening: Some(crate::happening::HappeningStatus {
             token: true,
             readers: 1,
@@ -2379,6 +2380,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         takes: None,
         review: None,
         hall: None,
+        voice: None,
         happening: None,
         lock: None,
         follow: None,
@@ -2830,6 +2832,21 @@ fn the_lock_message_says_who_works_in_the_sets() {
     let set = json!({"id": "band-live", "state": "event", "who": "service",
         "since": 1, "until": 2});
     assert_eq!(json, json!({"type": "lock", "sets": [set]}));
+    assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), msg);
+}
+
+#[test]
+fn the_voices_message_says_how_the_recording_stands() {
+    let msg = ServerMsg::Voice(crate::voice::VoiceState {
+        phase: crate::voice::VoicePhase::Recording,
+        for_ms: 1_500,
+        why: None,
+    });
+    let json = serde_json::to_value(&msg).unwrap();
+    assert_eq!(
+        json,
+        json!({"type": "voice", "phase": "recording", "for_ms": 1500})
+    );
     assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), msg);
 }
 

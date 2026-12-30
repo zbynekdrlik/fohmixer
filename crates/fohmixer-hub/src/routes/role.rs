@@ -18,7 +18,7 @@ use fohmixer_proto::roles::Role;
 use wstack_login::{LOGIN, LOGOUT, SESSION};
 
 use crate::Hub;
-use crate::routes::{error_response, happening, lock, review};
+use crate::routes::{error_response, happening, lock, review, voice};
 
 /// Who may call an API route (#184).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +66,7 @@ pub const API_PATHS: &[&str] = &[
     review::VIEW,
     review::HUSH,
     lock::LOCK,
+    voice::VOICE,
     "/ws",
     "/ws/audio",
 ];
@@ -96,6 +97,8 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
         | review::HUSH => Some(RouteAccess::EngineerOnly),
         // The sound engineer's hold of the Ableton sets (#346).
         lock::LOCK => Some(RouteAccess::EngineerOnly),
+        // The recording of the preacher's voice (#360).
+        voice::VOICE => Some(RouteAccess::EngineerOnly),
         "/api/scene" | "/api/mbc/stream-proof" | happening::PATH => Some(RouteAccess::Automation),
         _ => None,
     }
@@ -217,6 +220,7 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
             review: None,
             happening: None,
             lock: None,
+            voice: None,
             follow: None,
             // Whether a token is set, never a value: the MBC sees it too.
             stream_proof: status.stream_proof,

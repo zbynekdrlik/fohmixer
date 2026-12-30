@@ -382,6 +382,7 @@ function New-FohHubToml {
     # $Review (Resolve-FohReview: the recording of the band's mix, #320, the same), then
     # $Happening (Resolve-FohHappening: what goes on in the hall, #334, the same), then
     # $Lock (Resolve-FohLock: who works in the Ableton sets, #346, the same), then
+    # $Voice (Resolve-FohVoice: the preacher's voice in a silent hall, #360, the same), then
     # $Remote (Get-FohRemoteToml: the remote-access tables, #17, always last:
     # Get-FohInstalledRemoteToml reads from [tls] to the end).
     # There is no data_dir key: the hub's data folder is FOHMIXER_DATA.
@@ -390,7 +391,7 @@ function New-FohHubToml {
           [AllowEmptyString()][string]$Presenter = '', [AllowEmptyString()][string]$Linked = '',
           [AllowEmptyString()][string]$Claps = '', [AllowEmptyString()][string]$Takes = '',
           [AllowEmptyString()][string]$Review = '', [AllowEmptyString()][string]$Happening = '',
-          [AllowEmptyString()][string]$Lock = '')
+          [AllowEmptyString()][string]$Lock = '', [AllowEmptyString()][string]$Voice = '')
     $lines = @(
         '# fohmixer-hub configuration, written by Install-Fohmixer.ps1: run the install again to change it.',
         ('http_port = {0}' -f $HttpPort),
@@ -403,7 +404,7 @@ function New-FohHubToml {
         '[[instances]]',
         'name = "master"',
         ('port = {0}' -f $MasterPort))
-    return (($lines -join "`r`n") + "`r`n" + $Linked + $Eq + $Companion + $Presenter + $Claps + $Takes + $Review + $Happening + $Lock + $Remote)
+    return (($lines -join "`r`n") + "`r`n" + $Linked + $Eq + $Companion + $Presenter + $Claps + $Takes + $Review + $Happening + $Lock + $Voice + $Remote)
 }
 
 function Test-FohHubToml {
@@ -730,7 +731,8 @@ function Invoke-FohInstall {
     # [takes] table kept (#299, Resolve-FohTakes); $Review the installed
     # [review] table kept (#320, Resolve-FohReview); $Happening the installed
     # [happening] table kept (#334, Resolve-FohHappening); $Lock the installed
-    # [lock] table kept (#346, Resolve-FohLock); $Linked the MBC Live's
+    # [lock] table kept (#346, Resolve-FohLock); $Voice the installed
+    # [voice] table kept (#360, Resolve-FohVoice); $Linked the MBC Live's
     # linked instance (#184, Resolve-FohMbcLink). -Site Mbc (#184) installs
     # the MBC PC instead: its hub runs as -MbcUser, its toml is
     # New-FohMbcHubToml's (the text from [tls] on kept as installed), its
@@ -772,6 +774,7 @@ function Invoke-FohInstall {
         [AllowEmptyString()][string]$Review = '',
         [AllowEmptyString()][string]$Happening = '',
         [AllowEmptyString()][string]$Lock = '',
+        [AllowEmptyString()][string]$Voice = '',
         $Remote = $null
     )
     # ---- checks ----
@@ -826,7 +829,7 @@ function Invoke-FohInstall {
             if (Test-Path -LiteralPath $installedToml -PathType Leaf) { $kept = Get-FohInstalledRemoteToml -Text ([IO.File]::ReadAllText($installedToml)) }
             $tomlText = New-FohMbcHubToml -HttpPort $HttpPort -MbcPort $MbcPort -LinkListen $LinkListen -Tray $appPlan.toml -Remote $kept
         } else {
-            $tomlText = New-FohHubToml -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Linked $Linked -Eq $Eq -Companion $Companion -Presenter $Presenter -Claps $Claps -Takes $Takes -Review $Review -Happening $Happening -Lock $Lock -Remote $remoteToml
+            $tomlText = New-FohHubToml -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Linked $Linked -Eq $Eq -Companion $Companion -Presenter $Presenter -Claps $Claps -Takes $Takes -Review $Review -Happening $Happening -Lock $Lock -Voice $Voice -Remote $remoteToml
         }
         $accepted = Test-FohHubToml -Exe (Join-Path $unpacked.dir $script:HubExe) -Text $tomlText -Dir (Split-Path -Parent $unpacked.dir)
         Write-Host "fohmixer install: the new hub accepts the config ($accepted)"
@@ -863,6 +866,7 @@ function Invoke-FohInstall {
         if ($Review) { Write-Host 'fohmixer install: the [review] table kept as installed (the recording of the band mix)' }
         if ($Happening) { Write-Host 'fohmixer install: the [happening] table kept as installed (what goes on in the hall)' }
         if ($Lock) { Write-Host 'fohmixer install: the [lock] table kept as installed (who works in the Ableton sets)' }
+        if ($Voice) { Write-Host 'fohmixer install: the [voice] table kept as installed (the voice recorded in a silent hall)' }
         # 4. the layout
         $layoutChanged = $false
         if ($frameFirst) { $Layout = Join-Path $app.dir $script:MbcFrame }
@@ -972,6 +976,6 @@ function Invoke-FohInstall {
     return [pscustomobject]@{
         version = $unpacked.version; app = $app.dir; app_changed = $app.changed; config_changed = $toml
         layout_changed = $layoutChanged; copies = $copies; hub = $answer; tray = $trayPid; remote = $remoteResult; companion = [bool]$Companion; presenter = [bool]$Presenter
-        eq = [bool]$Eq; claps = [bool]$Claps; takes = [bool]$Takes; review = [bool]$Review; happening = [bool]$Happening; lock = [bool]$Lock; site = $Site; linked = [bool]$Linked; startup = $startup
+        eq = [bool]$Eq; claps = [bool]$Claps; takes = [bool]$Takes; review = [bool]$Review; happening = [bool]$Happening; lock = [bool]$Lock; voice = [bool]$Voice; site = $Site; linked = [bool]$Linked; startup = $startup
     }
 }

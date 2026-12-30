@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
-import { HARNESS, LiveClient, dispatchPointer, dispatchSnapped, fixtureLayout, frames, harness, hubEvents, openSurface, pageEvents, resetLayout, rightHalfLive, until } from "./support/live";
+import { HARNESS, LiveClient, dispatchPointer, dispatchSnapped, fixtureLayout, frames, harness, hubEvents, openSurface, pageEvents, resetLayout, rightHalfLive, servedLayout, until } from "./support/live";
 import { columnShows, drawnBehindMore, openMore, openRules, pickFromMore } from "./support/column";
 
 // Presenter's stage tab (#90; the owner's approved
@@ -53,6 +53,8 @@ async function fourRows() {
   const absent = foh.rail.find((c: any) => c.label === "AUTOTUNE");
   foh.rail = [stage, ...["ONE", "TWO", "THREE"].map((label) => ({ ...absent, label }))];
   await harness("/hub/layout", { layout });
+  // The hub polls the file: a page opened before it did draws the old layout, then the new one.
+  await until(servedLayout, (l) => l.pages.find((p: any) => p.id === "foh").rail.some((c: any) => c.label === "THREE"), "the hub serving the rail of four rows");
 }
 
 /** The page's `rail` steps of the PRESENTER keys since `t` (page clock). */

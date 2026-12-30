@@ -7,14 +7,15 @@
 # from the surface's pitches, #220, Resolve-FohTakes: the vocal takes' tracks,
 # #299, Resolve-FohReview: the recording of the band's mix, #320,
 # Resolve-FohHappening: what goes on in the hall, #334, Resolve-FohLock: who
-# works in the Ableton sets, #346, tables
+# works in the Ableton sets, #346, Resolve-FohVoice: the preacher's voice
+# recorded in a silent hall, #360, tables
 # written by hand like [eq]), dot-sourced by FohmixerPc.psm1 and shipped in the bundle
 # next to it. Windows PowerShell 5.1, ASCII only.
 
 function Get-FohInstalledHandTable {
     # A table written by hand into an installed fohmixer-hub.toml's text ([eq],
     # #71; [claps], #220; [takes], #299; [review], #320; [happening], #334;
-    # [lock], #346), so
+    # [lock], #346; [voice], #360), so
     # an update keeps it as it is (its values included; the new hub checks them). Its lines from [<Name>] to the next
     # table or the end, looked for only before [tls]: from there on the text
     # is the remote tables, kept or rewritten as a whole
@@ -94,6 +95,18 @@ function Resolve-FohLock {
     $toml = Join-Path (Resolve-FohPath $DataDir) 'fohmixer-hub.toml'
     if (-not (Test-Path -LiteralPath $toml -PathType Leaf)) { return '' }
     return (Get-FohInstalledHandTable -Text ([IO.File]::ReadAllText($toml)) -Name 'lock')
+}
+
+function Resolve-FohVoice {
+    # The [voice] table of an install (#360, the preacher's voice recorded in
+    # a silent hall: the helper track, the folder and the hall's mutes, set by
+    # hand on the FOH PC): the installed toml's as it is
+    # (Get-FohInstalledHandTable), else '' (no key REC VOICE). The new hub
+    # checks it with the rest of the config.
+    param([Parameter(Mandatory)][string]$DataDir)
+    $toml = Join-Path (Resolve-FohPath $DataDir) 'fohmixer-hub.toml'
+    if (-not (Test-Path -LiteralPath $toml -PathType Leaf)) { return '' }
+    return (Get-FohInstalledHandTable -Text ([IO.File]::ReadAllText($toml)) -Name 'voice')
 }
 
 function Resolve-FohEq {

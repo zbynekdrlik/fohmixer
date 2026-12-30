@@ -23,6 +23,7 @@ use fohmixer_proto::layout::Layout;
 use fohmixer_proto::lock::LockView;
 use fohmixer_proto::review::hall::HallState;
 use fohmixer_proto::trim::TrimDays;
+use fohmixer_proto::voice::VoiceState;
 use leptos::prelude::*;
 use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
@@ -235,6 +236,10 @@ pub struct LiveStore {
     /// Who works in the Ableton sets (#346, `ServerMsg::Lock`): the key
     /// LOCK. None: the hub keeps no locks.
     pub lock: RwSignal<Option<LockView>>,
+    /// How the recording of the preacher's voice stands (#360,
+    /// `ServerMsg::Voice`), and when that came (page clock): the key REC
+    /// VOICE. None: the hub records none.
+    pub voice: RwSignal<Option<(VoiceState, f64)>>,
     /// A recording in the hall, as the hub last said on this socket (#344):
     /// the foot's line and the review's PA key. None: it has not said, or
     /// the hub plays none there at all.
@@ -312,6 +317,7 @@ impl LiveStore {
             scene: RwSignal::new(None),
             happening: RwSignal::new(None),
             lock: RwSignal::new(None),
+            voice: RwSignal::new(None),
             hall: RwSignal::new(None),
             scene_flashes: RwSignal::new(0),
             lufs: RwSignal::new(HubLufs::default()),
@@ -953,6 +959,8 @@ impl LiveStore {
             ServerMsg::Lock(view) => {
                 let _ = self.lock.try_set(Some(view));
             }
+            // The recording of the preacher's voice (#360): REC VOICE.
+            ServerMsg::Voice(state) => self.voice_told(state),
             // A recording in the hall (#344): the review's PA key and the
             // foot's line.
             ServerMsg::Hall(state) => {
@@ -961,6 +969,12 @@ impl LiveStore {
             // A newer hub's message (#90 B3): ignored, never an error.
             ServerMsg::Unknown => dom::log("a hub message this page does not know: ignored"),
         }
+    }
+
+    /// How the recording of the preacher's voice stands (#360), as the hub
+    /// says it now.
+    pub fn voice_told(self, state: VoiceState) {
+        let _ = self.voice.try_set(Some((state, dom::now())));
     }
 
     fn on_hello(
@@ -1013,6 +1027,8 @@ impl LiveStore {
         let _ = self.happening.try_set(None);
         // And the key LOCK, when the hub keeps no locks any more (#346).
         let _ = self.lock.try_set(None);
+        // And REC VOICE, when it records no voice any more (#360).
+        let _ = self.voice.try_set(None);
         let _ = self.connected.try_set(true);
         diag::connected();
         self.forget_unwanted();

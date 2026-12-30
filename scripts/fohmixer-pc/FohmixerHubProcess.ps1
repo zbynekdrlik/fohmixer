@@ -341,6 +341,15 @@ function Get-FohLogTail {
     return ($out -join "`n")
 }
 
+function Test-FohHubBack {
+    # Whether the launcher starts the hub again after it ended with $ExitCode
+    # (#360: a hub that dies may hold the hall's mutes, and gives them back at
+    # its start). A stop that was asked for ends with 0; one that did not run
+    # for $MinSeconds is refused its config or its port, and would be again.
+    param([Parameter(Mandatory)][int]$ExitCode, [Parameter(Mandatory)][double]$Seconds, [Parameter(Mandatory)][double]$MinSeconds)
+    return ($ExitCode -ne 0 -and $Seconds -ge $MinSeconds)
+}
+
 function Wait-FohHubReady {
     # Design note section 3 step 7: polls http://127.0.0.1:<HttpPort>/api/version
     # until the hub answers, up to $TimeoutSeconds, and returns the answer. An

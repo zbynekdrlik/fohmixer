@@ -228,3 +228,39 @@ fn a_track_two_devices_share_selects_neither() {
         (None, Some("two devices"))
     );
 }
+
+#[test]
+fn the_voice_gets_the_samples_of_its_own_track_and_no_packets() {
+    let (listen, mut jobs) = racked();
+    let now = Instant::now();
+    vox_and_band(&listen, now);
+    let has = |device: i32| {
+        let (raw, packets) = listen.wants(device, now);
+        (raw.is_some(), packets)
+    };
+    assert_eq!(has(5), (false, false));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let to = Arc::clone(&heard);
+    let raw: Raw = Arc::new(move |_, rate, samples| to.lock().unwrap().push((rate, samples)));
+    let voice = listen.start_voice("band", "FOH Band", "Vox 1", raw);
+    assert_eq!(queued(&mut jobs), vec![job("Vox 1", true, true)]);
+    assert!(listen.accepts(5, now), "its device streams");
+    assert_eq!((has(5), has(6)), ((true, false), (false, false)));
+    let (raw, _) = listen.wants(5, now);
+    raw.unwrap()(now, 96_000, vec![0.5]);
+    assert_eq!(*heard.lock().unwrap(), [(96_000, vec![0.5])]);
+
+    // A page and the band's recording on their own tracks, then on its own.
+    let page = listen.start("band", "FOH Band", "Vox 1", 1, "10.0.0.5");
+    assert_eq!(has(5), (true, true));
+    let review = listen.start_review("master", "FOH Master", "Band In", sink().0);
+    assert_eq!((has(5), has(6)), ((true, true), (false, true)));
+    queued(&mut jobs);
+    drop(voice);
+    assert_eq!(has(5), (false, true));
+    assert!(queued(&mut jobs).is_empty(), "the page still listens");
+    drop(page);
+    assert_eq!(queued(&mut jobs), vec![job("Vox 1", false, false)]);
+    drop(review);
+    assert_eq!((has(5), has(6)), ((false, false), (false, false)));
+}

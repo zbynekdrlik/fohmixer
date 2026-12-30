@@ -212,6 +212,7 @@ pub fn outbound(role: Role, msg: ServerMsg) -> Option<ServerMsg> {
         | ServerMsg::Happening { .. }
         | ServerMsg::Lock(_)
         | ServerMsg::Hall(_)
+        | ServerMsg::Voice(_)
         | ServerMsg::Claps(_) => None,
     }
 }

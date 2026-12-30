@@ -1,0 +1,322 @@
+//! The recording's own thread (#360): it alone touches the disk. The sound
+//! comes through a bounded queue that never holds up the audio's reader; a
+//! full one drops what came, counted. The file begins with the first sound
+//! and is whole when the way in is gone ([`Raw`] dropped).
+
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::time::Instant;
+
+use tokio::sync::oneshot;
+
+use super::wav::Wav;
+use crate::listen::Raw;
+
+/// The matrices the queue takes: about 10 s of sound.
+const QUEUE: usize = 512;
+/// The way in is gone a moment after the last matrix; from here on, sound is
+/// missing at the end.
+const TAIL_MS: i64 = 500;
+
+/// One matrix's first channel.
+struct Sound {
+    at: Instant,
+    rate: u32,
+    samples: Vec<f32>,
+}
+
+/// A whole file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Done {
+    pub file: String,
+    pub ms: u64,
+    pub rate: u32,
+    /// The loudest sample (1: full scale).
+    pub peak: f32,
+    /// The matrices a full queue dropped.
+    pub lost: u64,
+    /// How much less sound came than time passed.
+    pub missing_ms: i64,
+}
+
+/// A recording under way.
+pub struct Writing {
+    /// The matrices that came.
+    heard: Arc<AtomicU64>,
+    over: oneshot::Receiver<io::Result<Option<Done>>>,
+    ended: Option<io::Result<Option<Done>>>,
+}
+
+impl Writing {
+    pub fn heard(&self) -> u64 {
+        self.heard.load(Ordering::Relaxed)
+    }
+
+    /// Waits until the thread is over; with the way in still there, because
+    /// it failed.
+    pub async fn ends(&mut self) {
+        if self.ended.is_none() {
+            let gone = |_| Err(io::Error::other("the writing thread is gone"));
+            self.ended = Some((&mut self.over).await.unwrap_or_else(gone));
+        }
+    }
+
+    /// The whole file; none: no sound ever came.
+    pub async fn file(mut self) -> io::Result<Option<Done>> {
+        self.ends().await;
+        self.ended.unwrap_or(Ok(None))
+    }
+}
+
+/// The thread of a file `name` in `dir`, and the way in.
+pub fn spawn(dir: PathBuf, name: String) -> io::Result<(Raw, Writing)> {
+    let (to, from) = sync_channel(QUEUE);
+    let (done, over) = oneshot::channel();
+    let heard = Arc::new(AtomicU64::new(0));
+    let lost = Arc::new(AtomicU64::new(0));
+    let (came, dropped) = (Arc::clone(&heard), Arc::clone(&lost));
+    let raw: Raw = Arc::new(move |at, rate, samples| {
+        came.fetch_add(1, Ordering::Relaxed);
+        if to.try_send(Sound { at, rate, samples }).is_err() {
+            dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    std::thread::Builder::new()
+        .name("voice".to_string())
+        .spawn(move || {
+            // Nobody waits for it any more: the hub stopped.
+            let _ = done.send(write(&dir, name, &from, &lost));
+        })?;
+    let writing = Writing {
+        heard,
+        over,
+        ended: None,
+    };
+    Ok((raw, writing))
+}
+
+/// Writes what comes until the way in is gone. What a trouble ends is a whole
+/// file too, as far as it came. `lost`: the matrices that did not get here.
+fn write(
+    dir: &std::path::Path,
+    name: String,
+    from: &Receiver<Sound>,
+    lost: &AtomicU64,
+) -> io::Result<Option<Done>> {
+    let mut open: Option<(Wav, u32, Late)> = None;
+    let mut peak = 0.0_f32;
+    let mut trouble = None;
+    while let Ok(sound) = from.recv() {
+        let (wav, rate, late) = match &mut open {
+            Some(open) => open,
+            none => none.insert((
+                Wav::new(dir, &name, sound.rate)?,
+                sound.rate,
+                Late::new(sound.at),
+            )),
+        };
+        // The interface's rate was changed: the file cannot say so.
+        let put = if *rate == sound.rate {
+            wav.put(&sound.samples)
+        } else {
+            Err(io::Error::other("the sound's rate changed"))
+        };
+        if let Err(error) = put {
+            trouble = Some(error);
+            break;
+        }
+        peak = sound.samples.iter().fold(peak, |peak, s| peak.max(s.abs()));
+        late.hear(sound.at, wav.ms());
+    }
+    let Some((wav, rate, late)) = open else {
+        return Ok(None);
+    };
+    let ms = wav.ms();
+    let missing_ms = late.missing(Instant::now(), ms);
+    let whole = wav.finish();
+    if let Some(error) = trouble {
+        return Err(error);
+    }
+    whole?;
+    Ok(Some(Done {
+        file: format!("{name}{}", super::wav::WHOLE),
+        ms,
+        rate,
+        peak,
+        lost: lost.load(Ordering::Relaxed),
+        missing_ms,
+    }))
+}
+
+/// How late the file is behind the clock. A single matrix may be late
+/// because the machine was busy; the least late of a second never is, unless
+/// sound is missing.
+struct Late {
+    from: Instant,
+    second: u64,
+    least: i64,
+    /// The least of the first whole second, and of the last one.
+    first: Option<i64>,
+    last: i64,
+}
+
+impl Late {
+    fn new(from: Instant) -> Self {
+        Self {
+            from,
+            second: 0,
+            least: i64::MAX,
+            first: None,
+            last: 0,
+        }
+    }
+
+    /// The file is `ms` long with the matrix that came `at`.
+    fn hear(&mut self, at: Instant, ms: u64) {
+        let now = at.saturating_duration_since(self.from).as_millis();
+        let second = u64::try_from(now).unwrap_or(u64::MAX) / 1000;
+        if second != self.second {
+            self.last = self.least;
+            self.first.get_or_insert(self.least);
+            self.second = second;
+            self.least = i64::MAX;
+        }
+        self.least = self.least.min(self.late(at, ms));
+    }
+
+    /// The way in was gone `at`, with a file of `ms`.
+    fn missing(&self, at: Instant, ms: u64) -> i64 {
+        let Some(first) = self.first else {
+            return 0;
+        };
+        let holes = self.last - first;
+        let end = self.late(at, ms) - first;
+        if end - holes > TAIL_MS { end } else { holes }
+    }
+
+    fn late(&self, at: Instant, ms: u64) -> i64 {
+        let number = |n: u128| i64::try_from(n).unwrap_or(i64::MAX);
+        let since = at.saturating_duration_since(self.from).as_millis();
+        number(since) - number(u128::from(ms))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn at(from: Instant, ms: u64) -> Instant {
+        from + Duration::from_millis(ms)
+    }
+
+    #[tokio::test]
+    async fn a_file_is_what_came_and_whole_once_the_way_in_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into()).unwrap();
+        let from = Instant::now();
+        raw(at(from, 0), 96_000, vec![0.25; 960]);
+        raw(at(from, 10), 96_000, vec![-0.75; 960]);
+        assert_eq!(writing.heard(), 2);
+        drop(raw);
+        let done = writing.file().await.unwrap().unwrap();
+        assert_eq!(
+            done,
+            Done {
+                file: "voice-1.wav".into(),
+                ms: 20,
+                rate: 96_000,
+                peak: 0.75,
+                lost: 0,
+                missing_ms: 0,
+            }
+        );
+        let file = std::fs::read(dir.path().join("voice-1.wav")).unwrap();
+        assert_eq!(file.len(), 44 + 1920 * 3);
+    }
+
+    #[test]
+    fn a_file_says_how_many_matrices_were_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let (to, from) = sync_channel(1);
+        let (at, rate, samples) = (Instant::now(), 96_000, vec![0.0; 960]);
+        to.send(Sound { at, rate, samples }).unwrap();
+        drop(to);
+        let done = write(dir.path(), "voice-1".into(), &from, &AtomicU64::new(3));
+        assert_eq!(done.unwrap().unwrap().lost, 3);
+    }
+
+    #[tokio::test]
+    async fn without_a_sound_there_is_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into()).unwrap();
+        drop(raw);
+        assert_eq!(writing.file().await.unwrap(), None);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_disk_or_a_rate_that_fails_ends_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (raw, mut writing) = spawn(dir.path().join("none"), "voice-1".into()).unwrap();
+        raw(Instant::now(), 96_000, vec![0.0]);
+        // Told while sound may still come, and once more afterwards.
+        writing.ends().await;
+        writing.ends().await;
+        assert!(writing.file().await.is_err());
+        drop(raw);
+
+        let (raw, writing) = spawn(dir.path().into(), "voice-2".into()).unwrap();
+        raw(Instant::now(), 96_000, vec![0.0]);
+        raw(Instant::now(), 48_000, vec![0.0]);
+        assert!(writing.file().await.is_err());
+        let file = std::fs::read(dir.path().join("voice-2.wav")).unwrap();
+        assert_eq!(file.len(), 44 + 3, "whole up to there");
+    }
+
+    #[test]
+    fn a_busy_moment_is_no_missing_sound() {
+        let from = Instant::now();
+        let mut late = Late::new(from);
+        // 20 ms matrices, on time but for one stretch of 300 ms.
+        for n in 0..250_u64 {
+            let came = if (60..75).contains(&n) { 75 } else { n + 1 };
+            late.hear(at(from, came * 20), (n + 1) * 20);
+        }
+        assert_eq!(late.missing(at(from, 5_000), 5_000), 0);
+    }
+
+    #[test]
+    fn a_busy_moment_at_the_end_is_none_either() {
+        let from = Instant::now();
+        let mut late = Late::new(from);
+        // 20 ms matrices, on time but for the last ten.
+        for n in 0..175_u64 {
+            let came = if n < 165 { n + 1 } else { 180 };
+            late.hear(at(from, came * 20), (n + 1) * 20);
+        }
+        assert_eq!(late.missing(at(from, 3_600), 3_500), 0);
+    }
+
+    #[test]
+    fn missing_sound_is_the_time_no_sound_came_for() {
+        let from = Instant::now();
+        let mut late = Late::new(from);
+        for n in 0..250_u64 {
+            // From the 100th on, 60 ms of sound are not there.
+            let hole = if n < 100 { 0 } else { 60 };
+            late.hear(at(from, (n + 1) * 20 + hole + 7), (n + 1) * 20);
+        }
+        assert_eq!(late.missing(at(from, 5_067), 5_000), 60);
+        // The way in is gone up to half a second after the last sound.
+        assert_eq!(late.missing(at(from, 5_567), 5_000), 60);
+        assert_eq!(late.missing(at(from, 5_568), 5_000), 561);
+        let mut short = Late::new(from);
+        short.hear(at(from, 500), 20);
+        assert_eq!(short.missing(at(from, 900), 20), 0);
+    }
+}
