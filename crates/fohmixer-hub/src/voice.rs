@@ -38,6 +38,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context;
+use fohmixer_proto::happening::HappeningKind;
 use fohmixer_proto::lock::{LockState, LockView};
 use fohmixer_proto::voice::{VoiceAnswer, VoicePhase, VoicePress, VoiceState, VoiceWhy};
 use serde_json::json;
@@ -106,8 +107,8 @@ pub struct Rig {
     pub plan_every: Duration,
     /// Who has the Ableton sets.
     pub lock: Box<dyn Fn() -> LockView + Send + Sync>,
-    /// Whether somebody speaks or the band is heard.
-    pub busy: Box<dyn Fn() -> bool + Send + Sync>,
+    /// What is heard in the hall.
+    pub hall: Box<dyn Fn() -> HappeningKind + Send + Sync>,
     pub events: EventLog,
     pub router: mpsc::UnboundedSender<RouterMsg>,
 }
@@ -365,15 +366,31 @@ fn has_event(lock: &LockView) -> bool {
     has(lock, LockState::Event)
 }
 
-/// What a person or the plan says against a start.
-fn against(lock: &LockView, busy: bool, sure: bool) -> Option<VoiceWhy> {
+/// What a person, the plan or the sound in the hall says against a start.
+fn against(lock: &LockView, hall: HappeningKind, sure: bool) -> Option<VoiceWhy> {
     if lock.sets.is_empty() {
         return Some(VoiceWhy::Unknown);
     }
     if has_event(lock) {
         return Some(VoiceWhy::Event);
     }
-    (!sure && (busy || has(lock, LockState::Person))).then_some(VoiceWhy::Sure)
+    let busy = hall != HappeningKind::None || has(lock, LockState::Person);
+    (busy && !sure).then_some(VoiceWhy::Sure)
+}
+
+/// What the pages are told of a recording that ended by `end`, with `file`
+/// the trouble of its file: one that is not there counts more than why it
+/// ended.
+fn trouble(end: End, file: Option<VoiceWhy>) -> Option<VoiceWhy> {
+    if file == Some(VoiceWhy::Disk) {
+        return file;
+    }
+    end.why().or(file)
+}
+
+/// Whether so much sound is missing that the pages are told.
+fn has_gaps(done: &Done) -> bool {
+    done.lost != 0 || done.missing_ms > GAPS_MS
 }
 
 /// The name of a recording's file, in this machine's local time.
@@ -455,7 +472,7 @@ impl Keeper {
             return Err(VoiceWhy::Event.into());
         }
         let event = plan.begins(Instant::now());
-        if let Some(why) = against(&(self.rig.lock)(), (self.rig.busy)(), sure) {
+        if let Some(why) = against(&(self.rig.lock)(), (self.rig.hall)(), sure) {
             return Err(why.into());
         }
         let live = |error: String| {
@@ -562,11 +579,7 @@ impl Keeper {
             self.answer(tap, None);
         }
         let file = self.close(take.writing, end).await;
-        let why = match end.why() {
-            Some(why) if file != Some(VoiceWhy::Disk) => Some(why),
-            _ => file,
-        };
-        self.give_back(take.kept, why, input).await;
+        self.give_back(take.kept, trouble(end, file), input).await;
     }
 
     async fn until_its_end(&self, take: &mut Take, input: &mut Input) -> (End, Option<Tap>) {
@@ -619,8 +632,7 @@ impl Keeper {
         let error = match within(CLOSED, writing.file()).await {
             Some(Ok(Some(done))) => {
                 self.record_step("end", fields_of(&done, end));
-                let gaps = done.lost > 0 || done.missing_ms > GAPS_MS;
-                return gaps.then_some(VoiceWhy::Gaps);
+                return has_gaps(&done).then_some(VoiceWhy::Gaps);
             }
             Some(Ok(None)) => "no sound came".to_string(),
             Some(Err(error)) => error.to_string(),
@@ -694,7 +706,7 @@ impl Keeper {
         left.extend(not.map(|(mute, _)| mute));
         let looks = seen.into_iter().filter_map(Result::err);
         let trouble = looks.chain(did.into_iter().filter_map(Result::err)).next();
-        if left.len() < kept.open.len() {
+        if left != kept.open {
             kept.open = left;
             if let Err(error) = kept.write(&self.kept) {
                 tracing::warn!(%error, "voice: the kept mutes are not written");

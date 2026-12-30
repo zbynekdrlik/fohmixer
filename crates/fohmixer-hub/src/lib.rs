@@ -52,7 +52,6 @@ use anyhow::Context as _;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use fohmixer_proto::client::{HubStatus, InstanceStatus, LayoutStatus};
-use fohmixer_proto::happening::HappeningKind;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use hyper_util::server::conn::auto;
 use tokio::sync::{mpsc, oneshot};
@@ -921,7 +920,7 @@ impl Hub {
                 listen: Arc::clone(listen),
                 sets: Arc::clone(&sets),
                 lock: Box::new(move || lock.view()),
-                busy: Box::new(move || hall.borrow().kind != HappeningKind::None),
+                hall: Box::new(move || hall.borrow().kind),
                 events: events.clone(),
                 router: router_tx.clone(),
             };
@@ -2213,6 +2212,43 @@ mod tests {
         assert!(closed.load(std::sync::atomic::Ordering::Relaxed));
         // A hub without the recording has nothing to wait for.
         hub.review_stopped().await;
+    }
+
+    #[tokio::test]
+    async fn the_stop_waits_for_the_recording_of_the_voice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::defaults(dir.path());
+        config.instances.clear();
+        config.happening = Some(config::HappeningCfg {
+            speech: Vec::new(),
+            music: Vec::new(),
+            songs: "band".into(),
+        });
+        config.lock = Some(config::LockCfg {
+            url: "https://127.0.0.1:1".into(),
+            who: "test".into(),
+            sets: Vec::new(),
+        });
+        config.voice = Some(config::VoiceCfg {
+            instance: "master".into(),
+            track: "Voice In".into(),
+            folder: dir.path().join("voice"),
+            min_free_gb: 0,
+            events: "https://127.0.0.1:1".into(),
+            silence: vec![config::SilenceCfg {
+                anchor: fohmixer_proto::layout::Anchor::Return { name: "PA".into() },
+                path: None,
+            }],
+        });
+        let hub = Hub::start(config).unwrap();
+        let voice = hub.voice.clone().expect("a hub with [voice] has the task");
+        let press = fohmixer_proto::voice::VoicePress::Stop;
+        assert!(voice.press(press).await.is_some(), "the task runs");
+        hub.voice_stopped().await;
+        assert_eq!(voice.press(press).await, None, "it is over");
+        hub.stop();
+        // Asked once more there is nothing to wait for.
+        hub.voice_stopped().await;
     }
 
     #[tokio::test]

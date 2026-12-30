@@ -342,6 +342,8 @@ mod tests {
         assert_eq!(is_set(&half, 2, false), [Err(no_0()), Ok(())]);
         let refused = [no("not now"), ok(json!(true))];
         assert_eq!(is_set(&refused, 1, true), [Err("not now".into())]);
+        let second = [ok(Value::Null), ok(json!(true)), no("gone"), ok(json!(1.0))];
+        assert_eq!(is_set(&second, 2, true), [Ok(()), Err("gone".into())]);
     }
 
     #[test]

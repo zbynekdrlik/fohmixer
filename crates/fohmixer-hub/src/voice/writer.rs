@@ -87,14 +87,8 @@ pub fn spawn(dir: PathBuf, name: String) -> io::Result<(Raw, Writing)> {
     std::thread::Builder::new()
         .name("voice".to_string())
         .spawn(move || {
-            let file = write(&dir, name, &from).map(|file| {
-                file.map(|file| Done {
-                    lost: lost.load(Ordering::Relaxed),
-                    ..file
-                })
-            });
             // Nobody waits for it any more: the hub stopped.
-            let _ = done.send(file);
+            let _ = done.send(write(&dir, name, &from, &lost));
         })?;
     let writing = Writing {
         heard,
@@ -105,8 +99,13 @@ pub fn spawn(dir: PathBuf, name: String) -> io::Result<(Raw, Writing)> {
 }
 
 /// Writes what comes until the way in is gone. What a trouble ends is a whole
-/// file too, as far as it came.
-fn write(dir: &std::path::Path, name: String, from: &Receiver<Sound>) -> io::Result<Option<Done>> {
+/// file too, as far as it came. `lost`: the matrices that did not get here.
+fn write(
+    dir: &std::path::Path,
+    name: String,
+    from: &Receiver<Sound>,
+    lost: &AtomicU64,
+) -> io::Result<Option<Done>> {
     let mut open: Option<(Wav, u32, Late)> = None;
     let mut peak = 0.0_f32;
     let mut trouble = None;
@@ -147,7 +146,7 @@ fn write(dir: &std::path::Path, name: String, from: &Receiver<Sound>) -> io::Res
         ms,
         rate,
         peak,
-        lost: 0,
+        lost: lost.load(Ordering::Relaxed),
         missing_ms,
     }))
 }
@@ -178,11 +177,11 @@ impl Late {
     /// The file is `ms` long with the matrix that came `at`.
     fn hear(&mut self, at: Instant, ms: u64) {
         let now = at.saturating_duration_since(self.from).as_millis();
-        let now = u64::try_from(now).unwrap_or(u64::MAX);
-        if now / 1000 != self.second {
+        let second = u64::try_from(now).unwrap_or(u64::MAX) / 1000;
+        if second != self.second {
             self.last = self.least;
             self.first.get_or_insert(self.least);
-            self.second = now / 1000;
+            self.second = second;
             self.least = i64::MAX;
         }
         self.least = self.least.min(self.late(at, ms));
@@ -240,6 +239,17 @@ mod tests {
         assert_eq!(file.len(), 44 + 1920 * 3);
     }
 
+    #[test]
+    fn a_file_says_how_many_matrices_were_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let (to, from) = sync_channel(1);
+        let (at, rate, samples) = (Instant::now(), 96_000, vec![0.0; 960]);
+        to.send(Sound { at, rate, samples }).unwrap();
+        drop(to);
+        let done = write(dir.path(), "voice-1".into(), &from, &AtomicU64::new(3));
+        assert_eq!(done.unwrap().unwrap().lost, 3);
+    }
+
     #[tokio::test]
     async fn without_a_sound_there_is_no_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -278,6 +288,18 @@ mod tests {
             late.hear(at(from, came * 20), (n + 1) * 20);
         }
         assert_eq!(late.missing(at(from, 5_000), 5_000), 0);
+    }
+
+    #[test]
+    fn a_busy_moment_at_the_end_is_none_either() {
+        let from = Instant::now();
+        let mut late = Late::new(from);
+        // 20 ms matrices, on time but for the last ten.
+        for n in 0..175_u64 {
+            let came = if n < 165 { n + 1 } else { 180 };
+            late.hear(at(from, came * 20), (n + 1) * 20);
+        }
+        assert_eq!(late.missing(at(from, 3_600), 3_500), 0);
     }
 
     #[test]

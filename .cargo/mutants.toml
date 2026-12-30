@@ -347,6 +347,13 @@ exclude_re = [
   # behave::lock; lock.spec.ts reads the time on the key, takes and gives the
   # hold and lets the hub refuse one.
   "fohmixer-ui/src/components/lock\\.rs.*(replace|in) (clock|send)( |$)",
+  # components/voice.rs (#360): send (a PUT of the press, its answer or its
+  # refusal's words, as lock.rs's) and store/live.rs voice_told (the state
+  # with the page clock into its signal); the key's looks, words and presses
+  # are the tested behave::voice; voice.spec.ts starts, ends and refuses a
+  # recording by the key and reads the running time on it.
+  "fohmixer-ui/src/components/voice\\.rs.*(replace|in) send( |$)",
+  "fohmixer-ui/src/store/live\\.rs.*(replace|in) LiveStore::voice_told( |$)",
   # pages/review/hall.rs (#344): Hall's calls between the page's player, the
   # mixer's store and the tested behave::review::hall::Pa (a clone changed by
   # one of its functions, the ask it gives sent, the player put where the song

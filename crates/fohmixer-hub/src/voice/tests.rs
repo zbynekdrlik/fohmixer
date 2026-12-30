@@ -68,7 +68,7 @@ struct Rig {
     live: Arc<Live>,
     lock: Arc<Mutex<LockView>>,
     plan: Arc<Mutex<Result<Plan, String>>>,
-    busy: Arc<AtomicBool>,
+    hall: Arc<Mutex<HappeningKind>>,
     /// The device streams.
     sound: Arc<AtomicBool>,
     told: mpsc::UnboundedReceiver<RouterMsg>,
@@ -158,7 +158,7 @@ impl Rig {
         });
         let lock = Arc::new(Mutex::new(locks(LockState::Free)));
         let plan = Arc::new(Mutex::new(Ok(NO_EVENT)));
-        let busy = Arc::new(AtomicBool::new(false));
+        let hall = Arc::new(Mutex::new(HappeningKind::None));
         let (router, told) = mpsc::unbounded_channel();
         let rig = super::Rig {
             lom: {
@@ -187,9 +187,9 @@ impl Rig {
                 let lock = Arc::clone(&lock);
                 Box::new(move || lock.lock().unwrap().clone())
             },
-            busy: {
-                let busy = Arc::clone(&busy);
-                Box::new(move || busy.load(Ordering::Relaxed))
+            hall: {
+                let hall = Arc::clone(&hall);
+                Box::new(move || *hall.lock().unwrap())
             },
             events,
             router,
@@ -201,7 +201,7 @@ impl Rig {
             live,
             lock,
             plan,
-            busy,
+            hall,
             sound,
             told,
             records,
@@ -342,17 +342,19 @@ async fn it_does_not_start_in_an_event_and_asks_when_somebody_is_there() {
     assert_eq!(rig.refused(false).await, Some(VoiceWhy::Sure));
     // A program there is no person.
     says(locks(LockState::Program));
-    rig.busy.store(true, Ordering::Relaxed);
-    assert_eq!(rig.refused(false).await, Some(VoiceWhy::Sure));
-    rig.busy.store(false, Ordering::Relaxed);
+    for kind in [HappeningKind::Speech, HappeningKind::Music] {
+        *rig.hall.lock().unwrap() = kind;
+        assert_eq!(rig.refused(false).await, Some(VoiceWhy::Sure));
+    }
+    *rig.hall.lock().unwrap() = HappeningKind::None;
     rig.live.set(HALL, "output_meter_level", json!(0.8));
     assert_eq!(rig.refused(false).await, Some(VoiceWhy::Sure));
     assert_eq!(rig.live.is_muted(), [false, false]);
     assert!(!rig.kept());
-    assert_eq!(names(&rig.steps()), ["refused"; 7]);
+    assert_eq!(names(&rig.steps()), ["refused"; 8]);
 
     says(locks(LockState::Person));
-    rig.busy.store(true, Ordering::Relaxed);
+    *rig.hall.lock().unwrap() = HappeningKind::Speech;
     let answer = rig.press(VoicePress::Start { sure: true }).await;
     assert_eq!(answer.state.phase, VoicePhase::Recording);
     rig.voice.stopped().await;
@@ -463,6 +465,8 @@ async fn live_is_asked_until_the_hall_is_open_again() {
     let answer = rig.press(VoicePress::Start { sure: true }).await;
     assert_eq!((answer.state.phase, answer.state.why), late);
     assert!(rig.kept());
+    // It tries again and again, and says so once.
+    tokio::time::sleep(AGAIN * 2 + AGAIN / 2).await;
     rig.live.down.store(false, Ordering::Relaxed);
     assert_eq!(
         rig.told_until(VoicePhase::Off).await,
@@ -663,6 +667,32 @@ fn sound_or_a_live_that_is_gone_for_five_seconds_ends_it() {
     assert_eq!(watch.look(now + ms(4_999), 2, false, None), None);
     let end = watch.look(now + ms(5_000), 3, false, None);
     assert_eq!(end, Some(End::Broken(VoiceWhy::Live)));
+}
+
+#[test]
+fn no_file_is_told_before_why_it_ended() {
+    let opened = End::Broken(VoiceWhy::Opened);
+    let (disk, gaps) = (Some(VoiceWhy::Disk), Some(VoiceWhy::Gaps));
+    assert_eq!(trouble(opened, disk), disk);
+    assert_eq!(trouble(opened, gaps), Some(VoiceWhy::Opened));
+    assert_eq!(trouble(opened, None), Some(VoiceWhy::Opened));
+    assert_eq!(trouble(End::Tapped, gaps), gaps);
+    assert_eq!(trouble(End::Longest, None), None);
+}
+
+#[test]
+fn a_block_that_was_lost_or_a_fifth_of_a_second_is_a_gap() {
+    let done = |lost, missing_ms| Done {
+        file: "voice-1.wav".into(),
+        ms: 1_000,
+        rate: 96_000,
+        peak: 0.5,
+        lost,
+        missing_ms,
+    };
+    assert!(!has_gaps(&done(0, GAPS_MS)));
+    assert!(has_gaps(&done(0, GAPS_MS + 1)));
+    assert!(has_gaps(&done(1, 0)));
 }
 
 #[test]

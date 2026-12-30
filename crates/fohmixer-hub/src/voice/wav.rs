@@ -205,9 +205,16 @@ mod tests {
         std::fs::write(&open, &left).unwrap();
         std::fs::write(dir.path().join("voice-0.wav"), "whole").unwrap();
         std::fs::write(dir.path().join("short.wav.part"), "no head").unwrap();
+        // A whole head is a file without sound, a byte less is none.
+        let head = HEAD as usize;
+        std::fs::write(dir.path().join("bare.wav.part"), &left[..head]).unwrap();
+        std::fs::write(dir.path().join("cut.wav.part"), &left[..head - 1]).unwrap();
         // It cannot be opened: the others are mended all the same.
         std::fs::create_dir(dir.path().join("a.wav.part")).unwrap();
-        assert_eq!(mend(dir.path()).unwrap(), 1);
+        assert_eq!(mend(dir.path()).unwrap(), 2);
+        let bare = std::fs::read(dir.path().join("bare.wav")).unwrap();
+        assert_eq!((bare.len(), word(&bare, 40)), (head, 0));
+        assert!(dir.path().join("cut.wav.part").exists());
         let file = std::fs::read(dir.path().join("voice-1.wav")).unwrap();
         assert_eq!((word(&file, 4), word(&file, 40)), (36 + 6, 6));
         assert_eq!(word(&file, 24), 96_000);
