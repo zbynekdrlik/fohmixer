@@ -949,16 +949,17 @@ fn it_ends_when_nobody_was_heard_for_twenty_minutes() {
         mics: vec![Some(matrices); 2],
         voiced: 2,
     };
-    let before = now + QUIET - LOOK;
+    let over = now + Duration::from_mins(20);
+    let before = over - LOOK;
     assert_eq!(watch.look(before, &quiet(2), false, Some(true)), None);
-    let end = watch.look(now + QUIET, &quiet(3), false, Some(true));
+    let end = watch.look(over, &quiet(3), false, Some(true));
     assert_eq!(end, Some(End::Quiet));
     // One word in one of them, and it goes on.
     let word = Heard {
         voiced: 3,
         ..quiet(4)
     };
-    assert_eq!(watch.look(now + QUIET, &word, false, Some(true)), None);
+    assert_eq!(watch.look(over, &word, false, Some(true)), None);
 }
 
 #[test]
