@@ -157,7 +157,8 @@ test.describe("The mics' input trims", () => {
     await openSurface(page);
     const off = strip(page, "Vox 1");
     const hint = off.getByTestId("trim-hint");
-    await expect(hint).toHaveText("TRIM+4");
+    // The value to set, as ALL MICS suggests it: 4 dB more than its -4.
+    await expect(hint).toHaveText("TRIM→0.0");
     await expect(strip(page, "Vox 2")).toBeVisible();
     await expect(strip(page, "Vox 2").getByTestId("trim-hint")).toHaveCount(0);
     for (const [width, height] of [
@@ -182,6 +183,30 @@ test.describe("The mics' input trims", () => {
       await expect(hint).toBeVisible();
       await fits(off.locator(".strip-zone"), ".trim-hint, .lufs, .group-side, .strip-set, .scale span, .strip-sel-word", why);
     }
+  });
+
+  test("the advice stays on the strip after the service, over a reload, until the trim is turned in Live", async ({ page }) => {
+    // Days later, and the hub started since: nobody has sung today.
+    const files = kept();
+    delete files["today.json"];
+    delete files[`trim-${dayOf(0)}.jsonl`];
+    await harness("/hub/trim", { files });
+    await openSurface(page);
+    const hint = strip(page, "Vox 1").getByTestId("trim-hint");
+    await expect(hint).toHaveText("TRIM→−1.0");
+    await page.reload();
+    await expect(hint).toHaveText("TRIM→−1.0");
+    await expect(strip(page, "Vox 2").getByTestId("trim-hint")).toHaveCount(0);
+    // The table says the same.
+    const detail = await open(page, "Vox 1", "mics");
+    await expect(detail.locator('[data-testid="am-row"][data-label="Vox 1"]').getByTestId("am-to")).toHaveText("→ −1.0");
+    await tap(detail.getByTestId("detail-exit"));
+    const turn = (db: number) =>
+      live!.cmd("band", [{ target: output, name: "set_prop", args: { prop: "value", value: db / 35 } }]);
+    await turn(-1);
+    await expect(hint).toHaveCount(0);
+    await turn(-4);
+    await expect(hint).toHaveText("TRIM→−1.0");
   });
 
   test("INPUT says how far off the mic is, for this service, a past one and over the graph", async ({ page }) => {
