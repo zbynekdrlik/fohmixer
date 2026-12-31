@@ -4,7 +4,6 @@
 //! what the recorder keeps: numbers only, never sound. `crate::hall` carries
 //! it out, `components/hall.rs` draws the key. Pure.
 
-use std::collections::VecDeque;
 use std::f64::consts::PI;
 
 use fohmixer_proto::roles::MBC_INSTANCE;
@@ -40,17 +39,14 @@ pub struct Part {
 
 /// The part with its two poles at `low` and `high` Hz, by the bilinear
 /// transform at `rate`: what is over them goes through, or what is under.
+/// Its gain is whatever comes of it: [`a_curve`] sets the three parts' at once.
 fn part(low: f64, high: f64, over: bool, rate: f64) -> Part {
     let k = 2.0 * rate;
     let (p, q) = (2.0 * PI * low, 2.0 * PI * high);
     let whole = (k + p) * (k + q);
-    let (gain, middle) = if over {
-        (k * k / whole, -2.0)
-    } else {
-        (p * q / whole, 2.0)
-    };
+    let middle = if over { -2.0 } else { 2.0 };
     Part {
-        b: [gain, middle * gain, gain],
+        b: [1.0, middle, 1.0],
         a: [
             1.0,
             ((k + p) * (q - k) + (k + q) * (p - k)) / whole,
@@ -107,8 +103,10 @@ fn db(power: f64) -> Option<f64> {
 type Read = (f64, f64);
 
 /// The mean of `reads`, dB, each counted by its length.
-fn mean<'a>(reads: impl Iterator<Item = &'a Read>) -> Option<f64> {
-    let (energy, long) = reads.fold((0.0, 0.0), |(e, l), (power, s)| (e + power * s, l + s));
+fn mean(reads: &[Read]) -> Option<f64> {
+    let (energy, long) = reads
+        .iter()
+        .fold((0.0, 0.0), |(e, l), (power, s)| (e + power * s, l + s));
     db(energy / long)
 }
 
@@ -116,7 +114,7 @@ fn mean<'a>(reads: impl Iterator<Item = &'a Read>) -> Option<f64> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Level {
     /// The last [`SHOWN_S`] for the key.
-    shown: VecDeque<Read>,
+    shown: Vec<Read>,
     /// Since the last [`Level::told`].
     untold: Vec<Read>,
     /// The reads with nothing new since the last that had some.
@@ -149,35 +147,38 @@ impl Level {
 
     /// A read of `seconds` with the mean power `power`.
     fn heard(&mut self, power: f64, seconds: f64) {
-        self.shown.push_back((power, seconds));
-        while length(self.shown.iter().skip(1)) >= SHOWN_S {
-            self.shown.pop_front();
-        }
+        self.shown.push((power, seconds));
+        // A read goes once those after it are ten seconds by themselves.
+        let mut after = length(&self.shown);
+        self.shown.retain(|(_, long)| {
+            after -= long;
+            after < SHOWN_S
+        });
         self.untold.push((power, seconds));
     }
 
     /// The mean of the last ten seconds, dB.
     pub fn mean(&self) -> Option<f64> {
-        mean(self.shown.iter())
+        mean(&self.shown)
     }
 
     /// What the recorder has not got yet, once it is ten seconds.
     pub fn told(&mut self) -> Option<Told> {
-        if length(self.untold.iter()) < SHOWN_S {
+        if length(&self.untold) < SHOWN_S {
             return None;
         }
         let reads = std::mem::take(&mut self.untold);
         let most = reads.iter().map(|(power, _)| *power).fold(0.0, f64::max);
         Some(Told {
-            mean: mean(reads.iter())?,
+            mean: mean(&reads)?,
             most: db(most)?,
         })
     }
 }
 
 /// How long `reads` are together, seconds.
-fn length<'a>(reads: impl Iterator<Item = &'a Read>) -> f64 {
-    reads.map(|(_, seconds)| seconds).sum()
+fn length(reads: &[Read]) -> f64 {
+    reads.iter().map(|(_, seconds)| seconds).sum()
 }
 
 /// How the microphone stands.
