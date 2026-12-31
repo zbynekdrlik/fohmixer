@@ -104,6 +104,8 @@ test.describe("Pages and tabs", () => {
 test.describe("The page is its rows of sections around the control column", () => {
   test("the rail holds the page's function controls, each kind in the layout's order", async ({ page }) => {
     await openSurface(page);
+    // HALL comes once the hub told the page of its Lives.
+    await expect(page.getByTestId("hall-key")).toBeVisible();
     const kinds = await page
       .getByTestId("rail")
       .locator(".btn")
@@ -111,10 +113,10 @@ test.describe("The page is its rows of sections around the control column", () =
     const rail = layout().pages[1].rail.map((c: any) =>
       ({ stage: "stage-mics", solo: "solo", param_toggle: "param-toggle" })[c.kind as string],
     );
-    // The rules under their marks first, the rest behind MORE (#348).
+    // The rules under their marks first, then HALL (#366), the rest behind MORE (#348).
     const rules = rail.filter((id: string) => id === "stage-mics");
     const behind = rail.filter((id: string) => id !== "stage-mics");
-    expect(kinds).toEqual([...rules, ...behind, "alert-toggle"]);
+    expect(kinds).toEqual([...rules, "hall-key", ...behind, "alert-toggle"]);
     await expect(page.getByTestId("solo").first()).toHaveText("SOLO Vocals");
   });
 
