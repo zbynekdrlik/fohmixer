@@ -1,6 +1,6 @@
 //! The key REC VOICE (#360, the owner's yes of 2026-12-29), pure: a tap makes
-//! the hall silent and records the preacher's microphone, the next one ends
-//! it. The hub does it all; the key says how it stands, for how long, and why
+//! the hall silent and records the preacher's and the singers' microphones,
+//! the next one ends it. The hub does it all; the key says how it stands, for how long, and why
 //! it did not start or did not last. `components/voice.rs` draws it.
 
 use fohmixer_proto::voice::{VoicePhase, VoicePress, VoiceState, VoiceWhy};
@@ -38,6 +38,21 @@ fn words(why: VoiceWhy) -> &'static str {
     }
 }
 
+/// The narrow line has room for `hall silent` behind a time below this.
+const LONG_MS: u64 = 100 * 60 * 1000;
+
+/// What stands behind the running time.
+fn recorded(state: &VoiceState, ms: u64) -> String {
+    let says = if state.mics < state.of {
+        format!("{}/{} mics", state.mics, state.of)
+    } else if ms < LONG_MS {
+        "hall silent".to_string()
+    } else {
+        "silent".to_string()
+    };
+    format!("{} {says}", length(ms))
+}
+
 /// How the key looks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
@@ -62,7 +77,7 @@ pub fn look(state: &VoiceState, ago: f64, said: Option<VoiceWhy>, connected: boo
         (VoicePhase::Starting, ..) => look("on", "muting hall"),
         (VoicePhase::Recording, ..) => {
             let ms = state.for_ms + ago.max(0.0) as u64;
-            look("on", &format!("{} hall silent", length(ms)))
+            look("on", &recorded(state, ms))
         }
         (VoicePhase::Ending, _, None) => look("on", "opening hall"),
         (VoicePhase::Ending, _, Some(_)) => look("on", words(VoiceWhy::Left)),
@@ -102,7 +117,12 @@ mod tests {
     use super::*;
 
     fn state(phase: VoicePhase, for_ms: u64, why: Option<VoiceWhy>) -> VoiceState {
-        VoiceState { phase, for_ms, why }
+        VoiceState {
+            phase,
+            for_ms,
+            why,
+            ..VoiceState::default()
+        }
     }
 
     #[test]
@@ -150,6 +170,24 @@ mod tests {
         let on = state(Recording, 0, None);
         assert_eq!(look(&on, 0.0, None, false).state, "unknown");
         assert_eq!(look(&on, -5.0, None, true).sub, "0:00 hall silent");
+    }
+
+    #[test]
+    fn it_says_when_a_microphone_is_missing_and_has_room_for_hours() {
+        let on = |mics, for_ms| VoiceState {
+            mics,
+            of: 6,
+            ..state(VoicePhase::Recording, for_ms, None)
+        };
+        for (mics, ms, says) in [
+            (6, 5_999_999, "99:59 hall silent"),
+            (6, 6_000_000, "100:00 silent"),
+            (5, 6_000_000, "100:00 5/6 mics"),
+            (0, 4_000, "0:04 0/6 mics"),
+        ] {
+            assert_eq!(look(&on(mics, ms), 0.0, None, true).sub, says);
+            assert!(says.len() <= 17);
+        }
     }
 
     #[test]

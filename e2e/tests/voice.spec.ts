@@ -5,12 +5,12 @@ import { HARNESS, LiveClient, clipped, dispatchPointer, harness, hostLine, openS
 import type { PointerStep } from "./support/live";
 
 // The key REC VOICE (#360, the owner's approved picture): a tap makes the
-// hall silent and records the preacher's microphone, here `Hand4 #` of the
-// band's test set with a `Listen` device; the hall's two mutes are a return's
-// and a track's.
+// hall silent and records the preacher's and the singers' microphones, here
+// `Hand4 #` and `Hand1 #` of the band's test set, each with a `Listen` device;
+// the hall's two mutes are a return's and a track's.
 
 const TAP: PointerStep[] = [{ type: "pointerdown" }, { wait: 60 }, { type: "pointerup" }];
-const VOICE = "track 3";
+const MICS = ["track 3", "track 0"];
 const HALL = [ret("B-Main repro #"), track("Hand3 #")];
 /** The hub looks at the locks every 2 s, and at the hall every second. */
 const TOLD = { timeout: 10_000 };
@@ -28,7 +28,7 @@ const mutes = () => Promise.all(HALL.map((target) => live.get("band", target, "m
 const files = async (): Promise<string[]> => (await (await fetch(`${HARNESS}/hub/voice`)).json()).files;
 
 /** Records, whatever sounds in the test set. */
-async function record(page: Page) {
+async function record(page: Page, line = /^\d:\d\d hall silent$/) {
   await openMore(page);
   await tap(page);
   await expect(key(page)).toHaveAttribute("data-state", /^(on|sure)$/);
@@ -37,13 +37,15 @@ async function record(page: Page) {
     await tap(page);
   }
   await shows(page, "on");
-  await expect(says(page)).toHaveText(/^\d:\d\d hall silent$/, TOLD);
+  await expect(says(page)).toHaveText(line, TOLD);
 }
 
 test.describe("The key REC VOICE", () => {
   test.beforeEach(async () => {
-    expect(await hostLine("band", `listendev ${VOICE} add rack off`)).toBe("LISTENDEV 1");
-    await hostLine("band", `tone ${VOICE} 1000`);
+    for (const mic of MICS) {
+      expect(await hostLine("band", `listendev ${mic} add rack off`)).toBe("LISTENDEV 1");
+      await hostLine("band", `tone ${mic} 1000`);
+    }
     url = (await harness("/hub/lock", { on: true, voice: true })).url;
     live = await LiveClient.open();
     for (const target of HALL) await live.set("band", target, "mute", false);
@@ -53,7 +55,7 @@ test.describe("The key REC VOICE", () => {
     await page.goto("about:blank");
     live.close();
     await harness("/hub/lock", { on: false });
-    await hostLine("band", `listendev ${VOICE} remove`);
+    for (const mic of MICS) await hostLine("band", `listendev ${mic} remove`);
   });
 
   test.describe("on the tablet", () => {
@@ -83,10 +85,22 @@ test.describe("The key REC VOICE", () => {
       await shows(page, "off");
       await expect(key(other)).toBeHidden();
       expect(await mutes()).toEqual([false, false]);
-      const [file, ...more] = await files();
+      const [one, two, ...more] = await files();
       expect(more).toEqual([]);
-      expect(file).toMatch(/^voice-\d{4}-\d\d-\d\d-\d{6}\.wav$/);
+      expect(one).toMatch(/^voice-\d{4}-\d\d-\d\d-\d{6}-1\.wav$/);
+      expect(two).toBe(one.replace("-1.wav", "-2.wav"));
       await other.close();
+    });
+
+    test("it says how many microphones it hears when one does not come", async ({ page }) => {
+      await hostLine("band", `listendev ${MICS[1]} remove`);
+      await openSurface(page);
+      await record(page, /^\d:\d\d 1\/2 mics$/);
+      expect(await clipped(key(page))).toEqual([]);
+      await columnTakesTouches(page);
+      await tap(page);
+      await shows(page, "off");
+      expect(await files()).toEqual([expect.stringMatching(/-1\.wav$/)]);
     });
 
     test("somebody who opens the hall ends it, and the key says so until it is tapped", async ({ page }) => {
@@ -102,7 +116,7 @@ test.describe("The key REC VOICE", () => {
       await shows(page, "off");
     });
 
-    test("it asks once more while a person works there, and does not start in an event", async ({ page }) => {
+    test("it asks once more while a person works there, and leaves an open PA alone in an event", async ({ page }) => {
       await openSurface(page);
       await dispatchPointer(page.getByTestId("lock-key"), [
         { type: "pointerdown" },
@@ -129,6 +143,15 @@ test.describe("The key REC VOICE", () => {
       await expect(says(page)).toHaveText("event is on");
       expect(await mutes()).toEqual([false, false]);
       expect(await files()).toEqual([]);
+
+      // A rehearsal in the plan's time, behind a PA that somebody muted.
+      await live.set("band", HALL[0], "mute", true);
+      await record(page);
+      expect(await mutes()).toEqual([true, true]);
+      await columnTakesTouches(page);
+      await tap(page);
+      await shows(page, "off");
+      expect(await mutes()).toEqual([true, false]);
     });
   });
 

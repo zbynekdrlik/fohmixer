@@ -121,17 +121,22 @@
 //! who = "owner/repo"     # our tools' name there
 //! sets = [{ instance = "band", id = "band-live" }]  # a set and its lock
 //!
-//! # The preacher's microphone recorded raw while the hall is silent (#360),
-//! # optional: the page gets its key REC VOICE. Needs [lock], [happening] and
-//! # Listen.
+//! # The preacher's and the singers' microphones recorded raw while the hall
+//! # is silent (#360), optional: the page gets its key REC VOICE. Needs [lock],
+//! # [happening] and Listen.
 //! [voice]
-//! instance = "mbc"
-//! track = "VOICE IN"     # the helper track with the Listen rack
+//! instance = "mbc"       # the Live with the ways to the loudspeakers
+//! # The helper tracks with a Listen rack, one a microphone; their order here
+//! # numbers the files.
+//! mics = [
+//!     { instance = "mbc", track = "VOICE IN" },
+//!     { instance = "band", track = "Vox 1 REC take" },
+//! ]
 //! folder = "D:/voice"
-//! min_free_gb = 10
+//! min_free_gb = 40
 //! events = "https://rig.example.org/api/events"  # the rig's plan of events
-//! # Every loudspeaker's mute; a device's parameter with a path beside it, by
-//! # its names (a place changes when a device goes in before it).
+//! # Every loudspeaker's mute, the PA's first; a device's parameter with a path
+//! # beside it, by its names (a place changes when a device goes in before it).
 //! silence = [
 //!     { anchor = { kind = "return", name = "PA" } },
 //!     { anchor = { kind = "track", name = "Ceiling" }, path = "devices[name=Utility] parameters[name=Mute]" },
@@ -157,6 +162,7 @@ use fohmixer_proto::layout::Anchor;
 use jiff::civil::Weekday;
 use serde::Deserialize;
 
+use crate::listen::slots::MICS;
 pub use crate::plugwin::capture::Capture;
 pub use crate::review::times::ServiceTime;
 
@@ -690,15 +696,16 @@ impl LockCfg {
     }
 }
 
-/// `[voice]` (#360): the preacher's microphone recorded raw while the hall is
-/// silent (`voice.rs`), by the page's key `REC VOICE`. Written by hand.
+/// `[voice]` (#360): the preacher's and the singers' microphones recorded raw
+/// while the hall is silent (`voice.rs`), by the page's key `REC VOICE`.
+/// Written by hand.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VoiceCfg {
+    /// The Live with the mutes of `silence`.
     pub instance: String,
-    /// The helper track by its name: the microphone's own input, sent
-    /// nowhere, with a `Listen` rack.
-    pub track: String,
+    /// The microphones; their files are numbered in this order.
+    pub mics: Vec<MicCfg>,
     /// The recordings' folder, a whole path. The hub deletes nothing in it.
     pub folder: PathBuf,
     /// With less than this free on the disk nothing is recorded.
@@ -706,8 +713,18 @@ pub struct VoiceCfg {
     pub min_free_gb: u32,
     /// dcontroller's plan of events, asked at every start.
     pub events: String,
-    /// What makes the hall silent, every loudspeaker of it.
+    /// What makes the hall silent, every loudspeaker of it; the PA's mute is
+    /// the first.
     pub silence: Vec<SilenceCfg>,
+}
+
+/// A microphone of `[voice]` `mics`: its helper track by its name, with the
+/// microphone's own input, sent nowhere, and a `Listen` rack.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MicCfg {
+    pub instance: String,
+    pub track: String,
 }
 
 /// A mute of `[voice]` `silence`: that of a track or a return, or the
@@ -720,17 +737,29 @@ pub struct SilenceCfg {
     pub path: Option<String>,
 }
 
+/// More than the longest recording of all microphones takes.
 fn default_voice_free_gb() -> u32 {
-    10
+    40
 }
 
 impl VoiceCfg {
     fn validate(&self, instances: &[InstanceCfg], listen: &ListenCfg) -> anyhow::Result<()> {
-        if !instances.iter().any(|i| i.name == self.instance) {
-            bail!("[voice] {:?} is none of the instances", self.instance);
+        let live = self.mics.iter().map(|mic| &mic.instance);
+        for name in live.chain([&self.instance]) {
+            if !instances.iter().any(|i| i.name == *name) {
+                bail!("[voice] {name:?} is none of the instances");
+            }
         }
-        if self.track.trim().is_empty() {
-            bail!("[voice] track: a track's name is needed");
+        if !(1..=MICS).contains(&self.mics.len()) {
+            bail!("[voice] mics: one to {MICS} microphones");
+        }
+        for (at, mic) in self.mics.iter().enumerate() {
+            if mic.track.trim().is_empty() {
+                bail!("[voice] mics: a track's name is needed");
+            }
+            if self.mics[..at].contains(mic) {
+                bail!("[voice] mics: {:?} is there twice", mic.track);
+            }
         }
         if !self.folder.is_absolute() {
             bail!(
@@ -1193,7 +1222,7 @@ pub struct Config {
     /// The locks of the Ableton sets (#346).
     #[serde(default)]
     pub lock: Option<LockCfg>,
-    /// The recording of the preacher's voice (#360); none: no key for it.
+    /// The recording of the voices (#360); none: no key for it.
     #[serde(default)]
     pub voice: Option<VoiceCfg>,
     /// AUTOTUNE's wait at a play start (#190); none without the table.
@@ -2795,7 +2824,7 @@ songs = "band"
 
     const VOICE: &str = r#"[voice]
 instance = "master"
-track = "Voice In"
+mics = [{ instance = "master", track = "Voice In" }, { instance = "band", track = "Vox 1 REC take" }]
 folder = "/data/voice"
 events = "https://rig.example.org/api/events"
 silence = [
@@ -2805,13 +2834,18 @@ silence = [
 "#;
 
     #[test]
-    fn the_preachers_voice_and_the_halls_mutes() {
+    fn the_voices_and_the_halls_mutes() {
         let whole = format!("{VOICE}{LOCK}{HAPPENING}");
         let voice = Config::parse(&whole, &data()).unwrap().voice.unwrap();
         assert_eq!(voice.instance, "master");
-        assert_eq!(voice.track, "Voice In");
+        let mics = voice
+            .mics
+            .iter()
+            .map(|mic| (&mic.instance[..], &mic.track[..]));
+        let named = [("master", "Voice In"), ("band", "Vox 1 REC take")];
+        assert_eq!(mics.collect::<Vec<_>>(), named);
         assert_eq!(voice.folder, PathBuf::from("/data/voice"));
-        assert_eq!(voice.min_free_gb, 10);
+        assert_eq!(voice.min_free_gb, 40);
         let ceiling = SilenceCfg {
             anchor: Anchor::Track {
                 name: "Ceiling".into(),
@@ -2825,9 +2859,27 @@ silence = [
 
         let with = |was: &str, new: &str| whole.replacen(was, new, 1);
         let mutes = &VOICE[VOICE.find("silence").unwrap()..];
+        let mics = &VOICE[VOICE.find("mics").unwrap()..VOICE.find("folder").unwrap()];
+        let many = |count| {
+            let mic = |n| format!("{{ instance = \"band\", track = \"Vox {n}\" }}");
+            let all: Vec<_> = (0..count).map(mic).collect();
+            with(mics, &format!("mics = [{}]\n", all.join(", ")))
+        };
+        let most = Config::parse(&many(MICS), &data()).unwrap().voice.unwrap();
+        assert_eq!(most.mics.len(), MICS);
         for (text, says) in [
             (with("\"master\"", "\"x\""), "[voice] \"x\" is none"),
-            (with("Voice In", " "), "[voice] track"),
+            (with("\"band\"", "\"y\""), "[voice] \"y\" is none"),
+            (many(0), "[voice] mics: one to 8"),
+            (many(MICS + 1), "[voice] mics: one to 8"),
+            (with("Voice In", " "), "[voice] mics: a track's name"),
+            (
+                with(
+                    "{ instance = \"band\", track = \"Vox 1 REC take\" }",
+                    "{ instance = \"master\", track = \"Voice In\" }",
+                ),
+                "[voice] mics: \"Voice In\" is there twice",
+            ),
             (
                 with("/data/voice", "voice"),
                 "[voice] folder voice: a whole path",

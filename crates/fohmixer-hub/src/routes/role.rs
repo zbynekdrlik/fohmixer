@@ -97,7 +97,7 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
         | review::HUSH => Some(RouteAccess::EngineerOnly),
         // The sound engineer's hold of the Ableton sets (#346).
         lock::LOCK => Some(RouteAccess::EngineerOnly),
-        // The recording of the preacher's voice (#360).
+        // The recording of the voices (#360).
         voice::VOICE => Some(RouteAccess::EngineerOnly),
         "/api/scene" | "/api/mbc/stream-proof" | happening::PATH => Some(RouteAccess::Automation),
         _ => None,

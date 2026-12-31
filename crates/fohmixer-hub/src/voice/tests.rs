@@ -8,11 +8,16 @@ use serde_json::Value;
 
 use super::plan::Plan;
 use super::*;
-use crate::config::SilenceCfg;
+use crate::config::{MicCfg, SilenceCfg};
 
 const HALL: &str = "live_set return_tracks[name=PA]";
 const CEILING: &str = "live_set tracks[name=Ceiling]";
 const LIMIT: Duration = Duration::from_secs(10);
+/// The microphones: each one's Live, its set, its track and its device.
+const MICS: [(&str, &str, &str, i32); 2] = [
+    ("master", "Master", "Voice In", 5),
+    ("band", "Band", "Vox 1 REC take", 6),
+];
 const NO_EVENT: Plan = Plan {
     stop: false,
     next_in: None,
@@ -62,15 +67,15 @@ impl Live {
     }
 }
 
-/// The task over a fake Live, with a device that streams while it is
+/// The task over a fake Live, with devices that stream while they are
 /// listened to.
 struct Rig {
     live: Arc<Live>,
     lock: Arc<Mutex<LockView>>,
     plan: Arc<Mutex<Result<Plan, String>>>,
     hall: Arc<Mutex<HappeningKind>>,
-    /// The device streams.
-    sound: Arc<AtomicBool>,
+    /// Whether each device streams.
+    sound: Arc<[AtomicBool; 2]>,
     told: mpsc::UnboundedReceiver<RouterMsg>,
     records: std::sync::mpsc::Receiver<Value>,
     dir: tempfile::TempDir,
@@ -101,7 +106,12 @@ fn cfg(dir: &std::path::Path) -> VoiceCfg {
     let mute = |anchor| SilenceCfg { anchor, path: None };
     VoiceCfg {
         instance: "master".into(),
-        track: "Voice In".into(),
+        mics: MICS
+            .map(|(instance, _, track, _)| MicCfg {
+                instance: instance.into(),
+                track: track.into(),
+            })
+            .into(),
         folder: dir.join("voice"),
         min_free_gb: 0,
         events: String::new(),
@@ -114,14 +124,14 @@ fn cfg(dir: &std::path::Path) -> VoiceCfg {
     }
 }
 
-fn announced() -> Announce {
+fn announced((_, set, track, device): (&str, &str, &str, i32)) -> Announce {
     Announce {
-        device: 5,
+        device,
         version: "v1.50.0".into(),
-        parents: parents_in(Some(("Listen", "Listen")), "Voice In", "Master"),
+        parents: parents_in(Some(("Listen", "Listen")), track, set),
         sample_rate: 96_000,
         sending: false,
-        port: 40_005,
+        port: 40_000 + u16::try_from(device).unwrap(),
     }
 }
 
@@ -140,17 +150,19 @@ impl Rig {
         }
         let (events, records) = EventLog::channel(256);
         let listen = Listen::new(events.clone(), crate::listen::no_sets());
-        let sound = Arc::new(AtomicBool::new(true));
+        let sound = Arc::new([AtomicBool::new(true), AtomicBool::new(true)]);
         let device = tokio::spawn({
             let (listen, sound) = (Arc::clone(&listen), Arc::clone(&sound));
             async move {
                 loop {
                     let now = std::time::Instant::now();
-                    listen.heard(announced(), now);
-                    if let (Some(raw), true) =
-                        (listen.wants(5, now).0, sound.load(Ordering::Relaxed))
-                    {
-                        raw(now, 96_000, vec![0.25; 960]);
+                    for (mic, sound) in MICS.into_iter().zip(sound.iter()) {
+                        listen.heard(announced(mic), now);
+                        if let (Some(raw), true) =
+                            (listen.wants(mic.3, now).0, sound.load(Ordering::Relaxed))
+                        {
+                            raw(now, 96_000, vec![0.25; 960]);
+                        }
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
@@ -174,7 +186,10 @@ impl Rig {
                 })
             },
             listen,
-            sets: Arc::new(|_: &str| Some("Master".to_string())),
+            sets: Arc::new(|instance: &str| {
+                let mic = MICS.iter().find(|mic| mic.0 == instance);
+                mic.map(|mic| mic.1.to_string())
+            }),
             plan: {
                 let plan = Arc::clone(&plan);
                 Box::new(move || {
@@ -216,13 +231,14 @@ impl Rig {
         answer.await.expect("an answer").expect("the task runs")
     }
 
-    /// A start that nothing stands against.
+    /// A start that nothing stands against, and a first moment of sound.
     async fn start(&self) {
         let answer = self.press(VoicePress::Start { sure: false }).await;
         assert_eq!(
             (answer.state.phase, answer.refused),
             (VoicePhase::Recording, None)
         );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
     async fn refused(&self, sure: bool) -> Option<VoiceWhy> {
@@ -246,6 +262,25 @@ impl Rig {
         }
     }
 
+    /// The device of the microphone `mic` streams or not.
+    fn streams(&self, mic: usize, does: bool) {
+        self.sound[mic].store(does, Ordering::Relaxed);
+    }
+
+    /// Waits until the pages are told that so many microphones are heard.
+    async fn told_mics(&mut self, mics: (u8, u8)) {
+        loop {
+            let next = tokio::time::timeout(LIMIT, self.told.recv()).await;
+            let Ok(Some(RouterMsg::Voice { now })) = next else {
+                panic!("{mics:?} is not told");
+            };
+            assert_ne!(now.phase, VoicePhase::Off, "{now:?}");
+            if (now.phase, now.mics) == (VoicePhase::Recording, mics) {
+                return;
+            }
+        }
+    }
+
     /// The `voice` records so far, without their times.
     fn steps(&self) -> Vec<Value> {
         let records = self.records.try_iter().filter(|r| r["ev"] == "voice");
@@ -255,9 +290,10 @@ impl Rig {
     fn files(&self) -> Vec<String> {
         let files = std::fs::read_dir(self.dir.path().join("voice")).unwrap();
         let name = |file: std::io::Result<std::fs::DirEntry>| file.unwrap().file_name();
-        files
-            .map(|file| name(file).into_string().unwrap())
-            .collect()
+        let names = files.map(|file| name(file).into_string().unwrap());
+        let mut names: Vec<_> = names.collect();
+        names.sort();
+        names
     }
 
     fn kept(&self) -> bool {
@@ -293,24 +329,36 @@ async fn a_tap_silences_the_hall_and_records_until_the_next_one() {
     let answer = rig.press(VoicePress::Start { sure: true }).await;
     assert_eq!((answer.state.phase, answer.refused), (Recording, None));
     assert!((300..5_000).contains(&answer.state.for_ms), "{answer:?}");
+    assert_eq!((answer.state.mics, answer.state.of), (2, 2));
 
     let answer = rig.press(VoicePress::Stop).await;
     assert_eq!((answer.state.phase, answer.refused), (Ending, None));
+    assert_eq!((answer.state.mics, answer.state.of), (0, 0));
     let told = rig.told_until(Off).await;
     assert_eq!(told.last(), Some(&(Off, None)));
     assert_eq!(rig.live.is_muted(), [false, true], "only what was open");
     assert!(!rig.kept());
     let steps = rig.steps();
-    assert_eq!(names(&steps), ["silent", "start", "end", "given back"]);
-    let end = &steps[2];
-    assert_eq!(
-        (&end["end"], &end["why"], &end["rate"], &end["lost"]),
-        (&json!("tapped"), &Value::Null, &json!(96_000), &json!(0))
-    );
-    assert_eq!(end["peak_db"], json!(-12.0));
-    assert!(end["ms"].as_u64().unwrap() >= 100, "{end}");
-    assert_eq!(rig.files(), [end["file"].as_str().unwrap()]);
-    assert_eq!(steps[3]["opened"], 1);
+    let wanted = ["silent", "start", "end", "end", "given back"];
+    assert_eq!(names(&steps), wanted);
+    assert_eq!(steps[1]["mics"], json!([1, 2]));
+    // A file a microphone, numbered, of the same length.
+    let files = rig.files();
+    let (one, two) = (&files[0], &files[1]);
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert_eq!(one.strip_suffix("-1.wav"), two.strip_suffix("-2.wav"));
+    let ms = |end: &Value| end["ms"].as_i64().unwrap();
+    for (end, (mic, file)) in steps[2..4].iter().zip([(1, one), (2, two)]) {
+        assert_eq!(
+            (&end["end"], &end["why"], &end["rate"], &end["lost"]),
+            (&json!("tapped"), &Value::Null, &json!(96_000), &json!(0))
+        );
+        assert_eq!((&end["mic"], &end["file"]), (&json!(mic), &json!(file)));
+        assert_eq!(end["peak_db"], json!(-12.0));
+        assert!(ms(end) >= 100, "{end}");
+    }
+    assert!((ms(&steps[2]) - ms(&steps[3])).abs() <= 20, "{steps:?}");
+    assert_eq!(steps[4]["opened"], 1);
 
     // The next one is another file.
     let again = rig.press(VoicePress::Stop).await;
@@ -376,7 +424,8 @@ async fn a_full_disk_or_a_live_that_is_away_starts_nothing() {
 async fn a_start_that_fails_half_way_gives_the_hall_back() {
     // No sound comes.
     let mut rig = Rig::new();
-    rig.sound.store(false, Ordering::Relaxed);
+    rig.streams(0, false);
+    rig.streams(1, false);
     let from = Instant::now();
     assert_eq!(rig.refused(false).await, Some(VoiceWhy::Sound));
     assert!(from.elapsed() >= FIRST);
@@ -388,7 +437,7 @@ async fn a_start_that_fails_half_way_gives_the_hall_back() {
     // A tap ends a start as well, and so does the hub's stop.
     for stops in [false, true] {
         let mut rig = Rig::new();
-        rig.sound.store(false, Ordering::Relaxed);
+        rig.streams(1, false);
         let voice = Arc::clone(&rig.voice);
         let first =
             tokio::spawn(async move { voice.press(VoicePress::Start { sure: false }).await });
@@ -434,12 +483,13 @@ async fn somebody_who_opens_the_hall_ends_it_and_keeps_their_word() {
     );
     assert_eq!(rig.live.is_muted(), [false, false]);
     let steps = rig.steps();
-    assert_eq!(names(&steps), ["silent", "start", "end", "given back"]);
+    let wanted = ["silent", "start", "end", "end", "given back"];
+    assert_eq!(names(&steps), wanted);
     assert_eq!(
         (&steps[2]["end"], &steps[2]["why"]),
         (&json!("broken"), &json!("opened"))
     );
-    assert_eq!(steps[3]["opened"], 1, "the other one");
+    assert_eq!(steps[4]["opened"], 1, "the other one");
     // A page that comes later is told why, until somebody taps.
     let answer = rig.press(VoicePress::Stop).await;
     assert_eq!(answer.state, VoiceState::default());
@@ -474,7 +524,14 @@ async fn live_is_asked_until_the_hall_is_open_again() {
     );
     assert_eq!(rig.live.is_muted(), [false, false]);
     let steps = rig.steps();
-    let wanted = ["silent", "start", "end", "not given back", "given back"];
+    let wanted = [
+        "silent",
+        "start",
+        "end",
+        "end",
+        "not given back",
+        "given back",
+    ];
     assert_eq!(names(&steps), wanted);
 }
 
@@ -548,16 +605,96 @@ async fn a_recording_with_a_gap_says_so() {
     let mut rig = Rig::new();
     rig.start().await;
     tokio::time::sleep(Duration::from_millis(1_500)).await;
-    rig.sound.store(false, Ordering::Relaxed);
+    rig.streams(1, false);
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     rig.press(VoicePress::Stop).await;
     let told = rig.told_until(VoicePhase::Off).await;
     assert_eq!(told.last(), Some(&(VoicePhase::Off, Some(VoiceWhy::Gaps))));
     let steps = rig.steps();
-    assert!(
-        steps[2]["missing_ms"].as_i64().unwrap() >= 1_000,
-        "{steps:?}"
+    let missing = |end: &Value| end["missing_ms"].as_i64().unwrap();
+    assert!(missing(&steps[2]) <= GAPS_MS, "{steps:?}");
+    assert!(missing(&steps[3]) >= 1_000, "{steps:?}");
+}
+
+#[tokio::test]
+async fn a_microphone_that_does_not_come_is_left_out_and_told() {
+    let mut rig = Rig::new();
+    rig.streams(0, false);
+    let from = Instant::now();
+    rig.start().await;
+    assert!(from.elapsed() >= FIRST);
+    rig.told_mics((1, 2)).await;
+    rig.press(VoicePress::Stop).await;
+    let told = rig.told_until(VoicePhase::Off).await;
+    assert_eq!(told.last(), Some(&(VoicePhase::Off, None)));
+    let steps = rig.steps();
+    assert_eq!(names(&steps), ["silent", "start", "end", "given back"]);
+    assert_eq!(
+        (&steps[1]["mics"], &steps[1]["of"]),
+        (&json!([2]), &json!(2))
     );
+    let files = rig.files();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].ends_with("-2.wav"), "{files:?}");
+}
+
+#[tokio::test]
+async fn a_microphone_that_goes_away_does_not_end_the_others() {
+    let mut rig = Rig::new();
+    rig.start().await;
+    rig.told_mics((2, 2)).await;
+    rig.streams(0, false);
+    rig.told_mics((1, 2)).await;
+    rig.streams(0, true);
+    rig.told_mics((2, 2)).await;
+    rig.press(VoicePress::Stop).await;
+    // Of the one file a piece is missing.
+    let told = rig.told_until(VoicePhase::Off).await;
+    assert_eq!(told.last(), Some(&(VoicePhase::Off, Some(VoiceWhy::Gaps))));
+    let steps = rig.steps();
+    let wanted = [
+        "silent",
+        "start",
+        "heard",
+        "heard",
+        "end",
+        "end",
+        "given back",
+    ];
+    assert_eq!(names(&steps), wanted);
+    assert_eq!((&steps[2]["mics"], &steps[2]["of"]), (&json!(1), &json!(2)));
+}
+
+/// A rehearsal in the singers' ears, in the plan's time of an event.
+#[tokio::test]
+async fn in_an_event_it_records_only_behind_a_pa_that_somebody_muted() {
+    let mut rig = Rig::new();
+    let running = Plan {
+        stop: true,
+        ..NO_EVENT
+    };
+    *rig.plan.lock().unwrap() = Ok(running);
+    *rig.lock.lock().unwrap() = locks(LockState::Event);
+    // The ceiling's mute is not the PA's.
+    rig.live.set(CEILING, "mute", json!(true));
+    assert_eq!(rig.refused(true).await, Some(VoiceWhy::Event));
+    rig.live.set(CEILING, "mute", json!(false));
+    rig.live.set(HALL, "mute", json!(true));
+    assert_eq!(rig.refused(false).await, Some(VoiceWhy::Sure));
+    assert_eq!(rig.live.is_muted(), [true, false]);
+    let answer = rig.press(VoicePress::Start { sure: true }).await;
+    assert_eq!(answer.state.phase, VoicePhase::Recording);
+    // Neither the locks nor the plan end it, asked again and again.
+    tokio::time::sleep(LOOK * 2 + LOOK / 2).await;
+    let answer = rig.press(VoicePress::Start { sure: true }).await;
+    assert_eq!(answer.state.phase, VoicePhase::Recording);
+    assert_eq!(rig.live.is_muted(), [true, true]);
+    // The engineer opens the PA.
+    rig.live.set(HALL, "mute", json!(false));
+    let told = rig.told_until(VoicePhase::Off).await;
+    let opened = (VoicePhase::Off, Some(VoiceWhy::Opened));
+    assert_eq!(told.last(), Some(&opened));
+    assert_eq!(rig.live.is_muted(), [false, false]);
 }
 
 #[tokio::test]
@@ -570,7 +707,8 @@ async fn a_hub_that_stops_gives_the_hall_back_and_closes_the_file() {
     assert!(!rig.kept());
     let steps = rig.steps();
     assert_eq!(steps[2]["end"], "hub stopped");
-    assert_eq!(rig.files(), [steps[2]["file"].as_str().unwrap()]);
+    let files = [&steps[2]["file"], &steps[3]["file"]];
+    assert_eq!(rig.files(), files.map(|file| file.as_str().unwrap()));
     assert!(rig.voice.press(VoicePress::Stop).await.is_none());
     rig.voice.stopped().await;
 }
@@ -608,33 +746,62 @@ async fn the_next_hub_gives_back_what_a_dead_one_left() {
     }
 }
 
+/// Two microphones of which so many matrices came, the last with a voice.
+fn came(one: u64, two: u64) -> Heard {
+    Heard {
+        mics: vec![one, two],
+        voiced: one + two,
+    }
+}
+
 /// The state after `ms` of a recording in which nothing went wrong.
 fn looked(ms: u64) -> (Watch, Instant) {
     let since = Instant::now();
-    let mut watch = Watch::new(since, None);
+    let mut watch = Watch::new(since, None, 2);
     let now = since + Duration::from_millis(ms);
-    assert_eq!(watch.look(now, 1, false, Some(true)), None);
+    assert_eq!(watch.look(now, &came(1, 1), false, Some(true)), None);
     (watch, now)
 }
 
 #[test]
-fn a_recording_ends_after_twenty_minutes() {
-    let (mut watch, now) = looked(1_199_000);
-    let end = watch.look(now + LOOK, 2, false, Some(true));
+fn a_recording_ends_after_four_hours() {
+    let (mut watch, now) = looked(4 * 3_600_000 - 1_000);
+    let end = watch.look(now + LOOK, &came(2, 2), false, Some(true));
     assert_eq!(end, Some(End::Longest));
+    // Its file is below what a wav can be.
+    assert!(LONGEST.as_secs() * 96_000 * 3 < u64::from(u32::MAX));
+}
+
+#[test]
+fn it_ends_when_nobody_was_heard_for_twenty_minutes() {
+    let (mut watch, now) = looked(60_000);
+    let quiet = |matrices| Heard {
+        mics: vec![matrices; 2],
+        voiced: 2,
+    };
+    let before = now + QUIET - LOOK;
+    assert_eq!(watch.look(before, &quiet(2), false, Some(true)), None);
+    let end = watch.look(now + QUIET, &quiet(3), false, Some(true));
+    assert_eq!(end, Some(End::Quiet));
+    // One word in one of them, and it goes on.
+    let word = Heard {
+        voiced: 3,
+        ..quiet(4)
+    };
+    assert_eq!(watch.look(now + QUIET, &word, false, Some(true)), None);
 }
 
 #[test]
 fn it_ends_when_an_event_begins_or_the_hall_is_opened() {
     let (mut watch, now) = looked(1_000);
-    let end = watch.look(now, 2, true, Some(true));
+    let end = watch.look(now, &came(2, 2), true, Some(true));
     assert_eq!(end, Some(End::Broken(VoiceWhy::Event)));
-    let end = watch.look(now, 3, false, Some(false));
+    let end = watch.look(now, &came(3, 3), false, Some(false));
     assert_eq!(end, Some(End::Broken(VoiceWhy::Opened)));
     // The plan said when, whoever has the sets by then.
     watch.event = Some(now + LOOK);
-    assert_eq!(watch.look(now, 4, false, Some(true)), None);
-    let end = watch.look(now + LOOK, 5, false, Some(true));
+    assert_eq!(watch.look(now, &came(4, 4), false, Some(true)), None);
+    let end = watch.look(now + LOOK, &came(5, 5), false, Some(true));
     assert_eq!(end, Some(End::Broken(VoiceWhy::Event)));
 }
 
@@ -658,14 +825,21 @@ async fn a_recording_is_over_when_the_next_event_begins() {
 #[test]
 fn sound_or_a_live_that_is_gone_for_five_seconds_ends_it() {
     let ms = Duration::from_millis;
+    let hall = Some(true);
     let (mut watch, now) = looked(1_000);
-    assert_eq!(watch.look(now + ms(4_999), 1, false, Some(true)), None);
-    let end = watch.look(now + ms(5_000), 1, false, Some(true));
+    assert_eq!(watch.look(now + ms(4_999), &came(1, 1), false, hall), None);
+    assert_eq!(watch.heard(now + ms(4_999)), 2);
+    let end = watch.look(now + ms(5_000), &came(1, 1), false, hall);
     assert_eq!(end, Some(End::Broken(VoiceWhy::Sound)));
 
+    // One of the two is enough.
     let (mut watch, now) = looked(1_000);
-    assert_eq!(watch.look(now + ms(4_999), 2, false, None), None);
-    let end = watch.look(now + ms(5_000), 3, false, None);
+    assert_eq!(watch.look(now + ms(5_000), &came(1, 2), false, hall), None);
+    assert_eq!(watch.heard(now + ms(5_000)), 1);
+
+    let (mut watch, now) = looked(1_000);
+    assert_eq!(watch.look(now + ms(4_999), &came(2, 2), false, None), None);
+    let end = watch.look(now + ms(5_000), &came(3, 3), false, None);
     assert_eq!(end, Some(End::Broken(VoiceWhy::Live)));
 }
 
@@ -678,6 +852,10 @@ fn no_file_is_told_before_why_it_ended() {
     assert_eq!(trouble(opened, None), Some(VoiceWhy::Opened));
     assert_eq!(trouble(End::Tapped, gaps), gaps);
     assert_eq!(trouble(End::Longest, None), None);
+    // Of many files the worst.
+    assert_eq!(worst(&[None, gaps, disk]), disk);
+    assert_eq!(worst(&[None, gaps]), gaps);
+    assert_eq!(worst(&[None, None]), None);
 }
 
 #[test]

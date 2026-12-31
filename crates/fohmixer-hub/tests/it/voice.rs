@@ -1,13 +1,14 @@
-//! The recording of the preacher's voice (#360), end to end: a page's tap,
-//! the hub, the master Live with its two ways to the hall and the Listen
-//! device on the microphone's helper track, and the file.
+//! The recording of the voices (#360), end to end: a page's tap, the hub, the
+//! master Live with its two ways to the hall, a Listen device on the
+//! preacher's helper track there and one on a singer's in the band Live, and
+//! their files.
 #![cfg(unix)]
 
 use std::path::Path;
 use std::time::Duration;
 
 use crate::support::{Client, Host, Locks, TestHub, free_port, http, repo, runtime, serial};
-use fohmixer_hub::config::{Config, HappeningCfg, HappeningStripCfg, SilenceCfg, VoiceCfg};
+use fohmixer_hub::config::{Config, HappeningCfg, HappeningStripCfg, MicCfg, SilenceCfg, VoiceCfg};
 use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::layout::Anchor;
 use fohmixer_proto::lock::LOCK;
@@ -19,10 +20,12 @@ const SECS_10: Duration = Duration::from_secs(10);
 /// The two ways to the hall: a return's own mute, and a device's switch.
 const HALL: &str = "live_set return_tracks 1";
 const CEILING: &str = "live_set tracks 1 devices 0 parameters 1";
+/// The microphones: their Lives and helper tracks.
+const MICS: [(&str, &str); 2] = [("master", "Voice In"), ("band", "Vox 1 REC take")];
 
-async fn hub_over(dir: &Path, master: &mut Host, locks: &Locks, port: u16) -> TestHub {
+async fn hub_over(dir: &Path, lives: [&mut Host; 2], locks: &Locks, port: u16) -> TestHub {
     let mut config = Config::defaults(dir);
-    config.instances = vec![master.cfg()];
+    config.instances = lives.iter().map(|live| live.cfg()).collect();
     config.layout_poll_ms = 100;
     config.lufs.port = free_port();
     config.claps.port = 0;
@@ -44,7 +47,12 @@ async fn hub_over(dir: &Path, master: &mut Host, locks: &Locks, port: u16) -> Te
     });
     config.voice = Some(VoiceCfg {
         instance: "master".into(),
-        track: "Voice In".into(),
+        mics: MICS
+            .map(|(instance, track)| MicCfg {
+                instance: instance.into(),
+                track: track.into(),
+            })
+            .into(),
         folder: dir.join("voice"),
         min_free_gb: 0,
         events: lock.url.replace("/api/locks", "/api/events"),
@@ -63,7 +71,9 @@ async fn hub_over(dir: &Path, master: &mut Host, locks: &Locks, port: u16) -> Te
     });
     config.lock = Some(lock);
     let hub = TestHub::start_config(config).await;
-    assert!(master.listendev("listenload") >= 0);
+    for live in lives {
+        assert!(live.listendev("listenload") >= 0);
+    }
     hub.status_until(SECS_10, |s| s.instances.iter().all(|i| i.online))
         .await;
     hub
@@ -90,6 +100,16 @@ async fn mutes(page: &mut Client) -> (Value, Value) {
     )
 }
 
+/// A file's rate, and its samples (1: full scale).
+fn samples_of(file: &Path) -> (f64, Vec<f64>) {
+    let file = std::fs::read(file).unwrap();
+    let rate = u32::from_le_bytes(file[24..28].try_into().unwrap());
+    let sample = |b: &[u8; 3]| f64::from(i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8);
+    let samples = file[44..].as_chunks::<3>().0.iter().map(sample);
+    let samples = samples.map(|sample| sample / 8_388_607.0).collect();
+    (f64::from(rate), samples)
+}
+
 /// The first channel's level at `hz` against the one at `other`.
 fn power(samples: &[f64], rate: f64, hz: f64) -> f64 {
     let turn = std::f64::consts::TAU * hz / rate;
@@ -103,17 +123,24 @@ fn power(samples: &[f64], rate: f64, hz: f64) -> f64 {
 }
 
 #[test]
-fn a_tap_records_the_microphone_in_a_silent_hall() {
+fn a_tap_records_the_microphones_of_both_lives_in_a_silent_hall() {
     let _serial = serial();
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
         let locks = Locks::start();
         let port = free_port();
-        let site = repo().join("sim").join("fixtures").join("voice-site.json");
-        let mut master = Host::start_listen("master", &site, port);
+        let site = |name| repo().join("sim").join("fixtures").join(name);
+        let mut master = Host::start_listen("master", &site("voice-site.json"), port);
         assert_eq!(master.listendev("listendev track 0 add rack off"), 1);
         assert_eq!(master.listendev("tone track 0 1000"), 1000);
-        let hub = hub_over(dir.path(), &mut master, &locks, port).await;
+        let mut band = Host::start_listen("band", &site("takes-site.json"), port);
+        // Each test Live counts its devices from 1: the first one goes, so
+        // that no two have the same number.
+        assert_eq!(band.listendev("listendev track 0 add"), 1);
+        assert_eq!(band.listendev("listendev track 0 remove"), 0);
+        assert_eq!(band.listendev("listendev track 3 add rack off"), 1);
+        assert_eq!(band.listendev("tone track 3 2000"), 2000);
+        let hub = hub_over(dir.path(), [&mut master, &mut band], &locks, port).await;
         let mut page = hub.client().await;
         assert_eq!(told(&mut page, |_| true).await, VoiceState::default());
         let before = mutes(&mut page).await;
@@ -127,6 +154,7 @@ fn a_tap_records_the_microphone_in_a_silent_hall() {
         assert_eq!(mutes(&mut page).await, (json!(true), json!(1.0)));
         let status = hub.status().await.voice.unwrap();
         assert_eq!(status.phase, VoicePhase::Recording);
+        assert_eq!((status.mics, status.of), (2, 2));
         tokio::time::sleep(Duration::from_millis(700)).await;
         let answer = tap(&hub, json!("stop")).await;
         assert_eq!(answer.state.phase, VoicePhase::Ending);
@@ -134,25 +162,25 @@ fn a_tap_records_the_microphone_in_a_silent_hall() {
         assert_eq!(over.why, None);
         assert_eq!(mutes(&mut page).await, before);
 
-        // The file is the microphone's tone, at the device's rate.
-        let files: Vec<_> = std::fs::read_dir(dir.path().join("voice"))
-            .unwrap()
-            .map(|file| file.unwrap().path())
-            .collect();
-        assert_eq!(files.len(), 1, "{files:?}");
-        assert_eq!(files[0].extension().unwrap(), "wav");
-        let file = std::fs::read(&files[0]).unwrap();
-        let rate = u32::from_le_bytes(file[24..28].try_into().unwrap());
-        assert_eq!(rate, 48_000);
-        let samples: Vec<f64> = file[44..]
-            .as_chunks::<3>()
-            .0
+        // Each file is its microphone's tone, at the device's rate, and of
+        // the same length.
+        let files = std::fs::read_dir(dir.path().join("voice")).unwrap();
+        let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+        files.sort();
+        assert_eq!(files.len(), 2, "{files:?}");
+        let mut lengths = Vec::new();
+        for (file, (end, hz, other)) in files
             .iter()
-            .map(|b| f64::from(i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) / 8_388_607.0)
-            .collect();
-        assert!(samples.len() > 24_000, "{}", samples.len());
-        let rate = f64::from(rate);
-        assert!(power(&samples, rate, 1000.0) > 100.0 * power(&samples, rate, 3000.0));
+            .zip([("-1.wav", 1000.0, 2000.0), ("-2.wav", 2000.0, 1000.0)])
+        {
+            assert!(file.to_str().unwrap().ends_with(end), "{files:?}");
+            let (rate, samples) = samples_of(file);
+            assert_eq!(rate, 48_000.0);
+            assert!(samples.len() > 24_000, "{}", samples.len());
+            assert!(power(&samples, rate, hz) > 100.0 * power(&samples, rate, other));
+            lengths.push(samples.len());
+        }
+        assert!(lengths[0].abs_diff(lengths[1]) < 4_800, "{lengths:?}");
 
         // The engineer works in the set: the tap must come twice.
         let take = json!("take");
@@ -169,7 +197,7 @@ fn a_tap_records_the_microphone_in_a_silent_hall() {
         assert_eq!(mutes(&mut page).await, (json!(true), json!(1.0)));
         drop(page);
         hub.stop().await;
-        let hub = hub_over(dir.path(), &mut master, &locks, port).await;
+        let hub = hub_over(dir.path(), [&mut master, &mut band], &locks, port).await;
         let mut page = hub.client().await;
         assert_eq!(told(&mut page, |_| true).await, VoiceState::default());
         assert_eq!(mutes(&mut page).await, before);
@@ -177,6 +205,7 @@ fn a_tap_records_the_microphone_in_a_silent_hall() {
         drop(page);
         hub.stop().await;
         master.stop();
+        band.stop();
     });
 }
 

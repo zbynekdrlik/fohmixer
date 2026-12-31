@@ -2840,12 +2840,14 @@ fn the_voices_message_says_how_the_recording_stands() {
     let msg = ServerMsg::Voice(crate::voice::VoiceState {
         phase: crate::voice::VoicePhase::Recording,
         for_ms: 1_500,
+        mics: 5,
+        of: 6,
         why: None,
     });
     let json = serde_json::to_value(&msg).unwrap();
     assert_eq!(
         json,
-        json!({"type": "voice", "phase": "recording", "for_ms": 1500})
+        json!({"type": "voice", "phase": "recording", "for_ms": 1500, "mics": 5, "of": 6})
     );
     assert_eq!(serde_json::from_value::<ServerMsg>(json).unwrap(), msg);
 }

@@ -267,7 +267,7 @@ pub struct HubInner {
     pub happening: Option<tokio::sync::watch::Receiver<fohmixer_proto::happening::Happening>>,
     /// Who works in the Ableton sets (#346); none without `[lock]`.
     pub lock: Option<Arc<lock::Lock>>,
-    /// The recording of the preacher's voice (#360); none without `[voice]`.
+    /// The recording of the voices (#360); none without `[voice]`.
     pub voice: Option<Arc<voice::Voice>>,
     /// The ration of its refusals.
     pub happening_refusals: Mutex<ration::Ration>,
@@ -378,7 +378,7 @@ impl HubInner {
         }
     }
 
-    /// Ends the recording of the preacher's voice and gives the hall back
+    /// Ends the recording of the voices and gives the hall back
     /// (#360, up to [`voice::STOP_WAIT`]): before [`HubInner::stop`], which
     /// ends the way to Live.
     pub async fn voice_stopped(&self) {
@@ -905,7 +905,7 @@ impl Hub {
             tasks.extend(listen_tasks);
             listen
         });
-        // The recording of the preacher's voice (#360): it asks who has the
+        // The recording of the voices (#360): it asks who has the
         // sets, and whether the hall is quiet.
         let mut voice = None;
         if let (Some(cfg), Some(listen), Some(lock), Some(hall)) =
@@ -2231,7 +2231,10 @@ mod tests {
         });
         config.voice = Some(config::VoiceCfg {
             instance: "master".into(),
-            track: "Voice In".into(),
+            mics: vec![config::MicCfg {
+                instance: "master".into(),
+                track: "Voice In".into(),
+            }],
             folder: dir.path().join("voice"),
             min_free_gb: 0,
             events: "https://127.0.0.1:1".into(),

@@ -236,7 +236,7 @@ pub struct LiveStore {
     /// Who works in the Ableton sets (#346, `ServerMsg::Lock`): the key
     /// LOCK. None: the hub keeps no locks.
     pub lock: RwSignal<Option<LockView>>,
-    /// How the recording of the preacher's voice stands (#360,
+    /// How the recording of the voices stands (#360,
     /// `ServerMsg::Voice`), and when that came (page clock): the key REC
     /// VOICE. None: the hub records none.
     pub voice: RwSignal<Option<(VoiceState, f64)>>,
@@ -959,7 +959,7 @@ impl LiveStore {
             ServerMsg::Lock(view) => {
                 let _ = self.lock.try_set(Some(view));
             }
-            // The recording of the preacher's voice (#360): REC VOICE.
+            // The recording of the voices (#360): REC VOICE.
             ServerMsg::Voice(state) => self.voice_told(state),
             // A recording in the hall (#344): the review's PA key and the
             // foot's line.
@@ -971,7 +971,7 @@ impl LiveStore {
         }
     }
 
-    /// How the recording of the preacher's voice stands (#360), as the hub
+    /// How the recording of the voices stands (#360), as the hub
     /// says it now.
     pub fn voice_told(self, state: VoiceState) {
         let _ = self.voice.try_set(Some((state, dom::now())));

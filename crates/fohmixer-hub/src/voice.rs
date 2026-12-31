@@ -1,25 +1,30 @@
-//! The key `REC VOICE` (#360, the owner's yes of 2026-12-29): the preacher's
-//! handheld recorded as it comes from the microphone, 96 kHz and untouched,
-//! while the hall is silent.
+//! The key `REC VOICE` (#360, the owner's yes of 2026-12-29, and of
+//! 2026-12-31 for the singers): the preacher's handheld and the singers'
+//! microphones recorded as they come, 96 kHz and untouched, each in a file of
+//! its own, while the hall is silent.
 //!
-//! A helper track in the master Live (`[voice]` `track`) takes the
-//! microphone's input, sends nothing, and carries a `Listen` rack that is on
-//! only while it is recorded (`listen/rack.rs`). Nothing is armed and the
-//! transport stands. One task ([`run`]) does one recording after another, in
-//! this order:
+//! A helper track in a Live (`[voice]` `mics`) takes a microphone's input,
+//! sends nothing, and carries a `Listen` rack that is on only while it is
+//! recorded (`listen/rack.rs`). Nothing is armed and no transport is touched.
+//! One task ([`run`]) does one recording after another, in this order:
 //!
-//! 1. It does not start while the disk is too full or an event of the rig's
-//!    plan runs, nor when nobody can say whether one does ([`plan`]). When
-//!    something sounds in the hall or a person works in the sets, the tap
-//!    must come twice ([`VoicePress::Start`] `sure`).
+//! 1. It does not start while the disk is too full, nor when nobody can say
+//!    whether an event of the rig's plan runs ([`plan`]). While one runs it
+//!    never closes the PA: it starts only when somebody has muted the PA
+//!    already (a rehearsal in the singers' ears). In such an event, when
+//!    something sounds in the hall or when a person works in the sets, the
+//!    tap must come twice ([`VoicePress::Start`] `sure`).
 //! 2. The mutes that make the hall silent (`[voice]` `silence`) are read;
 //!    those that were open are kept on the disk ([`Kept`]), then muted, and
-//!    read back. Only then is the track listened to.
-//! 3. It ends at a tap, after [`LONGEST`], when an event begins (the plan is
-//!    asked on, every [`PLAN`]), when the hub stops, when the sound or Live
-//!    goes, and when somebody opens the hall. A tap or the hub's stop ends a
-//!    start that is still under way too.
-//! 4. The file is closed first, so nothing of an open hall is in it; then
+//!    read back. Only then are the microphones listened to. The files begin
+//!    together, once all came; those that did not within [`FIRST`] are left
+//!    out, and the pages are told how many are heard.
+//! 3. It ends at a tap, when no microphone heard a voice for [`QUIET`], after
+//!    [`LONGEST`], when an event begins and the PA was open before (the plan
+//!    is asked on, every [`PLAN`]), when the hub stops, when the sound of all
+//!    or Live goes, and when somebody opens the hall. A tap or the hub's stop
+//!    ends a start that is still under way too.
+//! 4. The files are closed first, so nothing of an open hall is in them; then
 //!    the kept mutes are opened again, each for itself, but for those that
 //!    somebody opened meanwhile. Live is asked until it did it, also after a
 //!    new start of the hub; after [`mutes::LEFT_MS`] the hall stays as it is.
@@ -52,11 +57,13 @@ use crate::listen::rack::{Lom, Outcome};
 use crate::listen::{Lease, Listen, SetNames};
 use crate::router::RouterMsg;
 use mutes::{Kept, Mute, Seen};
-use writer::{Done, Writing};
+use writer::{Begin, Done, Writing};
 
-/// The longest recording.
-pub const LONGEST: Duration = Duration::from_secs(20 * 60);
-/// The first sound comes within this, or none does.
+/// The longest recording: a wav file of it is below its 4 GB.
+pub const LONGEST: Duration = Duration::from_secs(4 * 3600);
+/// Nobody spoke or sang for so long: somebody forgot it.
+pub const QUIET: Duration = Duration::from_secs(20 * 60);
+/// A microphone's first sound comes within this, or none does.
 pub const FIRST: Duration = Duration::from_secs(5);
 /// Sound that stopped, or a Live that does not answer, for so long ends it.
 pub const GONE: Duration = Duration::from_secs(5);
@@ -82,6 +89,8 @@ pub struct Now {
     pub phase: VoicePhase,
     /// Since when it records.
     pub since: Option<Instant>,
+    /// The microphones heard, of those that should be.
+    pub mics: (u8, u8),
     pub why: Option<VoiceWhy>,
 }
 
@@ -91,6 +100,8 @@ impl Now {
         VoiceState {
             phase: self.phase,
             for_ms: recorded.map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(0)),
+            mics: self.mics.0,
+            of: self.mics.1,
             why: self.why,
         }
     }
@@ -161,7 +172,7 @@ pub fn spawn(cfg: VoiceCfg, data: &std::path::Path, rig: Rig) -> anyhow::Result<
     let mended = std::fs::create_dir_all(&cfg.folder).and_then(|()| wav::mend(&cfg.folder));
     match mended {
         Ok(mended) => {
-            tracing::info!(folder = %cfg.folder.display(), track = %cfg.track, mended, "voice: ready to record");
+            tracing::info!(folder = %cfg.folder.display(), mics = cfg.mics.len(), mended, "voice: ready to record");
         }
         Err(error) => {
             tracing::error!(%error, folder = %cfg.folder.display(), "voice: no folder to record in");
@@ -173,7 +184,7 @@ pub fn spawn(cfg: VoiceCfg, data: &std::path::Path, rig: Rig) -> anyhow::Result<
         kept: data.join(KEPT),
         cfg,
         mutes,
-        rig,
+        rig: Arc::new(rig),
         now: Now::default(),
     };
     let input = Input {
@@ -228,11 +239,20 @@ impl From<VoiceWhy> for Failed {
     }
 }
 
-/// A recording under way.
-struct Take {
+/// A microphone that is recorded.
+struct Mic {
+    /// Its number, from 1.
+    number: usize,
     lease: Lease,
     writing: Writing,
+}
+
+/// A recording under way.
+struct Take {
+    mics: Vec<Mic>,
     kept: Kept,
+    /// The PA was open: an event of the plan ends it.
+    closed_pa: bool,
     since: Instant,
     /// When the next event begins, as far as the plan said.
     event: Option<Instant>,
@@ -242,6 +262,7 @@ struct Take {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum End {
     Tapped,
+    Quiet,
     Longest,
     Stopped,
     Broken(VoiceWhy),
@@ -251,6 +272,7 @@ impl End {
     fn name(self) -> &'static str {
         match self {
             End::Tapped => "tapped",
+            End::Quiet => "quiet",
             End::Longest => "longest",
             End::Stopped => "hub stopped",
             End::Broken(_) => "broken",
@@ -260,7 +282,7 @@ impl End {
     fn why(self) -> Option<VoiceWhy> {
         match self {
             End::Broken(why) => Some(why),
-            End::Tapped | End::Longest | End::Stopped => None,
+            End::Tapped | End::Quiet | End::Longest | End::Stopped => None,
         }
     }
 }
@@ -270,30 +292,67 @@ struct Watch {
     since: Instant,
     /// The next event begins.
     event: Option<Instant>,
-    /// The matrices that had come, when a new one last came, and when Live
-    /// last said that the hall is silent.
-    heard: u64,
-    sound: Instant,
+    /// Of each microphone the matrices that had come, and when a new one
+    /// last came.
+    mics: Vec<(u64, Instant)>,
+    /// The same of all matrices with a voice.
+    voice: (u64, Instant),
+    /// When Live last said that the hall is silent.
     live: Instant,
 }
 
+/// What a look at a recording found.
+struct Heard {
+    /// Of each microphone the matrices that came.
+    mics: Vec<u64>,
+    /// The matrices with a voice.
+    voiced: u64,
+}
+
+impl Heard {
+    fn of(mics: &[Mic]) -> Self {
+        Self {
+            mics: mics.iter().map(|mic| mic.writing.heard()).collect(),
+            voiced: mics.iter().map(|mic| mic.writing.voiced()).sum(),
+        }
+    }
+}
+
 impl Watch {
-    fn new(since: Instant, event: Option<Instant>) -> Self {
+    fn new(since: Instant, event: Option<Instant>, mics: usize) -> Self {
         Self {
             since,
             event,
-            heard: 0,
-            sound: since,
+            mics: vec![(0, since); mics],
+            voice: (0, since),
             live: since,
         }
     }
 
-    /// `heard`: the matrices that came; `event`: the locks say that one
-    /// runs; `silent`: whether the hall is, none when Live did not say.
-    fn look(&mut self, now: Instant, heard: u64, event: bool, silent: Option<bool>) -> Option<End> {
-        if heard != self.heard {
-            (self.heard, self.sound) = (heard, now);
+    /// How many microphones are heard at `now`.
+    fn heard(&self, now: Instant) -> usize {
+        let there = |last| now.saturating_duration_since(last) < GONE;
+        self.mics.iter().filter(|mic| there(mic.1)).count()
+    }
+
+    /// `event`: the locks say that one runs, and it ends this one; `silent`:
+    /// whether the hall is, none when Live did not say.
+    fn look(
+        &mut self,
+        now: Instant,
+        heard: &Heard,
+        event: bool,
+        silent: Option<bool>,
+    ) -> Option<End> {
+        let new = |last: &mut (u64, Instant), count: u64| {
+            if count != last.0 {
+                *last = (count, now);
+            }
+        };
+        for (last, count) in self.mics.iter_mut().zip(&heard.mics) {
+            new(last, *count);
         }
+        new(&mut self.voice, heard.voiced);
         if silent.is_some() {
             self.live = now;
         }
@@ -304,8 +363,10 @@ impl Watch {
             Some(End::Broken(VoiceWhy::Opened))
         } else if gone(self.live) {
             Some(End::Broken(VoiceWhy::Live))
-        } else if gone(self.sound) {
+        } else if self.heard(now) == 0 {
             Some(End::Broken(VoiceWhy::Sound))
+        } else if now.saturating_duration_since(self.voice.1) >= QUIET {
+            Some(End::Quiet)
         } else {
             (now.saturating_duration_since(self.since) >= LONGEST).then_some(End::Longest)
         }
@@ -316,7 +377,7 @@ struct Keeper {
     cfg: VoiceCfg,
     mutes: Vec<Mute>,
     kept: PathBuf,
-    rig: Rig,
+    rig: Arc<Rig>,
     now: Now,
 }
 
@@ -338,6 +399,7 @@ async fn run(mut me: Keeper, mut input: Input) {
         match me.start(sure, &mut input).await {
             Ok(take) => {
                 me.now.since = Some(take.since);
+                me.now.mics = me.count(take.mics.len());
                 me.tell(VoicePhase::Recording, None);
                 me.answer(tap, None);
                 me.record(take, &mut input).await;
@@ -366,15 +428,23 @@ fn has_event(lock: &LockView) -> bool {
     has(lock, LockState::Event)
 }
 
-/// What a person, the plan or the sound in the hall says against a start.
-fn against(lock: &LockView, hall: HappeningKind, sure: bool) -> Option<VoiceWhy> {
+/// What a person, an event (`stop`: the plan says that one runs) or the sound
+/// in the hall says against a start; `pa`: how the PA is.
+fn against(
+    lock: &LockView,
+    stop: bool,
+    hall: HappeningKind,
+    pa: Option<&Seen>,
+    sure: bool,
+) -> Option<VoiceWhy> {
     if lock.sets.is_empty() {
         return Some(VoiceWhy::Unknown);
     }
-    if has_event(lock) {
+    let event = stop || has_event(lock);
+    if event && !pa.is_some_and(|pa| pa.muted) {
         return Some(VoiceWhy::Event);
     }
-    let busy = hall != HappeningKind::None || has(lock, LockState::Person);
+    let busy = event || hall != HappeningKind::None || has(lock, LockState::Person);
     (busy && !sure).then_some(VoiceWhy::Sure)
 }
 
@@ -388,12 +458,27 @@ fn trouble(end: End, file: Option<VoiceWhy>) -> Option<VoiceWhy> {
     end.why().or(file)
 }
 
+/// What of the files' troubles the pages are told: one that is not there
+/// before one with a gap.
+fn worst(files: &[Option<VoiceWhy>]) -> Option<VoiceWhy> {
+    let disk = files.contains(&Some(VoiceWhy::Disk));
+    let any = files.iter().copied().flatten().next();
+    if disk { Some(VoiceWhy::Disk) } else { any }
+}
+
+/// Waits until one microphone's thread is over.
+async fn one_ends(mics: &mut [Mic]) {
+    let ends = mics.iter_mut().map(|mic| Box::pin(mic.writing.ends()));
+    futures_util::future::select_all(ends).await;
+}
+
 /// Whether so much sound is missing that the pages are told.
 fn has_gaps(done: &Done) -> bool {
     done.lost != 0 || done.missing_ms > GAPS_MS
 }
 
-/// The name of a recording's file, in this machine's local time.
+/// The name of a recording's files, in this machine's local time; each has
+/// its microphone's number behind it.
 fn name_of(utc_ms: i64) -> String {
     let at = jiff::Timestamp::from_millisecond(utc_ms).unwrap_or_default();
     let at = at.to_zoned(jiff::tz::TimeZone::system());
@@ -408,6 +493,9 @@ impl Keeper {
     }
 
     fn tell(&mut self, phase: VoicePhase, why: Option<VoiceWhy>) {
+        if phase != VoicePhase::Recording {
+            self.now.mics = (0, 0);
+        }
         if phase == VoicePhase::Off {
             self.now.since = None;
         }
@@ -418,6 +506,12 @@ impl Keeper {
         };
         // A router that is gone is a hub that stops.
         let _ = self.rig.router.send(RouterMsg::Voice { now: self.now });
+    }
+
+    /// `heard` microphones of all.
+    fn count(&self, heard: usize) -> (u8, u8) {
+        let count = |mics: usize| u8::try_from(mics).unwrap_or(u8::MAX);
+        (count(heard), count(self.cfg.mics.len()))
     }
 
     fn answer(&self, tap: Tap, refused: Option<VoiceWhy>) {
@@ -468,13 +562,7 @@ impl Keeper {
             tracing::warn!(error, "voice: nobody says whether an event runs");
             VoiceWhy::Unknown
         })?;
-        if plan.stop {
-            return Err(VoiceWhy::Event.into());
-        }
         let event = plan.begins(Instant::now());
-        if let Some(why) = against(&(self.rig.lock)(), (self.rig.hall)(), sure) {
-            return Err(why.into());
-        }
         let live = |error: String| {
             tracing::warn!(error, "voice: Live did not do it");
             VoiceWhy::Live
@@ -482,16 +570,21 @@ impl Keeper {
         let seen = self.look(&self.mutes).await.map_err(live)?;
         let seen = seen.into_iter().collect::<Result<Vec<_>, _>>();
         let seen = seen.map_err(live)?;
+        let (lock, hall, pa) = ((self.rig.lock)(), (self.rig.hall)(), seen.first());
+        if let Some(why) = against(&lock, plan.stop, hall, pa, sure) {
+            return Err(why.into());
+        }
         if !sure && seen.iter().any(|seen| seen.sounds) {
             return Err(VoiceWhy::Sure.into());
         }
         self.tell(VoicePhase::Starting, None);
         let kept = Kept::of(&self.mutes, &seen, now_ms());
+        let closed_pa = seen.first().is_some_and(|pa| !pa.muted);
         match self.begin_or_end(&kept, input).await {
-            Ok((lease, writing)) => Ok(Take {
-                lease,
-                writing,
+            Ok(mics) => Ok(Take {
+                mics,
                 kept,
+                closed_pa,
                 since: Instant::now(),
                 event,
             }),
@@ -507,7 +600,7 @@ impl Keeper {
         &self,
         kept: &Kept,
         input: &mut Input,
-    ) -> Result<(Lease, Writing), Option<VoiceWhy>> {
+    ) -> Result<Vec<Mic>, Option<VoiceWhy>> {
         let mut begin = std::pin::pin!(self.begin(kept));
         loop {
             tokio::select! {
@@ -527,8 +620,8 @@ impl Keeper {
         }
     }
 
-    /// The hall silent, and the first sound of the microphone there.
-    async fn begin(&self, kept: &Kept) -> Result<(Lease, Writing), VoiceWhy> {
+    /// The hall silent, and the first sound of the microphones there.
+    async fn begin(&self, kept: &Kept) -> Result<Vec<Mic>, VoiceWhy> {
         kept.write(&self.kept).map_err(|error| {
             tracing::error!(%error, "voice: the mutes cannot be kept");
             VoiceWhy::Disk
@@ -542,53 +635,86 @@ impl Keeper {
             VoiceWhy::Live
         })?;
         self.record_step("silent", json!({"open": kept.open.len()}));
-        let (raw, writing) =
-            writer::spawn(self.cfg.folder.clone(), name_of(kept.at_ms)).map_err(|error| {
+        let begin = Begin::default();
+        let mut mics = Vec::new();
+        for (at, cfg) in self.cfg.mics.iter().enumerate() {
+            let number = at + 1;
+            let name = format!("{}-{number}", name_of(kept.at_ms));
+            let way = writer::spawn(self.cfg.folder.clone(), name, Arc::clone(&begin));
+            let (raw, writing) = way.map_err(|error| {
                 tracing::error!(%error, "voice: no thread to write with");
                 VoiceWhy::Disk
             })?;
-        let set = (self.rig.sets)(&self.cfg.instance).unwrap_or_default();
-        let mut lease = self
-            .rig
-            .listen
-            .start_voice(&self.cfg.instance, &set, &self.cfg.track, raw);
-        if let Some(switched) = lease.take_rack()
-            && let Ok(outcome) = switched.await
-            && outcome != Outcome::Done
-        {
-            tracing::warn!(?outcome, "voice: the device's rack was not switched on");
-            return Err(VoiceWhy::Sound);
+            let set = (self.rig.sets)(&cfg.instance).unwrap_or_default();
+            let listen = &self.rig.listen;
+            let lease = listen.start_voice(at, &cfg.instance, &set, &cfg.track, raw);
+            mics.push(Mic {
+                number,
+                lease,
+                writing,
+            });
         }
-        let came = async {
-            while writing.heard() == 0 {
+        let mut there = Vec::new();
+        for mut mic in mics {
+            if let Some(switched) = mic.lease.take_rack()
+                && let Ok(outcome) = switched.await
+                && outcome != Outcome::Done
+            {
+                tracing::warn!(
+                    ?outcome,
+                    mic = mic.number,
+                    "voice: the device's rack was not switched on"
+                );
+            } else {
+                there.push(mic);
+            }
+        }
+        let came = |mic: &Mic| mic.writing.heard() > 0;
+        let all = async {
+            while !there.iter().all(came) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
-        within(FIRST, came).await.ok_or(VoiceWhy::Sound)?;
-        Ok((lease, writing))
+        if within(FIRST, all).await.is_none() {
+            there.retain(came);
+        }
+        if there.is_empty() {
+            return Err(VoiceWhy::Sound);
+        }
+        begin.get_or_init(std::time::Instant::now);
+        Ok(there)
     }
 
     /// Records until its end, then gives the hall back.
     async fn record(&mut self, mut take: Take, input: &mut Input) {
-        self.record_step("start", json!({}));
+        let heard: Vec<_> = take.mics.iter().map(|mic| mic.number).collect();
+        self.record_step("start", json!({"mics": heard, "of": self.cfg.mics.len()}));
         let (end, tap) = self.until_its_end(&mut take, input).await;
         // The sound ends with the lease, and the file with the sound.
-        drop(take.lease);
+        let closing = take.mics.into_iter().map(|mic| (mic.number, mic.writing));
+        let closing: Vec<_> = closing.collect();
         self.tell(VoicePhase::Ending, None);
         if let Some(tap) = tap {
             self.answer(tap, None);
         }
-        let file = self.close(take.writing, end).await;
-        self.give_back(take.kept, trouble(end, file), input).await;
+        let mut files = Vec::new();
+        for (number, writing) in closing {
+            files.push(self.close(number, writing, end).await);
+        }
+        self.give_back(take.kept, trouble(end, worst(&files)), input)
+            .await;
     }
 
-    async fn until_its_end(&self, take: &mut Take, input: &mut Input) -> (End, Option<Tap>) {
+    async fn until_its_end(&mut self, take: &mut Take, input: &mut Input) -> (End, Option<Tap>) {
         let mut tick = tokio::time::interval(LOOK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut watch = Watch::new(take.since, take.event);
+        let bound = take.closed_pa;
+        let event = take.event.filter(|_| bound);
+        let mut watch = Watch::new(take.since, event, take.mics.len());
+        let rig = Arc::clone(&self.rig);
         let later = || async {
-            tokio::time::sleep(self.rig.plan_every).await;
-            (self.rig.plan)().await
+            tokio::time::sleep(rig.plan_every).await;
+            (rig.plan)().await
         };
         let mut plan = std::pin::pin!(later());
         loop {
@@ -600,11 +726,11 @@ impl Keeper {
                     // Another tablet was first.
                     Some(tap) => self.answer(tap, None),
                 },
-                () = take.writing.ends() => return (End::Broken(VoiceWhy::Disk), None),
+                () = one_ends(&mut take.mics) => return (End::Broken(VoiceWhy::Disk), None),
                 told = &mut plan => {
                     plan.set(later());
                     match told {
-                        Ok(plan) => watch.event = plan.begins(Instant::now()),
+                        Ok(plan) => watch.event = plan.begins(Instant::now()).filter(|_| bound),
                         // What it said last counts on.
                         Err(error) => tracing::warn!(error, "voice: the plan of events does not answer"),
                     }
@@ -617,10 +743,16 @@ impl Keeper {
                             None
                         }
                     };
-                    let event = has_event(&(self.rig.lock)());
-                    let heard = take.writing.heard();
-                    if let Some(end) = watch.look(Instant::now(), heard, event, silent) {
+                    let event = bound && has_event(&(self.rig.lock)());
+                    let now = Instant::now();
+                    if let Some(end) = watch.look(now, &Heard::of(&take.mics), event, silent) {
                         return (end, None);
+                    }
+                    let mics = self.count(watch.heard(now));
+                    if mics != self.now.mics {
+                        self.record_step("heard", json!({"mics": mics.0, "of": mics.1}));
+                        self.now.mics = mics;
+                        self.tell(VoicePhase::Recording, None);
                     }
                 }
             }
@@ -628,19 +760,22 @@ impl Keeper {
     }
 
     /// The file's own end; why it is not whole, or not without a gap.
-    async fn close(&self, writing: Writing, end: End) -> Option<VoiceWhy> {
-        let error = match within(CLOSED, writing.file()).await {
+    async fn close(&self, mic: usize, writing: Writing, end: End) -> Option<VoiceWhy> {
+        let (why, error) = match within(CLOSED, writing.file()).await {
             Some(Ok(Some(done))) => {
-                self.record_step("end", fields_of(&done, end));
+                self.record_step("end", fields_of(mic, &done, end));
                 return has_gaps(&done).then_some(VoiceWhy::Gaps);
             }
-            Some(Ok(None)) => "no sound came".to_string(),
-            Some(Err(error)) => error.to_string(),
-            None => "the disk does not take it".to_string(),
+            Some(Ok(None)) => (VoiceWhy::Sound, "no sound came".to_string()),
+            Some(Err(error)) => (VoiceWhy::Disk, error.to_string()),
+            None => (VoiceWhy::Disk, "the disk does not take it".to_string()),
         };
-        tracing::error!(error, "voice: no whole file");
-        self.record_step("end", json!({"end": end.name(), "error": error}));
-        Some(VoiceWhy::Disk)
+        tracing::error!(error, mic, "voice: no whole file");
+        self.record_step(
+            "end",
+            json!({"mic": mic, "end": end.name(), "error": error}),
+        );
+        Some(why)
     }
 
     /// Opens again what was open, as long as Live takes; `why`: the
@@ -716,8 +851,9 @@ impl Keeper {
     }
 }
 
-fn fields_of(done: &Done, end: End) -> serde_json::Value {
+fn fields_of(mic: usize, done: &Done, end: End) -> serde_json::Value {
     json!({
+        "mic": mic,
         "end": end.name(),
         "why": end.why(),
         "file": done.file,
