@@ -22,6 +22,7 @@ const SECS_5: Duration = Duration::from_secs(5);
 /// The tracks of [`site`].
 const SWITCH: u32 = 0;
 const VOX_1: u32 = 1;
+const VOX_2: u32 = 2;
 const TAKE_1: u32 = 3;
 const TAKE_2: u32 = 4;
 
@@ -273,6 +274,57 @@ fn the_switch_the_record_button_and_a_wrong_input_hold_it_back_aloud() {
         );
         let status = takes_until(&hub, |s| s.tracks[1].recording).await;
         assert_eq!(status.tracks[0].slot, None);
+        hub.stop().await;
+    });
+}
+
+/// Gives `track` the input channel that track `from` has.
+async fn takes_input(c: &mut Client, track: u32, from: u32) {
+    let value = json!({"path": format!("live_set tracks {from} input_routing_channel")});
+    let track = format!("live_set tracks {track}");
+    c.set("band", &track, "input_routing_channel", value).await;
+}
+
+/// Waits until `track`'s input channel is `name`.
+async fn hears(c: &mut Client, track: u32, name: &str) {
+    let until = tokio::time::Instant::now() + SECS_5;
+    let target = format!("live_set tracks {track} input_routing_channel");
+    while c.get("band", &target, "display_name").await != json!(name) {
+        assert!(tokio::time::Instant::now() < until, "{target} {name}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[test]
+fn a_helper_track_takes_the_microphone_its_vocal_track_has() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::start_site("band", &site(), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+
+        // Singer 1 takes singer 2's microphone while Live stands.
+        takes_input(&mut c, VOX_1, VOX_2).await;
+        hears(&mut c, TAKE_1, "4").await;
+        live(&mut c, "live_set", "start_playing").await;
+        let fired = step(&hub, "fire", 1).await;
+        assert_eq!(fired[0]["refused"], json!([]));
+        takes_until(&hub, |s| s.tracks.iter().all(|t| t.recording)).await;
+
+        // And another one in the song: the running take keeps its own.
+        takes_input(&mut c, VOX_1, SWITCH).await;
+        let told = step(&hub, "input", 2).await;
+        assert_eq!(told[1]["tracks"][0]["track"], "Vox 1 REC take");
+        assert_eq!(told[1]["tracks"][0]["waits"], true);
+        assert_eq!(told[1]["tracks"].as_array().map(Vec::len), Some(1));
+        hears(&mut c, TAKE_1, "4").await;
+        live(&mut c, "live_set", "stop_playing").await;
+        hears(&mut c, TAKE_1, "").await;
+        hears(&mut c, TAKE_2, "4").await;
+        ready(&hub).await;
         hub.stop().await;
     });
 }

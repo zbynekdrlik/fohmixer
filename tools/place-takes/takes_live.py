@@ -142,7 +142,7 @@ class Script:
             start,
             end,
             file,
-            _made(file),
+            file_made(file),
         )
 
     def laid(self, vocal):
@@ -157,7 +157,7 @@ class Script:
             # A MIDI clip has no file.
             path = file["data"] if file.get("ok") else None
             places = _value(name), _value(start), _value(end)
-            laid.append(Laid(clip["$ref"], *places, path, _made(path)))
+            laid.append(Laid(clip["$ref"], *places, path, file_made(path)))
         return sorted(laid, key=lambda clip: clip.start)
 
     # --- writes ---
@@ -189,7 +189,7 @@ class Script:
         return self._do(_get(take.slot_ref, "has_clip")) is False
 
 
-def _made(path):
+def file_made(path):
     """When the file ``path`` was made; None without a file. A recording does
     not move the time of its file, neither while it runs nor at its end."""
     try:

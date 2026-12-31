@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from unittest import mock
 
@@ -33,7 +34,7 @@ from FohMixer.lom.errors import FohError  # noqa: E402
 from FohMixer.lom.registry import Registry  # noqa: E402
 from locks_server import serving  # noqa: E402
 from probe import ProbeError  # noqa: E402
-from takes_live import Refused, Script  # noqa: E402
+from takes_live import Refused, Script, file_made  # noqa: E402
 from takes_log import End, Follower  # noqa: E402
 from takes_sung import Loudness  # noqa: E402
 
@@ -101,6 +102,22 @@ class Conn:
 
     def writes(self):
         return [n for n in self.names if not n.startswith("get_prop")]
+
+
+class FileAge(unittest.TestCase):
+    def test_a_recordings_file_is_as_old_as_the_earlier_of_its_two_times(self):
+        # 27.12.: the last write stood at the recording's beginning. 31.12.:
+        # at its end, 13 minutes after the file was made. A copy is made
+        # later than it was written.
+        for born, written in ((100.0, 100.0), (100.0, 900.0), (900.0, 100.0)):
+            stat = types.SimpleNamespace(st_birthtime=born, st_mtime=written)
+            with mock.patch("takes_live.os.stat", return_value=stat):
+                self.assertEqual(file_made("take.wav"), 100.0, (born, written))
+        old = types.SimpleNamespace(st_mtime=7.0)
+        with mock.patch("takes_live.os.stat", return_value=old):
+            self.assertEqual(file_made("take.wav"), 7.0, "no time of birth is told")
+        self.assertIsNone(file_made(None))
+        self.assertIsNone(file_made("no such file.wav"))
 
 
 class Placing(unittest.TestCase):
