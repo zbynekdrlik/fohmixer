@@ -158,7 +158,7 @@ test.describe("The mics' input trims", () => {
     const off = strip(page, "Vox 1");
     const hint = off.getByTestId("trim-hint");
     // The value to set, as ALL MICS suggests it: 4 dB more than its -4.
-    await expect(hint).toHaveText("TRIM→0.0");
+    await expect(hint).toHaveText("TRIM→0");
     await expect(strip(page, "Vox 2")).toBeVisible();
     await expect(strip(page, "Vox 2").getByTestId("trim-hint")).toHaveCount(0);
     for (const [width, height] of [
@@ -181,7 +181,12 @@ test.describe("The mics' input trims", () => {
         }, `${why}: the fader keeps its place and height`)
         .toEqual([0, 0]);
       await expect(hint).toBeVisible();
-      await fits(off.locator(".strip-zone"), ".trim-hint, .lufs, .group-side, .strip-set, .scale span, .strip-sel-word", why);
+      // As it is, and with the longest value there is.
+      for (const value of [null, "−12"]) {
+        if (value) await hint.locator("b").evaluate((b, text) => ((b.firstChild as Text).data = text), value);
+        const all = ".trim-hint span, .trim-hint b, .lufs, .group-side, .strip-set, .scale span, .strip-sel-word";
+        await fits(off.locator(".strip-zone"), all, `${why} ${value ?? ""}`);
+      }
     }
   });
 
@@ -191,11 +196,14 @@ test.describe("The mics' input trims", () => {
     delete files["today.json"];
     delete files[`trim-${dayOf(0)}.jsonl`];
     await harness("/hub/trim", { files });
+    // The hub was started anew: its socket too.
+    live?.close();
+    live = await LiveClient.open();
     await openSurface(page);
     const hint = strip(page, "Vox 1").getByTestId("trim-hint");
-    await expect(hint).toHaveText("TRIM→−1.0");
+    await expect(hint).toHaveText("TRIM→−1");
     await page.reload();
-    await expect(hint).toHaveText("TRIM→−1.0");
+    await expect(hint).toHaveText("TRIM→−1");
     await expect(strip(page, "Vox 2").getByTestId("trim-hint")).toHaveCount(0);
     // The table says the same.
     const detail = await open(page, "Vox 1", "mics");
@@ -206,7 +214,7 @@ test.describe("The mics' input trims", () => {
     await turn(-1);
     await expect(hint).toHaveCount(0);
     await turn(-4);
-    await expect(hint).toHaveText("TRIM→−1.0");
+    await expect(hint).toHaveText("TRIM→−1");
   });
 
   test("INPUT says how far off the mic is, for this service, a past one and over the graph", async ({ page }) => {

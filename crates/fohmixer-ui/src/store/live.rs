@@ -881,7 +881,9 @@ impl LiveStore {
             }
             // The mics' trims and running verdicts (#319).
             ServerMsg::Trims { items } => {
-                let _ = self.trims.try_update(|trims| trims.put(items));
+                if self.trims.try_update(|trims| trims.put(items)) == Some(true) {
+                    self.read_trim_days();
+                }
             }
             // Pro-Q 4's own undo (#71 PR P2a): the answer to the bar's
             // ↶ UNDO (PR P2b).

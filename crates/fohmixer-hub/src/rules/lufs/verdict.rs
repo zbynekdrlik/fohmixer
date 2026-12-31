@@ -81,7 +81,7 @@ pub fn moved(shown: Option<i8>, missing: i32) -> i8 {
     }
 }
 
-/// Whether the strip's hint shows for `off`, when it did (`on`) or not.
+/// Whether `off` is worth a turn (the hint), when it was (`on`) or not.
 pub fn hinted(on: bool, off: i8) -> bool {
     let from = if on { CALM_DB } else { TURN_DB };
     off.unsigned_abs() >= from.unsigned_abs()

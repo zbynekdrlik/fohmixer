@@ -116,7 +116,6 @@ fn the_running_verdict_reads_as_the_strip_hints_it() {
 
 #[test]
 fn the_texts_carry_their_signs() {
-    assert_eq!([4, -3, 0].map(hint_text), ["+4", "\u{2212}3", "0"]);
     let away = [Some(4), Some(-3), Some(0), None].map(away_text);
     assert_eq!(away, ["\u{2212}4", "+3", "0", "\u{2014}"]);
     assert_eq!([4, -3, 2].map(result_text), ["4 LOW", "3 HIGH", "OK"]);
@@ -350,14 +349,46 @@ fn beside_another_trim_the_suggestion_only_names_its_own() {
 }
 
 #[test]
-fn the_last_change_is_the_newest_of_all_mics() {
-    let at = |ms| {
-        let mut item = mic(0);
-        item.changed = ms;
-        item
+fn the_kept_days_are_read_when_something_they_know_moved() {
+    let one = mic(0);
+    let with = |change: fn(&mut TrimItem)| {
+        let mut item = one.clone();
+        change(&mut item);
+        [item]
     };
-    assert_eq!(last_change(&[at(None)]), None);
-    assert_eq!(last_change(&[at(Some(5)), at(None), at(Some(3))]), Some(5));
+    let before = std::slice::from_ref(&one);
+    assert!(days_due(&[], before), "the first list after a connect");
+    assert!(!days_due(before, before));
+    assert!(!days_due(&[], &[]), "no mic, nothing to read");
+    assert!(days_due(before, &with(|i| i.changed = Some(5))));
+    assert!(days_due(before, &with(|i| i.first = Some(5))));
+    assert!(days_due(before, &with(|i| i.off = Some(4))));
+    // A minute more is no news; the tenth is.
+    assert!(!days_due(before, &with(|i| i.minutes = 9)));
+    assert!(days_due(before, &with(|i| i.minutes = 10)));
+    assert!(!days_due(before, &with(|i| i.level = Some(-290))));
+}
+
+#[test]
+fn the_strip_advises_the_tables_value_while_a_turn_is_worth_it() {
+    // The three services of −4 dB miss 4.2 dB; nobody sings today.
+    let days = three();
+    assert_eq!(advice(&mic(-40), &days).as_deref(), Some("0"));
+    let one = |trim: i16, level: i16| {
+        let lines = vec![sung(TODAY - 5, level, Some(trim))];
+        let days = TrimDays {
+            lines,
+            changes: Vec::new(),
+        };
+        advice(&mic(trim), &days)
+    };
+    assert_eq!(one(-10, -294).as_deref(), Some("+3"));
+    assert_eq!(one(80, -206).as_deref(), Some("+4"));
+    assert_eq!(one(-80, -206).as_deref(), Some("\u{2212}12"));
+    assert_eq!(suggested_text(suggested(&mic(-40), &days)), "\u{2192} 0.0");
+    // Turned to −2: 2.2 dB are missing, that is no turn.
+    assert_eq!(advice(&mic(-20), &days), None);
+    assert_eq!(advice(&mic(-40), &TrimDays::default()), None);
 }
 
 #[test]

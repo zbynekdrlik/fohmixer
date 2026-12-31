@@ -3,14 +3,15 @@
 //! the strip's hint, the detail's `INPUT` and `ALL MICS` tabs and the
 //! warning make, pure and tested:
 //!
-//! - how far off a mic is and in which word (`Fit`, `hint_text`,
-//!   `away_text`), the verdict box (`verdict`), a service's chip
+//! - how far off a mic is and in which word (`Fit`, `away_text`), the verdict box (`verdict`), a service's chip
 //!   (`service_chips`);
 //! - the suggested trim from the last services (`suggested`): each
 //!   service's level less the trim it was sung with is the mic itself, so
 //!   a trim changed since does not spoil the older services
 //!   (`trim_then` rewinds the kept changes where a day did not know it);
-//! - the table of all mics (`all_mics`);
+//! - the table of all mics (`all_mics`), and the strip's `advice`: the
+//!   table's own suggestion (#369), from kept days that a page reads when
+//!   `days_due` says so;
 //! - when a trim may be turned ([`when`]: on a Thursday before the
 //!   rehearsal) and what the warning says (`warning`).
 //!
@@ -32,6 +33,8 @@ pub use warn::*;
 
 /// The services a suggestion is made from and `ALL MICS` shows.
 pub const LAST: usize = 3;
+/// The minutes sung after which the kept days are read again.
+const READ_AGAIN_MIN: u32 = 10;
 /// The services `INPUT` shows a chip of; the rest behind `ALL ›`.
 pub const CHIPS: usize = 5;
 /// A dash: nothing is known.
@@ -56,7 +59,7 @@ impl Fit {
         }
     }
 
-    /// The running verdict's: as the strip hints it (a hint lasts to 2 dB).
+    /// The running verdict's: the hub's hint comes at 3 dB and lasts to 2.
     pub fn now(item: &TrimItem) -> Option<Self> {
         let off = item.off?;
         Some(match item.hint {
@@ -89,11 +92,6 @@ fn signed(db: i16) -> String {
         _ => "",
     };
     format!("{sign}{}", db.unsigned_abs())
-}
-
-/// The strip's hint: the dB missing to the target.
-pub fn hint_text(hint: i8) -> String {
-    signed(i16::from(hint))
 }
 
 /// A service in `ALL MICS`: where the mic was against its target (`−4`:
@@ -301,10 +299,18 @@ pub fn trim_then(line: &MicLine, item: &TrimItem, changes: &[TrimChange], now: i
     known.then_some(then)
 }
 
-/// When a mic's trim changed last: another one than before, and the kept
-/// days are read again.
-pub fn last_change(items: &[TrimItem]) -> Option<i64> {
-    items.iter().filter_map(|i| i.changed).max()
+/// Whether a page has to read the kept days (again), now that the hub's
+/// list `now` follows `before`: a trim changed, a mic's day began or ended,
+/// its verdict moved, or it was sung for [`READ_AGAIN_MIN`] minutes more
+/// (the hub keeps the running day a while after its verdict).
+pub fn days_due(before: &[TrimItem], now: &[TrimItem]) -> bool {
+    let marks = |items: &[TrimItem]| -> Vec<_> {
+        items
+            .iter()
+            .map(|i| (i.changed, i.first, i.off, i.minutes / READ_AGAIN_MIN))
+            .collect()
+    };
+    marks(before) != marks(now)
 }
 
 /// What the last services say about a mic's trim.
@@ -352,6 +358,15 @@ fn worth(missing: f64) -> bool {
 pub fn whole(tenths: f64) -> i16 {
     let db = (tenths / f64::from(STEP_TENTHS)).round() as i16 * STEP_TENTHS;
     db.clamp(MIN_TENTHS, MAX_TENTHS)
+}
+
+/// The strip's advice: the value to set at the mic's last trim, while the
+/// last services ask for a turn; `ALL MICS` says the same, with a decimal
+/// that a narrow strip has no room for (a suggestion is whole dB).
+pub fn advice(item: &TrimItem, days: &TrimDays) -> Option<String> {
+    suggested(item, days)
+        .filter(|s| s.turn)
+        .map(|s| signed(s.tenths / STEP_TENTHS))
 }
 
 /// A mic's suggestion in `ALL MICS`: `→ 0.0`, `OK`, a dash.

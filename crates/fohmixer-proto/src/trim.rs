@@ -107,7 +107,7 @@ pub struct TrimItem {
     /// The whole dB missing to the target (`+`: too low).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub off: Option<i8>,
-    /// The strip's hint, `off` while it lasts.
+    /// Whether that is worth a turn of the trim: `off` while it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<i8>,
     /// The whole minutes sung under the trim as it is now.
