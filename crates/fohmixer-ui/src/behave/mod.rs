@@ -34,6 +34,7 @@ pub mod eq_view;
 pub mod fader;
 pub mod fader_link;
 pub mod gone;
+pub mod hall;
 pub mod hold;
 pub mod idle;
 pub mod iem;

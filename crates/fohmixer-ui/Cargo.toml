@@ -38,7 +38,8 @@ console_error_panic_hook = "0.1"
 # PR G); the Pro-Q 4 screen's binary frames, decoded into a canvas, and a
 # card's last picture as a blob URL (#71 PR E), its picture area's size
 # watched (#71, the review of PR #74); a sector layout's rename field
-# (#148); a recording's player and its gain (#320)
+# (#148); a recording's player and its gain (#320); the tablet's own
+# microphone as a level (#366)
 web-sys = { version = "0.3", features = [
     "Window",
     "Document",
@@ -101,6 +102,17 @@ web-sys = { version = "0.3", features = [
     "AudioParam",
     "GainNode",
     "MediaElementAudioSourceNode",
+    "AnalyserNode",
+    "IirFilterNode",
+    "MediaDevices",
+    "MediaStream",
+    "MediaStreamAudioSourceNode",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
+    "MediaStreamTrackState",
+    "MediaTrackConstraints",
+    "MediaTrackSettings",
+    "AudioContextState",
 ] }
 
 # Serialization (the hub protocol, the panic report, the remembered pages)

@@ -1,0 +1,41 @@
+/* fohmixer: the key HALL (#366; components/hall.rs): a two-line rail button
+   (rule.css), always in the column. Its level is larger than a second line's
+   words and has no colour: there is no target for it yet. Linked after
+   voice.css. */
+
+/* An iPad under Safari's bars: the rail's gaps give HALL its row, so that
+   what is on under it stays whole. */
+@media (min-width: 521px) and (min-height: 600px) and (max-height: 690px) {
+    .rail-main {
+        gap: 4px;
+    }
+}
+
+.hall-key {
+    --c: #7f8fa6;
+    width: 100%;
+}
+
+/* No AUTO pill beside its name: the base size of a rail button's words. */
+.rail .hall-key .btn-text {
+    font-size: min(11.5px, calc((var(--tw, 65px) - var(--n, 5) * 0.6px) / var(--em, 3.6)));
+}
+
+.hall-key[data-state="on"] .btn-sub {
+    color: var(--text);
+    font: 600 15px/17px var(--ui);
+    font-variant-numeric: tabular-nums;
+}
+
+/* A row too low for two lines (rule.css hides the second): while it
+   measures, the level is the line that stays. */
+@container rule-btn (height < 28px) {
+    .rail .hall-key[data-state="on"] .btn-text {
+        display: none;
+    }
+
+    .rail .hall-key[data-state="on"] .btn-sub {
+        display: block;
+        font: 600 10px/12px var(--ui);
+    }
+}

@@ -21,6 +21,7 @@ pub mod components;
 pub mod diag;
 pub mod dom;
 pub mod flow;
+pub mod hall;
 pub mod lifecycle;
 pub mod listen;
 pub mod manual;
