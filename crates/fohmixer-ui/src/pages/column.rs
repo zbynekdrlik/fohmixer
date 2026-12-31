@@ -27,6 +27,7 @@ use crate::behave::label::line_room;
 use crate::behave::solo::soloed;
 use crate::binding::{SubSpec, page_solos, solo_sub};
 use crate::components::fold::ColumnFold;
+use crate::components::hall::HallKey;
 use crate::components::lock::LockKey;
 use crate::components::more::{MoreItem, MoreKey, MoreKeys};
 use crate::components::rule_marks::{RuleFeeds, RuleMarks};
@@ -166,6 +167,7 @@ pub(crate) fn Column(
                         </div>
                         {staying}
                         <LockKey />
+                        <HallKey />
                         <MoreKeys pages=pages controls=behind tools=tools />
                     </div>
                     <StageMini rail=rail_ref />

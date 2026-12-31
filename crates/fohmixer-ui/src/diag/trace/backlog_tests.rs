@@ -274,6 +274,7 @@ fn moves_go_last_round_trips_long_frames_and_other_kinds_first() {
         "overflow",
         "intent",
         "deck",
+        "hall",
     ] {
         assert_eq!(drop_rank(ev), None, "{ev}");
     }

@@ -350,6 +350,9 @@ pub fn Surface(session: RwSignal<Session>) -> impl IntoView {
     // detail, so the foot says what the page listens to.
     let listener = crate::listen::Listener::start();
     provide_context(listener);
+    // HALL (#366): the tablet's own microphone, on whatever page is open.
+    let hall = crate::hall::Hall::start();
+    provide_context(hall);
     let store = LiveStore::new(session);
     provide_context(store);
     let viewport = RwSignal::new(dom::viewport());
@@ -395,6 +398,7 @@ pub fn Surface(session: RwSignal<Session>) -> impl IntoView {
     on_cleanup(move || {
         store.stop();
         listener.stop();
+        hall.stop();
     });
     store.start();
     // AbleSet's sign-in comes back to `#ableset` (#90 §5.4): the hash goes

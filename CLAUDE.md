@@ -33,6 +33,7 @@ Two branches: `master` (production) and `dev`. Work on `dev`; open a PR `dev` �
 - Who works in the Ableton sets (#346: dcontroller's locks, `[lock]`, the page's key LOCK, `tools/live-lock` that our tools and a session take them with) → `.claude/rules/live-lock.md` (auto-loads on its files)
 - The preacher's and the singers' voices recorded in a silent hall (#360: the key REC VOICE, `[voice]`, its microphones and the hall's mutes, what gives the hall back, the helper tracks) → `.claude/rules/voice.md` (auto-loads on its files)
 - The per-control UI usage log (#291: the generic capture by `data-testid`, automation's uses marked, `/api/ui-usage` and its summary, the day files) → `.claude/rules/ui-usage.md` (auto-loads on its files)
+- How loud the hall is, by the tablet's own microphone (#366: the key HALL, the browser's filters, what iOS does to it, the recorder's numbers) → `.claude/rules/hall.md` (auto-loads on its files)
 - A plug-in's editor on the surface (#71: Live's `is_editor_open`, the window, capture, injected touch, the isolated Carla host, never in a running Live first; PR E's Pro-Q 4 screen: the protocol and binary frames, the close guard and its inert spot, the window backends, `eq-probe`) → `.claude/rules/plugin-window.md` (auto-loads on the hub's, proto's and UI's eq and plug-in-window files)
 
 ## Always-apply rules

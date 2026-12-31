@@ -40,6 +40,7 @@ use fohmixer_proto::sectors::SectorsDoc;
 use fohmixer_proto::trim::TrimItem;
 use serde_json::{Value, json};
 
+use crate::behave::trim::days_due;
 use crate::binding::SubSpec;
 
 pub use live::{FrameSink, LiveStore};
@@ -523,9 +524,12 @@ pub struct HubTrims {
 }
 
 impl HubTrims {
-    /// The hub's `trims` message replaces the list.
-    pub fn put(&mut self, items: Vec<TrimItem>) {
+    /// The hub's `trims` message replaces the list. Whether the kept days
+    /// are to be read (again) for it.
+    pub fn put(&mut self, items: Vec<TrimItem>) -> bool {
+        let due = days_due(&self.items, &items);
         self.items = items;
+        due
     }
 
     /// The socket closed: nothing is known until the next attach.

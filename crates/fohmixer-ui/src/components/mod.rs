@@ -21,6 +21,7 @@ pub mod eq;
 pub mod fader;
 mod fader_link;
 pub mod fold;
+pub mod hall;
 pub mod hold_key;
 pub mod listen;
 pub mod lock;

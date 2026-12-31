@@ -470,14 +470,15 @@ fn the_trims_are_the_hubs_last_list_and_a_close_forgets_them() {
         item("mbc", "a", None),
         item("band", "b", Some(-3)),
     ];
-    trims.put(all.clone());
+    assert!(trims.put(all.clone()), "the kept days are not read yet");
     assert_eq!(trims.items(), all);
+    assert!(!trims.put(all.clone()), "nothing they know moved");
     let hint = |i: &str, t: &str| trims.mic(i, t).map(|m| m.hint);
     assert_eq!(hint("band", "a"), Some(Some(4)));
     assert_eq!(hint("mbc", "a"), Some(None));
     assert_eq!(hint("band", "b"), Some(Some(-3)));
     assert_eq!(hint("mbc", "b"), None);
-    trims.put(all[2..].to_vec());
+    assert!(trims.put(all[2..].to_vec()));
     assert_eq!(trims.items().len(), 1, "the list, not a change");
     trims.closed();
     assert_eq!(trims, HubTrims::default());

@@ -168,9 +168,8 @@ pub fn drop_rank(ev: &str) -> Option<u8> {
     match ev {
         "touch" | "dropout" | "reset" | "sock" | "visibility" | "overflow" | "intent" | "sys"
         | "zoom" | "deck" | "detail" | "eq_touch" | "eq_mv" | "eq_lat" | "eq_view" | "eq_undo"
-        | "idle" | "ableset_view" | "ableset" | "iem" | "presenter" | "rail" | "tab" | "listen" => {
-            None
-        }
+        | "idle" | "ableset_view" | "ableset" | "iem" | "presenter" | "rail" | "tab" | "listen"
+        | "hall" => None,
         "mv" => Some(1),
         _ => Some(0),
     }

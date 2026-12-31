@@ -14,6 +14,23 @@ use crate::behave::listen::{foot_text, inside_box, lift_taps, state_name, volume
 use crate::listen::Listener;
 use crate::store::LiveStore;
 
+/// Whether the lift `ev` is a tap of the key it came to: of the finger
+/// `pressed` that went down on it, still over it.
+pub(super) fn lifted_on(ev: &web_sys::PointerEvent, pressed: Option<i32>) -> bool {
+    let inside = ev
+        .current_target()
+        .and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(t).ok())
+        .is_some_and(|el| {
+            let r = el.get_bounding_client_rect();
+            inside_box(
+                f64::from(ev.client_x()),
+                f64::from(ev.client_y()),
+                (r.left(), r.top(), r.right(), r.bottom()),
+            )
+        });
+    lift_taps(pressed, ev.pointer_id(), inside)
+}
+
 /// The detail's 🎧 key and, while it listens, its volume. Mounting it with
 /// a strip follows that channel while the page listens (the mockup: picking
 /// another channel keeps listening).
@@ -46,18 +63,7 @@ pub fn ListenKey(strip: Strip) -> impl IntoView {
     let on_up = move |ev: web_sys::PointerEvent| {
         ev.prevent_default();
         let pressed = down.try_update_value(Option::take).flatten();
-        let inside = ev
-            .current_target()
-            .and_then(|t| wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(t).ok())
-            .is_some_and(|el| {
-                let r = el.get_bounding_client_rect();
-                inside_box(
-                    f64::from(ev.client_x()),
-                    f64::from(ev.client_y()),
-                    (r.left(), r.top(), r.right(), r.bottom()),
-                )
-            });
-        if !lift_taps(pressed, ev.pointer_id(), inside) {
+        if !lifted_on(&ev, pressed) {
             return;
         }
         let Some(listener) = listener else {
