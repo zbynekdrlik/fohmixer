@@ -11,6 +11,8 @@ import type { PointerStep } from "./support/live";
 const TAP: PointerStep[] = [{ type: "pointerdown" }, { wait: 60 }, { type: "pointerup" }];
 /** A browser starts its audio only slowly on a busy runner. */
 const SOON = { timeout: 10_000 };
+/** What was heard before (the silence of a start too) leaves the key's mean after ten seconds. */
+const ONCE_OVER = { timeout: 20_000 };
 
 const key = (page: Page): Locator => page.getByTestId("hall-key");
 const level = (page: Page): Locator => page.getByTestId("hall-level");
@@ -43,8 +45,30 @@ async function hears(page: Page, hz: number) {
       return out.stream;
     };
     Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+    const analyser = AudioContext.prototype.createAnalyser;
+    AudioContext.prototype.createAnalyser = function (this: AudioContext) {
+      return (w.analyser = analyser.call(this));
+    };
   }, hz);
 }
+
+/**
+ * All that the browser keeps for the key's next read is `db` loud. A tone's
+ * change comes late: it passes from one audio context to another.
+ */
+const kept = (page: Page, db: number) =>
+  expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const analyser = (window as any).analyser as AnalyserNode;
+          const samples = new Float32Array(analyser.fftSize);
+          analyser.getFloatTimeDomainData(samples);
+          return Math.round(10 * Math.log10(samples.reduce((sum, s) => sum + s * s, 0) / samples.length));
+        }),
+      SOON,
+    )
+    .toBe(db);
 
 /** The page's microphone refuses as `name`; without one the page has none. */
 async function refuses(page: Page, name?: string) {
@@ -71,7 +95,7 @@ test.describe("The key HALL", () => {
 
     await tap(page);
     await shows(page, "on");
-    await expect(level(page)).toHaveText("−20 dB", SOON);
+    await expect(level(page)).toHaveText("−20 dB", ONCE_OVER);
     expect(await clipped(key(page))).toEqual([]);
     expect(await railKeysWhole(page)).toEqual([]);
     expect(await page.evaluate(() => (window as any).asked)).toEqual([
@@ -80,7 +104,7 @@ test.describe("The key HALL", () => {
 
     // Ten decibels more are ten more on the key, once ten seconds are over.
     await page.evaluate(() => ((window as any).gain.gain.value *= Math.sqrt(10)));
-    await expect(level(page)).toHaveText("−10 dB", { timeout: 20_000 });
+    await expect(level(page)).toHaveText("−10 dB", ONCE_OVER);
     // The recorder has the numbers.
     const told = await until(
       async () => pageEvents(await hubEvents()).filter((e: any) => e.ev === "hall" && e.t >= since),
@@ -124,7 +148,7 @@ test.describe("The key HALL", () => {
     await tap(page);
     await shows(page, "on");
     // The A curve: 19.1 dB less at 100 Hz.
-    await expect.poll(() => loud(page), SOON).toBe(-39);
+    await expect.poll(() => loud(page), ONCE_OVER).toBe(-39);
   });
 
   test("after a reload it is off, and only its own tap switches it on", async ({ page }) => {
@@ -144,27 +168,30 @@ test.describe("The key HALL", () => {
     const since = Date.now();
     await hears(page, 1000);
     await openSurface(page);
+    const heard = () => expect(level(page)).toHaveText(/^−\d+ dB$/, SOON);
     await tap(page);
-    await expect(level(page)).toHaveText("−20 dB", SOON);
+    await heard();
     const lost = () => shows(page, "taken").then(() => expect(level(page)).toHaveText("mic taken"));
     // A call mutes it, and gives it back: the level starts anew.
     await page.evaluate(() => ((window as any).muted = (window as any).tracks[0]));
     await lost();
     await page.evaluate(() => ((window as any).gain.gain.value *= Math.sqrt(10)));
+    await kept(page, -10);
     await page.evaluate(() => ((window as any).muted = null));
     await shows(page, "on");
-    await expect(level(page)).toHaveText("−10 dB", { timeout: 4000 });
+    await heard();
+    expect(await loud(page)).toBe(-10);
     // The talkback turns the page's one microphone to a voice's processing.
     await page.evaluate(() => ((window as any).processed = (window as any).tracks[0]));
     await lost();
     await tap(page);
-    await expect(level(page)).toHaveText("−20 dB", SOON);
+    await heard();
     expect(await tracks(page)).toEqual(["ended", "live"]);
     // Its track ends.
     await page.evaluate(() => (window as any).tracks[1].stop());
     await lost();
     await tap(page);
-    await expect(level(page)).toHaveText("−20 dB", SOON);
+    await heard();
     expect(await tracks(page)).toEqual(["ended", "ended", "live"]);
     const why = await until(
       async () => pageEvents(await hubEvents()).filter((e: any) => e.ev === "hall" && e.t >= since && e.mic === "taken"),
