@@ -3,8 +3,8 @@
 //! the strip's hint, the detail's `INPUT` and `ALL MICS` tabs and the
 //! warning make, pure and tested:
 //!
-//! - how far off a mic is and in which word (`Fit`, `away_text`), the verdict box (`verdict`), a service's chip
-//!   (`service_chips`);
+//! - how far off a mic is and in which word (`Fit`, `away_text`), the
+//!   verdict box (`verdict`), a service's chip (`service_chips`);
 //! - the suggested trim from the last services (`suggested`): each
 //!   service's level less the trim it was sung with is the mic itself, so
 //!   a trim changed since does not spoil the older services
