@@ -46,6 +46,7 @@ use anyhow::Context;
 use fohmixer_proto::happening::HappeningKind;
 use fohmixer_proto::lock::{LockState, LockView};
 use fohmixer_proto::voice::{VoiceAnswer, VoicePhase, VoicePress, VoiceState, VoiceWhy};
+use futures_util::future::{join_all, select_all};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -63,7 +64,8 @@ use writer::{Begin, Done, Writing};
 pub const LONGEST: Duration = Duration::from_secs(4 * 3600);
 /// Nobody spoke or sang for so long: somebody forgot it.
 pub const QUIET: Duration = Duration::from_secs(20 * 60);
-/// A microphone's first sound comes within this, or none does.
+/// A microphone's rack is on and its first sound there within this, or it is
+/// left out.
 pub const FIRST: Duration = Duration::from_secs(5);
 /// Sound that stopped, or a Live that does not answer, for so long ends it.
 pub const GONE: Duration = Duration::from_secs(5);
@@ -245,6 +247,8 @@ struct Mic {
     number: usize,
     lease: Lease,
     writing: Writing,
+    /// Its thread ended before the recording did.
+    over: bool,
 }
 
 /// A recording under way.
@@ -293,8 +297,8 @@ struct Watch {
     /// The next event begins.
     event: Option<Instant>,
     /// Of each microphone the matrices that had come, and when a new one
-    /// last came.
-    mics: Vec<(u64, Instant)>,
+    /// last came; none: nothing is written of it any more.
+    mics: Vec<(u64, Option<Instant>)>,
     /// The same of all matrices with a voice.
     voice: (u64, Instant),
     /// When Live last said that the hall is silent.
@@ -303,16 +307,18 @@ struct Watch {
 
 /// What a look at a recording found.
 struct Heard {
-    /// Of each microphone the matrices that came.
-    mics: Vec<u64>,
+    /// Of each microphone the matrices that came; none: nothing is written
+    /// of it any more.
+    mics: Vec<Option<u64>>,
     /// The matrices with a voice.
     voiced: u64,
 }
 
 impl Heard {
     fn of(mics: &[Mic]) -> Self {
+        let came = |mic: &Mic| (!mic.over).then(|| mic.writing.heard());
         Self {
-            mics: mics.iter().map(|mic| mic.writing.heard()).collect(),
+            mics: mics.iter().map(came).collect(),
             voiced: mics.iter().map(|mic| mic.writing.voiced()).sum(),
         }
     }
@@ -323,7 +329,7 @@ impl Watch {
         Self {
             since,
             event,
-            mics: vec![(0, since); mics],
+            mics: vec![(0, Some(since)); mics],
             voice: (0, since),
             live: since,
         }
@@ -331,8 +337,9 @@ impl Watch {
 
     /// How many microphones are heard at `now`.
     fn heard(&self, now: Instant) -> usize {
-        let there = |last| now.saturating_duration_since(last) < GONE;
-        self.mics.iter().filter(|mic| there(mic.1)).count()
+        let there = |last: Instant| now.saturating_duration_since(last) < GONE;
+        let heard = self.mics.iter().filter(|mic| mic.1.is_some_and(there));
+        heard.count()
     }
 
     /// `event`: the locks say that one runs, and it ends this one; `silent`:
@@ -344,15 +351,16 @@ impl Watch {
         event: bool,
         silent: Option<bool>,
     ) -> Option<End> {
-        let new = |last: &mut (u64, Instant), count: u64| {
-            if count != last.0 {
-                *last = (count, now);
-            }
-        };
         for (last, count) in self.mics.iter_mut().zip(&heard.mics) {
-            new(last, *count);
+            match count {
+                None => last.1 = None,
+                Some(count) if *count != last.0 => *last = (*count, Some(now)),
+                Some(_) => {}
+            }
         }
-        new(&mut self.voice, heard.voiced);
+        if heard.voiced != self.voice.0 {
+            self.voice = (heard.voiced, now);
+        }
         if silent.is_some() {
             self.live = now;
         }
@@ -417,6 +425,9 @@ async fn run(mut me: Keeper, mut input: Input) {
             }
         }
     }
+    // The hub's way to Live ends next: a rack left on would cost Live's
+    // audio until the next recording.
+    me.rig.listen.racks_switched().await;
 }
 
 fn has(lock: &LockView, state: LockState) -> bool {
@@ -458,18 +469,31 @@ fn trouble(end: End, file: Option<VoiceWhy>) -> Option<VoiceWhy> {
     end.why().or(file)
 }
 
-/// What of the files' troubles the pages are told: one that is not there
-/// before one with a gap.
+/// What of the files' troubles the pages are told: the disk's before any
+/// other; that no sound came only when none has a file.
 fn worst(files: &[Option<VoiceWhy>]) -> Option<VoiceWhy> {
-    let disk = files.contains(&Some(VoiceWhy::Disk));
-    let any = files.iter().copied().flatten().next();
-    if disk { Some(VoiceWhy::Disk) } else { any }
+    let sound = Some(VoiceWhy::Sound);
+    if files.contains(&Some(VoiceWhy::Disk)) {
+        Some(VoiceWhy::Disk)
+    } else if files.iter().all(|why| *why == sound) {
+        sound
+    } else {
+        let any = files.iter().any(Option::is_some);
+        any.then_some(VoiceWhy::Gaps)
+    }
 }
 
-/// Waits until one microphone's thread is over.
-async fn one_ends(mics: &mut [Mic]) {
-    let ends = mics.iter_mut().map(|mic| Box::pin(mic.writing.ends()));
-    futures_util::future::select_all(ends).await;
+/// Waits until one more thread of `mics`, not all of them over, is over:
+/// which one.
+async fn one_ends(mics: &mut [Mic]) -> usize {
+    let going = mics.iter_mut().enumerate().filter(|(_, mic)| !mic.over);
+    let ends = going.map(|(at, mic)| {
+        Box::pin(async move {
+            mic.writing.ends().await;
+            at
+        })
+    });
+    select_all(ends).await.0
 }
 
 /// Whether so much sound is missing that the pages are told.
@@ -652,32 +676,24 @@ impl Keeper {
                 number,
                 lease,
                 writing,
+                over: false,
             });
         }
-        let mut there = Vec::new();
-        for mut mic in mics {
+        let came = |mut mic: Mic| async move {
             if let Some(switched) = mic.lease.take_rack()
                 && let Ok(outcome) = switched.await
                 && outcome != Outcome::Done
             {
-                tracing::warn!(
-                    ?outcome,
-                    mic = mic.number,
-                    "voice: the device's rack was not switched on"
-                );
-            } else {
-                there.push(mic);
+                return None;
             }
-        }
-        let came = |mic: &Mic| mic.writing.heard() > 0;
-        let all = async {
-            while !there.iter().all(came) {
+            while mic.writing.heard() == 0 {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+            Some(mic)
         };
-        if within(FIRST, all).await.is_none() {
-            there.retain(came);
-        }
+        let all = mics.into_iter().map(|mic| within(FIRST, came(mic)));
+        let there = join_all(all).await.into_iter().flatten().flatten();
+        let there: Vec<_> = there.collect();
         if there.is_empty() {
             return Err(VoiceWhy::Sound);
         }
@@ -697,12 +713,26 @@ impl Keeper {
         if let Some(tap) = tap {
             self.answer(tap, None);
         }
-        let mut files = Vec::new();
-        for (number, writing) in closing {
-            files.push(self.close(number, writing, end).await);
-        }
+        // Together: a disk that hangs holds up the hall once, not once a file.
+        let closed = closing
+            .into_iter()
+            .map(|(number, writing)| async move { (number, within(CLOSED, writing.file()).await) });
+        let files: Vec<_> = join_all(closed)
+            .await
+            .into_iter()
+            .map(|(number, file)| self.closed(number, file, end))
+            .collect();
         self.give_back(take.kept, trouble(end, worst(&files)), input)
             .await;
+    }
+
+    /// The hub still holds the mutes: a hub that starts after this one went
+    /// counts from now.
+    fn keep_on(&self, kept: &mut Kept) {
+        kept.at_ms = now_ms();
+        if let Err(error) = kept.write(&self.kept) {
+            tracing::warn!(%error, "voice: the kept mutes are not written");
+        }
     }
 
     async fn until_its_end(&mut self, take: &mut Take, input: &mut Input) -> (End, Option<Tap>) {
@@ -726,9 +756,16 @@ impl Keeper {
                     // Another tablet was first.
                     Some(tap) => self.answer(tap, None),
                 },
-                () = one_ends(&mut take.mics) => return (End::Broken(VoiceWhy::Disk), None),
+                at = one_ends(&mut take.mics) => {
+                    take.mics[at].over = true;
+                    tracing::warn!(mic = take.mics[at].number, "voice: a microphone's file ended");
+                    if take.mics.iter().all(|mic| mic.over) {
+                        return (End::Broken(VoiceWhy::Disk), None);
+                    }
+                }
                 told = &mut plan => {
                     plan.set(later());
+                    self.keep_on(&mut take.kept);
                     match told {
                         Ok(plan) => watch.event = plan.begins(Instant::now()).filter(|_| bound),
                         // What it said last counts on.
@@ -760,13 +797,22 @@ impl Keeper {
     }
 
     /// The file's own end; why it is not whole, or not without a gap.
-    async fn close(&self, mic: usize, writing: Writing, end: End) -> Option<VoiceWhy> {
-        let (why, error) = match within(CLOSED, writing.file()).await {
+    fn closed(
+        &self,
+        mic: usize,
+        file: Option<std::io::Result<Option<Done>>>,
+        end: End,
+    ) -> Option<VoiceWhy> {
+        let (why, error) = match file {
             Some(Ok(Some(done))) => {
                 self.record_step("end", fields_of(mic, &done, end));
                 return has_gaps(&done).then_some(VoiceWhy::Gaps);
             }
             Some(Ok(None)) => (VoiceWhy::Sound, "no sound came".to_string()),
+            // The interface's rate: whole as far as it came.
+            Some(Err(error)) if error.kind() == std::io::ErrorKind::InvalidData => {
+                (VoiceWhy::Gaps, error.to_string())
+            }
             Some(Err(error)) => (VoiceWhy::Disk, error.to_string()),
             None => (VoiceWhy::Disk, "the disk does not take it".to_string()),
         };

@@ -324,18 +324,15 @@ async fn the_task_switches_in_order_records_each_and_answers_its_waiter() {
     let (events, records) = EventLog::channel(16);
     let (tx, rx) = mpsc::unbounded_channel();
     let (done, outcome) = oneshot::channel();
-    tx.send(Job {
-        switch: sw("band", "Keys", true),
-        done: Some(done),
-    })
-    .unwrap();
-    tx.send(Job {
-        switch: sw("band", "Vox 1", false),
-        done: None,
-    })
-    .unwrap();
+    tx.send(Job::Switch(sw("band", "Keys", true), Some(done)))
+        .unwrap();
+    tx.send(Job::Switch(sw("band", "Vox 1", false), None))
+        .unwrap();
+    let (told, mut reached) = oneshot::channel();
+    tx.send(Job::Reached(told)).unwrap();
     drop(tx);
     run(rx, lom, events).await;
+    assert_eq!(reached.try_recv(), Ok(()));
     assert_eq!(outcome.await.unwrap(), Outcome::Done);
     let reads: Vec<Value> = calls
         .lock()

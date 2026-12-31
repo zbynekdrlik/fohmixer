@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use fohmixer_proto::layout::Anchor;
 use fohmixer_proto::listen::wire::{Announce, parents_in};
@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::plan::Plan;
 use super::*;
 use crate::config::{MicCfg, SilenceCfg};
+use crate::listen::rack;
 
 const HALL: &str = "live_set return_tracks[name=PA]";
 const CEILING: &str = "live_set tracks[name=Ceiling]";
@@ -67,6 +68,62 @@ impl Live {
     }
 }
 
+/// A microphone's device as the test has it.
+struct Device {
+    /// Its `Listen` rack is on.
+    rack: AtomicBool,
+    /// It streams while its rack is on and it is listened to.
+    sound: AtomicBool,
+    rate: AtomicU32,
+    /// Its Live takes no switch of a rack.
+    hangs: AtomicBool,
+}
+
+impl Device {
+    fn new() -> Self {
+        Self {
+            rack: AtomicBool::new(false),
+            sound: AtomicBool::new(true),
+            rate: AtomicU32::new(96_000),
+            hangs: AtomicBool::new(false),
+        }
+    }
+}
+
+type Devices = Arc<[Device; 2]>;
+
+/// The Lives' answers to the racks' switches, each after a moment.
+fn rack_lom(devices: &Devices) -> Lom {
+    let devices = Arc::clone(devices);
+    Arc::new(move |instance: &str, commands: Vec<Value>| {
+        let at = MICS.iter().position(|mic| mic.0 == instance).unwrap();
+        let devices = Arc::clone(&devices);
+        Box::pin(async move {
+            let device = &devices[at];
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if device.hangs.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                return Err("no answer".to_string());
+            }
+            if commands[0]["name"] == "set_prop" {
+                let on = commands[0]["args"]["value"] == 1.0;
+                device.rack.store(on, Ordering::Relaxed);
+                return Ok(vec![json!({"ok": true, "data": null})]);
+            }
+            let rack = json!([{"class": "RackDevice", "name": "Listen",
+                "path": "live_set tracks 0 devices 0"}]);
+            let none = json!({"ok": true, "data": []});
+            let main = json!({"ok": true, "data": "Main"});
+            Ok(vec![
+                json!({"ok": true, "data": rack}),
+                none.clone(),
+                main,
+                none,
+            ])
+        })
+    })
+}
+
 /// The task over a fake Live, with devices that stream while they are
 /// listened to.
 struct Rig {
@@ -74,18 +131,19 @@ struct Rig {
     lock: Arc<Mutex<LockView>>,
     plan: Arc<Mutex<Result<Plan, String>>>,
     hall: Arc<Mutex<HappeningKind>>,
-    /// Whether each device streams.
-    sound: Arc<[AtomicBool; 2]>,
+    devices: Devices,
     told: mpsc::UnboundedReceiver<RouterMsg>,
     records: std::sync::mpsc::Receiver<Value>,
     dir: tempfile::TempDir,
     voice: Arc<Voice>,
-    device: JoinHandle<()>,
+    tasks: [JoinHandle<()>; 2],
 }
 
 impl Drop for Rig {
     fn drop(&mut self) {
-        self.device.abort();
+        for task in &self.tasks {
+            task.abort();
+        }
     }
 }
 
@@ -149,19 +207,25 @@ impl Rig {
             }
         }
         let (events, records) = EventLog::channel(256);
-        let listen = Listen::new(events.clone(), crate::listen::no_sets());
-        let sound = Arc::new([AtomicBool::new(true), AtomicBool::new(true)]);
-        let device = tokio::spawn({
-            let (listen, sound) = (Arc::clone(&listen), Arc::clone(&sound));
+        let (racks, jobs) = mpsc::unbounded_channel();
+        let no_sets = crate::listen::no_sets();
+        let listen = Listen::with_racks(events.clone(), no_sets, Some(racks));
+        let devices: Devices = Arc::new([Device::new(), Device::new()]);
+        let switching = tokio::spawn(rack::run(jobs, rack_lom(&devices), events.clone()));
+        let streaming = tokio::spawn({
+            let (listen, devices) = (Arc::clone(&listen), Arc::clone(&devices));
             async move {
                 loop {
                     let now = std::time::Instant::now();
-                    for (mic, sound) in MICS.into_iter().zip(sound.iter()) {
+                    for (mic, device) in MICS.into_iter().zip(devices.iter()) {
                         listen.heard(announced(mic), now);
-                        if let (Some(raw), true) =
-                            (listen.wants(mic.3, now).0, sound.load(Ordering::Relaxed))
+                        let is = |flag: &AtomicBool| flag.load(Ordering::Relaxed);
+                        if let Some(raw) = listen.wants(mic.3, now).0
+                            && is(&device.rack)
+                            && is(&device.sound)
                         {
-                            raw(now, 96_000, vec![0.25; 960]);
+                            let rate = device.rate.load(Ordering::Relaxed);
+                            raw(now, rate, vec![0.25; rate as usize / 100]);
                         }
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -217,12 +281,12 @@ impl Rig {
             lock,
             plan,
             hall,
-            sound,
+            devices,
             told,
             records,
             dir,
             voice,
-            device,
+            tasks: [switching, streaming],
         }
     }
 
@@ -264,7 +328,17 @@ impl Rig {
 
     /// The device of the microphone `mic` streams or not.
     fn streams(&self, mic: usize, does: bool) {
-        self.sound[mic].store(does, Ordering::Relaxed);
+        self.devices[mic].sound.store(does, Ordering::Relaxed);
+    }
+
+    /// Which devices' racks are on.
+    fn racks(&self) -> [bool; 2] {
+        [0, 1].map(|mic| self.devices[mic].rack.load(Ordering::Relaxed))
+    }
+
+    /// Since when the hub holds the mutes, by its file.
+    fn kept_at(&self) -> i64 {
+        Kept::read(&self.dir.path().join(KEPT)).unwrap().at_ms
     }
 
     /// Waits until the pages are told that so many microphones are heard.
@@ -316,6 +390,7 @@ async fn a_tap_silences_the_hall_and_records_until_the_next_one() {
     rig.live.set(CEILING, "mute", json!(true));
     rig.start().await;
     assert_eq!(rig.live.is_muted(), [true, true]);
+    assert_eq!(rig.racks(), [true, true]);
     assert!(
         rig.kept(),
         "a hub that goes now gives it back at its next start"
@@ -460,6 +535,9 @@ async fn a_start_that_fails_half_way_gives_the_hall_back() {
         assert!(from.elapsed() < FIRST);
         assert_eq!(rig.live.is_muted(), [false, false]);
         assert!(!rig.kept());
+        if stops {
+            assert_eq!(rig.racks(), [false, false]);
+        }
     }
 
     // Live takes no mute: nothing is recorded in an open hall.
@@ -639,6 +717,97 @@ async fn a_microphone_that_does_not_come_is_left_out_and_told() {
 }
 
 #[tokio::test]
+async fn the_files_begin_together_when_the_last_microphone_comes() {
+    let rig = Rig::new();
+    rig.streams(1, false);
+    let voice = Arc::clone(&rig.voice);
+    let start = tokio::spawn(async move { voice.press(VoicePress::Start { sure: false }).await });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    rig.streams(1, true);
+    let answer = start.await.unwrap().unwrap();
+    assert_eq!((answer.state.mics, answer.state.of), (2, 2));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    rig.voice.stopped().await;
+    let steps = rig.steps();
+    let ms = |step: &Value| step["ms"].as_i64().unwrap();
+    assert!(ms(&steps[2]) >= 100, "{steps:?}");
+    assert!((ms(&steps[2]) - ms(&steps[3])).abs() <= 50, "{steps:?}");
+}
+
+#[tokio::test]
+async fn a_live_that_does_not_answer_holds_up_no_other_microphone() {
+    let mut rig = Rig::new();
+    rig.devices[1].hangs.store(true, Ordering::Relaxed);
+    let from = Instant::now();
+    rig.start().await;
+    assert!(from.elapsed() < FIRST + LOOK);
+    rig.told_mics((1, 2)).await;
+    rig.devices[1].hangs.store(false, Ordering::Relaxed);
+    rig.voice.stopped().await;
+    assert_eq!(rig.racks(), [false, false]);
+}
+
+#[tokio::test]
+async fn an_interface_at_another_rate_ends_only_its_own_file() {
+    let mut rig = Rig::new();
+    rig.start().await;
+    rig.told_mics((2, 2)).await;
+    rig.devices[0].rate.store(48_000, Ordering::Relaxed);
+    rig.told_mics((1, 2)).await;
+    rig.press(VoicePress::Stop).await;
+    let told = rig.told_until(VoicePhase::Off).await;
+    assert_eq!(told.last(), Some(&(VoicePhase::Off, Some(VoiceWhy::Gaps))));
+    let steps = rig.steps();
+    let wanted = ["silent", "start", "heard", "end", "end", "given back"];
+    assert_eq!(names(&steps), wanted);
+    assert_eq!(steps[3]["error"], "the sound's rate changed");
+    assert!(steps[4]["file"].is_string(), "{steps:?}");
+    assert_eq!(rig.files().len(), 2, "both as far as they came");
+
+    // Of all of them: nothing is recorded any more.
+    let mut rig = Rig::new();
+    rig.start().await;
+    for device in rig.devices.iter() {
+        device.rate.store(48_000, Ordering::Relaxed);
+    }
+    let from = Instant::now();
+    let told = rig.told_until(VoicePhase::Off).await;
+    assert_eq!(told.last(), Some(&(VoicePhase::Off, Some(VoiceWhy::Disk))));
+    assert!(from.elapsed() < GONE);
+}
+
+#[tokio::test]
+async fn a_file_the_disk_lost_is_told_and_the_other_is_whole() {
+    let mut rig = Rig::new();
+    rig.start().await;
+    rig.told_mics((2, 2)).await;
+    let first = rig.files()[0].clone();
+    std::fs::remove_file(rig.dir.path().join("voice").join(first)).unwrap();
+    rig.press(VoicePress::Stop).await;
+    let told = rig.told_until(VoicePhase::Off).await;
+    assert_eq!(told.last(), Some(&(VoicePhase::Off, Some(VoiceWhy::Disk))));
+    let steps = rig.steps();
+    let wanted = ["silent", "start", "end", "end", "given back"];
+    assert_eq!(names(&steps), wanted);
+    assert!(steps[2]["error"].is_string(), "{steps:?}");
+    assert!(steps[3]["file"].is_string(), "{steps:?}");
+    assert_eq!(rig.files().len(), 1);
+}
+
+/// Without it a hub that went after a long recording would leave the hall
+/// muted.
+#[tokio::test]
+async fn the_kept_mutes_say_that_the_hub_still_holds_them() {
+    let rig = Rig::new();
+    rig.start().await;
+    let first = rig.kept_at();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(rig.kept_at() > first + 100);
+    rig.voice.stopped().await;
+    assert!(!rig.kept());
+}
+
+#[tokio::test]
 async fn a_microphone_that_goes_away_does_not_end_the_others() {
     let mut rig = Rig::new();
     rig.start().await;
@@ -706,6 +875,7 @@ async fn a_hub_that_stops_gives_the_hall_back_and_closes_the_file() {
     assert_eq!(rig.live.is_muted(), [false, false]);
     assert!(!rig.kept());
     let steps = rig.steps();
+    assert_eq!(rig.racks(), [false, false], "none costs Live's audio");
     assert_eq!(steps[2]["end"], "hub stopped");
     let files = [&steps[2]["file"], &steps[3]["file"]];
     assert_eq!(rig.files(), files.map(|file| file.as_str().unwrap()));
@@ -749,7 +919,7 @@ async fn the_next_hub_gives_back_what_a_dead_one_left() {
 /// Two microphones of which so many matrices came, the last with a voice.
 fn came(one: u64, two: u64) -> Heard {
     Heard {
-        mics: vec![one, two],
+        mics: vec![Some(one), Some(two)],
         voiced: one + two,
     }
 }
@@ -776,7 +946,7 @@ fn a_recording_ends_after_four_hours() {
 fn it_ends_when_nobody_was_heard_for_twenty_minutes() {
     let (mut watch, now) = looked(60_000);
     let quiet = |matrices| Heard {
-        mics: vec![matrices; 2],
+        mics: vec![Some(matrices); 2],
         voiced: 2,
     };
     let before = now + QUIET - LOOK;
@@ -836,6 +1006,15 @@ fn sound_or_a_live_that_is_gone_for_five_seconds_ends_it() {
     let (mut watch, now) = looked(1_000);
     assert_eq!(watch.look(now + ms(5_000), &came(1, 2), false, hall), None);
     assert_eq!(watch.heard(now + ms(5_000)), 1);
+    // Nothing is written any more of the other one, whatever comes.
+    let over = Heard {
+        mics: vec![Some(3), None],
+        voiced: 9,
+    };
+    assert_eq!(watch.look(now + ms(6_000), &over, false, hall), None);
+    assert_eq!(watch.heard(now + ms(6_000)), 1);
+    let end = watch.look(now + ms(11_000), &over, false, hall);
+    assert_eq!(end, Some(End::Broken(VoiceWhy::Sound)));
 
     let (mut watch, now) = looked(1_000);
     assert_eq!(watch.look(now + ms(4_999), &came(2, 2), false, None), None);
@@ -856,6 +1035,11 @@ fn no_file_is_told_before_why_it_ended() {
     assert_eq!(worst(&[None, gaps, disk]), disk);
     assert_eq!(worst(&[None, gaps]), gaps);
     assert_eq!(worst(&[None, None]), None);
+    // One without a sound beside whole ones is a gap.
+    let sound = Some(VoiceWhy::Sound);
+    assert_eq!(worst(&[None, sound]), gaps);
+    assert_eq!(worst(&[sound, sound]), sound);
+    assert_eq!(worst(&[sound, disk]), disk);
 }
 
 #[test]

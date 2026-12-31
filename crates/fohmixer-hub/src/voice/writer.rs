@@ -48,7 +48,7 @@ pub struct Done {
     pub peak: f32,
     /// The matrices a full queue dropped.
     pub lost: u64,
-    /// How much less sound came than time passed.
+    /// How much less sound came than time passed since the files' beginning.
     pub missing_ms: i64,
 }
 
@@ -138,6 +138,8 @@ fn write(
     lost: &AtomicU64,
 ) -> io::Result<Option<Done>> {
     let mut open: Option<(Wav, u32, Late)> = None;
+    // What is missing before the first sound.
+    let mut head_ms = 0;
     let mut peak = 0.0_f32;
     let mut trouble = None;
     while let Ok(mut sound) = from.recv() {
@@ -148,6 +150,9 @@ fn write(
             if sound.samples.is_empty() {
                 continue;
             }
+            let came_ms = sound.at.saturating_duration_since(*begin).as_millis();
+            let has_ms = sound.samples.len() as u128 * 1000 / u128::from(sound.rate.max(1));
+            head_ms = i64::try_from(came_ms.saturating_sub(has_ms)).unwrap_or(i64::MAX);
         }
         let (wav, rate, late) = match &mut open {
             Some(open) => open,
@@ -161,7 +166,8 @@ fn write(
         let put = if *rate == sound.rate {
             wav.put(&sound.samples)
         } else {
-            Err(io::Error::other("the sound's rate changed"))
+            let changed = "the sound's rate changed";
+            Err(io::Error::new(io::ErrorKind::InvalidData, changed))
         };
         if let Err(error) = put {
             trouble = Some(error);
@@ -174,7 +180,7 @@ fn write(
         return Ok(None);
     };
     let ms = wav.ms();
-    let missing_ms = late.missing(Instant::now(), ms);
+    let missing_ms = late.missing(Instant::now(), ms).saturating_add(head_ms);
     let whole = wav.finish();
     if let Some(error) = trouble {
         return Err(error);
@@ -326,6 +332,18 @@ mod tests {
             let done = writing.file().await.unwrap().unwrap();
             assert_eq!((done.ms, done.peak), (first + 20, 0.5), "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_begins_late_says_how_much() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = Instant::now();
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
+        raw(at(from, 810), 96_000, vec![0.25; 960]);
+        raw(at(from, 820), 96_000, vec![0.25; 960]);
+        drop(raw);
+        let done = writing.file().await.unwrap().unwrap();
+        assert_eq!((done.ms, done.missing_ms), (20, 800));
     }
 
     #[test]

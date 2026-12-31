@@ -491,12 +491,38 @@ pub(super) fn queued(
     jobs: &mut tokio::sync::mpsc::UnboundedReceiver<rack::Job>,
 ) -> Vec<(String, bool, bool)> {
     std::iter::from_fn(|| jobs.try_recv().ok())
-        .map(|job| (job.switch.track, job.switch.on, job.done.is_some()))
+        .filter_map(|job| match job {
+            rack::Job::Switch(switch, done) => Some((switch.track, switch.on, done.is_some())),
+            rack::Job::Reached(_) => None,
+        })
         .collect()
 }
 
 pub(super) fn job(track: &str, on: bool, waited: bool) -> (String, bool, bool) {
     (track.to_string(), on, waited)
+}
+
+#[tokio::test]
+async fn whoever_waits_for_the_racks_hears_after_the_switches_before() {
+    let (listen, mut jobs) = racked();
+    drop(listen.start("band", "FOH Band", "Vox 1", 1, "10.0.0.5"));
+    let mut waits = std::pin::pin!(listen.racks_switched());
+    let now = Duration::from_millis(20);
+    assert!(tokio::time::timeout(now, &mut waits).await.is_err());
+    let mut before = 0;
+    while let Ok(job) = jobs.try_recv() {
+        match job {
+            rack::Job::Switch(..) => before += 1,
+            rack::Job::Reached(told) => told.send(()).unwrap(),
+        }
+    }
+    assert_eq!(before, 2, "on and off");
+    waits.await;
+    // A queue that is gone, or none, holds nobody.
+    drop(jobs);
+    listen.racks_switched().await;
+    let (events, _records) = EventLog::channel(4);
+    Listen::new(events, no_sets()).racks_switched().await;
 }
 
 #[test]

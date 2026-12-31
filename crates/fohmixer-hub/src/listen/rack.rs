@@ -215,10 +215,12 @@ pub type Lom = Arc<
         + Sync,
 >;
 
-/// A switch for [`run`], with whoever waits for its outcome.
-pub struct Job {
-    pub switch: Switch,
-    pub done: Option<oneshot::Sender<Outcome>>,
+/// What comes to [`run`].
+pub enum Job {
+    /// A switch, with whoever waits for its outcome.
+    Switch(Switch, Option<oneshot::Sender<Outcome>>),
+    /// Told when all before it is done.
+    Reached(oneshot::Sender<()>),
 }
 
 /// The switches' queue.
@@ -244,12 +246,20 @@ pub async fn switch(lom: &Lom, switch: &Switch) -> Outcome {
 /// one `listen` `rack` record and one log line (warn unless done).
 pub async fn run(mut jobs: mpsc::UnboundedReceiver<Job>, lom: Lom, events: EventLog) {
     while let Some(job) = jobs.recv().await {
-        let outcome = switch(&lom, &job.switch).await;
+        let (wanted, done) = match job {
+            Job::Switch(switch, done) => (switch, done),
+            Job::Reached(told) => {
+                // Whoever asked may have gone meanwhile.
+                let _ = told.send(());
+                continue;
+            }
+        };
+        let outcome = switch(&lom, &wanted).await;
         let Switch {
             instance,
             track,
             on,
-        } = &job.switch;
+        } = &wanted;
         match outcome.problem() {
             None => {
                 tracing::info!(instance = ?instance, track = ?track, on, "listen: a Listen rack switched");
@@ -258,8 +268,8 @@ pub async fn run(mut jobs: mpsc::UnboundedReceiver<Job>, lom: Lom, events: Event
                 tracing::warn!(instance = ?instance, track = ?track, on, result = outcome.result(), problem = ?problem, "listen: a Listen rack was not switched");
             }
         }
-        events.record("listen", rack_fields(&job.switch, &outcome));
-        if let Some(done) = job.done {
+        events.record("listen", rack_fields(&wanted, &outcome));
+        if let Some(done) = done {
             // The page may have gone meanwhile.
             let _ = done.send(outcome);
         }

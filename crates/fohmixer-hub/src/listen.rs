@@ -401,9 +401,21 @@ impl Listen {
                 done
             });
             // The queue's task ends only with the hub.
-            let _ = racks.send(rack::Job { switch, done });
+            let _ = racks.send(rack::Job::Switch(switch, done));
         }
         first
+    }
+
+    /// Waits until the racks are switched as the leases before it asked.
+    pub async fn racks_switched(&self) {
+        let Some(racks) = &self.racks else {
+            return;
+        };
+        let (told, reached) = oneshot::channel();
+        // A queue that is gone has nothing left to switch.
+        if racks.send(rack::Job::Reached(told)).is_ok() {
+            let _ = reached.await;
+        }
     }
 
     /// The Live set's name of `instance` now ([`SetNames`]).
