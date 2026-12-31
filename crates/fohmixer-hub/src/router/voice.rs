@@ -1,4 +1,4 @@
-//! The router's half of the preacher's recording (#360, `crate::voice`):
+//! The router's half of the voices' recording (#360, `crate::voice`):
 //! every page is told how it stands, at attach and at each change, only with
 //! `[voice]` (a page without it has no key `REC VOICE`).
 

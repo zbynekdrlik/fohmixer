@@ -296,7 +296,10 @@ pub fn target_fields(what: &str, slot: Slot, target: &Target, turn: i32) -> Valu
     match slot {
         Slot::Pages => {}
         Slot::Review => fields["slot"] = json!("review"),
-        Slot::Voice => fields["slot"] = json!("voice"),
+        Slot::Voice(mic) => {
+            fields["slot"] = json!("voice");
+            fields["mic"] = json!(mic + 1);
+        }
     }
     fields
 }
@@ -398,9 +401,21 @@ impl Listen {
                 done
             });
             // The queue's task ends only with the hub.
-            let _ = racks.send(rack::Job { switch, done });
+            let _ = racks.send(rack::Job::Switch(switch, done));
         }
         first
+    }
+
+    /// Waits until the racks are switched as the leases before it asked.
+    pub async fn racks_switched(&self) {
+        let Some(racks) = &self.racks else {
+            return;
+        };
+        let (told, reached) = oneshot::channel();
+        // A queue that is gone has nothing left to switch.
+        if racks.send(rack::Job::Reached(told)).is_ok() {
+            let _ = reached.await;
+        }
     }
 
     /// The Live set's name of `instance` now ([`SetNames`]).
@@ -453,12 +468,25 @@ impl Listen {
         self.start_in(&mut state, Slot::Review, (instance, set, track), |_, _| {})
     }
 
-    /// The recording of the preacher's voice starts listening to `track` of
-    /// `instance` (#360): its samples go to `to` as they come.
-    pub fn start_voice(self: &Arc<Self>, instance: &str, set: &str, track: &str, to: Raw) -> Lease {
+    /// The recording of the voices starts listening to `track` of `instance`
+    /// for the microphone `mic`, below [`slots::MICS`] (#360): its samples go
+    /// to `to` as they come.
+    pub fn start_voice(
+        self: &Arc<Self>,
+        mic: usize,
+        instance: &str,
+        set: &str,
+        track: &str,
+        to: Raw,
+    ) -> Lease {
         let mut state = self.state();
-        state.voice_to = Some(to);
-        self.start_in(&mut state, Slot::Voice, (instance, set, track), |_, _| {})
+        state.voice_to[mic] = Some(to);
+        self.start_in(
+            &mut state,
+            Slot::Voice(mic),
+            (instance, set, track),
+            |_, _| {},
+        )
     }
 
     /// A start in `slot`; `taken` hears the target it took the slot from.
@@ -536,7 +564,7 @@ impl Listen {
         match slot {
             Slot::Pages => {}
             Slot::Review => state.review_to = None,
-            Slot::Voice => state.voice_to = None,
+            Slot::Voice(mic) => state.voice_to[mic] = None,
         }
     }
 
@@ -620,8 +648,9 @@ impl Listen {
     pub fn wants(&self, device: i32, now: Instant) -> (Option<Raw>, bool) {
         let state = self.state();
         let chose = |slot| state.device_of(slot, now) == Some(device);
+        let mic = (0..slots::MICS).find(|mic| chose(Slot::Voice(*mic)));
         (
-            state.voice_to.clone().filter(|_| chose(Slot::Voice)),
+            mic.and_then(|mic| state.voice_to[mic].clone()),
             chose(Slot::Pages) || chose(Slot::Review),
         )
     }

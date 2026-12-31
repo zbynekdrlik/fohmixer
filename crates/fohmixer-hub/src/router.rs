@@ -430,7 +430,7 @@ pub enum RouterMsg {
     Lock {
         view: fohmixer_proto::lock::LockView,
     },
-    /// The preacher's recording went on (#360).
+    /// The recording of the voices went on (#360).
     Voice {
         now: crate::voice::Now,
     },
@@ -792,7 +792,7 @@ pub struct RouterStatus {
     /// The recording played in the hall (#344); none without `[review]`
     /// `hall`.
     pub hall: Option<fohmixer_proto::review::hall::HallState>,
-    /// The preacher's recording (#360); none without `[voice]`.
+    /// The recording of the voices (#360); none without `[voice]`.
     pub voice: Option<fohmixer_proto::voice::VoiceState>,
     pub clients: usize,
     pub unresolved: Vec<Unresolved>,
@@ -889,7 +889,7 @@ pub struct Router {
     happening: Option<happening::HappeningIo>,
     /// Who works in the Ableton sets (#346); none without `[lock]`.
     lock: Option<fohmixer_proto::lock::LockView>,
-    /// The preacher's recording (#360); none without `[voice]`.
+    /// The recording of the voices (#360); none without `[voice]`.
     voice: Option<crate::voice::Now>,
     /// A recording played in the hall (#344); none without `[review]`
     /// `hall`.

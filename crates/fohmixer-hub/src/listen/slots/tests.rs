@@ -242,7 +242,7 @@ fn the_voice_gets_the_samples_of_its_own_track_and_no_packets() {
     let heard = Arc::new(Mutex::new(Vec::new()));
     let to = Arc::clone(&heard);
     let raw: Raw = Arc::new(move |_, rate, samples| to.lock().unwrap().push((rate, samples)));
-    let voice = listen.start_voice("band", "FOH Band", "Vox 1", raw);
+    let voice = listen.start_voice(1, "band", "FOH Band", "Vox 1", raw);
     assert_eq!(queued(&mut jobs), vec![job("Vox 1", true, true)]);
     assert!(listen.accepts(5, now), "its device streams");
     assert_eq!((has(5), has(6)), ((true, false), (false, false)));

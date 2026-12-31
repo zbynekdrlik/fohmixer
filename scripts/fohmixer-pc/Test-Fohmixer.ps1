@@ -646,7 +646,7 @@ try {
     $badError = ErrorOf { Test-FohHubToml -Exe $HubExe -Text $badLock -Dir $checkDir }
     Assert (($badError -like '*refused by the hub (exit 2)*') -and $badError.Contains('[lock]')) 'hub-toml-check-refuses-the-lock-of-an-unknown-live-set'
     # ---- the preacher's voice in a silent hall (#360): an installed [voice] table is kept after [lock] ----
-    $wantVoice = "`r`n[voice]`r`ninstance = `"master`"`r`ntrack = `"VOICE IN`"`r`nfolder = 'D:\voice'`r`nevents = `"https://rig.example.org/api/events`"`r`nsilence = [`r`n  { anchor = { kind = `"return`", name = `"PA`" } },`r`n  { anchor = { kind = `"track`", name = `"Ceiling`" }, path = `"devices[name=Utility] parameters[name=Mute]`" },`r`n]`r`n"
+    $wantVoice = "`r`n[voice]`r`ninstance = `"master`"`r`nmics = [`r`n  { instance = `"master`", track = `"VOICE IN`" },`r`n  { instance = `"band`", track = `"Vox 1 REC take`" },`r`n]`r`nfolder = 'D:\voice'`r`nevents = `"https://rig.example.org/api/events`"`r`nsilence = [`r`n  { anchor = { kind = `"return`", name = `"PA`" } },`r`n  { anchor = { kind = `"track`", name = `"Ceiling`" }, path = `"devices[name=Utility] parameters[name=Mute]`" },`r`n]`r`n"
     $withVoice = New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3 -Happening $wantHappening -Lock $wantLock -Voice $wantVoice -Remote $gotRemote
     Assert ($withVoice -ceq ($baseToml + $wantHappening + $wantLock + $wantVoice + $gotRemote)) 'voice-table-after-lock-before-tls'
     Assert ((Get-FohInstalledHandTable -Text $withVoice -Name 'voice') -ceq $wantVoice) 'installed-voice-table-read-back-before-tls'

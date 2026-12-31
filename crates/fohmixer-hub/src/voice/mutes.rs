@@ -147,7 +147,7 @@ pub fn is_silent(seen: &[Result<Seen, String>]) -> Option<bool> {
 /// is out of it: whoever mutes it after that means it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
-    /// Since when (UTC ms).
+    /// When the hub last said that it holds them (UTC ms).
     pub at_ms: i64,
     pub open: Vec<Mute>,
 }

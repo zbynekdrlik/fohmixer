@@ -1,13 +1,14 @@
-//! The recording's own thread (#360): it alone touches the disk. The sound
+//! A microphone's own thread (#360): it alone touches the disk. The sound
 //! comes through a bounded queue that never holds up the audio's reader; a
-//! full one drops what came, counted. The file begins with the first sound
-//! and is whole when the way in is gone ([`Raw`] dropped).
+//! full one drops what came, counted. The files of all microphones begin at
+//! the same moment ([`Begin`]), and each is whole when its way in is gone
+//! ([`Raw`] dropped).
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, sync_channel};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use tokio::sync::oneshot;
@@ -20,6 +21,15 @@ const QUEUE: usize = 512;
 /// The way in is gone a moment after the last matrix; from here on, sound is
 /// missing at the end.
 const TAIL_MS: i64 = 500;
+
+/// From here on a sample is a voice's or an instrument's, not the room's
+/// (-45 dB full scale; the hall in silence stood below -54 dB, somebody who
+/// spoke at -16 to -24 dB, on 2026-12-31).
+const VOICE: f32 = 0.0056;
+
+/// The moment the files begin with, once all microphones came: what came
+/// before is heard and not written.
+pub type Begin = Arc<OnceLock<Instant>>;
 
 /// One matrix's first channel.
 struct Sound {
@@ -38,14 +48,15 @@ pub struct Done {
     pub peak: f32,
     /// The matrices a full queue dropped.
     pub lost: u64,
-    /// How much less sound came than time passed.
+    /// How much less sound came than time passed since the files' beginning.
     pub missing_ms: i64,
 }
 
 /// A recording under way.
 pub struct Writing {
-    /// The matrices that came.
+    /// The matrices that came, and those of them with a voice.
     heard: Arc<AtomicU64>,
+    voiced: Arc<AtomicU64>,
     over: oneshot::Receiver<io::Result<Option<Done>>>,
     ended: Option<io::Result<Option<Done>>>,
 }
@@ -53,6 +64,10 @@ pub struct Writing {
 impl Writing {
     pub fn heard(&self) -> u64 {
         self.heard.load(Ordering::Relaxed)
+    }
+
+    pub fn voiced(&self) -> u64 {
+        self.voiced.load(Ordering::Relaxed)
     }
 
     /// Waits until the thread is over; with the way in still there, because
@@ -71,16 +86,23 @@ impl Writing {
     }
 }
 
-/// The thread of a file `name` in `dir`, and the way in.
-pub fn spawn(dir: PathBuf, name: String) -> io::Result<(Raw, Writing)> {
+/// The thread of a file `name` in `dir` that begins with `begin`, and the
+/// way in.
+pub fn spawn(dir: PathBuf, name: String, begin: Begin) -> io::Result<(Raw, Writing)> {
     let (to, from) = sync_channel(QUEUE);
     let (done, over) = oneshot::channel();
     let heard = Arc::new(AtomicU64::new(0));
     let lost = Arc::new(AtomicU64::new(0));
+    let voiced = Arc::new(AtomicU64::new(0));
     let (came, dropped) = (Arc::clone(&heard), Arc::clone(&lost));
+    let spoke = Arc::clone(&voiced);
+    let begun = Arc::clone(&begin);
     let raw: Raw = Arc::new(move |at, rate, samples| {
         came.fetch_add(1, Ordering::Relaxed);
-        if to.try_send(Sound { at, rate, samples }).is_err() {
+        if samples.iter().any(|sample| sample.abs() >= VOICE) {
+            spoke.fetch_add(1, Ordering::Relaxed);
+        }
+        if begun.get().is_some() && to.try_send(Sound { at, rate, samples }).is_err() {
             dropped.fetch_add(1, Ordering::Relaxed);
         }
     });
@@ -88,14 +110,22 @@ pub fn spawn(dir: PathBuf, name: String) -> io::Result<(Raw, Writing)> {
         .name("voice".to_string())
         .spawn(move || {
             // Nobody waits for it any more: the hub stopped.
-            let _ = done.send(write(&dir, name, &from, &lost));
+            let _ = done.send(write(&dir, name, &from, &begin, &lost));
         })?;
     let writing = Writing {
         heard,
+        voiced,
         over,
         ended: None,
     };
     Ok((raw, writing))
+}
+
+/// How many of the `len` samples of a matrix that came `at` are from before
+/// `begin`: its last one sounded as it came.
+fn before(begin: Instant, at: Instant, rate: u32, len: usize) -> usize {
+    let after = at.saturating_duration_since(begin).as_secs_f64() * f64::from(rate);
+    len.saturating_sub(after.round() as usize)
 }
 
 /// Writes what comes until the way in is gone. What a trouble ends is a whole
@@ -104,12 +134,26 @@ fn write(
     dir: &std::path::Path,
     name: String,
     from: &Receiver<Sound>,
+    begin: &Begin,
     lost: &AtomicU64,
 ) -> io::Result<Option<Done>> {
     let mut open: Option<(Wav, u32, Late)> = None;
+    // What is missing before the first sound.
+    let mut head_ms = 0;
     let mut peak = 0.0_f32;
     let mut trouble = None;
-    while let Ok(sound) = from.recv() {
+    while let Ok(mut sound) = from.recv() {
+        // Only the first ones: a late matrix comes together with the next.
+        if let (None, Some(begin)) = (&open, begin.get()) {
+            let early = before(*begin, sound.at, sound.rate, sound.samples.len());
+            sound.samples.drain(..early);
+            if sound.samples.is_empty() {
+                continue;
+            }
+            let came_ms = sound.at.saturating_duration_since(*begin).as_millis();
+            let has_ms = sound.samples.len() as u128 * 1000 / u128::from(sound.rate.max(1));
+            head_ms = i64::try_from(came_ms.saturating_sub(has_ms)).unwrap_or(i64::MAX);
+        }
         let (wav, rate, late) = match &mut open {
             Some(open) => open,
             none => none.insert((
@@ -122,7 +166,8 @@ fn write(
         let put = if *rate == sound.rate {
             wav.put(&sound.samples)
         } else {
-            Err(io::Error::other("the sound's rate changed"))
+            let changed = "the sound's rate changed";
+            Err(io::Error::new(io::ErrorKind::InvalidData, changed))
         };
         if let Err(error) = put {
             trouble = Some(error);
@@ -135,7 +180,7 @@ fn write(
         return Ok(None);
     };
     let ms = wav.ms();
-    let missing_ms = late.missing(Instant::now(), ms);
+    let missing_ms = late.missing(Instant::now(), ms).saturating_add(head_ms);
     let whole = wav.finish();
     if let Some(error) = trouble {
         return Err(error);
@@ -214,13 +259,18 @@ mod tests {
         from + Duration::from_millis(ms)
     }
 
+    /// Files that begin with `from`.
+    fn begun(from: Instant) -> Begin {
+        Arc::new(OnceLock::from(from))
+    }
+
     #[tokio::test]
     async fn a_file_is_what_came_and_whole_once_the_way_in_is_gone() {
         let dir = tempfile::tempdir().unwrap();
-        let (raw, writing) = spawn(dir.path().into(), "voice-1".into()).unwrap();
         let from = Instant::now();
-        raw(at(from, 0), 96_000, vec![0.25; 960]);
-        raw(at(from, 10), 96_000, vec![-0.75; 960]);
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
+        raw(at(from, 10), 96_000, vec![0.25; 960]);
+        raw(at(from, 20), 96_000, vec![-0.75; 960]);
         assert_eq!(writing.heard(), 2);
         drop(raw);
         let done = writing.file().await.unwrap().unwrap();
@@ -246,33 +296,97 @@ mod tests {
         let (at, rate, samples) = (Instant::now(), 96_000, vec![0.0; 960]);
         to.send(Sound { at, rate, samples }).unwrap();
         drop(to);
-        let done = write(dir.path(), "voice-1".into(), &from, &AtomicU64::new(3));
+        let (begin, lost) = (Begin::default(), AtomicU64::new(3));
+        let done = write(dir.path(), "voice-1".into(), &from, &begin, &lost);
         assert_eq!(done.unwrap().unwrap().lost, 3);
     }
 
     #[tokio::test]
     async fn without_a_sound_there_is_no_file() {
         let dir = tempfile::tempdir().unwrap();
-        let (raw, writing) = spawn(dir.path().into(), "voice-1".into()).unwrap();
+        let begin = Begin::default();
+        let way = spawn(dir.path().into(), "voice-1".into(), Arc::clone(&begin));
+        let (raw, writing) = way.unwrap();
+        // Heard before the files begin.
+        raw(Instant::now(), 96_000, vec![0.25; 960]);
+        assert_eq!(writing.heard(), 1);
         drop(raw);
         assert_eq!(writing.file().await.unwrap(), None);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[tokio::test]
+    async fn the_files_of_two_microphones_begin_at_the_same_moment() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = Instant::now();
+        // The matrices of one come 4 ms after the other's; the first of both
+        // was on its way as the files began, one came a moment too early.
+        for (name, first) in [("voice-1", 3), ("voice-2", 7)] {
+            let (raw, writing) = spawn(dir.path().into(), name.into(), begun(from)).unwrap();
+            raw(from, 96_000, vec![0.9; 960]);
+            raw(at(from, first), 96_000, vec![0.25; 960]);
+            // Late, and together with the next one.
+            raw(at(from, first + 20), 96_000, vec![0.5; 960]);
+            raw(at(from, first + 20), 96_000, vec![0.5; 960]);
+            drop(raw);
+            let done = writing.file().await.unwrap().unwrap();
+            assert_eq!((done.ms, done.peak), (first + 20, 0.5), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_begins_late_says_how_much() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = Instant::now();
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
+        raw(at(from, 810), 96_000, vec![0.25; 960]);
+        raw(at(from, 820), 96_000, vec![0.25; 960]);
+        drop(raw);
+        let done = writing.file().await.unwrap().unwrap();
+        assert_eq!((done.ms, done.missing_ms), (20, 800));
+    }
+
+    #[test]
+    fn what_sounded_before_the_beginning_is_cut() {
+        let begin = Instant::now();
+        for (ms, cut) in [(0, 960), (4, 576), (10, 0), (500, 0)] {
+            assert_eq!(before(begin, at(begin, ms), 96_000, 960), cut, "{ms}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_voice_is_told_from_the_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let way = spawn(dir.path().into(), "voice-1".into(), Begin::default());
+        let (raw, writing) = way.unwrap();
+        for (samples, voiced) in [
+            (vec![0.0, 0.0055, -0.0055], 0),
+            (vec![0.0, 0.0056], 1),
+            (vec![-0.3, 0.0], 2),
+        ] {
+            raw(Instant::now(), 96_000, samples);
+            assert_eq!(writing.voiced(), voiced);
+        }
+        assert_eq!(writing.heard(), 3);
+    }
+
+    #[tokio::test]
     async fn a_disk_or_a_rate_that_fails_ends_it() {
         let dir = tempfile::tempdir().unwrap();
-        let (raw, mut writing) = spawn(dir.path().join("none"), "voice-1".into()).unwrap();
-        raw(Instant::now(), 96_000, vec![0.0]);
+        let from = Instant::now();
+        let later = at(from, 1_000);
+        let way = spawn(dir.path().join("none"), "voice-1".into(), begun(from));
+        let (raw, mut writing) = way.unwrap();
+        raw(later, 96_000, vec![0.0]);
         // Told while sound may still come, and once more afterwards.
         writing.ends().await;
         writing.ends().await;
         assert!(writing.file().await.is_err());
         drop(raw);
 
-        let (raw, writing) = spawn(dir.path().into(), "voice-2".into()).unwrap();
-        raw(Instant::now(), 96_000, vec![0.0]);
-        raw(Instant::now(), 48_000, vec![0.0]);
+        let (raw, writing) = spawn(dir.path().into(), "voice-2".into(), begun(from)).unwrap();
+        raw(later, 96_000, vec![0.0]);
+        raw(later, 48_000, vec![0.0]);
         assert!(writing.file().await.is_err());
         let file = std::fs::read(dir.path().join("voice-2.wav")).unwrap();
         assert_eq!(file.len(), 44 + 3, "whole up to there");

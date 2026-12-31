@@ -143,7 +143,7 @@ what only the harness can do:
                                          band's and the master's set,
                                          ``tools/live-lock/locks_server.py``), and
                                          the hub restarted; ``voice``: with
-                                         ``[voice]`` on the band's ``Hand4 #``
+                                         ``[voice]`` on ``Hand4 #`` and ``Hand1 #``
                                          (#360), and ``[happening]``, which that
                                          needs; {"url": the server's address, null
                                          without}
@@ -325,11 +325,14 @@ songs = "band"
 """
 
 
-# The preacher's voice (#360): a microphone of the band's test set, and two of
-# its mutes for the hall's.
+# The voices (#360): two microphones of the band's test set, and two of its
+# mutes for the hall's.
 VOICE_TABLE = """[voice]
 instance = "band"
-track = "Hand4 #"
+mics = [
+    {{ instance = "band", track = "Hand4 #" }},
+    {{ instance = "band", track = "Hand1 #" }},
+]
 folder = {folder}
 min_free_gb = 0
 events = "{events}"

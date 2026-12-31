@@ -1,6 +1,6 @@
 //! Who listens (#320): the pages (🎧), the recording of the band's mix
-//! (`review.rs`) and that of the preacher's voice (`voice.rs`, #360) each
-//! hold a [`Slot`] with a target and a turn of its own, so none ends
+//! (`review.rs`) and that of each microphone (`voice.rs`, #360) each hold a
+//! [`Slot`] with a target and a turn of its own, so none ends
 //! another's. Inside the pages' slot the newest start wins, as before; a
 //! recording's holds one lease.
 //!
@@ -25,12 +25,19 @@ pub enum Slot {
     Pages,
     /// The recording (#320).
     Review,
-    /// The preacher's voice (#360).
-    Voice,
+    /// The microphone of that number (#360), below [`MICS`].
+    Voice(usize),
 }
 
+/// The most microphones recorded at once.
+pub const MICS: usize = 8;
+
 impl Slot {
-    const ALL: [Slot; 3] = [Slot::Pages, Slot::Review, Slot::Voice];
+    fn all() -> impl Iterator<Item = Slot> {
+        [Slot::Pages, Slot::Review]
+            .into_iter()
+            .chain((0..MICS).map(Slot::Voice))
+    }
 }
 
 /// The track listened to.
@@ -86,7 +93,7 @@ impl Packet {
 /// their matrix came.
 pub type Packets = Arc<dyn Fn(Instant, Vec<Packet>) + Send + Sync>;
 
-/// Where the voice's sound goes: when a matrix came, its device's rate and
+/// Where a microphone's sound goes: when a matrix came, its device's rate and
 /// its first channel.
 pub type Raw = Arc<dyn Fn(Instant, u32, Vec<f32>) + Send + Sync>;
 
@@ -103,11 +110,11 @@ pub(super) struct State {
     pub devices: BTreeMap<i32, Heard>,
     pub pages: Held,
     pub review: Held,
-    pub voice: Held,
+    pub voice: [Held; MICS],
     /// The recording's packets, while it holds its slot.
     pub review_to: Option<Packets>,
-    /// The voice's sound, while it holds its slot.
-    pub voice_to: Option<Raw>,
+    /// Each microphone's sound, while it holds its slot.
+    pub voice_to: [Option<Raw>; MICS],
 }
 
 impl State {
@@ -115,7 +122,7 @@ impl State {
         match slot {
             Slot::Pages => &self.pages,
             Slot::Review => &self.review,
-            Slot::Voice => &self.voice,
+            Slot::Voice(mic) => &self.voice[mic],
         }
     }
 
@@ -123,23 +130,22 @@ impl State {
         match slot {
             Slot::Pages => &mut self.pages,
             Slot::Review => &mut self.review,
-            Slot::Voice => &mut self.voice,
+            Slot::Voice(mic) => &mut self.voice[mic],
         }
     }
 
     /// The other slots' targets.
     pub fn others(&self, slot: Slot) -> impl Iterator<Item = &Target> {
-        let others = Slot::ALL.into_iter().filter(move |other| *other != slot);
+        let others = Slot::all().filter(move |other| *other != slot);
         others.filter_map(|other| self.held(other).target.as_ref())
     }
 
     /// Every slot's target.
     pub fn targets_mut(&mut self) -> impl Iterator<Item = &mut Target> {
-        self.pages
-            .target
-            .iter_mut()
-            .chain(self.review.target.iter_mut())
-            .chain(self.voice.target.iter_mut())
+        [&mut self.pages, &mut self.review]
+            .into_iter()
+            .chain(&mut self.voice)
+            .filter_map(|held| held.target.as_mut())
     }
 
     /// The device of a slot's target at `now`; none without a target or
@@ -154,8 +160,7 @@ impl State {
 
     /// The devices the slots chose at `now`.
     pub fn chosen(&self, now: Instant) -> BTreeSet<i32> {
-        Slot::ALL
-            .into_iter()
+        Slot::all()
             .filter_map(|slot| self.device_of(slot, now))
             .collect()
     }
