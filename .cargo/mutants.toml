@@ -473,15 +473,15 @@ exclude_re = [
   "fohmixer-ui/src/listen\\.rs.*(replace|in) (Listener::(start|reopen|is_due|is_mine|stop|set_volume|tap|follow|resolve|answer|run|hear|record|show|report|act|open|lost|watch|on_text)|AudioSocket::close|label_of|view_of)( |$)",
   # hall.rs (#366), HALL's glue, one browser call each: getUserMedia and its
   # error's words, the filters and the analyser behind it, the audio clock,
-  # the interval, the window's pointerup, the storage key and the signals.
+  # the interval, the window's pointerup, the track's settings and the signals.
   # Every decision is the tested behave::hall (a_curve, Level::read, mean and
-  # told, Mic::found and is_on, refused, says); components/listen.rs lifted_on
+  # told, gone, Mic::found and is_on, refused, says); components/listen.rs lifted_on
   # (moved out of ListenKey's body for HALL's key too) is a PointerEvent's
   # target box into the tested behave::listen::inside_box and lift_taps.
   # hall.spec.ts drives it in Chromium and WebKit: a tone's level, the three
   # corrections off, a stop that ends the track, a reload, a microphone taken
-  # away, three refusals; listen.spec.ts the 🎧 key's lift.
-  "fohmixer-ui/src/hall\\.rs.*(replace|delete|in) (.* in )?(Parts::free|words|does|microphone|behind|Hall::(start|stop|tap|touched|free|goes|begin|fails|is_turn|came|read))( |$)",
+  # away in three ways, three refusals; listen.spec.ts the 🎧 key's lift.
+  "fohmixer-ui/src/hall\\.rs.*(replace|delete|in) (.* in )?(Parts::free|words|quiet|setting|echo|does|microphone|behind|Hall::(start|stop|tap|touched|free|goes|begin|fails|is_turn|came|read))( |$)",
   "fohmixer-ui/src/components/listen\\.rs.*(replace|in) lifted_on( |$)",
   # components/fader_link.rs (#130): link_parts, the fader link's glue:
   # signals over the hub values and the store; its decisions are

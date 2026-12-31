@@ -20,16 +20,15 @@ use web_sys::{
     MediaStreamTrack, MediaStreamTrackState, MediaTrackConstraints,
 };
 
-use crate::behave::hall::{KEPT, Level, Mic, READ_MS, a_curve, refused, told, went};
+use crate::behave::hall::{KEPT, Level, Mic, READ_MS, a_curve, gone, refused, told, went};
 use crate::{diag, dom};
-
-/// Whether this tablet measures, over a reload.
-const REMEMBERED: &str = "fohmixer.hall";
 
 /// What a start made.
 struct Parts {
     context: AudioContext,
     track: Option<MediaStreamTrack>,
+    /// Whether the browser corrected echoes at the start.
+    echo: Option<bool>,
     level: Option<AnalyserNode>,
     reads: Option<IntervalHandle>,
 }
@@ -42,7 +41,7 @@ impl Parts {
         if let Some(track) = self.track {
             track.stop();
         }
-        let _ = self.context.close();
+        quiet(self.context.close());
     }
 }
 
@@ -77,12 +76,31 @@ fn words(error: &JsValue) -> (String, String) {
     (word("name"), word("message"))
 }
 
+/// Waits for `asked` and drops what comes of it: a refusal nobody hears is a
+/// page error.
+fn quiet(asked: Result<js_sys::Promise, JsValue>) {
+    if let Ok(asked) = asked {
+        leptos::task::spawn_local(async move {
+            let _ = JsFuture::from(asked).await;
+        });
+    }
+}
+
+/// What the tablet says of `track` under `key`.
+fn setting(track: &MediaStreamTrack, key: &str) -> JsValue {
+    Reflect::get(&track.get_settings(), &key.into()).unwrap_or(JsValue::UNDEFINED)
+}
+
+/// Whether the browser corrects echoes in `track`'s sound now.
+fn echo(track: &MediaStreamTrack) -> Option<bool> {
+    setting(track, "echoCancellation").as_bool()
+}
+
 /// What the tablet says it does to the sound.
 fn does(track: &MediaStreamTrack) -> Value {
-    let settings = track.get_settings();
-    let said = |key: &str| Reflect::get(&settings, &key.into()).unwrap_or(JsValue::UNDEFINED);
+    let said = |key: &str| setting(track, key);
     json!({
-        "echo": said("echoCancellation").as_bool(),
+        "echo": echo(track),
         "noise": said("noiseSuppression").as_bool(),
         "gain": said("autoGainControl").as_bool(),
         "rate": said("sampleRate").as_f64(),
@@ -143,7 +161,6 @@ fn behind(context: &AudioContext, stream: &MediaStream) -> Result<AnalyserNode, 
 
 impl Hall {
     pub fn start() -> Self {
-        let was_on = dom::storage_get(REMEMBERED).as_deref() == Some("on");
         let me = Self {
             inner: StoredValue::new_local(Inner {
                 turn: 0,
@@ -153,11 +170,11 @@ impl Hall {
                 samples: vec![0.0; KEPT as usize],
                 touches: None,
             }),
-            mic: RwSignal::new(if was_on { Mic::Waits } else { Mic::Off }),
+            mic: RwSignal::new(Mic::Off),
             mean: RwSignal::new(None),
         };
-        // A browser lets a page's audio run only from a user's gesture on:
-        // the lift of any finger, also after iOS stood it still.
+        // Once iOS stood the page's audio still, it runs again only from a
+        // user's gesture on: the lift of any finger.
         let touches = window_event_listener_untyped("pointerup", move |_| me.touched());
         let _ = me.inner.try_update_value(|i| i.touches = Some(touches));
         me
@@ -172,11 +189,10 @@ impl Hall {
         self.free();
     }
 
-    /// The key's tap.
+    /// The key's tap: the only way the microphone comes on. Never by itself
+    /// after a reload: iOS may ask again, over the faders.
     pub fn tap(self) {
-        let on = self.mic.try_get_untracked().is_some_and(Mic::is_on);
-        dom::storage_set(REMEMBERED, if on { "off" } else { "on" });
-        if on {
+        if self.mic.try_get_untracked().is_some_and(Mic::is_on) {
             self.free();
             self.goes(Mic::Off, None, &Value::Null);
         } else {
@@ -185,15 +201,11 @@ impl Hall {
     }
 
     fn touched(self) {
-        if self.mic.try_get_untracked() == Some(Mic::Waits) {
-            self.begin();
-            return;
-        }
         let _ = self.inner.try_with_value(|i| {
             if let Some(parts) = &i.parts
                 && parts.context.state() != AudioContextState::Running
             {
-                let _ = parts.context.resume();
+                quiet(parts.context.resume());
             }
         });
     }
@@ -226,11 +238,12 @@ impl Hall {
                 return;
             }
         };
-        let _ = context.resume();
+        quiet(context.resume());
         let turn = self.inner.try_update_value(|i| {
             i.parts = Some(Parts {
                 context,
                 track: None,
+                echo: None,
                 level: None,
                 reads: None,
             });
@@ -274,6 +287,7 @@ impl Hall {
         .ok();
         let made = self.inner.try_update_value(|i| {
             let parts = i.parts.as_mut()?;
+            parts.echo = echo(&track);
             parts.track = Some(track);
             parts.reads = reads;
             let level = behind(&parts.context, stream);
@@ -292,7 +306,7 @@ impl Hall {
         if !self.is_turn(turn) {
             return;
         }
-        let (mut ended, mut taken) = (false, false);
+        let (mut ended, mut why) = (false, None);
         let (mut mean, mut ten) = (None, None);
         let _ = self.inner.try_update_value(|i| {
             let Some(parts) = &i.parts else { return };
@@ -300,9 +314,11 @@ impl Hall {
                 return;
             };
             ended = track.ready_state() == MediaStreamTrackState::Ended;
-            taken = ended || track.muted();
+            why = gone(ended, track.muted(), (parts.echo, echo(track)));
             let now = parts.context.current_time();
-            if !taken {
+            if why.is_some() {
+                i.level = Level::default();
+            } else {
                 level.get_float_time_domain_data(&mut i.samples);
                 let rate = f64::from(parts.context.sample_rate());
                 i.level.read(&i.samples, i.read, now, rate);
@@ -320,11 +336,11 @@ impl Hall {
         let found = self
             .mic
             .try_get_untracked()
-            .and_then(|mic| mic.found(taken));
+            .and_then(|mic| mic.found(why.is_some()));
         if let Some(mic) = found {
-            self.goes(mic, None, &Value::Null);
+            self.goes(mic, why, &Value::Null);
         }
-        if !taken && self.mean.try_get_untracked() != Some(mean) {
+        if self.mean.try_get_untracked() != Some(mean) {
             let _ = self.mean.try_set(mean);
         }
     }

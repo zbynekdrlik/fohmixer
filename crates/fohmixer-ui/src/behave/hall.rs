@@ -21,6 +21,11 @@ pub const READ_MS: u32 = 500;
 /// The key shows the mean of the last ten seconds.
 const SHOWN_S: f64 = 10.0;
 
+/// So many reads one after the other with nothing new (two seconds): the
+/// browser's audio stands, and what was heard before is no level any more.
+/// Fewer are only two reads that came close together.
+const STANDS: u32 = 4;
+
 /// The corner frequencies of the A curve (IEC 61672-1), Hz.
 const CORNERS: [f64; 4] = [20.598_997, 107.652_65, 737.862_23, 12_194.217];
 
@@ -113,6 +118,8 @@ pub struct Level {
     shown: VecDeque<Read>,
     /// Since the last [`Level::told`].
     untold: Vec<Read>,
+    /// The reads with nothing new since the last that had some.
+    empty: u32,
 }
 
 /// Ten seconds of it for the recorder, dB.
@@ -129,7 +136,13 @@ impl Level {
     pub fn read(&mut self, kept: &[f32], before: f64, now: f64, rate: f64) {
         let new = &kept[kept.len().saturating_sub(fresh(before, now, rate))..];
         if let Some(power) = power(new) {
+            self.empty = 0;
             self.heard(power, new.len() as f64 / rate);
+        } else {
+            self.empty += 1;
+            if self.empty == STANDS {
+                *self = Self::default();
+            }
         }
     }
 
@@ -171,11 +184,9 @@ fn length<'a>(reads: impl Iterator<Item = &'a Read>) -> f64 {
 pub enum Mic {
     #[default]
     Off,
-    /// It was on before the page was loaded: on again with the next touch.
-    Waits,
     Starting,
     On,
-    /// Another program or page has it (a call, iemmixer's talkback).
+    /// Another one has it (a call, another page, iemmixer's talkback).
     Taken,
     /// Nobody allowed it.
     Blocked,
@@ -190,7 +201,6 @@ impl Mic {
     pub fn name(self) -> &'static str {
         match self {
             Self::Off => "off",
-            Self::Waits => "waits",
             Self::Starting => "starting",
             Self::On => "on",
             Self::Taken => "taken",
@@ -216,6 +226,21 @@ impl Mic {
     }
 }
 
+/// Why the microphone measures no more, the recorder's word: its track
+/// `ended`, it is `muted`, or its echo correction is no longer as it was at the
+/// start (`echo`: then and now). iOS has one microphone unit for the whole
+/// page, and iemmixer's talkback switches it to a voice's processing without
+/// a word to the others.
+pub fn gone(ended: bool, muted: bool, echo: (Option<bool>, Option<bool>)) -> Option<&'static str> {
+    if ended {
+        Some("ended")
+    } else if muted {
+        Some("muted")
+    } else {
+        (echo.0 != echo.1).then_some("processed")
+    }
+}
+
 /// Why the browser gave no microphone, by its error's name.
 pub fn refused(error: &str) -> Mic {
     match error {
@@ -231,7 +256,6 @@ pub fn says(mic: Mic, mean: Option<f64>) -> String {
         (Mic::On, Some(db)) => level_text(db),
         (Mic::On | Mic::Starting, _) => "starting".to_string(),
         (Mic::Off, _) => "off".to_string(),
-        (Mic::Waits, _) => "touch to start".to_string(),
         (Mic::Taken, _) => "mic taken".to_string(),
         (Mic::Blocked, _) => "mic blocked".to_string(),
         (Mic::Insecure, _) => "needs https".to_string(),
@@ -336,12 +360,47 @@ mod tests {
         let mut level = Level::default();
         let kept = [1.0, 1.0, 0.5, -0.5];
         level.read(&kept, 7.0, 7.0, 4.0);
-        assert_eq!(level, Level::default());
+        assert!(level.untold.is_empty());
         level.read(&kept, 7.0, 7.5, 4.0);
         assert_eq!(level.untold, [(0.25, 0.5)]);
         // More than is kept: all of it, for as long as it is.
         level.read(&kept, 7.5, 9.5, 4.0);
         assert_eq!(level.untold[1], (0.625, 1.0));
+    }
+
+    #[test]
+    fn a_level_goes_when_the_browsers_audio_stands() {
+        let mut level = Level::default();
+        let kept = [0.1; 4];
+        level.read(&kept, 0.0, 0.5, 4.0);
+        let heard = level.mean();
+        assert!(heard.is_some());
+        // Three reads with nothing new, then sound: all is kept.
+        for _ in 0..3 {
+            level.read(&kept, 0.5, 0.5, 4.0);
+            assert_eq!(level.mean(), heard);
+        }
+        level.read(&kept, 0.5, 1.0, 4.0);
+        assert_eq!(level.shown.len(), 2);
+        for _ in 0..3 {
+            level.read(&kept, 1.0, 1.0, 4.0);
+            assert_eq!(level.shown.len(), 2);
+        }
+        level.read(&kept, 1.0, 1.0, 4.0);
+        assert_eq!(level, Level::default());
+    }
+
+    #[test]
+    fn a_microphone_is_gone_in_three_ways() {
+        let plain = (Some(false), Some(false));
+        assert_eq!(gone(false, false, plain), None);
+        assert_eq!(gone(true, true, plain), Some("ended"));
+        assert_eq!(gone(false, true, plain), Some("muted"));
+        let turned = (Some(false), Some(true));
+        assert_eq!(gone(false, false, turned), Some("processed"));
+        // A browser that never obeyed is measured as it is.
+        assert_eq!(gone(false, false, (Some(true), Some(true))), None);
+        assert_eq!(gone(false, false, (None, None)), None);
     }
 
     #[test]
@@ -422,7 +481,6 @@ mod tests {
         assert_eq!(says(Mic::On, None), "starting");
         for (mic, name, on, word) in [
             (Mic::Off, "off", false, "off"),
-            (Mic::Waits, "waits", false, "touch to start"),
             (Mic::Starting, "starting", true, "starting"),
             (Mic::Taken, "taken", false, "mic taken"),
             (Mic::Blocked, "blocked", false, "mic blocked"),

@@ -35,7 +35,11 @@ async function hears(page: Page, hz: number) {
       out.channelCount = 1;
       tone.connect(w.gain).connect(out);
       tone.start();
-      w.tracks.push(out.stream.getAudioTracks()[0]);
+      const track = out.stream.getAudioTracks()[0];
+      Object.defineProperty(track, "muted", { get: () => w.muted === track });
+      const settings = track.getSettings.bind(track);
+      track.getSettings = () => ({ ...settings(), echoCancellation: w.processed === track });
+      w.tracks.push(track);
       return out.stream;
     };
     Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
@@ -123,37 +127,51 @@ test.describe("The key HALL", () => {
     await expect.poll(() => loud(page), SOON).toBe(-39);
   });
 
-  test("after a reload it comes on with the next touch, wherever it is", async ({ page }) => {
+  test("after a reload it is off, and only its own tap switches it on", async ({ page }) => {
     await hears(page, 1000);
     await openSurface(page);
     await tap(page);
     await shows(page, "on");
     await page.reload();
-    await shows(page, "waits");
-    await expect(level(page)).toHaveText("touch to start");
-    expect(await clipped(key(page))).toEqual([]);
-    await openMore(page);
-    await shows(page, "on");
-    await expect(level(page)).toHaveText("−20 dB", SOON);
-    // Switched off, it stays off.
-    await tap(page);
     await shows(page, "off");
-    await page.reload();
+    await openMore(page);
+    await expect(page.getByTestId("more-keys")).toBeVisible();
+    expect(await page.evaluate(() => (window as any).asked)).toEqual([]);
     await shows(page, "off");
   });
 
   test("a microphone that another program takes is told, and a tap takes it back", async ({ page }) => {
+    const since = Date.now();
     await hears(page, 1000);
     await openSurface(page);
     await tap(page);
+    await expect(level(page)).toHaveText("−20 dB", SOON);
+    const lost = () => shows(page, "taken").then(() => expect(level(page)).toHaveText("mic taken"));
+    // A call mutes it, and gives it back: the level starts anew.
+    await page.evaluate(() => ((window as any).muted = (window as any).tracks[0]));
+    await lost();
+    await page.evaluate(() => ((window as any).gain.gain.value *= Math.sqrt(10)));
+    await page.evaluate(() => ((window as any).muted = null));
     await shows(page, "on");
-    await page.evaluate(() => (window as any).tracks[0].stop());
-    await shows(page, "taken");
-    await expect(level(page)).toHaveText("mic taken");
+    await expect(level(page)).toHaveText("−10 dB", { timeout: 4000 });
+    // The talkback turns the page's one microphone to a voice's processing.
+    await page.evaluate(() => ((window as any).processed = (window as any).tracks[0]));
+    await lost();
     await tap(page);
-    await shows(page, "on");
     await expect(level(page)).toHaveText("−20 dB", SOON);
     expect(await tracks(page)).toEqual(["ended", "live"]);
+    // Its track ends.
+    await page.evaluate(() => (window as any).tracks[1].stop());
+    await lost();
+    await tap(page);
+    await expect(level(page)).toHaveText("−20 dB", SOON);
+    expect(await tracks(page)).toEqual(["ended", "ended", "live"]);
+    const why = await until(
+      async () => pageEvents(await hubEvents()).filter((e: any) => e.ev === "hall" && e.t >= since && e.mic === "taken"),
+      (events) => events.length === 3,
+      "the three losses in the recorder",
+    );
+    expect(why.map((e: any) => e.why)).toEqual(["muted", "processed", "ended"]);
   });
 
   for (const [name, state, word] of [
