@@ -9,7 +9,7 @@ pub(super) fn slots(slots: &[u32]) -> BTreeSet<u32> {
 
 pub(super) fn read(playing: i64, empty: Option<&[u32]>) -> Checked {
     Checked {
-        input: Ok(()),
+        input: Input::Same,
         playing: Some(playing),
         empty: empty.map(slots),
     }
@@ -276,10 +276,10 @@ fn a_track_that_cannot_record_is_refused_aloud_and_the_other_records() {
         (
             |t| {
                 let mut other = read(-2, None);
-                other.input = Err("its input differs".into());
+                other.input = Input::Failed("its input did not read".into());
                 drop(t.checked(Ok(vec![other, read(-2, None)])));
             },
-            "its input differs",
+            "its input did not read",
         ),
     ];
     for (spoil, want) in cases {
@@ -350,6 +350,108 @@ fn a_failed_check_refuses_every_track_with_its_words() {
     assert!(logged(&acts, "checked").unwrap().1);
     let acts = takes.transport(Some(true), 1000.0);
     assert!(why(&acts, "idle").contains("not read: instance offline"));
+}
+
+/// A read of a helper with another microphone than its vocal track.
+fn other(playing: i64) -> Checked {
+    Checked {
+        input: Input::Other("its input differs".into()),
+        playing: Some(playing),
+        empty: None,
+    }
+}
+
+/// The helpers whose input is asked to follow, act by act.
+fn follows(acts: &[Act]) -> Vec<Vec<usize>> {
+    acts.iter()
+        .filter_map(|act| match act {
+            Act::Follow { helpers } => Some(helpers.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn another_microphone_follows_and_the_song_waits_for_it() {
+    let mut takes = ready();
+    let acts = takes.checked(Ok(vec![read(-2, None), other(-2)]));
+    assert_eq!(follows(&acts), [vec![1]]);
+    let (fields, warn) = logged(&acts, "input").unwrap();
+    assert_eq!(
+        (&fields["tracks"], warn),
+        (
+            &json!([{"track": "Vox 2 REC take", "why": "its input differs", "waits": false}]),
+            false
+        )
+    );
+    assert_eq!(
+        takes.status("band").tracks[1].problem,
+        None,
+        "not known yet"
+    );
+    let acts = takes.transport(Some(true), 1000.0);
+    assert!(follows(&acts).is_empty(), "asked once");
+    assert_eq!(why(&acts, "idle"), "the helper tracks are not read yet");
+    // An answer of before the tracks moved says nothing.
+    let epoch = takes.epoch();
+    assert!(takes.followed(epoch + 1, &[1], &[Ok(())]).is_empty());
+    let acts = takes.followed(epoch, &[1], &[Ok(())]);
+    assert_eq!(
+        logged(&acts, "followed").unwrap(),
+        (
+            json!({"step": "followed", "tracks": ["Vox 2 REC take"], "refused": []}),
+            false
+        )
+    );
+    assert_eq!(fires(&acts), [(1, vec![(184, 0), (185, 0)])]);
+}
+
+#[test]
+fn a_microphone_that_does_not_follow_is_said_and_the_other_track_records() {
+    let mut takes = ready();
+    takes.checked(Ok(vec![other(-2), read(-2, None)]));
+    let acts = takes.followed(takes.epoch(), &[0], &[Err("busy".into())]);
+    let (fields, warn) = logged(&acts, "followed").unwrap();
+    assert!(warn);
+    assert_eq!(
+        fields["refused"],
+        json!([{"track": "Vox 1 REC take", "why": "busy"}])
+    );
+    let status = takes.status("band");
+    assert_eq!(status.tracks[0].problem.as_deref(), Some("busy"));
+    let acts = takes.transport(Some(true), 1000.0);
+    assert_eq!(fires(&acts), [(1, vec![(185, 0)])]);
+    // The next check asks again.
+    takes.transport(Some(false), 2000.0);
+    let acts = takes.checked(Ok(vec![other(-2), read(-2, None)]));
+    assert_eq!(follows(&acts), [vec![0]]);
+}
+
+#[test]
+fn a_running_take_keeps_its_microphone_until_it_is_over() {
+    let mut takes = playing();
+    assert_eq!(takes.vocal_input(0), [Act::Check { after_ms: 0 }]);
+    let acts = takes.checked(Ok(vec![other(0), read(0, None)]));
+    assert!(follows(&acts).is_empty());
+    let (fields, _) = logged(&acts, "input").unwrap();
+    assert_eq!(fields["tracks"][0]["waits"], true);
+    let acts = takes.transport(Some(false), 2000.0);
+    assert!(follows(&acts).is_empty(), "its stop is not proved yet");
+    let acts = takes.checked(Ok(vec![other(0), read(-2, None)]));
+    assert!(follows(&acts).is_empty(), "it still runs");
+    let acts = takes.checked(Ok(vec![other(-2), read(-2, None)]));
+    assert_eq!(follows(&acts), [vec![0]]);
+}
+
+#[test]
+fn a_vocal_tracks_other_input_is_compared_before_the_next_take() {
+    let mut takes = ready();
+    assert_eq!(takes.vocal_input(1), [Act::Check { after_ms: 0 }]);
+    let acts = takes.transport(Some(true), 1000.0);
+    assert_eq!(why(&acts, "idle"), "the helper tracks are not read yet");
+    let acts = takes.checked(Ok(vec![read(-2, None), read(-2, None)]));
+    assert_eq!(fires(&acts).len(), 1);
+    assert!(logged(&acts, "input").is_none(), "nothing differs");
 }
 
 #[test]

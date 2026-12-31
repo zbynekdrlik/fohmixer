@@ -38,8 +38,13 @@
 //!   rule makes each one's arm the switch's when the switch changes and when
 //!   its arm is first heard ([`Takes::arms`]), a take that runs first ends. A
 //!   change by hand after that stays, and is said.
+//! - **A helper track takes the microphone its vocal track has** (#374): one
+//!   that differs is set to it as soon as no take runs on the helper
+//!   ([`Takes::followed`]); a song that starts meanwhile waits for it. A
+//!   running take keeps the microphone it began with.
 //!
-//! The rule arms, fires, stops and names; it creates and deletes nothing.
+//! The rule arms, fires, stops, names and sets the helpers' inputs; it
+//! creates and deletes nothing.
 
 use std::collections::BTreeSet;
 
@@ -59,7 +64,7 @@ pub use song::{
     BACK_BEATS, FASTEST, JUMP_BEATS, LATE, LEAD_BEATS, OFF_BEATS, Song, jumped, song_at, songs_of,
 };
 pub use take::{DRIFTS, MEASURES, SPREAD_MAX, Seen, cause_of, spread};
-pub use track::{Checked, Shot, find_track, same_input};
+pub use track::{Checked, Input, Shot, find_track, same_input};
 
 use song::Line;
 use take::measure;
@@ -100,6 +105,9 @@ pub enum Act {
     /// Arm these helpers (their place in the list, their track's index), or
     /// disarm them ([`Takes::armed`]).
     Arm { on: bool, tracks: Vec<(usize, u32)> },
+    /// Give these helpers (their place in the list) their vocal track's
+    /// input ([`Takes::followed`]).
+    Follow { helpers: Vec<usize> },
     /// Name the clip in the slot.
     Name { track: u32, slot: u32, name: String },
     /// Stop Live: a fire started it.
@@ -387,6 +395,54 @@ impl Takes {
         acts
     }
 
+    /// A vocal track's input was heard: another one is compared before the
+    /// next take begins.
+    pub fn vocal_input(&mut self, helper: usize) -> Vec<Act> {
+        if let Some(helper) = self.helpers.get_mut(helper)
+            && helper.take.is_none()
+        {
+            helper.input = None;
+        }
+        vec![Act::Check { after_ms: 0 }]
+    }
+
+    /// The answer of an [`Act::Follow`] asked at `epoch`: for each of its
+    /// `helpers` whether its input is the vocal track's now, or why not.
+    pub fn followed(
+        &mut self,
+        epoch: u64,
+        helpers: &[usize],
+        answers: &[Result<(), String>],
+    ) -> Vec<Act> {
+        if epoch != self.epoch {
+            // The tracks moved: they are read again.
+            return Vec::new();
+        }
+        let mut done = Vec::new();
+        let mut refused = Vec::new();
+        for (i, answer) in helpers.iter().zip(answers) {
+            let Some(helper) = self.helpers.get_mut(*i) else {
+                continue;
+            };
+            helper.input = Some(match answer {
+                Ok(()) => {
+                    done.push(helper.name.clone());
+                    Input::Same
+                }
+                Err(why) => {
+                    refused.push(json!({"track": helper.name, "why": why}));
+                    Input::Failed(why.clone())
+                }
+            });
+        }
+        let mut acts = vec![Act::Log {
+            warn: !refused.is_empty(),
+            fields: json!({"step": "followed", "tracks": done, "refused": refused}),
+        }];
+        acts.extend(self.judge());
+        acts
+    }
+
     pub fn set_record_mode(&mut self, on: Option<bool>) -> Vec<Act> {
         self.record_mode = on;
         self.judge()
@@ -556,9 +612,26 @@ impl Takes {
         self.asked = self.asked.filter(|(no, _)| *no != run);
     }
 
-    /// What the state asks for now: takes of the song at the playhead
-    /// started, the running ones ended, or nothing.
+    /// What the state asks for now: the takes ([`Takes::decide`]), and the
+    /// input of a helper that is not the vocal track's.
     fn judge(&mut self) -> Vec<Act> {
+        let mut acts = self.decide();
+        let due = |(i, helper): (usize, &mut Helper)| helper.follows().then_some(i);
+        let helpers: Vec<usize> = self
+            .helpers
+            .iter_mut()
+            .enumerate()
+            .filter_map(due)
+            .collect();
+        if !helpers.is_empty() {
+            acts.push(Act::Follow { helpers });
+        }
+        acts
+    }
+
+    /// Takes of the song at the playhead started, the running ones ended, or
+    /// nothing.
+    fn decide(&mut self) -> Vec<Act> {
         let waits = self.settling || self.halting() || self.overtaken();
         let (Some(true), Some((pos, _)), false) = (self.playing, self.heard, waits) else {
             return Vec::new();
@@ -945,7 +1018,7 @@ impl Takes {
             Ok(read) => read,
             Err(why) => {
                 for helper in &mut self.helpers {
-                    helper.input = Some(Err(format!("not read: {why}")));
+                    helper.input = Some(Input::Failed(format!("not read: {why}")));
                 }
                 let mut acts = vec![warn(json!({"step": "checked", "error": why}))];
                 acts.extend(self.judge());
@@ -958,7 +1031,14 @@ impl Takes {
         // hub fired before it lost the connection. It would play back at the
         // next start, or record on without an end.
         let mut left = Vec::new();
+        // Another microphone than the vocal track's: set to it, or, with a
+        // take running (`waits`), after that.
+        let mut others = Vec::new();
         for (helper, read) in self.helpers.iter_mut().zip(read) {
+            if let Input::Other(why) = &read.input {
+                let waits = helper.take.is_some();
+                others.push(json!({"track": helper.name, "why": why, "waits": waits}));
+            }
             helper.input = Some(read.input);
             if let Some(empty) = read.empty {
                 let ours = helper.take.as_ref().map(|take| take.slot);
@@ -988,6 +1068,9 @@ impl Takes {
         if !stops.is_empty() {
             acts.push(Act::Stop { tracks: stops });
             acts.push(Act::Check { after_ms: CHECK_MS });
+        }
+        if !others.is_empty() {
+            acts.push(log(json!({"step": "input", "tracks": others})));
         }
         if !left.is_empty() {
             acts.push(warn(json!({"step": "left", "tracks": left,

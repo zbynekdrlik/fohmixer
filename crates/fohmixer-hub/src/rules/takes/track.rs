@@ -39,10 +39,20 @@ pub struct Shot {
     pub slot: u32,
 }
 
+/// A helper track's input against its vocal track's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Input {
+    Same,
+    /// It is another one: it is to follow (#374).
+    Other(String),
+    /// It cannot be compared, or did not follow.
+    Failed(String),
+}
+
 /// What a read of one helper track gave.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
-    pub input: Result<(), String>,
+    pub input: Input,
     /// Live's `playing_slot_index`: a slot, or below 0 for none.
     pub playing: Option<i64>,
     /// Its empty slots, when the read asked for them.
@@ -73,8 +83,9 @@ pub(super) struct Helper {
     /// row it failed.
     pub(super) asked: Option<bool>,
     pub(super) fails: u32,
-    /// Whether its input is the vocal track's; none until read.
-    pub(super) input: Option<Result<(), String>>,
+    /// Its input against the vocal track's; none until read, and while it
+    /// follows.
+    pub(super) input: Option<Input>,
     /// Its empty slots; none until read.
     pub(super) empty: Option<BTreeSet<u32>>,
     /// Whether the next check reads its slots.
@@ -93,8 +104,8 @@ impl Helper {
             return Ready::No(why.clone());
         }
         match (&self.arm, &self.input) {
-            (None, _) | (_, None) => Ready::Unknown,
-            (Some(Err(why)), _) | (_, Some(Err(why))) => Ready::No(why.clone()),
+            (None, _) | (_, None | Some(Input::Other(_))) => Ready::Unknown,
+            (Some(Err(why)), _) | (_, Some(Input::Failed(why))) => Ready::No(why.clone()),
             (Some(Ok(false)), _) if on && self.asked == Some(true) => Ready::Unknown,
             (Some(Ok(false)), _) if on => Ready::No("not armed".to_string()),
             _ => match &self.empty {
@@ -111,6 +122,17 @@ impl Helper {
             Ready::No(why) => Some(why),
             Ready::Yes | Ready::Unknown => None,
         }
+    }
+
+    /// Whether its input is to be made the vocal track's now: not while a
+    /// take runs on it, or may still.
+    pub(super) fn follows(&mut self) -> bool {
+        let other = matches!(self.input, Some(Input::Other(_)));
+        let due = other && self.take.is_none() && self.stops == 0;
+        if due {
+            self.input = None;
+        }
+        due
     }
 
     /// The arm Live is still to be asked for so that it is `on`; none when

@@ -190,12 +190,15 @@ class Script:
 
 
 def file_made(path):
-    """When the file ``path`` was made; None without a file. A recording does
-    not move the time of its file, neither while it runs nor at its end."""
+    """When the file ``path`` was made; None without a file: the earlier of
+    its two times. A recording's last write stands at its beginning or at its
+    end, as Windows wrote it (both were seen); a copy is made later than it
+    was written."""
     try:
-        return os.stat(path).st_mtime if path else None
+        stat = os.stat(path) if path else None
     except OSError:
         return None
+    return stat and min(stat.st_mtime, getattr(stat, "st_birthtime", stat.st_mtime))
 
 
 def _value(slot):

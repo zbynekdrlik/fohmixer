@@ -36,15 +36,16 @@ use crate::config::TakesCfg;
 use crate::eq::walk::{answered, get, refused};
 use crate::live::client::LiveHandle;
 use crate::live::subs::{Cached, ClientId};
-use crate::rules::takes::{Act, Checked, Shot, Takes, WATCH_MS, find_track, same_input, songs_of};
+use crate::rules::takes::{Act, Checked, Input, Shot, Takes, WATCH_MS, find_track, songs_of};
 
 #[path = "takes/wire.rs"]
 mod wire;
 
 pub(super) use wire::unquantized;
 use wire::{
-    arm_answers, arm_commands, empty_of, fire_answers, fire_commands, input_of, look_answers,
-    look_commands, pair_reads, slot_target, stop_command, track_target,
+    INPUT, arm_answers, arm_commands, empty_of, fire_answers, fire_commands, follow_answers,
+    follow_commands, input_against, look_answers, look_commands, pair_reads, slot_target,
+    stop_command, track_target,
 };
 
 /// The rule's own subscriber.
@@ -61,6 +62,8 @@ enum Part {
     Tempo,
     Switch,
     Arm(usize),
+    /// A pair's vocal track's input: which of its two boxes.
+    Input(usize, &'static str),
 }
 
 /// The takes' own messages: a wait that ended, or Live's answer.
@@ -95,6 +98,12 @@ pub enum TakesMsg {
     Armed {
         on: bool,
         tracks: Vec<(usize, u32)>,
+        epoch: u64,
+        outcome: Result<Vec<Value>, String>,
+    },
+    /// The answer of an input's change; `epoch` as an arm's.
+    Followed {
+        helpers: Vec<usize>,
         epoch: u64,
         outcome: Result<Vec<Value>, String>,
     },
@@ -136,20 +145,14 @@ async fn read_pair(live: &LiveHandle, pair: Pair) -> Result<Checked, String> {
     let (Some(helper), vocal, slots) = pair else {
         // Its missing track is the rule's to say.
         return Ok(Checked {
-            input: Ok(()),
+            input: Input::Same,
             playing: None,
             empty: None,
         });
     };
     let reads = pair_reads(helper, *vocal.as_ref().unwrap_or(&helper), slots);
     let first = call(live, reads).await?;
-    let input = vocal.and_then(|_| {
-        same_input(
-            input_of(first.get(..2).unwrap_or_default())?,
-            input_of(first.get(2..4).unwrap_or_default())
-                .map_err(|why| format!("the vocal track: {why}"))?,
-        )
-    });
+    let input = input_against(&first, vocal.map(drop));
     let mut empty = None;
     if slots {
         let list = first
@@ -194,6 +197,8 @@ fn step_words(fields: &Value) -> &'static str {
         Some("early_end") => "takes: a take ended while its song goes on",
         Some("ended") => "takes: the takes ended",
         Some("gone") => "takes: a recording helper track went",
+        Some("input") => "takes: a helper track has another input than its vocal track",
+        Some("followed") => "takes: the helper tracks' input follows the vocal track's",
         Some("left") => "takes: a clip from before ran on a helper track, stopped",
         Some("plays_back") => "takes: a take would play at the next start",
         Some("failed") => "takes: a command failed",
@@ -260,6 +265,12 @@ impl TakesIo {
         for (i, track) in self.helpers.iter().enumerate() {
             if let Some(track) = track {
                 wanted.push((track_target(*track), "arm", Part::Arm(i)));
+            }
+        }
+        for (i, track) in self.vocals.iter().enumerate() {
+            if let Ok(track) = track {
+                let boxes = INPUT.map(|of| (track_target(*track), of, Part::Input(i, of)));
+                wanted.extend(boxes);
             }
         }
         wanted
@@ -531,6 +542,7 @@ impl Router {
             }
             Part::Switch => io.rule.set_switch(flag()),
             Part::Arm(helper) => io.rule.set_arm(helper, flag()),
+            Part::Input(helper, _) => io.rule.vocal_input(helper),
         };
         self.takes_do(acts);
     }
@@ -612,6 +624,7 @@ impl Router {
                         }
                     });
                 }
+                Act::Follow { helpers } => self.takes_inputs(helpers),
                 Act::Name { track, slot, name } => {
                     let target = format!("{} clip", slot_target(track, slot));
                     let epoch = self.takes.as_ref().map_or(0, |io| io.rule.epoch());
@@ -620,6 +633,27 @@ impl Router {
                 Act::Log { fields, warn } => self.takes_record(fields, warn),
             }
         }
+    }
+
+    /// Gives these helpers their vocal track's input.
+    fn takes_inputs(&self, helpers: Vec<usize>) {
+        let Some(io) = &self.takes else { return };
+        let of = |i: usize| {
+            Some((
+                i,
+                ((*io.helpers.get(i)?)?, *io.vocals.get(i)?.as_ref().ok()?),
+            ))
+        };
+        let (helpers, tracks): (Vec<usize>, Vec<(u32, u32)>) =
+            helpers.into_iter().filter_map(of).unzip();
+        let epoch = io.rule.epoch();
+        self.takes_call(follow_commands(&tracks), move |_, outcome| {
+            TakesMsg::Followed {
+                helpers,
+                epoch,
+                outcome,
+            }
+        });
     }
 
     fn takes_name(&self, target: String, name: String, epoch: u64, tries: u32) {
@@ -785,6 +819,17 @@ impl Router {
                     Err(why) => vec![Err(why); tracks.len()],
                 };
                 io.rule.armed(on, epoch, &tracks, &answers)
+            }
+            TakesMsg::Followed {
+                helpers,
+                epoch,
+                outcome,
+            } => {
+                let answers = match outcome {
+                    Ok(slots) => follow_answers(helpers.len(), &slots),
+                    Err(why) => vec![Err(why); helpers.len()],
+                };
+                io.rule.followed(epoch, &helpers, &answers)
             }
             TakesMsg::Named {
                 target,
