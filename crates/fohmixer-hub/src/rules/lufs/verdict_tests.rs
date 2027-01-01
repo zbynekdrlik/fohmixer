@@ -26,7 +26,7 @@ fn verdict(judge: &Judge) -> Verdict {
 }
 
 #[test]
-fn a_track_passes_its_input_monitored_in_or_auto_and_armed() {
+fn a_track_passes_its_input_open_and_monitored_in_or_auto_and_armed() {
     use Monitoring::{Auto, In, Off};
     for (state, arm, yes) in [
         (Some(In), None, true),
@@ -37,7 +37,9 @@ fn a_track_passes_its_input_monitored_in_or_auto_and_armed() {
         (Some(Off), Some(true), false),
         (None, Some(true), false),
     ] {
-        assert_eq!(passes(state, arm), yes, "{state:?} {arm:?}");
+        assert_eq!(passes(state, arm, Some(false)), yes, "{state:?} {arm:?}");
+        assert!(!passes(state, arm, Some(true)), "muted: {state:?} {arm:?}");
+        assert!(!passes(state, arm, None), "not said: {state:?} {arm:?}");
     }
     let of: Vec<_> = (-1..=3).map(Monitoring::of).collect();
     assert_eq!(of, [None, Some(In), Some(Auto), Some(Off), None]);

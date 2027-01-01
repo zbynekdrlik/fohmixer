@@ -564,6 +564,23 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
         self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.5), (112.5, 116.5)], []))
 
+    def test_a_rehearsals_clip_gives_way_to_every_take_of_the_event(self):
+        # Sung with another microphone first, then again in the rehearsal's
+        # slot: for the clip the log has the time of that second take.
+        def sung(beats, ran, helper):
+            take = self.record(0, 100.0, beats, helper)
+            self.of(take, "Vox 1")
+            key = (helper.name, 0, "001 One", 100.0)
+            self.ends[key] = self.ends[key]._replace(ran=(ran, ran + 9_000))
+
+        sung(16.5, TEN, self.helper)
+        self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+        sung(14.5, TEN + 3_600_000, self.helper_2)
+        sung(12.5, TEN + 3_660_000, self.helper)
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        placed = [(100.0, 112.5), (112.5, 114.5), (114.5, 116.5)]
+        self.assertEqual((self.spans(), self.filled(self.helper_2)), (placed, []))
+
     def test_a_take_of_two_open_vocal_tracks_stays_unless_nobody_sang(self):
         take = self.record(0, 100.0, 16.5)
         self.of(take, "Vox 1", "Vox 2")

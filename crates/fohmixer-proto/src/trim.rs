@@ -254,6 +254,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_microphone_is_told_by_the_sound_cards_number_alone() {
+        assert_eq!(card_channel("6 Hand mic").as_deref(), Some("6"));
+        assert_eq!(card_channel("6 Renamed").as_deref(), Some("6"));
+        assert_eq!(card_channel("17").as_deref(), Some("17"));
+        assert_eq!(card_channel(""), None);
+    }
+
+    #[test]
     fn the_scale_is_the_one_checked_on_the_saved_set() {
         // Four values read from the set and what Live shows for them.
         for (value, tenths) in [

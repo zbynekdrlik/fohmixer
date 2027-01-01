@@ -61,6 +61,12 @@ fn sung(day: i64, level: i16, trim: Option<i16>) -> MicLine {
     }
 }
 
+/// `line`, sung into the microphone `input`.
+fn into(mut line: MicLine, input: &str) -> MicLine {
+    line.input = Some(input.into());
+    line
+}
+
 fn change(ms: i64, old: i16, new: i16) -> TrimChange {
     TrimChange {
         ms,
@@ -268,10 +274,6 @@ fn the_suggestion_is_the_mean_of_the_last_three_services_in_whole_db() {
 fn only_services_sung_into_the_same_microphone_count() {
     // 31.12.: the singer got another microphone; the three before it were
     // sung into the old one.
-    let into = |mut line: MicLine, input: &str| {
-        line.input = Some(input.into());
-        line
-    };
     let mut days = three();
     let old: Vec<_> = days.lines.drain(..).map(|l| into(l, "4")).collect();
     days.lines = vec![into(sung(TODAY - 1, -250, Some(-40)), "6")];
@@ -280,10 +282,12 @@ fn only_services_sung_into_the_same_microphone_count() {
     item.input = Some("6".into());
     let s = suggested(&item, &days).unwrap();
     assert_eq!((s.tenths, s.turn, s.services), (-40, false, 1));
+    assert!(!s.skipped, "the last one is the last one");
     // The old one back: its last three, the newest day left out.
     item.input = Some("4".into());
     let s = suggested(&item, &days).unwrap();
     assert_eq!((s.tenths, s.turn, s.services), (0, true, 3));
+    assert!(s.skipped);
     item.input = Some("8".into());
     assert_eq!(suggested(&item, &days), None, "never sung into");
     // A day from before the hub kept the microphone counts, and so does
@@ -293,6 +297,92 @@ fn only_services_sung_into_the_same_microphone_count() {
     assert_eq!(suggested(&item, &days).unwrap().services, 2);
     item.input = None;
     assert_eq!(suggested(&item, &days).unwrap().services, 3);
+}
+
+#[test]
+fn a_service_that_ended_with_a_spare_counts_for_both_microphones() {
+    let part = |from: i64, secs: u32, level: i16, trim: i16, input: &str| Part {
+        first: from,
+        last: from + i64::from(secs) * 1000,
+        secs,
+        level,
+        off: (secs >= 120).then(|| (f64::from(-250 - level) / 10.0).round() as i8),
+        trim: Some(trim),
+        input: Some(input.into()),
+        songs: Vec::new(),
+    };
+    let day = TODAY - 1;
+    let from = day * DAY + 10 * HOUR;
+    let mut line = into(sung(day, -250, Some(0)), "9");
+    line.parts = vec![
+        part(from, 1200, -350, 0, "4"),
+        part(from, 900, -310, -20, "4"),
+        // Too short for a verdict.
+        part(from, 60, -450, 0, "4"),
+        part(from, 300, -250, 0, "9"),
+    ];
+    let days = TrimDays {
+        lines: vec![line],
+        changes: Vec::new(),
+    };
+    let mut item = mic(0);
+    let asks = |item: &TrimItem| suggested(item, &days).map(|s| (s.tenths, s.skipped));
+    item.input = Some("9".into());
+    assert_eq!(asks(&item), Some((0, false)));
+    // 6 dB under the target with its trim at -2.
+    item.input = Some("4".into());
+    assert_eq!(asks(&item), Some((40, false)));
+    item.input = Some("6".into());
+    assert_eq!(asks(&item), None);
+}
+
+#[test]
+fn a_part_from_before_a_turned_trim_is_taken_back_from_its_own_end() {
+    let day = TODAY - 1;
+    let from = day * DAY + 10 * HOUR;
+    let mut line = into(sung(day, -250, Some(0)), "9");
+    line.parts = vec![Part {
+        first: from,
+        last: from + 1000,
+        secs: 600,
+        level: -290,
+        off: Some(4),
+        trim: None,
+        input: Some("4".into()),
+        songs: Vec::new(),
+    }];
+    let mut days = TrimDays {
+        lines: vec![line],
+        changes: vec![change(from + 2000, -30, 0)],
+    };
+    let mut item = mic(0);
+    item.input = Some("4".into());
+    // Sung at -3, 4 dB missing.
+    assert_eq!(suggested(&item, &days).unwrap().tenths, 10);
+    days.changes.clear();
+    assert_eq!(suggested(&item, &days).unwrap().tenths, 40);
+}
+
+#[test]
+fn a_row_of_services_is_one_microphones() {
+    let mut days = three();
+    days.lines[1] = into(days.lines[1].clone(), "6");
+    days.lines[0] = into(days.lines[0].clone(), "4");
+    days.lines[2] = into(days.lines[2].clone(), "4");
+    let mut item = mic(-40);
+    let note = |item: &TrimItem| verdict(Some(item), &days, None, TODAY).note;
+    assert_eq!(
+        note(&item),
+        "23 min sung \u{b7} low at 2 services in a row",
+        "the last one's"
+    );
+    // The running one: into the microphone of one of them.
+    item.off = Some(4);
+    item.minutes = 23;
+    item.input = Some("6".into());
+    assert_eq!(note(&item), "23 min sung \u{b7} low at 2 services in a row");
+    item.input = Some("8".into());
+    assert_eq!(note(&item), "23 min sung");
 }
 
 #[test]
@@ -370,6 +460,7 @@ fn beside_another_trim_the_suggestion_only_names_its_own() {
         tenths: 40,
         turn: true,
         services: 3,
+        skipped: false,
     });
     let said = |at| suggestion_for(&trims, at, hint);
     let other = ("\u{2014}".to_string(), "made for Trim IN c".to_string());
@@ -653,6 +744,7 @@ fn the_warning_opens_on_the_old_value_the_suggestion_or_the_trim() {
             tenths,
             turn,
             services: 3,
+            skipped: false,
         })
     };
     let mut trims = vec![
@@ -757,22 +849,26 @@ fn a_lines_strong_words_stand_between_stars() {
 
 #[test]
 fn the_suggestions_source_is_named() {
-    let of = |turn: bool, services: usize| {
+    let of = |turn: bool, services: usize, skipped: bool| {
         source_text(Some(Suggested {
             tenths: 0,
             turn,
             services,
+            skipped,
         }))
     };
-    assert_eq!(of(true, 3), "from the last 3 services");
-    assert_eq!(of(true, 1), "from the last service");
-    assert_eq!(of(false, 3), "the level fits");
-    assert_eq!(source_text(None), "no service yet");
+    assert_eq!(of(true, 3, false), "from the last 3 services");
+    assert_eq!(of(true, 1, false), "from the last service");
+    assert_eq!(of(true, 3, true), "from the last 3 services with this mic");
+    assert_eq!(of(true, 1, true), "from the last service with this mic");
+    assert_eq!(of(false, 3, true), "the level fits");
+    assert_eq!(source_text(None), "no service with this mic yet");
     let text = |turn: bool| {
         suggestion_text(Some(Suggested {
             tenths: 0,
             turn,
             services: 3,
+            skipped: false,
         }))
     };
     assert_eq!(
