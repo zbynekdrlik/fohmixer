@@ -7,7 +7,8 @@
 //!
 //! - Its calls run on the window worker's thread, made per-monitor aware
 //!   ([`Backend::start`]): every coordinate is a physical pixel.
-//! - **Editors:** Live's top-level `Vst3PlugWindow`s ([`EDITOR_CLASS`]).
+//! - **Editors:** the top-level windows that Live gives a plug-in, and that
+//!   the host of a mixer that is no Live does (#385; [`EDITOR_CLASSES`]).
 //! - **Take:** `SetWindowPos(HWND_TOPMOST)` without a move or a size,
 //!   posted (`SWP_ASYNCWINDOWPOS`: the window is Live's, and a z-order
 //!   change of another thread's window would otherwise wait for Live's busy
@@ -97,8 +98,9 @@ use super::wgc::Wgc;
 use super::wgc_display::Display;
 use super::{Backend, Phase, Pixels, Rect, Taken, WindowId};
 
-/// The class of Live's top-level plug-in editor windows.
-pub const EDITOR_CLASS: &str = "Vst3PlugWindow";
+/// The classes of the top-level windows of plug-ins: Live's, and that of the
+/// shared host in which a mixer runs them.
+pub const EDITOR_CLASSES: [&str; 2] = ["Vst3PlugWindow", "PlughostEditorWindow"];
 /// The class of Pro-Q's own child window: the picture.
 pub const PICTURE_CLASS: &str = "FF_UIWindow";
 /// Why the hub's take refuses a window (a reason its page reads).
@@ -479,7 +481,7 @@ impl Backend for Win {
     fn editors(&mut self) -> Result<Vec<WindowId>, String> {
         Ok(top_windows()?
             .into_iter()
-            .filter(|w| visible(*w) && class_of(*w) == EDITOR_CLASS)
+            .filter(|w| visible(*w) && EDITOR_CLASSES.contains(&&*class_of(*w)))
             .map(id_of)
             .collect())
     }

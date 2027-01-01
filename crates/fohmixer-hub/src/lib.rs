@@ -703,8 +703,13 @@ impl Hub {
                 let events = live_events(router_tx.clone(), None);
                 let key = read_token(&automation::mixer_key(&instance.name));
                 let key = key.as_ref().map(automation::AutomationToken::text);
-                let (handle, task) =
-                    mixer::start(&instance.name, address, key, (&book, &taps), events);
+                let windows = config::is_here(address).then(remote_http).transpose()?;
+                let has = mixer::Has {
+                    book: Arc::clone(&book),
+                    taps: Arc::clone(&taps),
+                    windows: windows.map(|http| mixer::window::Windows::new(http, address)),
+                };
+                let (handle, task) = mixer::start(&instance.name, address, key, has, events);
                 live.insert(instance.name.clone(), handle);
                 tasks.extend(task);
                 continue;

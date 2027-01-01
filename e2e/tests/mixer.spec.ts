@@ -125,11 +125,11 @@ test.describe("A mixer that is no Live (#379)", () => {
     await expect(page.getByTestId("stream-lufs")).toHaveAttribute("data-l", "in");
   });
 
-  test("a strip's own page shows what the mixer has: a pan where there is one, and no plug-in", async ({ page }) => {
+  test("a strip's own page shows what the mixer has: a pan where there is one, and a Pro-Q 4 where there is one", async ({ page }) => {
     const first = await openDetail(page, "strip:hand-1", "mbc");
     await expect(first.getByTestId("pan")).toHaveAttribute("data-binding", "ready", { timeout: UP });
     await expect(first.getByTestId("pan-display")).toHaveText("C");
-    await expect(first.getByTestId("eq-note")).toHaveText("No Pro-Q 4 on this track.", { timeout: UP });
+    await expect(first.getByTestId("eq-card")).toHaveCount(1, { timeout: UP });
     await expect(first.locator('[data-binding="unresolved"]')).toHaveCount(0);
     await first.getByTestId("detail-exit").click();
 
@@ -137,8 +137,25 @@ test.describe("A mixer that is no Live (#379)", () => {
     const second = await openDetail(page, "strip:hand-2", "mbc");
     await expect(second.getByTestId("fader")).toHaveAttribute("data-binding", "ready", { timeout: UP });
     await expect(second.getByTestId("pan")).toBeHidden({ timeout: UP });
+    await expect(second.getByTestId("eq-note")).toHaveText("No Pro-Q 4 on this track.", { timeout: UP });
     await expect(second.locator('[data-binding="unresolved"]')).toHaveCount(0);
     await second.getByTestId("detail-exit").click();
+  });
+
+  test("a Pro-Q 4 of the mixer opens on the page, and its window is closed there with the page's exit", async ({ page }) => {
+    const window = async () => (await fetch(`${HARNESS}/mixer/window`)).json();
+    expect(await window()).toBeNull();
+    const detail = await openDetail(page, "strip:hand-1", "mbc");
+    await detail.getByTestId("eq-card").getByTestId("eq-open").click();
+    const screen = page.getByTestId("eq-screen");
+    await expect(screen).toHaveAttribute("data-state", "open", { timeout: UP });
+    expect(await window()).toEqual({ strip: "strip:hand-1", device: "d2" });
+    // Its picture comes.
+    const canvas = screen.getByTestId("eq-canvas");
+    await expect.poll(async () => Number(await canvas.getAttribute("data-frames")), { timeout: UP }).toBeGreaterThan(2);
+    await screen.getByTestId("eq-exit").click();
+    await expect.poll(window, { timeout: UP }).toBeNull();
+    await detail.getByTestId("detail-exit").click();
   });
 
   test("a strip is heard in the page, and one that gives no sound says so", async ({ page }) => {

@@ -241,6 +241,8 @@ straight from it in the link's place, with its key and its strips' tags
     POST /mixer/stop                     the mixer stopped, left stopped
     POST /mixer/start                    the mixer started again, as it was first
     GET  /mixer                          how its strips stand, by their ids
+    GET  /mixer/window                   the plug-in whose window is open there
+                                         ({"strip", "device"}), or null (#385)
     POST /mixer/strip {"id": I, "to": {...}}
                                          a strip moved at the mixer's own page:
                                          ``{"fader": dB}`` or ``{"mute": bool}``
@@ -1114,7 +1116,14 @@ class Mixer:
 
     def strips(self):
         """How its strips stand, by their ids."""
-        with urllib.request.urlopen(f"{self.url}/strips", timeout=ANSWER_S) as answer:
+        return self.get("/strips")
+
+    def window(self):
+        """The plug-in whose window is open there (#385), or none."""
+        return self.get("/window")
+
+    def get(self, path):
+        with urllib.request.urlopen(f"{self.url}{path}", timeout=ANSWER_S) as answer:
             return json.load(answer)
 
     def change(self, strip, to):
@@ -1544,6 +1553,9 @@ class Harness:
         if method == "GET" and parts == ["mixer"]:
             mixer = self.mixer
             return (200, mixer.strips()) if mixer else (404, {"error": "no --mixer"})
+        if method == "GET" and parts == ["mixer", "window"]:
+            mixer = self.mixer
+            return (200, mixer.window()) if mixer else (404, {"error": "no --mixer"})
         if method != "POST":
             return 405, {"error": f"{method} {path}"}
         if len(parts) == 3 and parts[0] == "host" and parts[1] in self.hosts:

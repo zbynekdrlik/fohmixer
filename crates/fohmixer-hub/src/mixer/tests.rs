@@ -79,7 +79,12 @@ fn hub(address: SocketAddr) -> Hub {
     });
     let address = format!("http://{address}");
     let (taps, _) = Taps::new(["mbc".to_string()]);
-    let (live, task) = spawn("mbc", &address, KEY, (Arc::default(), taps), events).unwrap();
+    let has = Has {
+        book: Arc::default(),
+        taps,
+        windows: None,
+    };
+    let (live, task) = spawn("mbc", &address, KEY, has, events).unwrap();
     Hub { live, told, task }
 }
 
@@ -484,6 +489,7 @@ fn fed_for(taps: Arc<Taps>) -> Fed {
         not_playing: None,
         peaks_until: None,
         going,
+        windows: None,
     };
     let mut state = State {
         strips: strips(),
@@ -621,8 +627,12 @@ async fn its_task_ends_with_the_last_handle() {
 #[tokio::test]
 async fn an_address_that_is_none_is_refused() {
     let events: Events = Arc::new(|_: &str, _| {});
-    let both = (Arc::default(), Taps::none());
-    assert!(spawn("mbc", "nowhere", KEY, both, events).is_err());
+    let has = Has {
+        book: Arc::default(),
+        taps: Taps::none(),
+        windows: None,
+    };
+    assert!(spawn("mbc", "nowhere", KEY, has, events).is_err());
 }
 
 #[test]

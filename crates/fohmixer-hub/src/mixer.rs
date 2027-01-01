@@ -17,12 +17,15 @@
 //! - **Its peaks count for a second** ([`QUIET`]): with none after them, or
 //!   with their connection gone, its meters fall, and never stand still as
 //!   if that were the sound now.
+//! - **The window of a plug-in** (#385) is opened and closed beside the
+//!   writes ([`window`]).
 //! - **The sound of a strip** (#385) is asked for as long as somebody listens
 //!   to it ([`sound`]).
 
 pub mod book;
 pub mod sound;
 pub mod table;
+pub mod window;
 pub mod words;
 
 use std::sync::Arc;
@@ -45,6 +48,7 @@ use crate::rules::lufs::post_fader;
 use book::Book;
 use sound::Sounds;
 use table::Table;
+use window::{Ask, Wanted, Windows};
 use words::Word;
 
 /// What the mixer's log calls the hub.
@@ -145,6 +149,9 @@ pub struct Answers {
     /// The writes, and the slot each one's answer stands in.
     pub writes: Vec<Write>,
     at: Vec<usize>,
+    /// The window of a plug-in it wants open or closed: a request of its
+    /// own, and its slot is the one in `at`.
+    window: Option<Wanted>,
     /// What is read behind a write, and its slot: a Live does one after the
     /// other, so it is what the write has made of it.
     behind: Vec<(usize, Word)>,
@@ -172,6 +179,7 @@ impl Answers {
             slots: Vec::new(),
             writes: Vec::new(),
             at: Vec::new(),
+            window: None,
             behind: Vec::new(),
         };
         for command in commands {
@@ -185,6 +193,11 @@ impl Answers {
                 Ok(Said::Write(writes)) => {
                     out.at.extend(writes.iter().map(|_| out.slots.len()));
                     out.writes.extend(writes);
+                    done(Value::Null)
+                }
+                Ok(Said::Window(wanted)) => {
+                    out.at.push(out.slots.len());
+                    out.window = Some(wanted);
                     done(Value::Null)
                 }
                 Err(why) => refused(&why),
@@ -221,19 +234,31 @@ enum Said {
     Read(Word),
     /// One command may need several, or none.
     Write(Vec<Write>),
+    Window(Wanted),
 }
 
 /// What a command of the hub gets at a mixer.
 fn answer(table: &mut Table, command: &Value) -> Result<Said, String> {
     let name = command.get("name").and_then(Value::as_str).unwrap_or("");
     let prop = command["args"]["prop"].as_str().unwrap_or("");
+    let object = command["target"]["$ref"].as_str().unwrap_or("");
     if name == "remove_listener" {
-        let object = command["target"]["$ref"].as_str().unwrap_or("");
         table.unlisten(&format!("{object}.{prop}"));
         return Ok(Said::Data(Value::Null));
     }
+    if name == "set_prop"
+        && table.has_windows()
+        && let Some(wanted) = Wanted::of(object, prop, &command["args"]["value"])
+    {
+        return Ok(Said::Window(wanted));
+    }
     let target = command["target"].as_str().unwrap_or("");
     let not_here = || format!("a mixer has no {name} {prop} of {target}");
+    if name == "get_prop"
+        && let Some(data) = window::read(table.state(), target, prop)
+    {
+        return Ok(Said::Data(data));
+    }
     let word = Word::parse(target, prop).ok_or_else(not_here)?;
     match name {
         "add_listener" => table.listen(word).map(Said::Data),
@@ -261,6 +286,15 @@ struct Written {
     came: Result<Vec<(usize, String)>, String>,
 }
 
+/// What a mixer's task has of the hub: where its strips stand, who listens
+/// to them, and the way to its plug-ins' windows (none: it is on another
+/// computer).
+pub struct Has {
+    pub book: Arc<Book>,
+    pub taps: Arc<Taps>,
+    pub windows: Option<Windows>,
+}
+
 /// Starts to follow the mixer at `address`, as the instance `name`. The task
 /// ends when every handle is dropped.
 ///
@@ -271,14 +305,25 @@ pub fn spawn(
     name: &str,
     address: &str,
     key: &str,
-    (book, taps): (Arc<Book>, Arc<Taps>),
+    has: Has,
     events: Events,
 ) -> Result<(LiveHandle, JoinHandle<()>), BadAddress> {
     let (surface, live) = Surface::open(address, key, WHO)?;
     let (handle, requests, shared) = LiveHandle::without_script(name);
     let (going, writes) = mpsc::unbounded_channel();
     let (to, written) = mpsc::unbounded_channel();
-    tokio::spawn(write(surface.clone(), writes, to));
+    tokio::spawn(write(surface.clone(), writes, to.clone()));
+    let Has {
+        book,
+        taps,
+        windows,
+    } = has;
+    let table = Table::with_windows(windows.is_some());
+    let windows = windows.map(|windows| {
+        let (asks, asked) = mpsc::unbounded_channel();
+        tokio::spawn(windows.attend(asked, to));
+        asks
+    });
     let seen = surface.seen();
     let wish = Box::new(move |sound| {
         surface.wish(Wishes {
@@ -297,7 +342,8 @@ pub fn spawn(
         events,
         shared,
         book,
-        table: Table::default(),
+        table,
+        windows,
         found: None,
         not_playing: None,
         peaks_until: None,
@@ -314,18 +360,12 @@ pub fn start(
     name: &str,
     address: &str,
     key: Option<&str>,
-    (book, taps): (&Arc<Book>, &Arc<Taps>),
+    has: Has,
     events: Events,
 ) -> (LiveHandle, Option<JoinHandle<()>>) {
     let why = match key {
         None => format!("this hub has no key for it: `fohmixer-hub mixer set-key {name}`"),
-        Some(key) => match spawn(
-            name,
-            address,
-            key,
-            (Arc::clone(book), Arc::clone(taps)),
-            events,
-        ) {
+        Some(key) => match spawn(name, address, key, has, events) {
             Ok((handle, task)) => return (handle, Some(task)),
             Err(why) => why.to_string(),
         },
@@ -387,6 +427,7 @@ struct Follower {
     /// Until when the peaks heard last count; none: none do.
     peaks_until: Option<Instant>,
     going: mpsc::UnboundedSender<Going>,
+    windows: Option<mpsc::UnboundedSender<Ask>>,
 }
 
 /// Waits until `at`, without one for ever.
@@ -570,8 +611,14 @@ impl Follower {
         if self.found.is_none() {
             return;
         }
-        let answers = Answers::of(&mut self.table, &request.commands);
-        if answers.writes.is_empty() {
+        let mut answers = Answers::of(&mut self.table, &request.commands);
+        if let (Some(wanted), Some(windows)) = (answers.window.take(), &self.windows) {
+            let _ = windows.send(Ask {
+                request,
+                answers,
+                wanted,
+            });
+        } else if answers.writes.is_empty() {
             self.reply(request, answers.slots);
         } else {
             let list = self.table.state().mixer.set_up.version;

@@ -20,8 +20,8 @@ pub enum Part {
     Left,
     Right,
     Loudest,
-    /// The names of its devices. They have no path: what looks for one to
-    /// open it finds none here.
+    /// Its devices: their names, and how to open one where its window is on
+    /// this computer ([`super::window`]).
     Devices,
     /// The switch of dfb's module.
     Dfb,

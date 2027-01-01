@@ -1,7 +1,10 @@
 //! What a person does at the mixer's own page, for a test to do: read how its
-//! strips stand, move one, and switch its sound off and on.
+//! strips stand, move one, and switch its sound off and on. And the windows of
+//! its plug-ins, as master-mixer opens them: no window comes, a test reads
+//! which one is open.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -25,13 +28,55 @@ struct Stands {
 
 /// `GET /strips`, and `POST /strips/<id>` with `{"fader": -12.0}`,
 /// `{"mute": true}` or `{"devices": {"Gate": false}}`; `POST /plays` with `{"because": "no sound card"}`, or
-/// with null: it plays again.
+/// with null: it plays again. `POST /api/window/open`, `keep` and `close`
+/// with the [`Which`], and `GET /window`: the one that is open, or null.
 pub(crate) fn router(desk: Desk) -> Router {
+    let windows = Router::new()
+        .route("/api/window/{what}", post(window))
+        .route("/window", get(opened))
+        .with_state(Opened::default());
     Router::new()
         .route("/strips", get(strips))
         .route("/strips/{id}", post(change))
         .route("/plays", post(plays))
         .with_state(desk)
+        .merge(windows)
+}
+
+/// A plug-in of a strip.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Which {
+    strip: String,
+    device: String,
+}
+
+/// The one whose window is open.
+type Opened = Arc<Mutex<Option<Which>>>;
+
+async fn opened(State(opened): State<Opened>) -> Json<Option<Which>> {
+    Json(
+        opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone(),
+    )
+}
+
+async fn window(
+    State(opened): State<Opened>,
+    Path(what): Path<String>,
+    Json(which): Json<Which>,
+) -> StatusCode {
+    let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
+    let is_open = opened.as_ref() == Some(&which);
+    match &*what {
+        "open" => *opened = Some(which),
+        "keep" if !is_open => return StatusCode::GONE,
+        "close" if is_open => *opened = None,
+        "keep" | "close" => {}
+        _ => return StatusCode::NOT_FOUND,
+    }
+    StatusCode::OK
 }
 
 /// Why it does not play; none: it plays.

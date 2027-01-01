@@ -1222,18 +1222,23 @@ pub fn url_allowed(url: &str) -> bool {
     let Ok(uri) = url.parse::<axum::http::Uri>() else {
         return false;
     };
-    let host = uri.host().unwrap_or("");
     match uri.scheme_str() {
         Some("https") => true,
-        Some("http") => {
-            let bare = host.trim_start_matches('[').trim_end_matches(']');
-            host.eq_ignore_ascii_case("localhost")
-                || bare
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback())
-        }
+        Some("http") => is_here(url),
         _ => false,
     }
+}
+
+/// Whether the host of a URL is this computer: `localhost` or a loopback
+/// address.
+pub fn is_here(url: &str) -> bool {
+    let uri = url.parse::<axum::http::Uri>().ok();
+    let host = uri.as_ref().and_then(|uri| uri.host()).unwrap_or("");
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Whether `url` is AbleSet's web app on this PC (#90): `http://`, a

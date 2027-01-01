@@ -18,6 +18,7 @@ use fohmixer_proto::volume::{value2db, volume_at};
 use serde_json::{Value as Json, json};
 use wstack_mixer::{Level, Now, Range, State, Strip, Value, What, Write};
 
+use super::window;
 use super::words::{Part, Word};
 use crate::live::LiveValue;
 
@@ -110,9 +111,23 @@ pub struct Table {
     listened: BTreeMap<String, (Word, Told)>,
     /// What was asked for of a strip that is there and not known.
     missing: BTreeSet<Word>,
+    /// Its plug-ins' windows open on this computer, so its devices are told
+    /// as what has one.
+    windows: bool,
 }
 
 impl Table {
+    pub fn with_windows(windows: bool) -> Self {
+        Self {
+            windows,
+            ..Self::default()
+        }
+    }
+
+    pub fn has_windows(&self) -> bool {
+        self.windows
+    }
+
     /// The mixer's state now.
     pub fn see(&mut self, state: Arc<State>) {
         self.state = state;
@@ -200,6 +215,7 @@ impl Table {
             // One channel is heard on both sides.
             Part::Right => meter(peaks.get(1).or(peaks.first())),
             Part::Loudest => meter(peaks.iter().max_by(|a, b| a.total_cmp(b))),
+            Part::Devices if self.windows => Told::plain(window::list(id, &strip.devices)),
             Part::Devices => {
                 let names = strip.devices.iter().map(|d| json!({"name": d.name}));
                 Told::plain(names.collect::<Vec<_>>())
