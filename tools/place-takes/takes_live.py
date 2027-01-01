@@ -104,25 +104,25 @@ class Script:
     def tracks(self):
         return self._do(_get(SONG, "tracks"))
 
-    def takes(self, helper):
-        """The clips in the slots of the track ``helper``."""
+    def takes(self, helper, name):
+        """The clips in the slots of the track ``helper``, called ``name``."""
         slots = self._do(_get(_target(helper), "clip_slots"))
         filled = self._values([_get(_target(slot), "has_clip") for slot in slots])
         found = [(i, _target(slot)) for i, slot in enumerate(slots) if filled[i]]
         clips = self._values([_get(slot, "clip") for _, slot in found])
         return [
-            self.take(i, slot, _target(clip))
+            self.take(name, i, slot, _target(clip))
             for (i, slot), clip in zip(found, clips, strict=True)
             if clip is not None
         ]
 
-    def take(self, index, slot, clip):
+    def take(self, helper, index, slot, clip):
         """The take ``clip`` in the slot, read now."""
         name, audio, recording = self._values(
             [_get(clip, prop) for prop in ("name", "is_audio_clip", "is_recording")]
         )
         if not audio:
-            return Take(index, slot, clip, name, False, recording)
+            return Take(helper, index, slot, clip, name, False, recording)
         props = ("warping", "looping", "start_marker", "end_marker", "loop_end", "file_path")
         warping, looping, start, marker, end, file = self._values(
             [_get(clip, prop) for prop in props]
@@ -131,6 +131,7 @@ class Script:
         # with one it is the loop's, and the marker says how much is recorded.
         end = marker if looping else end
         return Take(
+            helper,
             index,
             slot,
             clip,

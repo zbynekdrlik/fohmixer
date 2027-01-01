@@ -5,7 +5,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::super::RouterIo;
 use super::super::tests::records;
-use super::wire::{SHOT, input_of, input_reads, one_time};
+use super::wire::{SHOT, one_time};
 use super::*;
 use crate::config::TakesPair;
 use crate::live::client::{Asked, LiveError, Script, scripted};
@@ -228,68 +228,6 @@ fn the_commands_are_lives_own_calls_without_quantization() {
         reads[3],
         get("live_set tracks 1 input_routing_channel", "display_name")
     );
-}
-
-#[test]
-fn an_input_is_read_against_the_vocal_tracks() {
-    let slots = |helper: Value, vocal: Value| {
-        let ext = || ok(json!("Ext. In"));
-        vec![ext(), helper, ext(), vocal]
-    };
-    let three = || ok(json!("3"));
-    let same = slots(three(), three());
-    assert_eq!(input_against(&same, Ok(())), Input::Same);
-    assert_eq!(
-        input_against(&same, Err("two tracks".into())),
-        Input::Failed("two tracks".into())
-    );
-    assert_eq!(
-        input_against(&slots(ok(json!("4")), three()), Ok(())),
-        Input::Other("its input Ext. In 4 is not the vocal track's Ext. In 3".into())
-    );
-    let failed = |slots: &[Value]| match input_against(slots, Ok(())) {
-        Input::Failed(why) => why,
-        other => panic!("{other:?}"),
-    };
-    assert!(failed(&slots(no("gone"), three())).starts_with("its input did not read"));
-    assert!(failed(&slots(three(), no("gone"))).starts_with("the vocal track: "));
-    assert!(failed(&same[..3]).starts_with("the vocal track: "));
-}
-
-#[test]
-fn an_input_is_set_to_the_vocal_tracks_own_and_both_are_read_back() {
-    let commands = follow_commands(&[(184, 15), (186, 17)]);
-    assert_eq!(commands.len(), 2 * 6);
-    assert_eq!(
-        commands[..2],
-        ["input_routing_type", "input_routing_channel"].map(|of| json!({
-            "target": "live_set tracks 184", "name": "set_prop",
-            "args": {"prop": of, "value": {"path": format!("live_set tracks 15 {of}")}}}))
-    );
-    assert_eq!(commands[2..4], input_reads(184));
-    assert_eq!(commands[4..6], input_reads(15));
-    assert_eq!(commands[6]["target"], "live_set tracks 186");
-
-    let read = |helper: &str| {
-        let ext = || ok(json!("Ext. In"));
-        let set = || ok(Value::Null);
-        vec![
-            set(),
-            set(),
-            ext(),
-            ok(json!(helper)),
-            ext(),
-            ok(json!("3")),
-        ]
-    };
-    let mut refused = read("3");
-    refused[1] = no("not here");
-    let slots = [read("3"), read("4"), refused].concat();
-    let each = follow_answers(4, &slots);
-    assert_eq!(each[0], Ok(()));
-    assert!(each[1].as_ref().unwrap_err().contains("Ext. In 4"));
-    assert!(each[2].as_ref().unwrap_err().contains("not here"));
-    assert_eq!(each[3], Err("no answer".to_string()));
 }
 
 #[test]
@@ -537,7 +475,7 @@ async fn the_values_are_followed_by_name_and_a_failed_one_is_made_afresh() {
     // A track inserted above: the helper's arm is followed at its place.
     rig.list(&["TAKES #", "New", "Vox 1", "Vox 1 REC take"]);
     assert!(rig.keys().contains(&arm(3)) && !rig.keys().contains(&arm(2)));
-    assert_eq!(rig.keys().len(), 7, "the vocal track's two input boxes too");
+    assert_eq!(rig.keys().len(), 8, "the vocal track's input and mute too");
     let found = rig.steps("tracks");
     assert_eq!(found.len(), 2);
     assert_eq!(found[1]["helpers"], json!([3]));
@@ -551,7 +489,7 @@ async fn the_values_are_followed_by_name_and_a_failed_one_is_made_afresh() {
     }
     // Offline: nothing is followed.
     rig.router.takes_offline("other");
-    assert_eq!(rig.keys().len(), 7);
+    assert_eq!(rig.keys().len(), 8);
     let check = rig.io().checks;
     rig.router.takes_offline("band");
     assert!(rig.keys().is_empty());
@@ -606,48 +544,25 @@ async fn a_missing_track_is_recorded_and_a_list_of_an_offline_live_waits() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_check_is_tried_again_while_live_does_not_answer_and_another_input_follows() {
+async fn a_check_names_another_input_and_is_tried_again_while_live_does_not_answer() {
     let dir = tempfile::tempdir().unwrap();
     let mut rig = rig(dir.path());
-    rig.router.takes_transport("band", Some(false));
     rig.list(&["TAKES #", "Vox 1", "Vox 1 REC take"]);
     rig.heard(&track_target(2), "arm", Some(json!(true)), None);
     rig.turn().await;
     // No answer: asked again.
     let _unanswered = rig.asked().await;
-    rig.turn().await; // the check after the stop: void
     rig.turn().await;
     assert!(rig.steps("checked").is_empty(), "not the rule's yet");
     rig.turn().await;
     rig.asked().await.answer(checked_slots("4", 0));
     rig.turn().await;
-    let told = rig.steps("input");
-    assert_eq!(
-        told[0]["tracks"][0]["why"],
-        "its input Ext. In 4 is not the vocal track's Ext. In 3"
-    );
+    assert_eq!(rig.steps("checked").len(), 1);
     let problem = |rig: &Rig| rig.router.takes_status().unwrap().tracks[0].problem.clone();
-    let mut kept = vec![ok(Value::Null), ok(Value::Null)];
-    kept.extend(checked_slots("4", 0)[..4].to_vec());
-    let follow = rig.script.try_call().expect("the follow");
-    assert_eq!(follow.commands, follow_commands(&[(2, 1)]));
-    follow.answer(kept.clone());
-    rig.turn().await;
-    // Refused once: read and asked again.
-    assert_eq!(problem(&rig), None);
-    rig.turn().await;
-    rig.asked()
-        .await
-        .answer(checked_slots("4", 0)[..5].to_vec());
-    rig.turn().await;
-    let follow = rig.script.try_call().expect("the second follow");
-    follow.answer(kept);
-    rig.turn().await;
     assert_eq!(
         problem(&rig).as_deref(),
         Some("its input Ext. In 4 is not the vocal track's Ext. In 3")
     );
-    assert_eq!(rig.steps("checked").len(), 1, "the second one");
     // A check a newer one replaced is void.
     let old = rig.io().checks;
     rig.router.takes_check_later(0);
@@ -664,29 +579,26 @@ async fn a_check_is_tried_again_while_live_does_not_answer_and_another_input_fol
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_vocal_tracks_input_is_followed_and_a_follow_without_an_answer_is_said() {
+async fn a_vocal_tracks_input_and_mute_are_followed() {
     let dir = tempfile::tempdir().unwrap();
     let mut rig = rig(dir.path());
     rig.ready().await;
-    rig.router.takes_transport("band", Some(false));
+    let vocal = track_target(1);
     for box_ in INPUT {
-        let key = hub_key("band", &track_target(1), box_, false);
+        let key = hub_key("band", &vocal, box_, false);
         assert!(rig.keys().contains(&key), "{key}");
         let checks = rig.io().checks;
-        rig.heard(&track_target(1), box_, Some(json!("4")), None);
+        rig.heard(&vocal, box_, Some(json!("4")), None);
         assert_eq!(rig.io().checks, checks + 1, "{box_}");
     }
-    // The first check is void, the second reads.
-    rig.turn().await;
-    rig.turn().await;
-    rig.asked()
-        .await
-        .answer(checked_slots("4", 0)[..5].to_vec());
-    rig.turn().await;
-    drop(rig.script.try_call().expect("the follow"));
-    rig.turn().await;
-    let told = rig.steps("followed");
-    assert_eq!(told[0]["refused"][0]["track"], "Vox 1 REC take");
+    let muted = |rig: &Rig| rig.io().rule.muted(0);
+    for (told, want) in [(json!(true), true), (json!(false), false)] {
+        rig.heard(&vocal, "mute", Some(told), None);
+        assert_eq!(muted(&rig), want);
+    }
+    rig.heard(&vocal, "mute", Some(json!(true)), None);
+    rig.heard(&vocal, "mute", None, Some("no listener"));
+    assert!(!muted(&rig), "not known counts as open");
 }
 
 #[tokio::test(start_paused = true)]
@@ -697,7 +609,8 @@ async fn slots_read_before_a_fire_are_old() {
     let _ = records(&rig.records);
     let answer = || {
         Ok(vec![Checked {
-            input: Input::Same,
+            mic: input_of(&checked_slots("3", 0)),
+            vocal: input_of(&checked_slots("3", 0)),
             playing: Some(-2),
             empty: Some(BTreeSet::from([0, 1, 2])),
         }])
@@ -877,8 +790,6 @@ fn every_step_has_its_words() {
         "gone",
         "plays_back",
         "left",
-        "input",
-        "followed",
         "failed",
     ];
     let words: BTreeSet<&str> = steps

@@ -9,7 +9,7 @@ use super::super::lufs::mute_of;
 use super::super::markers::TRACKS;
 use super::SONG;
 use crate::eq::walk::{answered, get, refused};
-use crate::rules::takes::{Input, SPREAD_MAX, Seen, Shot, same_input};
+use crate::rules::takes::{Mic, SPREAD_MAX, Seen, Shot};
 
 /// The LOM path of track `index`, and of a slot on it.
 pub(super) fn track_target(index: u32) -> String {
@@ -161,12 +161,13 @@ pub(super) fn input_reads(track: u32) -> [Value; 2] {
 }
 
 /// A track's input by its two reads.
-pub(super) fn input_of(slots: &[Value]) -> Result<(&str, &str), String> {
+pub(super) fn input_of(slots: &[Value]) -> Result<Mic, String> {
     let text = |i: usize| {
         slots
             .get(i)
             .and_then(answered)
             .and_then(Value::as_str)
+            .map(str::to_string)
             .ok_or_else(|| {
                 format!(
                     "its input did not read: {}",
@@ -174,59 +175,10 @@ pub(super) fn input_of(slots: &[Value]) -> Result<(&str, &str), String> {
                 )
             })
     };
-    Ok((text(0)?, text(1)?))
-}
-
-/// A helper's input against its vocal track's by the four reads of both
-/// ([`input_reads`]); `vocal`: why it has no vocal track, if so.
-pub(super) fn input_against(slots: &[Value], vocal: Result<(), String>) -> Input {
-    let of = |from: usize| input_of(slots.get(from..from + 2).unwrap_or_default());
-    let vocal = vocal.and_then(|()| of(2).map_err(|why| format!("the vocal track: {why}")));
-    match (of(0), vocal) {
-        (Ok(helper), Ok(vocal)) => {
-            same_input(helper, vocal).map_or_else(Input::Other, |()| Input::Same)
-        }
-        (Err(why), _) | (_, Err(why)) => Input::Failed(why),
-    }
-}
-
-/// The commands of one helper's [`follow_commands`].
-const FOLLOW: usize = 6;
-
-/// Gives each helper track its vocal track's input (`tracks`: the helper's
-/// index and the vocal's): Live takes the vocal track's own routing objects.
-/// Then both are read back.
-pub(super) fn follow_commands(tracks: &[(u32, u32)]) -> Vec<Value> {
-    let each = |(helper, vocal): &(u32, u32)| {
-        let from = track_target(*vocal);
-        let set = |box_: &str| {
-            json!({"target": track_target(*helper), "name": "set_prop",
-                "args": {"prop": box_, "value": {"path": format!("{from} {box_}")}}})
-        };
-        let mut commands = Vec::from(INPUT.map(set));
-        commands.extend(input_reads(*helper));
-        commands.extend(input_reads(*vocal));
-        commands
-    };
-    tracks.iter().flat_map(each).collect()
-}
-
-/// Its answers: whether each helper has the vocal track's input now.
-pub(super) fn follow_answers(tracks: usize, slots: &[Value]) -> Vec<Result<(), String>> {
-    slots
-        .chunks(FOLLOW)
-        .map(|of| {
-            if let Some(why) = of.iter().find_map(|slot| refused(Some(slot))) {
-                return Err(why);
-            }
-            match input_against(of.get(INPUT.len()..).unwrap_or_default(), Ok(())) {
-                Input::Same => Ok(()),
-                Input::Other(why) | Input::Failed(why) => Err(why),
-            }
-        })
-        .chain(std::iter::repeat_with(|| Err("no answer".to_string())))
-        .take(tracks)
-        .collect()
+    Ok(Mic {
+        from: text(0)?,
+        channel: text(1)?,
+    })
 }
 
 /// A check's first call of one pair: the helper's input, the vocal's, the

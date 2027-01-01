@@ -15,7 +15,10 @@ For each take, in the order of their starts (with ``--replace-old``: as they
 were recorded):
 
 - it goes to the start in its name on the vocal track, with its loop off (a
-  copy is cut to the loop) and its end cut at the first jump of the playhead;
+  copy is cut to the loop) and its end cut at the first jump of the playhead.
+  The vocal track is the one whose singer had the helper track's microphone,
+  as the hub's log says (``singers``), else that of the helper's own pair; a
+  take for which the log names several stays in its slot;
 - **it stays in its slot, and is named with the reason,** when its start is
   ``unsure``, the hub's log does not say how it ended or may lack a jump, it
   ends on a whole beat (that may be its old loop's end), something lies in
@@ -40,10 +43,10 @@ were recorded):
 arrangement record does: a clip inside it goes, one that reaches in keeps its
 part outside. Of several takes of one place (a rehearsal, then the event) the
 later one replaces the earlier in the same way, and an earlier one never goes
-over a later one that lies there. The time of the audio file says which is the
-later one (Live makes a track's files in the order it records them), so that
-also holds for a clip laid by hand; a clip whose file is missing is not
-replaced. Every other reason to leave a take stays one. The plan names each
+over a later one that lies there. The hub's log says when a take was recorded;
+a clip that lies there, also one laid by hand, goes by the time of its audio
+file (Live makes a track's files in the order it records them), and one whose
+file is missing is not replaced. Every other reason to leave a take stays one. The plan names each
 clip that is replaced, with its range before and after; a take that would
 replace something else than that when its turn comes is left (its real length
 is known only once its loop is off: start again, the plan is right then).
@@ -92,6 +95,7 @@ from takes_plan import (
     key_of,
     misplaced,
     overwritten,
+    place_of,
     same,
     same_changes,
 )
@@ -175,7 +179,7 @@ def _beats(value):
 
 def _where(verdict):
     take = verdict.take
-    text = f"slot {take.slot + 1} {take.name!r}"
+    text = f"{take.helper!r} slot {take.slot + 1} {take.name!r}"
     if verdict.start is not None:
         text += f": {_beats(verdict.start)} to {_beats(verdict.end)}"
     return text
@@ -188,15 +192,12 @@ def _changed(change, word="REPLACES"):
     return f"{word} {clip.name!r} {_beats(clip.start)} to {_beats(clip.end)}: {kept} stays"
 
 
-class Pair:
-    """One vocal track and its helper's takes."""
+class Voice:
+    """One vocal track and its singer's takes, on whichever helper tracks."""
 
-    def __init__(self, vocal, helper, vocal_name, helper_name, takes, ends, verdicts):
-        self.vocal = vocal
-        self.helper = helper
-        self.vocal_name = vocal_name
-        self.helper_name = helper_name
-        self.takes = {take.slot: take for take in takes}
+    def __init__(self, track, takes, ends, verdicts):
+        self.track = track
+        self.takes = {place_of(take): take for take in takes}
         self.ends = ends
         self.verdicts = verdicts
 
@@ -232,10 +233,11 @@ class Run:
     # --- the plan ---
 
     def plan(self, pairs):
-        """The verdicts of every pair whose tracks are there."""
+        """The verdicts of every vocal track that is there. A take is of its
+        helper track's own pair, or of the singers the hub's log names."""
         tracks = self._script.tracks()
-        found = []
-        for at, (vocal_name, helper_name) in enumerate(pairs):
+        vocals, takes = {}, {name: [] for name, _ in pairs}
+        for vocal_name, helper_name in pairs:
             vocal, helper = (
                 [t for t in tracks if t.get("name") == name] for name in (vocal_name, helper_name)
             )
@@ -247,57 +249,83 @@ class Run:
             if absent:
                 self._missing.append("; ".join(absent))
                 self._say(f"PAIR LEFT: {self._missing[-1]}")
-                for take in self._script.takes(helper[0]) if len(helper) == 1 else ():
-                    self._leave(helper_name, Verdict(take, LEAVE, why="it has no vocal track"))
-                continue
-            takes = self._script.takes(helper[0])
-            laid = self._script.laid(vocal[0])
-            ends = self._ends
-            if self._loudness is not None:
-                ends = with_quiet(ends, takes, helper_name, at, self._loudness)
-            verdicts = decide(helper_name, takes, laid, ends, self._replace, self._unheard)
-            if not self._empty_silent:
-                verdicts = [
-                    dataclasses.replace(v, act=LEAVE) if v.act == SILENT else v for v in verdicts
-                ]
-            found.append(Pair(vocal[0], helper[0], vocal_name, helper_name, takes, ends, verdicts))
-            self._say(
-                f"{helper_name!r} -> {vocal_name!r}: {len(takes)} takes, "
-                f"{len(laid)} clips lie on the vocal track"
-            )
-            for verdict in verdicts:
-                why = f" ({verdict.why})" if verdict.why else ""
-                loop = " [length read again with its loop off]" if verdict.take.looping else ""
-                self._say(f"  {verdict.act.upper()}: {_where(verdict)}{why}{loop}")
-                for change in verdict.changes:
-                    self._say(f"    {_changed(change)}")
-                if verdict.act == LEAVE:
-                    self._leave(helper_name, verdict)
-                elif ends[key_of(helper_name, verdict.take)].unheard:
-                    self._say("    whether anybody sang in it is not known")
+            if len(vocal) == 1:
+                vocals[vocal_name] = vocal[0]
+            if len(helper) == 1:
+                for take in self._script.takes(helper[0], helper_name):
+                    singer = (*self._singers(take), vocal_name)[0]
+                    takes.setdefault(singer, []).append(take)
+        found = []
+        for at, (name, its) in enumerate(takes.items()):
+            if name in vocals:
+                found.append(self._voice(name, vocals[name], at, its))
+            else:
+                for take in its:
+                    self._leave(Verdict(take, LEAVE, why=f"it has no vocal track {name!r}"))
         return found
 
-    def _leave(self, helper_name, verdict):
-        self._left.append(f"{helper_name!r} {_where(verdict)}: {verdict.why}")
+    def _singers(self, take):
+        """Whose take it is by the hub's log, where that is said."""
+        ended = self._ends.get(key_of(take))
+        return () if ended is None else ended.singers
+
+    def _voice(self, name, track, at, takes):
+        """The ``takes`` of ``name``, the ``at``-th pair's vocal track."""
+        laid = self._script.laid(track)
+        ends = self._ends
+        if self._loudness is not None:
+            ends = with_quiet(ends, takes, at, self._loudness)
+        own, verdicts = [], []
+        for take in takes:
+            singers = self._singers(take)
+            if len(singers) > 1 and ends[key_of(take)].quiet is None:
+                names = " and ".join(map(repr, singers))
+                why = f"{names} had its microphone and were open: who sang is not known"
+                verdicts.append(Verdict(take, LEAVE, why=why))
+            else:
+                own.append(take)
+        verdicts = decide(own, laid, ends, self._replace, self._unheard) + verdicts
+        if not self._empty_silent:
+            verdicts = [
+                dataclasses.replace(v, act=LEAVE) if v.act == SILENT else v for v in verdicts
+            ]
+        self._say(f"{name!r}: {len(takes)} takes, {len(laid)} clips lie on it")
+        for verdict in verdicts:
+            why = f" ({verdict.why})" if verdict.why else ""
+            loop = " [length read again with its loop off]" if verdict.take.looping else ""
+            self._say(f"  {verdict.act.upper()}: {_where(verdict)}{why}{loop}")
+            for change in verdict.changes:
+                self._say(f"    {_changed(change)}")
+            if verdict.act == LEAVE:
+                self._leave(verdict)
+            elif ends[key_of(verdict.take)].unheard:
+                self._say("    whether anybody sang in it is not known")
+        return Voice(track, own, ends, verdicts)
+
+    def _leave(self, verdict):
+        self._left.append(f"{_where(verdict)}: {verdict.why}")
 
     # --- the writes ---
 
-    def write(self, pairs):
+    def write(self, voices):
         """Does the plan; raises ``Halt`` when it must not go on."""
         waiting = [
-            (pair, verdict) for pair in pairs for verdict in pair.verdicts if verdict.act != LEAVE
+            (voice, verdict)
+            for voice in voices
+            for verdict in voice.verdicts
+            if verdict.act != LEAVE
         ]
         while waiting:
-            pair, verdict = waiting[0]
-            step = f"{pair.helper_name!r} {_where(verdict)}"
+            voice, verdict = waiting[0]
+            step = _where(verdict)
             try:
-                self._one(pair, verdict)
+                self._one(voice, verdict)
             except (Exception, KeyboardInterrupt) as e:
                 # Whatever it was, what comes next must not run.
                 self._left.append(f"{step}: {_words(e)}")
                 self._say(f"STOPPED at {step}: {_words(e)}")
-                for other, untried in waiting[1:]:
-                    self._left.append(f"{other.helper_name!r} {_where(untried)}: not tried")
+                for _, untried in waiting[1:]:
+                    self._left.append(f"{_where(untried)}: not tried")
                 raise Halt(_words(e)) from e
             waiting.pop(0)
 
@@ -308,26 +336,25 @@ class Run:
         if not self._script.stands():
             raise Halt("Live plays")
 
-    def _one(self, pair, planned):
+    def _one(self, voice, planned):
         """One take: placed and its slot emptied, or left. The set is read
         anew before the copy: the plan may be minutes old."""
         self._stands()
         if planned.act == SILENT:
-            return self._drop(pair, planned)
-        slot = planned.take.slot
+            return self._drop(voice, planned)
         try:
-            verdict, before = self._ready(pair, planned)
+            verdict, before = self._ready(voice, planned)
         except Refused as e:
-            return self._refused(pair, planned, e)
+            return self._refused(planned, e)
         if verdict.act == PLACE:
             self._stands()
             try:
-                self._script.copy(pair.vocal, verdict.take, verdict.start)
+                self._script.copy(voice.track, verdict.take, verdict.start)
             except Refused as e:
-                if self._script.laid(pair.vocal) != before:
+                if self._script.laid(voice.track) != before:
                     raise Halt(f"Live refused the copy, but the vocal track changed: {e}") from e
-                return self._refused(pair, planned, e)
-            after = self._script.laid(pair.vocal)
+                return self._refused(planned, e)
+            after = self._script.laid(voice.track)
             why = misplaced(
                 before, after, verdict.take, verdict.start, verdict.end, verdict.changes
             )
@@ -340,52 +367,50 @@ class Run:
             self._say(f"  LEAVE: {_where(verdict)} ({verdict.why})")
             for change in verdict.changes:
                 self._say(f"    {_changed(change, 'WOULD REPLACE')}")
-            return self._leave(pair.helper_name, verdict)
+            return self._leave(verdict)
         self._stands()
         if not self._script.empty(verdict.take):
             raise Halt("the copy lies there, but its slot did not empty")
-        del pair.takes[slot]
+        del voice.takes[place_of(verdict.take)]
         done = self._placed if verdict.act == PLACE else self._emptied
-        done.append(slot)
+        done.append(verdict.take)
         words = "PLACED" if verdict.act == PLACE else "ALREADY THERE, SLOT EMPTIED"
         why = f" ({verdict.why})" if verdict.why else ""
-        self._say(f"  {words}: {pair.helper_name!r} {_where(verdict)}{why}")
+        self._say(f"  {words}: {_where(verdict)}{why}")
         for change in verdict.changes:
             self._say(f"    {_changed(change)}")
         return None
 
-    def _drop(self, pair, planned):
+    def _drop(self, voice, planned):
         """Empties the slot of a take in which nobody sang."""
         try:
-            take = self._reread(pair, planned.take.slot)
+            take = self._reread(voice, planned.take)
             emptied = self._script.empty(take)
         except Refused as e:
-            return self._refused(pair, planned, e)
+            return self._refused(planned, e)
         if not emptied:
             raise Halt("nobody sang in it, but its slot did not empty")
-        del pair.takes[take.slot]
-        self._silent.append(take.slot)
+        del voice.takes[place_of(take)]
+        self._silent.append(take)
         self._say(
-            f"  SLOT EMPTIED: {pair.helper_name!r} {_where(planned)} ({planned.why}); "
-            f"its file stays: {take.file!r}"
+            f"  SLOT EMPTIED: {_where(planned)} ({planned.why}); its file stays: {take.file!r}"
         )
         return None
 
-    def _ready(self, pair, planned):
+    def _ready(self, voice, planned):
         """The ``planned`` take made ready for its copy (its loop off, its
         end cut), its verdict by the set as it is now, and the clips on the
         vocal track."""
-        slot = planned.take.slot
-        take = self._reread(pair, slot)
+        take = self._reread(voice, planned.take)
         if take.looping:
             self._script.unloop(take)
-            take = self._reread(pair, slot)
+            take = self._reread(voice, take)
             if take.looping:
                 raise Refused("its loop does not go off")
-        before = self._script.laid(pair.vocal)
-        takes = list(pair.takes.values())
-        verdicts = decide(pair.helper_name, takes, before, pair.ends, self._replace, self._unheard)
-        verdict = next(v for v in verdicts if v.take.slot == slot)
+        before = self._script.laid(voice.track)
+        takes = list(voice.takes.values())
+        verdicts = decide(takes, before, voice.ends, self._replace, self._unheard)
+        verdict = next(v for v in verdicts if v.take is take)
         if verdict.act == PLACE:
             # By what lies there, not by the takes before it that were left.
             changes = overwritten(before, verdict.start, verdict.end)
@@ -404,17 +429,16 @@ class Run:
                 raise Refused(f"its end was set to {beats!r} and reads {ends!r}")
         return verdict, before
 
-    def _reread(self, pair, slot):
-        """The take in ``slot``, read now: the same clip under the same name."""
-        planned = pair.takes[slot]
-        take = self._script.take(slot, planned.slot_ref, planned.ref)
+    def _reread(self, voice, planned):
+        """The ``planned`` take, read now: the same clip under the same name."""
+        take = self._script.take(planned.helper, planned.slot, planned.slot_ref, planned.ref)
         if (take.name, take.file) != (planned.name, planned.file):
             raise Refused("its name or file changed since the plan")
-        pair.takes[slot] = take
+        voice.takes[place_of(take)] = take
         return take
 
-    def _refused(self, pair, planned, error):
-        self._left.append(f"{pair.helper_name!r} {_where(planned)}: refused: {error}")
+    def _refused(self, planned, error):
+        self._left.append(f"{_where(planned)}: refused: {error}")
         self._say(f"  LEAVE: {_where(planned)} (refused: {error})")
 
     # --- the end ---

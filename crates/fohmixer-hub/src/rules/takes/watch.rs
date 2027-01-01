@@ -36,8 +36,9 @@ impl Takes {
     /// A song's takes: one that is missing counts before the others.
     fn running(&self, run: &Run) -> TakesWatch {
         let mut seen = true;
-        for helper in &self.helpers {
-            match &helper.take {
+        for pair in 0..self.helpers.len() {
+            let take = |helper: usize| self.helpers[helper].take.as_ref();
+            match run.recorder(pair).and_then(take) {
                 None => return TakesWatch::NotRec,
                 Some(take) => seen &= take.recording,
             }
