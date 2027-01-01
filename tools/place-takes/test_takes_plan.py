@@ -1,5 +1,6 @@
 """What happens to a take (#299): the pure decisions."""
 
+import dataclasses
 import unittest
 
 from takes_log import End
@@ -20,6 +21,7 @@ from takes_plan import (
 )
 
 HELPER = "Vox 1 REC take"
+OTHER_HELPER = "Vox 2 REC take"
 SONG = "001 One"
 
 
@@ -239,6 +241,27 @@ class Replacing(unittest.TestCase):
         for made, want in ((49.9, PLACE), (50.0, LEAVE), (50.1, LEAVE)):
             (got,) = self.act([take()], [laid(90.0, 130.0, made=made)], ends)
             self.assertEqual(got.act, want, made)
+
+    def test_a_clip_that_was_a_take_is_as_old_as_the_log_says(self):
+        # Its helper track had recorded nothing for hours: its file is older
+        # than the take in the slot, its recording is not.
+        name = f"{SONG} @100.0"
+        event = {(OTHER_HELPER, 0, SONG, 100.0): End(None, 1.0, None, (40_000, 50_000))}
+        mine = {(HELPER, 0, SONG, 101.0): End(None, 1.0, None, (20_000, 30_000))}
+        clip = dataclasses.replace(laid(100.0, 120.0, made=5.0), name=name)
+        got = decide([take(101.0, made=15.0)], [clip], event | mine, replace=True)
+        self.assertEqual(
+            [(v.act, v.why[:26]) for v in got], [(LEAVE, "a later recording lies the")]
+        )
+        # Two runs began at that very place: which one it is, nobody can tell.
+        event[OTHER_HELPER, 1, SONG, 100.0] = End(None, 1.0, None, (10_000, 15_000))
+        got = decide([take(101.0, made=15.0)], [clip], event | mine, replace=True)
+        self.assertEqual(got[0].act, LEAVE)
+        self.assertIn("cannot be told", got[0].why)
+        # Two helper tracks of one run began together.
+        event[OTHER_HELPER, 1, SONG, 100.0] = End(None, 1.0, None, (40_000, 50_000))
+        got = decide([take(101.0, made=15.0)], [clip], event | mine, replace=True)
+        self.assertIn("a later recording", got[0].why)
 
     def test_the_last_bit_into_the_next_clip_is_still_cut(self):
         (got,) = self.act([take()], [laid(116.46, 130.0)], end())

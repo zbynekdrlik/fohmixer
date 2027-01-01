@@ -161,6 +161,12 @@ class Quiet(History):
             gone = self.ended(10, 30, vocals)
             self.assertEqual(self.told(gone, at=0), [(None, True)], "where it was is not known")
 
+    def test_a_take_whose_microphone_changed_is_not_known(self):
+        # The vocal track's loudness is another microphone's from there on.
+        self.write((MINUTE, [point(QUIET)]))
+        moved = self.ended(10, 30)._replace(moved=True)
+        self.assertEqual(self.told(moved, self.ended(10, 30)), [(None, True), (-52.9, False)])
+
     def test_a_file_made_after_the_take_began_is_not_the_take_the_log_tells_of(self):
         # Live makes a recording's file as the one before it starts, minutes
         # or hours ahead; as this take starts, it makes the next one's.

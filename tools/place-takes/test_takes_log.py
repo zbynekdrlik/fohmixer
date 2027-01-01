@@ -112,6 +112,12 @@ class Ends(unittest.TestCase):
         early = takes("early_end", **fields, singers=["Vox 1", "Vox 2"])
         self.assertEqual(ends(fire(), measured(), early)[KEY].singers, ("Vox 1", "Vox 2"))
 
+    def test_a_closing_record_says_that_the_microphone_changed(self):
+        closing = ended()
+        closing["takes"][0]["moved"] = True
+        self.assertTrue(ends(fire(), measured(), closing)[KEY].moved)
+        self.assertFalse(ends(fire(), measured(), ended())[KEY].moved)
+
     def test_a_closing_record_that_heard_no_jump_is_enough_when_records_were_lost(self):
         lost = {"ev": "dropped", "ts": 1, "n": 3}
         got = ends(fire(), measured(), lost, ended() | {"jump": None})

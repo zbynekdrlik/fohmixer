@@ -475,7 +475,11 @@ async fn the_values_are_followed_by_name_and_a_failed_one_is_made_afresh() {
     // A track inserted above: the helper's arm is followed at its place.
     rig.list(&["TAKES #", "New", "Vox 1", "Vox 1 REC take"]);
     assert!(rig.keys().contains(&arm(3)) && !rig.keys().contains(&arm(2)));
-    assert_eq!(rig.keys().len(), 8, "the vocal track's input and mute too");
+    assert_eq!(
+        rig.keys().len(),
+        10,
+        "both tracks' inputs and the vocal's mute"
+    );
     let found = rig.steps("tracks");
     assert_eq!(found.len(), 2);
     assert_eq!(found[1]["helpers"], json!([3]));
@@ -489,7 +493,7 @@ async fn the_values_are_followed_by_name_and_a_failed_one_is_made_afresh() {
     }
     // Offline: nothing is followed.
     rig.router.takes_offline("other");
-    assert_eq!(rig.keys().len(), 8);
+    assert_eq!(rig.keys().len(), 10);
     let check = rig.io().checks;
     rig.router.takes_offline("band");
     assert!(rig.keys().is_empty());
@@ -579,17 +583,20 @@ async fn a_check_names_another_input_and_is_tried_again_while_live_does_not_answ
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_vocal_tracks_input_and_mute_are_followed() {
+async fn both_tracks_inputs_and_the_vocals_mute_are_followed() {
     let dir = tempfile::tempdir().unwrap();
     let mut rig = rig(dir.path());
     rig.ready().await;
-    let vocal = track_target(1);
-    for box_ in INPUT {
-        let key = hub_key("band", &vocal, box_, false);
+    let (vocal, helper) = (track_target(1), track_target(2));
+    for (track, box_) in [&vocal, &helper]
+        .into_iter()
+        .flat_map(|t| INPUT.map(|b| (t, b)))
+    {
+        let key = hub_key("band", track, box_, false);
         assert!(rig.keys().contains(&key), "{key}");
         let checks = rig.io().checks;
-        rig.heard(&vocal, box_, Some(json!("4")), None);
-        assert_eq!(rig.io().checks, checks + 1, "{box_}");
+        rig.heard(track, box_, Some(json!("4")), None);
+        assert_eq!(rig.io().checks, checks + 1, "{track} {box_}");
     }
     let muted = |rig: &Rig| rig.io().rule.muted(0);
     for (told, want) in [(json!(true), true), (json!(false), false)] {
@@ -599,6 +606,39 @@ async fn a_vocal_tracks_input_and_mute_are_followed() {
     rig.heard(&vocal, "mute", Some(json!(true)), None);
     rig.heard(&vocal, "mute", None, Some("no listener"));
     assert!(!muted(&rig), "not known counts as open");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_told_together_with_the_next_song_counts_for_that_song() {
+    // A change of an input holds Live for seconds: the input and the place
+    // in the next song come in one flush, in any order.
+    let dir = tempfile::tempdir().unwrap();
+    let mut rig = rig(dir.path());
+    rig.ready().await;
+    let songs = [("001 One {C 120}", 0.0), ("002 Two {C 120}", 1.25)].map(|(name, time)| Cue {
+        name: name.into(),
+        time: Some(time),
+    });
+    let songs = songs_of(&build(&songs, &[]));
+    rig.router.takes.as_mut().unwrap().rule.set_songs(songs);
+    rig.router.takes_transport("band", Some(true));
+    while rig.script.try_call().is_some() {}
+    let fired = |rig: &Rig| -> Vec<Value> {
+        let fires = rig.steps("fire");
+        fires.iter().map(|fire| fire["song"].clone()).collect()
+    };
+    assert_eq!(fired(&rig), ["001 One"]);
+    let item = |target: &str, prop: &str, value: Value| ValueItem {
+        sub: hub_key("band", target, prop, false),
+        value: Some(value),
+        display: None,
+        error: None,
+    };
+    rig.router.takes_delivery(vec![
+        item(SONG, SONG_TIME, json!(1.3)),
+        item(&track_target(1), INPUT[1], json!("9")),
+    ]);
+    assert!(rig.steps("fire").is_empty(), "the input is read first");
 }
 
 #[tokio::test(start_paused = true)]

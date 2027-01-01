@@ -105,6 +105,11 @@ fn two_vocal_tracks_on_one_microphone_are_one_take_of_the_open_one() {
     takes.vocal_mute(1, &Ok(true));
     takes.vocal_mute(0, &Ok(true));
     assert_eq!(end(takes), json!(["Vox 1", "Vox 2"]));
+    // Nobody else is made open by it.
+    let mut takes = both(false, true);
+    takes.vocal_mute(0, &Ok(true));
+    takes.vocal_mute(1, &Ok(true));
+    assert_eq!(end(takes), Value::Null, "only the first was ever open");
     // A mute nobody knows counts as open.
     let mut takes = both(false, true);
     takes.vocal_mute(1, &Err("no listener".into()));
@@ -137,6 +142,61 @@ fn a_microphone_changed_in_a_song_counts_for_the_next_one() {
     assert_eq!(
         sung(&takes.transport(Some(false), 9000.0)),
         [(json!("Vox 1 REC take"), json!(["Vox 2"]))]
+    );
+}
+
+#[test]
+fn a_helper_with_a_microphone_of_no_vocal_track_is_named() {
+    // Somebody else may sing into 4: no pair would record that voice.
+    let spare = |takes: &Takes| json!(takes.status("band"))["spare"].clone();
+    let mut takes = on_mics("3", "3");
+    let named = json!(["Vox 2 REC take: Ext. In 4"]);
+    assert_eq!(spare(&takes), named);
+    let acts = takes.transport(Some(true), 1000.0);
+    let (fields, warn) = logged(&acts, "fire").unwrap();
+    assert_eq!(fields["spare"], named);
+    assert!(!warn, "it may be meant");
+    // Each has its singer, its own or the other's.
+    assert_eq!(spare(&on_mics("3", "4")), json!([]));
+    assert_eq!(spare(&on_mics("4", "3")), json!([]));
+    // Not while an input is not read.
+    let mut takes = on_mics("3", "3");
+    takes.vocal_input(0);
+    assert_eq!(spare(&takes), json!([]));
+}
+
+#[test]
+fn a_take_whose_microphone_changed_says_so() {
+    let moved = |first: Checked, second: Checked| {
+        let mut takes = on_mics("3", "4");
+        takes.transport(Some(true), 1000.0);
+        takes.checked(Ok(vec![first, second]));
+        let acts = takes.transport(Some(false), 9000.0);
+        let ended = logged(&acts, "ended").unwrap().0["takes"].clone();
+        [ended[0]["moved"].clone(), ended[1]["moved"].clone()]
+    };
+    let (yes, no) = (json!(true), Value::Null);
+    assert_eq!(moved(on("3", "3"), on("4", "4")), [no.clone(), no.clone()]);
+    assert_eq!(moved(on("3", "9"), on("4", "4")), [yes.clone(), no.clone()]);
+    // The helper track got another one.
+    assert_eq!(moved(on("3", "3"), on("9", "4")), [no.clone(), yes.clone()]);
+    // It was changed and changed back: what was sung meanwhile is not its own.
+    let mut takes = on_mics("3", "4");
+    takes.transport(Some(true), 1000.0);
+    takes.checked(Ok(vec![on("3", "9"), on("4", "4")]));
+    takes.checked(Ok(vec![on("3", "3"), on("4", "4")]));
+    let acts = takes.transport(Some(false), 9000.0);
+    assert_eq!(logged(&acts, "ended").unwrap().0["takes"][0]["moved"], yes);
+}
+
+#[test]
+fn what_is_wrong_names_the_helper_that_would_record() {
+    let mut takes = on_mics("4", "3");
+    takes.set_arm(1, Ok(false));
+    let acts = takes.transport(Some(true), 1000.0);
+    assert_eq!(
+        logged(&acts, "fire").unwrap().0["refused"],
+        json!([{"track": "Vox 2 REC take", "why": "not armed"}])
     );
 }
 
