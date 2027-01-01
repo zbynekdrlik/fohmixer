@@ -353,13 +353,13 @@ fn automation_set_token_exits_2_on_a_short_token_and_stores_a_good_one_sealed() 
     assert_eq!(stored, fohmixer_hub::automation::AutomationToken::of(&good));
 }
 
-/// `command` `set-token` of a read-only token: a bad one is refused, a good
-/// one stored sealed as `kind`, a file of its own.
-fn stores_its_token_apart(command: &str, kind: fohmixer_hub::automation::Kind) {
+/// `command` of a token or key: a bad one is refused, a good one stored
+/// sealed as `kind`, a file of its own.
+fn stores_its_token_apart(command: [&str; 2], kind: fohmixer_hub::automation::Kind) {
     use std::io::Write;
     let run = |dir: &std::path::Path, stdin: &str| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_fohmixer-hub"))
-            .args([command, "set-token"])
+            .args(command)
             .env("FOHMIXER_DATA", dir)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -405,12 +405,23 @@ fn stores_its_token_apart(command: &str, kind: fohmixer_hub::automation::Kind) {
 
 #[test]
 fn stream_proof_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
-    stores_its_token_apart("stream-proof", fohmixer_hub::automation::STREAM_PROOF);
+    stores_its_token_apart(
+        ["stream-proof", "set-token"],
+        fohmixer_hub::automation::STREAM_PROOF,
+    );
 }
 
 #[test]
 fn happening_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
-    stores_its_token_apart("happening", fohmixer_hub::automation::HAPPENING);
+    stores_its_token_apart(
+        ["happening", "set-token"],
+        fohmixer_hub::automation::HAPPENING,
+    );
+}
+
+#[test]
+fn mixer_set_key_exits_2_on_a_bad_key_and_stores_a_good_one_sealed_apart() {
+    stores_its_token_apart(["mixer", "set-key"], fohmixer_hub::automation::MIXER);
 }
 
 fn smixer(dir: &std::path::Path, args: &[&str]) -> (Option<i32>, String) {
