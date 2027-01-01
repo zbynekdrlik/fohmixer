@@ -117,6 +117,18 @@ impl Part {
             Part::Mute => (track.to_string(), "mute"),
         }
     }
+
+    /// Whether its text is asked for too: Live holds a plug-in's setting
+    /// between 0 and 1, so the module's number is in the text alone.
+    fn with_text(self) -> bool {
+        self == Part::Microphone
+    }
+}
+
+/// What Live says of a part: its value, and its text if that was asked for.
+struct Heard {
+    value: Value,
+    text: Option<String>,
 }
 
 /// One module.
@@ -159,8 +171,9 @@ impl Module {
         }
     }
 
-    /// Live said `value` of `part`; the write that begins by it.
-    fn heard(&mut self, part: Part, value: &Value) -> Option<Kind> {
+    /// What Live said of `part`; the write that begins by it.
+    fn heard(&mut self, part: Part, said: &Heard) -> Option<Kind> {
+        let value = &said.value;
         match part {
             Part::Amount => {
                 let on = is_on(value.as_f64()?);
@@ -168,7 +181,7 @@ impl Module {
                 (before != on && self.gates.want(!on)).then_some(Kind::Gates)
             }
             Part::Microphone => {
-                self.number = Some(value.as_f64()?.round().max(0.0) as u32);
+                self.number = Some(said.text.as_deref()?.trim().parse().ok()?);
                 None
             }
             Part::Sleeps => {
@@ -347,7 +360,7 @@ impl Router {
             }
             for part in Part::ALL {
                 let (target, prop) = part.place(&track.target);
-                let key = hub_key(&track.instance, &target, prop, false);
+                let key = hub_key(&track.instance, &target, prop, part.with_text());
                 wanted.insert(key, (track.clone(), part));
             }
         }
@@ -371,16 +384,19 @@ impl Router {
     /// Follows `part`; one followed in vain is asked for again by it.
     fn dfb_subscribe(&mut self, track: DfbTrack, part: Part) {
         let (target, prop) = part.place(&track.target);
-        let reply = self
-            .subs
-            .subscribe(DFB_CLIENT, &track.instance, &target, prop, false);
+        let reply =
+            self.subs
+                .subscribe(DFB_CLIENT, &track.instance, &target, prop, part.with_text());
         let (key, cached) = match reply {
             Ok(reply) => (reply.key, reply.cached),
             Err((key, error)) => (key, Some(Cached::Error(error))),
         };
         self.dfb.subs.insert(key.clone(), (track, part));
         match cached {
-            Some(Cached::Value { value, .. }) => self.dfb_value(&key, Ok(value)),
+            Some(Cached::Value { value, display }) => {
+                let text = display;
+                self.dfb_value(&key, Ok(Heard { value, text }));
+            }
             Some(Cached::Error(error)) => self.dfb_value(&key, Err(error)),
             None => {}
         }
@@ -391,20 +407,23 @@ impl Router {
         for item in items {
             match (item.value, item.error) {
                 (_, Some(error)) => self.dfb_value(&item.sub, Err(error)),
-                (Some(value), None) => self.dfb_value(&item.sub, Ok(value)),
+                (Some(value), None) => {
+                    let text = item.display;
+                    self.dfb_value(&item.sub, Ok(Heard { value, text }));
+                }
                 (None, None) => {}
             }
         }
     }
 
-    fn dfb_value(&mut self, key: &str, said: Result<Value, String>) {
+    fn dfb_value(&mut self, key: &str, said: Result<Heard, String>) {
         let Some((track, part)) = self.dfb.subs.get(key).cloned() else {
             return;
         };
         match said {
-            Ok(value) => {
+            Ok(said) => {
                 self.dfb.tries.well(key);
-                let begins = self.dfb.module(&track).and_then(|m| m.heard(part, &value));
+                let begins = self.dfb.module(&track).and_then(|m| m.heard(part, &said));
                 if let Some(kind) = begins {
                     self.dfb_write(track, kind);
                 }
