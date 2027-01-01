@@ -558,6 +558,12 @@ fn the_strip_says_by_how_much_while_a_turn_is_worth_it() {
     // rounds the way to it: +8.4 → +3.0, 5.4 dB less.
     assert_eq!(two(84, -198).as_deref(), Some("\u{2212}5"));
     assert_eq!(suggested_text(suggested(&mic(-40), &days)), "\u{2192} 0.0");
+    // At the end of what may be set there is nothing left to turn, and a
+    // trim beyond it is never told the wrong way.
+    assert_eq!(two(230, -294).as_deref(), Some("+1"));
+    assert_eq!(two(240, -294), None);
+    assert_eq!(two(300, -294), None);
+    assert_eq!(two(300, -190).as_deref(), Some("\u{2212}6"));
     // Turned to −2: 2.2 dB are missing, that is no turn.
     assert_eq!(advice(&mic(-20), &days), None);
     assert_eq!(advice(&mic(-40), &TrimDays::default()), None);
