@@ -111,8 +111,8 @@ fn LufsSpring(look: Memo<Option<SpringLook>>) -> impl IntoView {
 /// Live set (#211, `behave::label::set_text`: none when the group's name
 /// already says it), both in `.strip-side` (`group.css`: the set under the
 /// group's name, yielding whole when the zone is short). Over ARM and SEL a
-/// mic whose trim is off says what to set it to (#319, #369: `TRIM→` over
-/// `+3`, calm, `trim.css`). It takes no touch: the fader under it gets it.
+/// mic whose trim is off says by how much to turn it (#319, #378: `TRIM`
+/// over `+3`, calm, `trim.css`). It takes no touch: the fader under it gets it.
 #[component]
 fn InfoColumn(
     group_name: Signal<Option<GroupLabel>>,
@@ -125,7 +125,7 @@ fn InfoColumn(
         let hint = trim.try_get().flatten()?;
         Some(view! {
             <div class="trim-hint" data-testid="trim-hint">
-                <span>"TRIM→"</span>
+                <span>"TRIM"</span>
                 <b>{hint}</b>
             </div>
         })
@@ -516,8 +516,8 @@ pub fn StripView(
             .flatten();
         spring(voice, lufs_spec, spring_law)
     });
-    // The mic's trim (#319): the value to set, while the last services ask
-    // for a turn (#369: also when nobody sings today).
+    // The mic's trim (#319): by how much to turn it, while the last
+    // services ask for a turn (#369: also when nobody sings today).
     let trim_hint = Memo::new(move |_| -> Option<String> {
         lufs_key
             .try_with_value(|key| {

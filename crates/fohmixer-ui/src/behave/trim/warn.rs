@@ -132,7 +132,6 @@ pub fn source_text(suggested: Option<Suggested>) -> String {
     let with = if s.skipped { " with this mic" } else { "" };
     match s.services {
         _ if !s.turn => "the level fits".to_string(),
-        1 => format!("from the last service{with}"),
         n => format!("from the last {n} services{with}"),
     }
 }

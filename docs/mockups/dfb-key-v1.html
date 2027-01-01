@@ -1,0 +1,90 @@
+<!doctype html>
+<!-- fohmixer #364 and #372 mockup v1: dfb's module in the selected channel, its
+     switch and what it does now. The channel's page is the surface's own
+     (2.16), with the app's stylesheets by relative path. Invented names. -->
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Modul dfb v kanáli v1</title>
+<style>
+:root{--accent:#4bcfc4;--accent-dim:color-mix(in srgb, #4bcfc4 28%, transparent);--aut:#6d86ff;--aut-hi:#9cadff;--band:#4bcfc4;--bar:#0f0f19;--behind:rgba(2, 6, 16, 0.66);--bg:#090913;--cap:#35354a;--cap-line:#696980;--cap-mark:#fff;--chosen:#0c3634;--danger:#ff3b30;--display:Inter, system-ui, sans-serif;--faint:#7f7f94;--field:#245a55;--green:#36d67a;--hi:#1e1e2b;--lifted:0 16px 48px rgba(0, 0, 0, 0.5);--line:#24242f;--line-soft:rgba(255, 255, 255, 0.06);--link:#85d5cd;--live:#e31d2d;--lufs-in:#2fc79a;--lufs-text:#e2e2ec;--m-green:#36d67a;--m-red:#ff4757;--m-yellow:#f5d547;--master:#8b7dff;--mono:"JetBrains Mono", Menlo, Consolas, monospace;--mute:#e63946;--muted:#8e8ea3;--ok:#4cc38a;--on-accent:#001917;--on-mute:#fff;--page:#0c0c16;--panel:#14131f;--rec:#a8585e;--rec-warn:#a98f4e;--red:#ff6b78;--said-bad:#8f1620;--said-ok:#14532d;--section:#12111c;--soft:#b5b6c7;--solo:#f4d35e;--text:#efeff5;--track:#06060e;--tune:#ff9f43;--tune-hi:#ffc58a;--ui:Inter, system-ui, sans-serif;--warn:#ddb049;--weight:400;--yellow:#f5d547}
+*{box-sizing:border-box}
+html,body{background:var(--bg);color:var(--text)}
+button{margin:0;border:0;padding:0;background:none;color:inherit;font:inherit}
+</style>
+<link rel="stylesheet" href="../../crates/fohmixer-ui/style.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/page.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/buttons.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/strip.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/group.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/sectors.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/link.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/vca.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/rule.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/lock.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/voice.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/hall.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/column.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/autotune.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/detail.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/listen.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/sheet.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/rec.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/claps.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/colour.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/alarm.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/scenes.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/eq.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/history.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/trim.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/states.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/intent.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/deck.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/ableset.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/iem.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/presenter.css">
+<link rel="stylesheet" href="../../crates/fohmixer-ui/review.css">
+<style>
+@font-face{font-family:"Inter";font-weight:400 700;src:url("fonts/inter-latin-ext-400-700.woff2") format("woff2");unicode-range:U+0100-02BA,U+1E00-1E9F,U+20A0-20C0}
+@font-face{font-family:"Inter";font-weight:400 700;src:url("fonts/inter-latin-400-700.woff2") format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:600;src:url("fonts/jetbrains-mono-latin-600-normal.woff2") format("woff2")}
+html,body{height:auto!important;overflow:auto!important;position:static!important;touch-action:auto!important}
+body{padding:16px;font-family:Inter,sans-serif}
+.doc{max-width:900px;margin:0 0 18px;line-height:1.5;font-size:16px}
+.doc h1{font-size:24px;margin:0 0 6px}
+.doc h2{font-size:19px;margin:26px 0 6px}
+.doc p{color:var(--muted);margin:0 0 8px}
+.doc b{color:var(--text)}
+.screen{position:relative;width:1180px;height:820px;overflow:hidden;border:1px solid var(--line);border-radius:10px;pointer-events:none;transform:translateZ(0)}
+.screen .detail{position:absolute!important;inset:0!important}
+.states{display:flex;gap:26px;flex-wrap:wrap;pointer-events:none}
+.one{width:282px}
+.one h3{font-size:16px;margin:0 0 4px}
+.one p{color:var(--muted);font-size:14px;line-height:1.4;margin:0 0 10px;min-height:60px}
+.one .dfb-sec{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+/* the proposal */
+.dfb-sec .col-now i{font-style:normal;text-transform:none}
+.detail-right>.dfb-sec{margin-top:0;padding-top:0;border-top:0;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.dfb-note{margin-top:6px}
+.dfb-sec[data-state="knows"] .col-now{color:var(--text)}
+.dfb-sec[data-state="dead"] .col-now,.dfb-sec[data-state="dead"] .dfb-note{color:#f0b440}
+.dfb-sec[data-state="dead"] .col-key[aria-pressed="true"]{border-color:#f0b440;box-shadow:inset 0 -2px 0 #f0b440}
+</style>
+</head>
+<body>
+<div class="doc">
+<h1>Modul dfb v kanáli: návrh v1 (#364, #372)</h1>
+<p>Stránku kanála otvoríš podržaním <b>SEL</b> pri faderi, ako dnes. Nová je prvá časť pravého stĺpca: <b>DFB</b>. Tlačidlá OFF a ON zapínajú modul <b>len na tomto mikrofóne</b>. Vpravo hore je napísané, čo modul práve robí. Tú istú časť bude mať Hand 1 až 4 a každý spevák. Tlačidlo <b>HAND1 DFB</b> v strednom stĺpci tým zanikne.</p>
+</div>
+<div class="screen"><div class="detail" data-track="Hand 1" data-label="Hand 1" data-instance="band" data-kind="standard" data-guard="false"><div class="detail-bar"><button class="detail-exit" type="button" data-keys="[]"><span class="detail-exit-long">← BACK TO MIX</span><span class="detail-exit-short">← MIX</span></button><div class="detail-name"><span style="--tc:#73738a;--tt:#f4f4fa;" class="detail-chip"><span class="chip-text">Hand 1</span></span><button class="listen-key" type="button" data-keys="[]" data-state="off" aria-pressed="false" aria-label="Listen">🎧</button><span class="detail-sub">HANDS · master</span></div></div><div class="detail-body"><section class="detail-box detail-left"><div style="" class="mute lit" data-keys="[&quot;band|live_set tracks[name=Hand 1]|mute&quot;]" data-muted="false" data-guarded="false" data-binding="ready" aria-disabled="false" data-intent="confirmed"><span style="--n:4;--em:2.940;" class="strip-label">MUTE</span><span class="mute-mark" aria-hidden="true">MUTE</span></div><div class="detail-readout" data-aut=""><div class="status" data-state="bound"></div><span class="db">−2.0</span></div><div style="--u:0.8500;" class="detail-fz"><div class="scale" aria-hidden="true"><span style="top:0.003%;" class="tick" data-db="6">+6</span><span style="top:14.999%;" class="tick unity" data-db="0">0</span><span style="top:30.002%;" class="tick" data-db="-6">−6</span><span style="top:44.998%;" class="tick" data-db="-12">−12</span><span style="top:60.001%;" class="tick" data-db="-18">−18</span><span style="top:69.760%;" class="tick" data-db="-24">−24</span><span style="top:76.157%;" class="tick" data-db="-30">−30</span><span style="top:84.299%;" class="tick" data-db="-40">−40</span><span style="top:96.426%;" class="tick" data-db="-60">−60</span></div><div style="--yellow-at:55.00%;--red-at:77.50%;" class="meter" data-level="0.3822" data-peak="0.7666"><div class="meter-bars"><div class="meter-bar"><div class="meter-zones"></div><div class="meter-cover" style="transform: scaleY(0.617789);"></div><div class="meter-peak" style="--pk: 0.7666; opacity: 0.75;"></div></div></div></div><div class="fader" data-binding="ready" aria-disabled="false" data-keys="[&quot;band|live_set tracks[name=Hand 1] mixer_device volume|value&quot;]" data-held="false" data-intent="confirmed" data-value="0.8000" style="--p: 0.80000;"><div class="fader-groove"></div><div class="fader-fill"></div><div class="fader-ghost"></div><div class="fader-rail"><div class="fader-cap"></div></div></div></div></section><section class="detail-box detail-middle" data-tabs="false" data-tab="eq"><div class="detail-pane eq-pane" data-pane="eq"><h2 class="detail-title">EQ</h2><div class="eq-cards"><div class="eq-card" data-path="live_set tracks 1 devices 0" data-locked="false"><div class="eq-card-pic"><div class="eq-card-none">Pro-Q 4</div></div><div class="eq-card-where">Pro-Q 4 · on track</div><button class="eq-card-open" type="button" data-keys="[]" aria-disabled="false">OPEN EQ FULL SCREEN</button></div><div class="eq-card" data-path="live_set tracks 1 devices 1 chains 0 devices 0" data-locked="false"><div class="eq-card-pic"><div class="eq-card-none">Pro-Q 4</div></div><div class="eq-card-where">Pro-Q 4 · Vocal FX › Main · De-ess</div><button class="eq-card-open" type="button" data-keys="[]" aria-disabled="false">OPEN EQ FULL SCREEN</button></div></div></div></section><section class="detail-box detail-right"><div class="alarm-sec dfb-sec" data-state="knows"><div class="col-head"><h2 class="detail-title">DFB</h2><span class="col-now">WORKS · −3.2 <i>dB</i></span></div><div class="alarm-keys"><button class="col-key alarm-key" type="button" aria-pressed="false" data-refused="false">OFF</button><button class="col-key alarm-key" type="button" aria-pressed="true" data-refused="false">ON</button></div><div class="lay-note dfb-note">Holds the ringing of this microphone.</div></div><h2 class="detail-title">PAN</h2><div class="pan" data-binding="ready" aria-disabled="false" data-keys="[&quot;band|live_set tracks[name=Hand 1] mixer_device panning|value&quot;]" data-intent="confirmed" data-value="0.0000" style="--p: 0.50000; --lo: 0.50000; --w: 0.00000;"><div class="pan-track"></div><div class="pan-fill"></div><div class="pan-dot" style="background: rgb(100, 100, 100);"></div></div><div class="detail-pan-row"><span>L 50</span><span class="detail-pan-value">C</span><span>R 50</span></div><button class="detail-centre" type="button" data-keys="[&quot;band|live_set tracks[name=Hand 1] mixer_device panning|value&quot;]" data-binding="ready" aria-disabled="false">CENTER</button><div class="scn-sec"><div class="col-head"><h2 class="detail-title">SCENES</h2><span class="col-now"></span></div><div class="scn-empty">No scene moves this fader.</div><button class="scn-add" type="button" data-keys="[]">+ ADD SCENE</button></div><div class="alarm-sec"><div class="col-head"><h2 class="detail-title">MUTE ALARM</h2><span class="col-now">OFF</span></div><div class="alarm-keys"><button class="col-key alarm-key" type="button" data-keys="[]" data-on="false" aria-pressed="true" data-refused="false">OFF</button><button class="col-key alarm-key" type="button" data-keys="[]" data-on="true" aria-pressed="false" data-refused="false">ON</button></div></div><div class="alarm-sec guard-sec"><div class="col-head"><h2 class="detail-title">MUTE GUARD</h2><span class="col-now">OFF</span></div><div class="alarm-keys"><button class="col-key alarm-key guard-key" type="button" data-keys="[]" data-on="false" aria-pressed="true" data-refused="false">OFF</button><button class="col-key alarm-key guard-key" type="button" data-keys="[]" data-on="true" aria-pressed="false" data-refused="false">HOLD</button></div></div><div class="col-sec"><div class="col-head"><h2 class="detail-title">COLOR</h2><span class="col-now">NONE</span></div><div class="col-grid"><button style="--sw:#73738a;" class="col-key none" type="button" data-keys="[]" data-colour="none" aria-label="NONE" title="NONE" aria-pressed="true" data-refused="false"><span class="sw"></span><span>NONE</span></button><button style="--sw:#d4676d;" class="col-key" type="button" data-keys="[]" data-colour="red" aria-label="RED" title="RED" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#de8a4e;" class="col-key" type="button" data-keys="[]" data-colour="orange" aria-label="ORANGE" title="ORANGE" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#d6b24e;" class="col-key" type="button" data-keys="[]" data-colour="amber" aria-label="AMBER" title="AMBER" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#a9c45c;" class="col-key" type="button" data-keys="[]" data-colour="lime" aria-label="LIME" title="LIME" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#5db87c;" class="col-key" type="button" data-keys="[]" data-colour="green" aria-label="GREEN" title="GREEN" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#4bb3a6;" class="col-key" type="button" data-keys="[]" data-colour="teal" aria-label="TEAL" title="TEAL" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#5aaed8;" class="col-key" type="button" data-keys="[]" data-colour="cyan" aria-label="CYAN" title="CYAN" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#6d8fe2;" class="col-key" type="button" data-keys="[]" data-colour="blue" aria-label="BLUE" title="BLUE" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#9b82e4;" class="col-key" type="button" data-keys="[]" data-colour="violet" aria-label="VIOLET" title="VIOLET" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#c47acb;" class="col-key" type="button" data-keys="[]" data-colour="purple" aria-label="PURPLE" title="PURPLE" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#e27fa8;" class="col-key" type="button" data-keys="[]" data-colour="pink" aria-label="PINK" title="PINK" aria-pressed="false" data-refused="false"><span class="sw"></span></button><button style="--sw:#b59a7c;" class="col-key" type="button" data-keys="[]" data-colour="sand" aria-label="SAND" title="SAND" aria-pressed="false" data-refused="false"><span class="sw"></span></button></div></div></section></div></div></div>
+<div class="doc"><h2>Čo tam môže byť napísané</h2></div>
+<div class="states">
+<div class="one"><h3>Pracuje</h3><p>Modul pozná sálu a práve ubral 3,2 dB, aby mikrofón nepískal.</p><div class="alarm-sec dfb-sec" data-state="knows"><div class="col-head"><h2 class="detail-title">DFB</h2><span class="col-now">WORKS · −3.2 <i>dB</i></span></div><div class="alarm-keys"><button class="col-key alarm-key" type="button" aria-pressed="false" data-refused="false">OFF</button><button class="col-key alarm-key" type="button" aria-pressed="true" data-refused="false">ON</button></div><div class="lay-note dfb-note">Holds the ringing of this microphone.</div></div></div>
+<div class="one"><h3>Učí sa sálu</h3><p>PA hrá, ale modul ešte nepozná sálu. Hľadá ju.</p><div class="alarm-sec dfb-sec" data-state="looks"><div class="col-head"><h2 class="detail-title">DFB</h2><span class="col-now">LEARNING</span></div><div class="alarm-keys"><button class="col-key alarm-key" type="button" aria-pressed="false" data-refused="false">OFF</button><button class="col-key alarm-key" type="button" aria-pressed="true" data-refused="false">ON</button></div><div class="lay-note dfb-note">The PA plays, the hall is not known yet.</div></div></div>
+<div class="one"><h3>Čaká</h3><p>PA je ticho alebo je mikrofón vypnutý. Nemá čo robiť.</p><div class="alarm-sec dfb-sec" data-state="waits"><div class="col-head"><h2 class="detail-title">DFB</h2><span class="col-now">WAITS</span></div><div class="alarm-keys"><button class="col-key alarm-key" type="button" aria-pressed="false" data-refused="false">OFF</button><button class="col-key alarm-key" type="button" aria-pressed="true" data-refused="false">ON</button></div><div class="lay-note dfb-note">The PA is silent or the microphone is off.</div></div></div>
+<div class="one"><h3>Vypnutý</h3><p>Vypol si ho ty alebo zvukár. Mikrofón ide bez neho.</p><div class="alarm-sec dfb-sec" data-state="off"><div class="col-head"><h2 class="detail-title">DFB</h2><span class="col-now">OFF</span></div><div class="alarm-keys"><button class="col-key alarm-key" type="button" aria-pressed="true" data-refused="false">OFF</button><button class="col-key alarm-key" type="button" aria-pressed="false" data-refused="false">ON</button></div><div class="lay-note dfb-note">Switched off.</div></div></div>
+<div class="one"><h3>Nebeží</h3><p>Je zapnutý, ale modul nebeží alebo hlási chybu. Jediný stav, ktorý svieti.</p><div class="alarm-sec dfb-sec" data-state="dead"><div class="col-head"><h2 class="detail-title">DFB</h2><span class="col-now">NOT RUNNING</span></div><div class="alarm-keys"><button class="col-key alarm-key" type="button" aria-pressed="false" data-refused="false">OFF</button><button class="col-key alarm-key" type="button" aria-pressed="true" data-refused="false">ON</button></div><div class="lay-note dfb-note">ON, but the module does not answer.</div></div></div>
+</div>
+</body>
+</html>

@@ -17,11 +17,11 @@ posts a window message from there. The hub drives it:
 - no `deferlow`, `defer`, `metro`, `qmetro`, `delay`, `del` or `pipe`
   anywhere (`poll_reread_check.still_errors`), and no `maxurl`: the select
   comes in the poll;
-- the audio: one `jit.catch~ 2 @mode 1 @framesize <FRAME>` fed by
-  `plugin~`'s two outlets and by the frame gate alone, its matrices into
-  one `jit.net.send @ip 127.0.0.1 @port <DEFAULT_PORT>` and nowhere else;
-  the frame gate switched by nothing but a `1` or `0` message box, fed by
-  the route's frame outlet alone;
+- the audio (`listen_ring_check`, #360): `plugin~` into the device's own
+  memory of 2 s, read by the frame gate alone, its matrices into one
+  `jit.net.send @ip 127.0.0.1 @port <DEFAULT_PORT>` and nowhere else; the
+  frame gate switched by nothing but a `1` or `0` message box, fed by the
+  route's frame outlet alone;
 - the select logic, box by box (`BOXES`, `WIRING`): a poll's 1 turns the
   device on (the hello before the frame gate opens), anything else off at
   once; the listen id (`expr`: its Max id mixed with a `random` drawn at
@@ -36,7 +36,8 @@ posts a window message from there. The hub drives it:
   inlet; the threads (`check_lufs_device.thread_errors`).
 
 The numbers are read from `crates/fohmixer-proto/src/listen.rs`,
-`listen/wire.rs` and `lufs/wire.rs` (the poll ports' range). Exit 0 when all
+`listen/wire.rs`, `listen/jitnet.rs` (the most of one matrix) and
+`lufs/wire.rs` (the poll ports' range). Exit 0 when all
 hold, else 1 with one `::error::` line per problem.
 """
 
@@ -44,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -51,6 +53,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_lufs_device as lufs  # noqa: E402
 import listen_pull_check  # noqa: E402
+import listen_ring_check  # noqa: E402
 import lufs_pull_check  # noqa: E402
 import poll_reread_check  # noqa: E402
 
@@ -60,6 +63,7 @@ MAXPAT = FOLDER / "FohMixer Listen.maxpat"
 VERSION_TXT = FOLDER / "version.txt"
 LISTEN_RS = Path("crates") / "fohmixer-proto" / "src" / "listen.rs"
 WIRE_RS = Path("crates") / "fohmixer-proto" / "src" / "listen" / "wire.rs"
+JITNET_RS = Path("crates") / "fohmixer-proto" / "src" / "listen" / "jitnet.rs"
 LUFS_WIRE_RS = Path("crates") / "fohmixer-proto" / "src" / "lufs" / "wire.rs"
 SWITCHES = ("0", "1")
 FRAME_GATE = listen_pull_check.FRAME_GATE
@@ -95,7 +99,6 @@ WIRING = (
     (("obj-start", 0), ("obj-run", 0)),
     (("obj-run", 0), (FRAME_GATE, 0)),
     (("obj-halt", 0), (FRAME_GATE, 0)),
-    ((FRAME_GATE, 0), ("obj-catch", 0)),
     (("obj-hello-gate", 0), ("obj-hello", 0)),
     (("obj-id-load", 9), ("obj-session-random", 0)),
     (("obj-session-random", 0), ("obj-session-id", 1)),
@@ -151,6 +154,13 @@ def constant(text: str, name: str) -> int | None:
     return int(match[1].replace("_", "")) if match else None
 
 
+def most_samples(text: str) -> int | None:
+    """The samples of one matrix the hub takes at most: `MAX_DATA`'s product
+    over the bytes of a stereo float32 sample."""
+    match = re.search(r"^pub const MAX_DATA: usize = ([\d* ]+);$", text, re.MULTILINE)
+    return math.prod(int(n) for n in match[1].split("*")) // 8 if match else None
+
+
 def text_constant(text: str, name: str) -> str | None:
     """A `pub const <name>: &str = "<text>";` line's text."""
     match = re.search(rf'^pub const {name}: &str = "([^"\\]*)";$', text, re.MULTILINE)
@@ -169,32 +179,14 @@ def by_kind(every: list[dict], kind: str) -> list[str]:
     return [b.get("id") for b in every if lufs.words(b)[:1] == [kind]]
 
 
-def outgoing(patcher: dict, box: str) -> list[list]:
-    """The destinations of the lines out of `box`."""
-    return sorted(
-        list(item.get("patchline", {}).get("destination", []))
-        for item in patcher.get("lines", [])
-        if item.get("patchline", {}).get("source", [None])[0] == box
-    )
-
-
 def audio_errors(where: str, patcher: dict, every: list[dict], numbers: dict) -> list[str]:
-    """The catch, the frame gate and the audio connection."""
-    catch, errors = one(
-        every, ["jit.catch~", "2", "@mode", "1", "@framesize", str(numbers["frame"])], where
+    """The memory, the frame gate and the audio connection."""
+    _, errors = one(
+        every, ["jit.net.send", "@ip", "127.0.0.1", "@port", str(numbers["port"])], where
     )
-    net, e = one(every, ["jit.net.send", "@ip", "127.0.0.1", "@port", str(numbers["port"])], where)
-    errors += e
-    plugin = by_kind(every, "plugin~")
-    if catch and plugin:
-        fed = lufs.feeds(patcher, catch, 0) + lufs.feeds(patcher, catch, 1)
-        want = sorted([[plugin[0], 0], [plugin[0], 1], [FRAME_GATE, 0]])
-        if sorted(fed) != want:
-            errors.append(
-                f"{where}: the jit.catch~ must take plugin~ and the frame gate, has {fed}"
-            )
-        if net and outgoing(patcher, catch) != [[net, 0]]:
-            errors.append(f"{where}: the jit.catch~'s matrices go to the jit.net.send alone")
+    errors += listen_ring_check.ring_errors(
+        where, patcher, every, numbers["frame"], numbers["most"]
+    )
     ids = {b.get("id"): b for b in every}
     for src, _ in lufs.feeds(patcher, FRAME_GATE, 0):
         box = ids.get(src, {})
@@ -238,7 +230,7 @@ def patch_errors(where: str, text: str, version: str, numbers: dict) -> list[str
     errors += e
     hello, e = one(every, ["pack", "fohmixer_listen", "2", "0", f"v{version}", "0"], where)
     errors += e
-    for kind in ("jit.catch~", "jit.net.send", "udpsend"):
+    for kind in ("buffer~", "jit.net.send", "udpsend"):
         count = len(by_kind(every, kind))
         if count > 1:
             errors.append(f"{where}: {count} {kind} boxes")
@@ -278,10 +270,11 @@ def numbers_of(root: Path) -> dict | str:
         "move": text_constant(wire, "MOVE_ADDRESS"),
         "min": constant(lufs_wire, "POLL_PORT_MIN"),
         "span": constant(lufs_wire, "POLL_PORT_SPAN"),
+        "most": most_samples((root / JITNET_RS).read_text(encoding="utf-8")),
     }
     missing = [name for name, value in found.items() if value is None]
     if missing:
-        where = " / ".join(p.as_posix() for p in (LISTEN_RS, WIRE_RS, LUFS_WIRE_RS))
+        where = " / ".join(p.as_posix() for p in (LISTEN_RS, WIRE_RS, JITNET_RS, LUFS_WIRE_RS))
         return f"{where}: no constant for {missing}"
     return found
 

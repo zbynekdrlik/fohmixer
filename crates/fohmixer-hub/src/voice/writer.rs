@@ -4,12 +4,13 @@
 //! the same moment ([`Begin`]), and each is whole when its way in is gone
 //! ([`Raw`] dropped).
 
+use std::collections::VecDeque;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
@@ -21,6 +22,9 @@ const QUEUE: usize = 512;
 /// The way in is gone a moment after the last matrix; from here on, sound is
 /// missing at the end.
 const TAIL_MS: i64 = 500;
+/// How long a file's first matrices wait for those behind them: a Live whose
+/// main thread stood as the files began has sent all it held back by then.
+const SETTLE: Duration = Duration::from_secs(1);
 
 /// From here on a sample is a voice's or an instrument's, not the room's
 /// (-45 dB full scale; the hall in silence stood below -54 dB, somebody who
@@ -128,6 +132,55 @@ fn before(begin: Instant, at: Instant, rate: u32, len: usize) -> usize {
     len.saturating_sub(after.round() as usize)
 }
 
+/// Takes from a file's `first` matrices what sounded before `begin`, and says
+/// how much is missing after it, ms. A matrix comes late but never early, and
+/// one that Live held back is followed at once by more (#360): so the one
+/// that leaves the least time for the sound up to its end says where it lies.
+fn cut(begin: Instant, first: &mut VecDeque<Sound>) -> i64 {
+    let (mut len, mut early, mut missing) = (0, 0, i64::MAX);
+    for sound in &*first {
+        len += sound.samples.len();
+        early = early.max(before(begin, sound.at, sound.rate, len));
+        let came_ms = sound.at.saturating_duration_since(begin).as_millis();
+        let has_ms = len as u128 * 1000 / u128::from(sound.rate.max(1));
+        let none_ms = came_ms.saturating_sub(has_ms);
+        missing = missing.min(i64::try_from(none_ms).unwrap_or(i64::MAX));
+    }
+    for sound in &mut *first {
+        let cut = early.min(sound.samples.len());
+        sound.samples.drain(..cut);
+        early -= cut;
+    }
+    first.retain(|sound| !sound.samples.is_empty());
+    missing
+}
+
+/// Waits for the first sound from after `begin` and keeps what came until
+/// then: its rate. None: the way in is gone.
+fn opens(from: &Receiver<Sound>, begin: &Begin, first: &mut VecDeque<Sound>) -> Option<u32> {
+    loop {
+        let sound = from.recv().ok()?;
+        let (at, rate, len) = (sound.at, sound.rate, sound.samples.len());
+        first.push_back(sound);
+        let begin = begin.get();
+        if begin.is_none_or(|begin| before(*begin, at, rate, len) < len) {
+            return Some(rate);
+        }
+    }
+}
+
+/// Waits until the `first` matrices [`SETTLE`], and cuts them ([`cut`]).
+fn settle(from: &Receiver<Sound>, begin: Instant, first: &mut VecDeque<Sound>) -> i64 {
+    let early = |sound: &Sound| sound.at.saturating_duration_since(begin) < SETTLE;
+    while first.back().is_some_and(early) {
+        let Ok(sound) = from.recv() else {
+            break;
+        };
+        first.push_back(sound);
+    }
+    cut(begin, first)
+}
+
 /// Writes what comes until the way in is gone. What a trouble ends is a whole
 /// file too, as far as it came. `lost`: the matrices that did not get here.
 fn write(
@@ -137,33 +190,21 @@ fn write(
     begin: &Begin,
     lost: &AtomicU64,
 ) -> io::Result<Option<Done>> {
-    let mut open: Option<(Wav, u32, Late)> = None;
-    // What is missing before the first sound.
-    let mut head_ms = 0;
+    let mut first = VecDeque::new();
+    let Some(rate) = opens(from, begin, &mut first) else {
+        return Ok(None);
+    };
+    // At once: a disk that does not take it is told now.
+    let mut wav = Wav::new(dir, &name, rate)?;
+    let head_ms = begin
+        .get()
+        .map_or(0, |begin| settle(from, *begin, &mut first));
+    let mut late: Option<Late> = None;
     let mut peak = 0.0_f32;
     let mut trouble = None;
-    while let Ok(mut sound) = from.recv() {
-        // Only the first ones: a late matrix comes together with the next.
-        if let (None, Some(begin)) = (&open, begin.get()) {
-            let early = before(*begin, sound.at, sound.rate, sound.samples.len());
-            sound.samples.drain(..early);
-            if sound.samples.is_empty() {
-                continue;
-            }
-            let came_ms = sound.at.saturating_duration_since(*begin).as_millis();
-            let has_ms = sound.samples.len() as u128 * 1000 / u128::from(sound.rate.max(1));
-            head_ms = i64::try_from(came_ms.saturating_sub(has_ms)).unwrap_or(i64::MAX);
-        }
-        let (wav, rate, late) = match &mut open {
-            Some(open) => open,
-            none => none.insert((
-                Wav::new(dir, &name, sound.rate)?,
-                sound.rate,
-                Late::new(sound.at),
-            )),
-        };
+    for sound in first.into_iter().chain(from.iter()) {
         // The interface's rate was changed: the file cannot say so.
-        let put = if *rate == sound.rate {
+        let put = if rate == sound.rate {
             wav.put(&sound.samples)
         } else {
             let changed = "the sound's rate changed";
@@ -174,13 +215,13 @@ fn write(
             break;
         }
         peak = sound.samples.iter().fold(peak, |peak, s| peak.max(s.abs()));
-        late.hear(sound.at, wav.ms());
+        late.get_or_insert_with(|| Late::new(sound.at))
+            .hear(sound.at, wav.ms());
     }
-    let Some((wav, rate, late)) = open else {
-        return Ok(None);
-    };
     let ms = wav.ms();
-    let missing_ms = late.missing(Instant::now(), ms).saturating_add(head_ms);
+    let missing_ms = late
+        .map_or(0, |late| late.missing(Instant::now(), ms))
+        .saturating_add(head_ms);
     let whole = wav.finish();
     if let Some(error) = trouble {
         return Err(error);
@@ -316,6 +357,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_sound_from_before_the_beginning_opens_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = Instant::now();
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
+        // Its last sample sounded as the files began.
+        raw(from, 96_000, vec![0.25; 960]);
+        drop(raw);
+        assert_eq!(writing.file().await.unwrap(), None);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_first_second_is_waited_for_and_no_longer() {
+        let begin = Instant::now();
+        let sound = |ms: u64| Sound {
+            at: at(begin, ms),
+            rate: 96_000,
+            samples: vec![0.25; 960],
+        };
+        let (to, from) = sync_channel(3);
+        for ms in [999, 1_000, 1_010] {
+            to.send(sound(ms)).unwrap();
+        }
+        let mut first = VecDeque::from([sound(10)]);
+        settle(&from, begin, &mut first);
+        assert_eq!(first.len(), 3);
+        assert_eq!(from.iter().next().unwrap().at, at(begin, 1_010));
+    }
+
+    #[tokio::test]
     async fn the_files_of_two_microphones_begin_at_the_same_moment() {
         let dir = tempfile::tempdir().unwrap();
         let from = Instant::now();
@@ -332,6 +403,25 @@ mod tests {
             let done = writing.file().await.unwrap().unwrap();
             assert_eq!((done.ms, done.peak), (first + 20, 0.5), "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_live_that_stands_at_the_beginning_does_not_move_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = Instant::now();
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
+        // Live's main thread stood from 100 ms before the beginning to 50 ms
+        // after it: its sound comes at once, in two matrices.
+        raw(at(from, 50), 96_000, vec![0.9; 60 * 96]);
+        let second = [vec![0.9; 40 * 96], vec![0.5; 50 * 96]].concat();
+        raw(at(from, 50), 96_000, second);
+        // Until after the first second, as the rest of a recording.
+        for n in 6..=120 {
+            raw(at(from, n * 10), 96_000, vec![0.25; 960]);
+        }
+        drop(raw);
+        let done = writing.file().await.unwrap().unwrap();
+        assert_eq!((done.ms, done.peak, done.missing_ms), (1_200, 0.5, 0));
     }
 
     #[tokio::test]
@@ -387,6 +477,7 @@ mod tests {
         let (raw, writing) = spawn(dir.path().into(), "voice-2".into(), begun(from)).unwrap();
         raw(later, 96_000, vec![0.0]);
         raw(later, 48_000, vec![0.0]);
+        drop(raw);
         assert!(writing.file().await.is_err());
         let file = std::fs::read(dir.path().join("voice-2.wav")).unwrap();
         assert_eq!(file.len(), 44 + 3, "whole up to there");

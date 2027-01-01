@@ -25,9 +25,9 @@
 //! listened to; the device turns on (its hello, then its frame gate opens)
 //! or off at once, and answers with its announce. While a device is on the
 //! hub sends it [`frame_datagram`] (`/fohmixer/listen/frame`) every
-//! [`FRAME_POLL_MS`]: each bangs its `jit.catch~ @mode 1`, which hands out
-//! every whole frame caught since the bang before, so a late poll only
-//! puts more frames in one matrix. The patch's `udpreceive @defer 1` takes
+//! [`FRAME_POLL_MS`]: each reads the device's own memory of 2 s (#360),
+//! which hands out every whole frame written since the one before, so a
+//! late poll only puts more frames in one matrix. The patch's `udpreceive @defer 1` takes
 //! both in Max's main thread. A device unheard for [`FORGET_MS`] is
 //! forgotten, polled no more; its parents are read again every
 //! [`REREAD_POLLS`]th poll. Version 1 (#210: an announce each second, the

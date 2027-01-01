@@ -155,7 +155,10 @@ fn a_tap_records_the_microphones_of_both_lives_in_a_silent_hall() {
         let status = hub.status().await.voice.unwrap();
         assert_eq!(status.phase, VoicePhase::Recording);
         assert_eq!((status.mics, status.of), (2, 2));
-        tokio::time::sleep(Duration::from_millis(700)).await;
+        // A song starts in the band's Live: its main thread stands, and the
+        // sound of that time comes afterwards.
+        assert_eq!(band.listendev("listenstall track 3 500"), 500);
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
         let answer = tap(&hub, json!("stop")).await;
         assert_eq!(answer.state.phase, VoicePhase::Ending);
         let over = told(&mut page, |s| s.phase == VoicePhase::Off).await;
@@ -176,7 +179,7 @@ fn a_tap_records_the_microphones_of_both_lives_in_a_silent_hall() {
             assert!(file.to_str().unwrap().ends_with(end), "{files:?}");
             let (rate, samples) = samples_of(file);
             assert_eq!(rate, 48_000.0);
-            assert!(samples.len() > 24_000, "{}", samples.len());
+            assert!(samples.len() > 48_000, "{}", samples.len());
             assert!(power(&samples, rate, hz) > 100.0 * power(&samples, rate, other));
             lengths.push(samples.len());
         }

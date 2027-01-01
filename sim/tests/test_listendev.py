@@ -1,6 +1,7 @@
 """SimLive's Listen devices (#210; #264: polled by the hub): the announce,
 the hub's polls, the stream."""
 
+import errno
 import socket
 import struct
 import time
@@ -96,6 +97,27 @@ class EncodeTest(unittest.TestCase):
         self.assertEqual(data[-5:], b"l" + struct.pack(">i", 9))
 
 
+def _hub_ports():
+    """The hub's listening TCP socket and its UDP one on the same number. A
+    TCP number the system gives is not always free for UDP, so a taken one is
+    given back and the next asked for, as the hub does (`bind_with`)."""
+    for _ in range(16):
+        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        tcp.bind(("127.0.0.1", 0))
+        try:
+            udp.bind(tcp.getsockname())
+        except OSError as err:
+            tcp.close()
+            udp.close()
+            if err.errno != errno.EADDRINUSE:
+                raise
+            continue
+        tcp.listen(4)
+        return tcp, udp
+    raise OSError(errno.EADDRINUSE, "no number free for both TCP and UDP in 16 picks")
+
+
 class StreamTest(unittest.TestCase):
     """Devices on the real sockets, ticked by hand on a fake clock; the test
     is the hub (its UDP announce port and TCP audio port, and a poll
@@ -103,13 +125,9 @@ class StreamTest(unittest.TestCase):
 
     def setUp(self):
         self.song = _site()
-        self.hub_tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.hub_tcp.bind(("127.0.0.1", 0))
-        self.hub_tcp.listen(4)
-        port = self.hub_tcp.getsockname()[1]
-        self.hub_udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.hub_udp.bind(("127.0.0.1", port))
+        self.hub_tcp, self.hub_udp = _hub_ports()
         self.hub_udp.settimeout(5.0)
+        port = self.hub_tcp.getsockname()[1]
         self.poller = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.clock = _Clock()
         self.devs = listendev.ListenDevices(self.song, port, self.clock)
@@ -227,6 +245,41 @@ class StreamTest(unittest.TestCase):
         self.until(lambda: device.streamed > before, lambda: self.frame(device))
         self.assertLess(device.streamed - before, 0.5 * listendev.RATE, "the second is lost")
 
+    def test_a_stand_is_made_up_for_from_the_devices_memory(self):
+        # #360: Live's main thread stands at a play start; the sound waits
+        # in the device and comes with the next polls, 50 frames at most.
+        device = self.devs.add(self.song.tracks[1], rack=False)
+        self.announce()
+        self.poll(device, True)
+        self.until(lambda: device.conn is not None)
+        self.until(lambda: device.streamed > 0, lambda: self.frame(device))
+        self.devs.stall(device, 1.5)
+        before, began = device.streamed, self.clock.now
+        self.clock.now += 1.49
+        self.frame(device)
+        self.tick()
+        self.assertEqual(device.streamed, before)
+        self.clock.now += 0.02
+        sent = [before]
+        while device.owed(self.clock.now):
+            self.until(lambda: device.streamed > sent[-1], lambda: self.frame(device))
+            sent.append(device.streamed)
+        steps = [b - a for a, b in zip(sent, sent[1:], strict=False)]
+        self.assertEqual(steps[0], listendev.MAX_FRAMES * listendev.FRAME)
+        self.assertLessEqual(max(steps), listendev.MAX_FRAMES * listendev.FRAME)
+        stood = (self.clock.now - began) * listendev.RATE
+        self.assertAlmostEqual(sent[-1] - before, stood, delta=2 * listendev.FRAME)
+
+    def test_a_stand_longer_than_the_memory_begins_at_now(self):
+        device = self.devs.add(self.song.tracks[1], rack=False, rate=96000)
+        device.started, device.sent = 0.0, 0
+        # The oldest 20 ms are about to be written over.
+        self.assertEqual(device.owed(1.981), 50)
+        self.assertEqual(device.started, 0.0)
+        self.assertEqual(device.owed(2.5), 0)
+        self.assertEqual(device.started, 2.5)
+        self.assertEqual(device.owed(2.52), 2)
+
     def test_the_hubs_move_takes_another_port_and_announces_it_off(self):
         # #264: the move is the Rust wire's bytes; the device leaves its
         # port, announces the new one, and is off (its load's bang).
@@ -315,7 +368,7 @@ class StreamTest(unittest.TestCase):
         device.started = 0.0
         self.assertEqual(device.owed(0.019), 0)
         self.assertEqual(device.owed(0.02), 1)
-        self.assertEqual(device.owed(10.0), listendev.MAX_FRAMES)
+        self.assertEqual(device.owed(1.5), listendev.MAX_FRAMES)
         device.sent = listendev.FRAME
         self.assertEqual(device.owed(0.05), 1)
         self.assertEqual(listendev.MAX_FRAMES, 50)
@@ -373,6 +426,7 @@ class LineTest(unittest.TestCase):
         self.assertEqual(self.line("streamed track 1"), "STREAMED 0")
         self.assertEqual(self.line("listenpause track 1 1000"), "LISTENPAUSE 1000")
         self.assertTrue(self.devs.on(self.song.tracks[1])[-1].paused(0.0))
+        self.assertEqual(self.line("listenstall track 1 500"), "LISTENSTALL 500")
         self.assertEqual(self.line("listendev track 1 remove"), "LISTENDEV 1")
         names = [d.name for d in self.song.tracks[1].devices]
         self.assertIn(listendev.RACK_NAME, names)
@@ -414,6 +468,8 @@ class LineTest(unittest.TestCase):
             ("listenpause track 1", "LISTENPAUSE"),
             ("listenpause track 1 1s", "LISTENPAUSE"),
             ("listenpause track 99 5", "LISTENPAUSE"),
+            ("listenstall track 1", "LISTENSTALL"),
+            ("listenstall track 99 5", "LISTENSTALL"),
             ("listendev track 99 add", "LISTENDEV"),
             ("listendev track 1 remove", "LISTENDEV"),
             ("listendev track 1 remove rack", "LISTENDEV"),

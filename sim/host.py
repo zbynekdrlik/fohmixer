@@ -160,6 +160,10 @@ WebSocket server is bound. Control lines on stdin (never over the WebSocket):
                                 the newest Listen device there streams nothing
                                 for that long, its sound lost (#320); prints
                                 ``LISTENPAUSE <ms>`` or ``LISTENPAUSE -1``
+    listenstall <track|return|master> <index> <ms>
+                                as ``listenpause``, but the sound waits in the
+                                device and comes afterwards (#360); prints
+                                ``LISTENSTALL <ms>`` or ``LISTENSTALL -1``
     drain hold|resume           stop the script's command drain between ticks
                                 (requests wait in its inbox) or let it run
                                 again (#243); prints ``DRAIN held`` /
@@ -614,7 +618,15 @@ def maxdev_answer(main_thread, song, line, maxdevs):
 
 
 # The Listen devices' lines (#210).
-LISTEN_WORDS = ("listendev", "tone", "streamed", "listenrack", "listenload", "listenpause")
+LISTEN_WORDS = (
+    "listendev",
+    "tone",
+    "streamed",
+    "listenrack",
+    "listenload",
+    "listenpause",
+    "listenstall",
+)
 
 
 def listendev_answer(main_thread, song, line, listens):

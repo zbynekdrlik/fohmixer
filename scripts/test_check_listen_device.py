@@ -24,6 +24,7 @@ NUMBERS = {
     "move": "/fohmixer/listen/move",
     "min": 40000,
     "span": 10000,
+    "most": 48000,
 }
 
 
@@ -87,7 +88,8 @@ class ListenDeviceTests(unittest.TestCase):
     def test_the_numbers_must_match_the_hubs(self) -> None:
         for name, value, word in (
             ("port", 1, "jit.net.send"),
-            ("frame", 1, "jit.catch~"),
+            ("frame", 1, "obj-ring-many"),
+            ("most", 1, "obj-ring-many"),
             ("reread", 7, "counter"),
             ("poll", "/x", "route"),
             ("frames", "/x", "route"),
@@ -134,7 +136,7 @@ class ListenDeviceTests(unittest.TestCase):
     def test_every_clock_is_refused_anywhere_in_the_device(self) -> None:
         # #264: a clock runs on Max's scheduler, inside Live's audio thread,
         # and its output posts from there; the device holds none, not even
-        # one for the stream (the hub's frame poll drives the catch).
+        # one for the stream (the hub's frame poll drives the memory).
         for text in ("deferlow", "defer", "metro 1000", "qmetro 10", "delay 1000", "del 5", "pipe"):
             found = errors(edited(added("obj-clock", text)))
             self.assertIn(
@@ -143,21 +145,55 @@ class ListenDeviceTests(unittest.TestCase):
                 found,
             )
 
-    def test_the_catch_is_banged_by_the_frame_gate_alone(self) -> None:
-        stream = both(added("obj-clock", "qmetro 10"), line("obj-clock", 0, "obj-catch", 0))
-        found = errors(edited(stream))
-        self.assertTrue(any("must take plugin~ and the frame gate" in e for e in found), found)
+    def test_the_sound_waits_in_a_memory_of_two_seconds(self) -> None:
+        # #360: Live's main thread stands 110 to 160 ms at each play start
+        # and jump, and `jit.catch~`, which holds 100 ms, then lost all it
+        # held. Nothing may shorten the device's own memory.
+        patcher = json.loads(TEXT)["patcher"]
+        memory = cl.lufs.words(box(patcher, "obj-ring"))
+        self.assertEqual(memory, ["buffer~", "---fohlisten", "@samps", "192000", "2"])
 
-        found = errors(edited(line("obj-poll-route", 1, "obj-catch", 0)))
-        self.assertTrue(any("must take plugin~ and the frame gate" in e for e in found), found)
+        def shorter(p: dict) -> None:
+            box(p, "obj-ring")["text"] = "buffer~ ---fohlisten @samps 9600 2"
 
-        def unfed(p: dict) -> None:
-            p["lines"] = [
-                ln for ln in p["lines"] if ln["patchline"]["destination"] != ["obj-catch", 1]
-            ]
+        found = errors(edited(shorter))
+        self.assertTrue(any("obj-ring must be" in e and "192000" in e for e in found), found)
+        found = errors(edited(added("obj-catch", "jit.catch~ 2 @mode 1 @framesize 960", 2, 2)))
+        self.assertIn(
+            "p: a jit.catch~ (it holds 100 ms and drops them all when Live stands)", found
+        )
 
-        found = errors(edited(unfed))
-        self.assertTrue(any("must take plugin~ and the frame gate" in e for e in found), found)
+    def test_the_memory_is_read_by_the_frame_gate_alone(self) -> None:
+        clock = both(added("obj-clock", "qmetro 10"), line("obj-clock", 0, "obj-ring-read", 0))
+        found = errors(edited(clock))
+        self.assertIn(
+            "p: the line obj-clock:0 -> obj-ring-read:0 has no place in the memory", found
+        )
+        found = errors(edited(line("obj-poll-route", 1, "obj-ring-read", 0)))
+        self.assertIn(
+            "p: the line obj-poll-route:1 -> obj-ring-read:0 has no place in the memory", found
+        )
+
+    def test_every_line_of_the_memory_is_named_when_it_is_missing(self) -> None:
+        for src, dst in cl.listen_ring_check.LINES:
+
+            def cut(p: dict, gone=(list(src), list(dst))) -> None:
+                p["lines"] = [
+                    ln
+                    for ln in p["lines"]
+                    if (ln["patchline"]["source"], ln["patchline"]["destination"]) != gone
+                ]
+
+            found = errors(edited(cut))
+            wanted = f"p: the line {src[0]}:{src[1]} -> {dst[0]}:{dst[1]} is missing"
+            self.assertIn(wanted, found)
+
+    def test_the_memory_is_written_late_enough_to_be_read(self) -> None:
+        # A poll reads up to 512 samples behind the place it sees.
+        early = "expr (int($f1) + 1 - $i2 + 30720000) % 15360000"
+        found = errors(edited(lambda p: box(p, "obj-ring-behind").update(text=early)))
+        wanted = "obj-ring-behind must be 'expr (int($f1) - 511 - $i2 + 30720000) % 15360000'"
+        self.assertTrue(any(wanted in e for e in found), found)
 
     def test_the_frame_gate_is_opened_by_the_select_and_fed_by_the_frame_poll(self) -> None:
         found = errors(edited(line("obj-thisdevice", 0, "obj-frame-gate", 0)))
@@ -172,8 +208,10 @@ class ListenDeviceTests(unittest.TestCase):
         )
 
     def test_the_audio_goes_to_the_jit_net_send_alone(self) -> None:
-        found = errors(edited(line("obj-catch", 0, "obj-udpsend", 0)))
-        self.assertTrue(any("to the jit.net.send alone" in e for e in found), found)
+        found = errors(edited(line("obj-ring-out", 0, "obj-udpsend", 0)))
+        self.assertIn(
+            "p: the line obj-ring-out:0 -> obj-udpsend:0 has no place in the memory", found
+        )
         self.assertTrue(any("takes the announce alone" in e for e in found), found)
 
     def test_the_hello_alone_goes_into_the_right_inlet(self) -> None:

@@ -260,14 +260,29 @@ fn the_suggestion_is_the_mean_of_the_last_three_services_in_whole_db() {
     // The trim turned since: the same value is asked for, no turn left.
     let after = to(&mic(0), &days);
     assert_eq!((after.tenths, after.turn), (0, false));
-    // One service alone is named so.
-    days.lines.truncate(1);
-    assert_eq!(to(&mic(-40), &days).services, 1);
+    // Two are enough.
+    days.lines.truncate(2);
+    assert_eq!(to(&mic(-40), &days).services, 2);
     // Never past what a page may write.
-    days.lines[0].level = Some(-399);
+    for line in &mut days.lines {
+        line.level = Some(-399);
+    }
     assert_eq!(to(&mic(200), &days).tenths, 110);
-    days.lines[0].trim = Some(200);
+    for line in &mut days.lines {
+        line.trim = Some(200);
+    }
     assert_eq!(to(&mic(200), &days).tenths, 240);
+}
+
+#[test]
+fn one_service_alone_is_no_advice() {
+    // #378: one sound check, 5 dB under the goal at a trim of +8.
+    let mut days = three();
+    days.lines = vec![sung(TODAY - 1, -301, Some(80))];
+    assert_eq!(suggested(&mic(80), &days), None);
+    assert_eq!(advice(&mic(80), &days), None);
+    days.lines.push(sung(TODAY - 5, -301, Some(80)));
+    assert_eq!(advice(&mic(80), &days).as_deref(), Some("+5"));
 }
 
 #[test]
@@ -276,14 +291,17 @@ fn only_services_sung_into_the_same_microphone_count() {
     // sung into the old one.
     let mut days = three();
     let old: Vec<_> = days.lines.drain(..).map(|l| into(l, "4")).collect();
-    days.lines = vec![into(sung(TODAY - 1, -250, Some(-40)), "6")];
+    days.lines = vec![
+        into(sung(TODAY - 1, -250, Some(-40)), "6"),
+        into(sung(TODAY - 2, -250, Some(-40)), "6"),
+    ];
     days.lines.extend(old);
     let mut item = mic(-40);
     item.input = Some("6".into());
     let s = suggested(&item, &days).unwrap();
-    assert_eq!((s.tenths, s.turn, s.services), (-40, false, 1));
-    assert!(!s.skipped, "the last one is the last one");
-    // The old one back: its last three, the newest day left out.
+    assert_eq!((s.tenths, s.turn, s.services), (-40, false, 2));
+    assert!(!s.skipped, "the last ones are the last ones");
+    // The old one back: its last three, the newest days left out.
     item.input = Some("4".into());
     let s = suggested(&item, &days).unwrap();
     assert_eq!((s.tenths, s.turn, s.services), (0, true, 3));
@@ -292,9 +310,9 @@ fn only_services_sung_into_the_same_microphone_count() {
     assert_eq!(suggested(&item, &days), None, "never sung into");
     // A day from before the hub kept the microphone counts, and so does
     // every day until Live told the track's.
-    days.lines[1].input = None;
+    days.lines[2].input = None;
     item.input = Some("6".into());
-    assert_eq!(suggested(&item, &days).unwrap().services, 2);
+    assert_eq!(suggested(&item, &days).unwrap().services, 3);
     item.input = None;
     assert_eq!(suggested(&item, &days).unwrap().services, 3);
 }
@@ -322,7 +340,7 @@ fn a_service_that_ended_with_a_spare_counts_for_both_microphones() {
         part(from, 300, -250, 0, "9"),
     ];
     let days = TrimDays {
-        lines: vec![line],
+        lines: vec![line.clone(), line],
         changes: Vec::new(),
     };
     let mut item = mic(0);
@@ -352,7 +370,7 @@ fn a_part_from_before_a_turned_trim_is_taken_back_from_its_own_end() {
         songs: Vec::new(),
     }];
     let mut days = TrimDays {
-        lines: vec![line],
+        lines: vec![line.clone(), line],
         changes: vec![change(from + 2000, -30, 0)],
     };
     let mut item = mic(0);
@@ -414,7 +432,7 @@ fn a_row_of_services_is_one_microphones() {
 fn a_turn_is_worth_three_rounded_db() {
     let at = |level: i16| {
         let days = TrimDays {
-            lines: vec![sung(TODAY - 5, level, Some(0))],
+            lines: [5, 9].map(|ago| sung(TODAY - ago, level, Some(0))).into(),
             changes: Vec::new(),
         };
         suggested(&mic(0), &days).unwrap()
@@ -519,21 +537,26 @@ fn the_kept_days_are_read_when_something_they_know_moved() {
 }
 
 #[test]
-fn the_strip_advises_the_tables_value_while_a_turn_is_worth_it() {
+fn the_strip_says_by_how_much_while_a_turn_is_worth_it() {
     // The three services of −4 dB miss 4.2 dB; nobody sings today.
     let days = three();
-    assert_eq!(advice(&mic(-40), &days).as_deref(), Some("0"));
-    let one = |trim: i16, level: i16| {
-        let lines = vec![sung(TODAY - 5, level, Some(trim))];
+    assert_eq!(advice(&mic(-40), &days).as_deref(), Some("+4"));
+    let two = |trim: i16, level: i16| {
+        let lines = vec![
+            sung(TODAY - 5, level, Some(trim)),
+            sung(TODAY - 9, level, Some(trim)),
+        ];
         let days = TrimDays {
             lines,
             changes: Vec::new(),
         };
         advice(&mic(trim), &days)
     };
-    assert_eq!(one(-10, -294).as_deref(), Some("+3"));
-    assert_eq!(one(80, -206).as_deref(), Some("+4"));
-    assert_eq!(one(-80, -206).as_deref(), Some("\u{2212}12"));
+    assert_eq!(two(-10, -294).as_deref(), Some("+4"));
+    assert_eq!(two(80, -206).as_deref(), Some("\u{2212}4"));
+    // At a trim that is no whole dB the table's value is, and the strip
+    // rounds the way to it: +8.4 → +3.0, 5.4 dB less.
+    assert_eq!(two(84, -198).as_deref(), Some("\u{2212}5"));
     assert_eq!(suggested_text(suggested(&mic(-40), &days)), "\u{2192} 0.0");
     // Turned to −2: 2.2 dB are missing, that is no turn.
     assert_eq!(advice(&mic(-20), &days), None);
@@ -550,6 +573,7 @@ fn a_track_with_two_trims_is_suggested_at_the_last() {
     let days = three();
     // Both together −4 dB, as then: 4.2 dB more go to the last.
     assert_eq!(suggested(&item, &days).unwrap().tenths, 30);
+    assert_eq!(advice(&item, &days).as_deref(), Some("+4"));
     item.trims[0].tenths = None;
     assert_eq!(suggested(&item, &days), None, "one is not known");
     item.trims.clear();
@@ -883,9 +907,7 @@ fn the_suggestions_source_is_named() {
         }))
     };
     assert_eq!(of(true, 3, false), "from the last 3 services");
-    assert_eq!(of(true, 1, false), "from the last service");
     assert_eq!(of(true, 3, true), "from the last 3 services with this mic");
-    assert_eq!(of(true, 1, true), "from the last service with this mic");
     assert_eq!(of(false, 3, true), "the level fits");
     assert_eq!(source_text(None), "none for this mic yet");
     let text = |turn: bool| {
