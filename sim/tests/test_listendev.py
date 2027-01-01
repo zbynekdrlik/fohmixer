@@ -252,14 +252,15 @@ class StreamTest(unittest.TestCase):
         stood = (self.clock.now - began) * listendev.RATE
         self.assertAlmostEqual(sent[-1] - before, stood, delta=2 * listendev.FRAME)
 
-    def test_a_stand_longer_than_the_memory_loses_a_memory_of_sound(self):
+    def test_a_stand_longer_than_the_memory_begins_at_now(self):
         device = self.devs.add(self.song.tracks[1], rack=False, rate=96000)
         device.started, device.sent = 0.0, 0
-        self.assertEqual(device.owed(1.999), 50)
+        # The oldest 20 ms are about to be written over.
+        self.assertEqual(device.owed(1.981), 50)
         self.assertEqual(device.started, 0.0)
-        # 2.5 s behind in a memory of 2 s: the last 0.5 s are there.
-        self.assertEqual(device.owed(2.5), 50)
-        self.assertEqual(device.started, 2.0)
+        self.assertEqual(device.owed(2.5), 0)
+        self.assertEqual(device.started, 2.5)
+        self.assertEqual(device.owed(2.52), 2)
 
     def test_the_hubs_move_takes_another_port_and_announces_it_off(self):
         # #264: the move is the Rust wire's bytes; the device leaves its
@@ -349,7 +350,7 @@ class StreamTest(unittest.TestCase):
         device.started = 0.0
         self.assertEqual(device.owed(0.019), 0)
         self.assertEqual(device.owed(0.02), 1)
-        self.assertEqual(device.owed(3.0), listendev.MAX_FRAMES)
+        self.assertEqual(device.owed(1.5), listendev.MAX_FRAMES)
         device.sent = listendev.FRAME
         self.assertEqual(device.owed(0.05), 1)
         self.assertEqual(listendev.MAX_FRAMES, 50)
