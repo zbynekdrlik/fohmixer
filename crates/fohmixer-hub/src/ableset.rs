@@ -164,7 +164,7 @@ pub const EDGE_RECORDS: u32 = 8;
 
 /// At most this many `ableset: signed in through Access` lines per
 /// [`WARN_GAP`] (#90 B3 review 2): a person signs in now and then, while a
-/// client (or another site's image) may ask in a loop, and `hub.out.log`
+/// client (or another site's image) may ask in a loop, and the hub's log
 /// has no cap. The count left out rides on the next line as `skipped`.
 pub const SIGN_IN_LINES: u32 = 8;
 
@@ -239,7 +239,7 @@ pub const LOCK_JS: &str = r#""use strict";
 
 /// At most this many `ableset: opened locked` lines per [`WARN_GAP`]: the
 /// tab opens AbleSet now and then, a client may ask in a loop, and
-/// `hub.out.log` has no cap. The count left out rides on the next line as
+/// The hub's log has no cap. The count left out rides on the next line as
 /// `skipped`.
 pub const LOCK_LINES: u32 = 8;
 

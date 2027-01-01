@@ -138,7 +138,7 @@ public static class FohmixerSpawn
 
     // Starts exe (no arguments) in dir with this process's environment, no
     // console window, a process group of its own, no stdin, stdout and stderr
-    // written to the two files (created or emptied; readable while it runs).
+    // added to the two files (created if need be; readable while it runs).
     public static FohmixerChild Start(string exe, string dir, string outPath, string errPath)
     {
         using (FileStream outFile = new FileStream(outPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))

@@ -278,8 +278,8 @@ async fn a_write_that_fails_is_an_error_to_the_asker_and_changes_nothing() {
     b.take();
     let _ = records(&rx);
     // The file's temporary name is taken by a folder: its write fails.
-    std::fs::create_dir(dir.path().join("mute_alarms.tmp")).unwrap();
-    std::fs::write(dir.path().join("mute_alarms.tmp").join("x"), "x").unwrap();
+    std::fs::create_dir(dir.path().join("mute_alarms.json.new")).unwrap();
+    std::fs::write(dir.path().join("mute_alarms.json.new").join("x"), "x").unwrap();
     router.handle(set(1, "a1", "Bass", true));
     let got = a.take().unwrap();
     assert!(

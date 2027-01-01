@@ -46,15 +46,7 @@ impl Server {
 
     /// Its log, a file for each day (#380).
     fn day_files(&self) -> String {
-        let files = std::fs::read_dir(self.dir.path().join("logs"));
-        let mut files: Vec<_> = files.into_iter().flatten().flatten().collect();
-        files.sort_by_key(std::fs::DirEntry::file_name);
-        let is_log = |name: &str| name.starts_with("fohmixer-hub.2") && name.ends_with(".log");
-        files
-            .into_iter()
-            .filter(|file| file.file_name().to_str().is_some_and(is_log))
-            .map(|file| std::fs::read_to_string(file.path()).unwrap_or_default())
-            .collect()
+        crate::support::hub_log(self.dir.path())
     }
 }
 

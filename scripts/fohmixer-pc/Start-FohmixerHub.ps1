@@ -6,8 +6,9 @@
 # and waits for it, so the task runs exactly as long as the hub and IgnoreNew
 # keeps one. The hub keeps its own log, <DataDir>\logs\fohmixer-hub.<day>.log
 # (#380); hub.out.log and hub.err.log beside it have what it says past that (why
-# it did not begin one, a stack that ran over), each run after the one before. A hub that dies at work is started again after
-# 2 s (Test-FohHubBack); the task's own restarts are for a failed start only.
+# it did not begin one, a stack that ran over), and hub.err.log a line with the
+# time at each start. A hub that dies at work is started again after 2 s
+# (Test-FohHubBack); the task's own restarts are for a failed start only.
 # The hub reads its data folder from
 # FOHMIXER_DATA, which a task action cannot set: this script does, and drops an
 # inherited PORT (it would override the toml's http_port; RUST_LOG is kept as
@@ -32,6 +33,7 @@ try {
     $env:FOHMIXER_DATA = $DataDir
     if (Test-Path -LiteralPath 'Env:PORT') { Remove-Item -LiteralPath 'Env:PORT' }
     do {
+        Add-Content -LiteralPath $err -Encoding UTF8 -Value ('--- start {0}' -f (Get-Date).ToString('o'))
         $hub = Start-FohHubProcess -Exe $exe -DataDir $DataDir -Out $out -Err $err
         $ran = [Diagnostics.Stopwatch]::StartNew()
         try {

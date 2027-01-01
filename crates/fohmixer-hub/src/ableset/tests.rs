@@ -554,7 +554,7 @@ fn an_outage_is_recorded_at_its_start_then_rationed_and_at_its_end_with_the_coun
 fn a_clients_long_text_is_clipped_in_the_record_and_the_warn_line() {
     // #90 B3h review 2: a path up to 64 KB, a Sec-Fetch-* value up to the
     // head's 400 KB, a target that is no path: cut to 256 characters with
-    // a mark naming the whole size, in the record and in hub.out.log.
+    // a mark naming the whole size, in the record and in the hub's log.
     let path = format!("/{}", "p".repeat(60 * 1024));
     let mode = "m".repeat(300 * 1024);
     let cross = headers(&[
@@ -2974,7 +2974,7 @@ async fn the_proxy_takes_a_fresh_connection_for_every_request() {
 #[test]
 fn a_sign_in_in_a_loop_writes_its_info_line_rationed() {
     // #90 B3 review 2: a client, or another site's image, asking in a loop;
-    // hub.out.log has no cap.
+    // the hub's log has no cap.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

@@ -876,10 +876,12 @@ try {
     $diesData = Join-Path $base 'dies-data'
     New-Item -ItemType Directory -Force -Path $diesDir, $diesData | Out-Null
     Get-ChildItem -LiteralPath $appV1 -File | Where-Object { $_.Extension -in '.ps1', '.psm1' } | Copy-Item -Destination $diesDir
-    Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $diesDir 'fohmixer-hub.exe') -TypeDefinition 'public static class Dies { public static int Main() { string f = System.IO.Path.Combine(System.Environment.GetEnvironmentVariable("FOHMIXER_DATA"), "runs"); System.IO.File.AppendAllText(f, "x"); return System.IO.File.ReadAllText(f).Length == 1 ? 3 : 0; } }'
+    Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $diesDir 'fohmixer-hub.exe') -TypeDefinition 'public static class Dies { public static int Main() { string f = System.IO.Path.Combine(System.Environment.GetEnvironmentVariable("FOHMIXER_DATA"), "runs"); System.IO.File.AppendAllText(f, "x"); System.Console.Error.WriteLine("said aside"); return System.IO.File.ReadAllText(f).Length == 1 ? 3 : 0; } }'
     $dies = Invoke-Ps (Join-Path $diesDir 'Start-FohmixerHub.ps1') @('-DataDir', $diesData, '-BackAfterSeconds', '0')
     $diesLog = [IO.File]::ReadAllText((Join-Path $diesData 'logs\hub-launch.log'))
     Assert ($dies.code -eq 0 -and [IO.File]::ReadAllText((Join-Path $diesData 'runs')) -ceq 'xx') "launcher-starts-a-hub-that-died-once-more ($($dies.out) $diesLog)"
+    $diesErr = [IO.File]::ReadAllText((Join-Path $diesData 'logs\hub.err.log'))
+    Assert ($diesErr -like '*--- start *said aside*--- start *said aside*') "what-each-run-says-aside-stays-behind-its-start ($diesErr)"
     Assert ($diesLog -like '*exited with 3*started again*exited with 0*') "launch-log-says-that-the-hub-came-back ($diesLog)"
 
     # ---- the tray (#39), started and ended exactly as its tasks do it ----

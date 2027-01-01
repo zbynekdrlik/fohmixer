@@ -213,8 +213,8 @@ mod tests {
         assert!(!dir.path().join(OLD_PREV_FILE).exists());
         assert_eq!(read(dir.path(), SECTORS_FILE), doc(2, &["Vox 1", "Bass"]));
         assert_eq!(store.doc(), &doc(2, &["Vox 1", "Bass"]));
-        assert!(!dir.path().join("sectors.tmp").exists());
-        assert!(!dir.path().join("sectors.json.tmp").exists());
+        let names = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(names, 1, "nothing is left beside it");
     }
 
     #[test]

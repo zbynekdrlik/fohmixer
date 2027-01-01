@@ -516,7 +516,7 @@ pub fn forbidden(reason: &str) -> Response {
 /// At most this many `access: DENY` warn lines of one reason per
 /// [`crate::ration::GAP`] (#90): every refusal says why, but a client in a
 /// loop (another site's page posting from a LAN browser, an internet client
-/// without its assertion) must not flood `hub.out.log`, which has no cap.
+/// without its assertion) must not flood the hub's log, which has no cap.
 /// The count left out rides on the next one as `skipped`; the rest are
 /// debug lines.
 pub const DENY_LINES: u32 = 8;

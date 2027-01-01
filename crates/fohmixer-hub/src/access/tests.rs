@@ -852,7 +852,7 @@ fn deny_lines(requests: Vec<axum::http::Request<Body>>) -> Vec<String> {
 #[test]
 fn a_refusal_in_a_loop_writes_its_deny_line_rationed() {
     // #90: another site's page posting from a LAN browser in a loop, or an
-    // internet client without its assertion; hub.out.log has no cap.
+    // internet client without its assertion; the hub's log has no cap.
     let posts = (0..12)
         .map(|_| {
             let origin = [("origin", "https://evil.example")];

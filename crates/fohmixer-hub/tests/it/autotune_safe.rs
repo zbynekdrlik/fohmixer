@@ -271,7 +271,7 @@ fn a_frozen_hub_leaves_every_selector_on_dry_within_2_s() {
             assert!(
                 Instant::now() < deadline,
                 "never registered: {}",
-                std::fs::read_to_string(dir.path().join("hub.log")).unwrap_or_default()
+                crate::support::hub_log(dir.path())
             );
             tokio::time::sleep(Duration::from_millis(25)).await;
         }

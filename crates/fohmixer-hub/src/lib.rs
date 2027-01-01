@@ -1385,8 +1385,7 @@ pub fn https_router(hub: Hub) -> Router {
     router(hub, false)
 }
 
-/// What the log has when `RUST_LOG` says nothing (or nothing that can be
-/// read): the hub's lines and those of the shared parts it runs on, that a
+/// What the log has when `RUST_LOG` is not set (or cannot be read): the hub's lines and those of the shared parts it runs on, that a
 /// person looks for after a service: who logged in, the certificate, the
 /// way to a mixer, and what a page listens to with.
 pub const DEFAULT_LOG_FILTER: &str = "wstack_log=info,wstack_listen=info,wstack_login=info,wstack_https=info,wstack_mixer=info,fohmixer_hub=info";
