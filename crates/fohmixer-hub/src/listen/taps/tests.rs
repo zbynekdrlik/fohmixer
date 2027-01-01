@@ -1,0 +1,153 @@
+use super::*;
+use crate::events::EventLog;
+use crate::listen::{Packet, no_sets, rack};
+use fohmixer_proto::listen::{CHANNELS, FRAME};
+use std::sync::Mutex;
+
+const MIXER: &str = "master";
+
+fn listen() -> (Arc<Listen>, Arc<Taps>, mpsc::UnboundedReceiver<rack::Job>) {
+    let (events, _) = EventLog::channel(64);
+    let (taps, _) = Taps::new([MIXER.to_string()]);
+    let (racks, jobs) = mpsc::unbounded_channel();
+    let ports = Arc::default();
+    let listen = Listen::with_table(events, no_sets(), Some(racks), ports, Arc::clone(&taps));
+    (listen, taps, jobs)
+}
+
+fn tapped(slot: Slot, strip: &str) -> Tapped {
+    Tapped {
+        slot,
+        instance: MIXER.into(),
+        strip: strip.into(),
+    }
+}
+
+/// A whole frame for the encoder, at 48 kHz.
+fn frame(slot: Slot, strip: &str) -> Came {
+    Came {
+        tapped: tapped(slot, strip),
+        at: Instant::now(),
+        rate: 48_000,
+        channels: 2,
+        samples: vec![0.25; FRAME * CHANNELS],
+    }
+}
+
+#[test]
+fn a_strip_of_a_mixer_is_told_to_it_and_a_track_is_not() {
+    let (listen, taps, mut jobs) = listen();
+    let wanted = taps.wanted();
+    let now = || wanted.borrow().clone();
+    let page = listen.start(MIXER, "evening", "cg", 1, "a page");
+    assert_eq!(now(), [tapped(Slot::Pages, "cg")]);
+    let raw: crate::listen::Raw = Arc::new(|_, _, _| {});
+    let mic = listen.start_voice(2, MIXER, "evening", "vox", raw);
+    assert_eq!(
+        now(),
+        [tapped(Slot::Pages, "cg"), tapped(Slot::Voice(2), "vox")]
+    );
+    // A mixer has no rack to switch on.
+    assert!(jobs.try_recv().is_err());
+    let track = listen.start("band", "FOH", "cg", 2, "another page");
+    assert_eq!(now(), [tapped(Slot::Voice(2), "vox")]);
+    assert!(jobs.try_recv().is_ok());
+    drop((page, mic));
+    assert_eq!(now(), []);
+    drop(track);
+}
+
+#[test]
+fn its_sound_reaches_the_pages_as_packets_of_their_turn() {
+    let (listen, _, _jobs) = listen();
+    let mut packets = listen.subscribe();
+    let mut ears = Ears::default();
+    let lease = listen.start(MIXER, "evening", "cg", 1, "a page");
+    ears.hear(&listen, frame(Slot::Pages, "cg"));
+    let (turn, _) = packets.try_recv().unwrap();
+    assert_eq!(turn, lease.turn());
+    // Half a frame waits, and is not heard under another strip's turn.
+    let mut half = frame(Slot::Pages, "cg");
+    half.samples.truncate(FRAME);
+    ears.hear(&listen, half.clone());
+    assert!(packets.try_recv().is_err());
+    let other = listen.start(MIXER, "evening", "vox", 1, "a page");
+    half.tapped.strip = "vox".into();
+    ears.hear(&listen, half.clone());
+    assert!(packets.try_recv().is_err());
+    ears.hear(&listen, half);
+    let (turn, _) = packets.try_recv().unwrap();
+    assert_eq!(turn, other.turn());
+    // What was on its way of the strip before.
+    ears.hear(&listen, frame(Slot::Pages, "cg"));
+    assert!(packets.try_recv().is_err());
+    drop((lease, other));
+    ears.hear(&listen, frame(Slot::Pages, "vox"));
+    assert!(packets.try_recv().is_err());
+}
+
+#[test]
+fn a_rate_the_encoder_does_not_take_is_refused() {
+    let (listen, _, _jobs) = listen();
+    let mut packets = listen.subscribe();
+    let lease = listen.start(MIXER, "evening", "cg", 1, "a page");
+    let odd = Came {
+        rate: 44_100,
+        ..frame(Slot::Pages, "cg")
+    };
+    Ears::default().hear(&listen, odd);
+    assert!(packets.try_recv().is_err());
+    let refused = listen.status(Instant::now()).refused;
+    assert_eq!(refused.get("sample_rate"), Some(&1));
+    drop(lease);
+}
+
+#[test]
+fn a_recording_gets_its_packets_and_a_microphone_its_first_channel() {
+    let (listen, _, _jobs) = listen();
+    let mut pages = listen.subscribe();
+    let mut ears = Ears::default();
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let to = Arc::clone(&got);
+    let band = listen.start_review(
+        MIXER,
+        "evening",
+        "band",
+        Arc::new(move |_, packets: Vec<Packet>| to.lock().unwrap().extend(packets)),
+    );
+    let raw = Arc::new(Mutex::new(Vec::new()));
+    let to = Arc::clone(&raw);
+    let mic = listen.start_voice(
+        1,
+        MIXER,
+        "evening",
+        "vox",
+        Arc::new(move |at, rate, samples| to.lock().unwrap().push((at, rate, samples))),
+    );
+    ears.hear(&listen, frame(Slot::Review, "band"));
+    let packets = std::mem::take(&mut *got.lock().unwrap());
+    assert_eq!(packets.len(), 1);
+    assert!((packets[0].power - 0.0625).abs() < 1e-6);
+    assert!(pages.try_recv().is_err());
+    let sound = Came {
+        rate: 44_100,
+        samples: vec![0.1, 0.9, 0.2, 0.8],
+        ..frame(Slot::Voice(1), "vox")
+    };
+    let at = sound.at;
+    ears.hear(&listen, sound);
+    assert_eq!(*raw.lock().unwrap(), [(at, 44_100, vec![0.1, 0.2])]);
+    assert!(got.lock().unwrap().is_empty());
+    drop((band, mic));
+}
+
+#[tokio::test]
+async fn what_the_listening_does_not_follow_is_said() {
+    let (taps, came) = Taps::new([MIXER.to_string()]);
+    for _ in 0..WAITING {
+        assert!(taps.give(frame(Slot::Pages, "cg")));
+    }
+    assert!(!taps.give(frame(Slot::Pages, "cg")));
+    drop(came);
+    assert!(!taps.give(frame(Slot::Pages, "cg")));
+}

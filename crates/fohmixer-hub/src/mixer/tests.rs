@@ -75,8 +75,8 @@ fn hub(address: SocketAddr) -> Hub {
         let _ = tx.send(event);
     });
     let address = format!("http://{address}");
-    let book = Arc::new(Book::default());
-    let (live, task) = spawn("mbc", &address, KEY, book, events).unwrap();
+    let (taps, _) = Taps::new(["mbc".to_string()]);
+    let (live, task) = spawn("mbc", &address, KEY, (Arc::default(), taps), events).unwrap();
     Hub { live, told, task }
 }
 
@@ -406,10 +406,32 @@ async fn its_peaks_and_its_loudness_are_told() {
 /// The task fed by hand: what the crate saw, and what only counts while it
 /// is new.
 fn fed() -> (Hub, watch::Sender<Seen>, mpsc::Sender<Live>) {
+    let (taps, _) = Taps::new(["mbc".to_string()]);
+    let (hub, see, frames, _) = fed_for(taps);
+    (hub, see, frames)
+}
+
+type Fed = (
+    Hub,
+    watch::Sender<Seen>,
+    mpsc::Sender<Live>,
+    UnboundedReceiver<Vec<Wish>>,
+);
+
+/// The same for those who listen by `taps`, and what sound it asks for.
+fn fed_for(taps: Arc<Taps>) -> Fed {
+    let (wishes, wished) = mpsc::unbounded_channel();
     let (tx, told) = mpsc::unbounded_channel();
     let (live, requests, shared) = LiveHandle::without_script("mbc");
     let (going, _) = mpsc::unbounded_channel();
     let follower = Follower {
+        wish: Box::new(move |wanted| {
+            let _ = wishes.send(wanted);
+        }),
+        taps,
+        tapped: Vec::new(),
+        sounds: Sounds::default(),
+        lost: 0,
         name: "mbc".into(),
         events: Arc::new(move |_: &str, event| {
             let _ = tx.send(event);
@@ -434,7 +456,7 @@ fn fed() -> (Hub, watch::Sender<Seen>, mpsc::Sender<Live>) {
     });
     let (frames, heard) = mpsc::channel(8);
     let task = tokio::spawn(follower.run(seen, heard, requests));
-    (Hub { live, told, task }, see, frames)
+    (Hub { live, told, task }, see, frames, wished)
 }
 
 fn peaks(db: f32) -> Live {
@@ -519,8 +541,8 @@ async fn its_task_ends_with_the_last_handle() {
 #[tokio::test]
 async fn an_address_that_is_none_is_refused() {
     let events: Events = Arc::new(|_: &str, _| {});
-    let book = Arc::new(Book::default());
-    assert!(spawn("mbc", "nowhere", KEY, book, events).is_err());
+    let both = (Arc::default(), Taps::none());
+    assert!(spawn("mbc", "nowhere", KEY, both, events).is_err());
 }
 
 #[test]

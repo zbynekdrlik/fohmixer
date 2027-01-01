@@ -17,8 +17,11 @@
 //! - **Its peaks count for a second** ([`QUIET`]): with none after them, or
 //!   with their connection gone, its meters fall, and never stand still as
 //!   if that were the sound now.
+//! - **The sound of a strip** (#385) is asked for as long as somebody listens
+//!   to it ([`sound`]).
 
 pub mod book;
+pub mod sound;
 pub mod table;
 pub mod words;
 
@@ -33,12 +36,14 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant};
 use tracing::{info, warn};
 use wstack_mixer::follow::{BadAddress, Live, Seen, Surface};
-use wstack_mixer::{Frame, Level, Loudness, Now, Rule, State, Wishes, Write};
+use wstack_mixer::{Frame, Level, Loudness, Now, Rule, State, Wish, Wishes, Write};
 
+use crate::listen::taps::{Tapped, Taps};
 use crate::live::ConnectInfo;
 use crate::live::client::{Events, LiveEvent, LiveHandle, Request, Shared};
 use crate::rules::lufs::post_fader;
 use book::Book;
+use sound::Sounds;
 use table::Table;
 use words::Word;
 
@@ -235,19 +240,27 @@ pub fn spawn(
     name: &str,
     address: &str,
     key: &str,
-    book: Arc<Book>,
+    (book, taps): (Arc<Book>, Arc<Taps>),
     events: Events,
 ) -> Result<(LiveHandle, JoinHandle<()>), BadAddress> {
     let (surface, live) = Surface::open(address, key, WHO)?;
-    surface.wish(Wishes {
-        peaks: true,
-        loudness: true,
-        sound: Vec::new(),
-    });
     let (handle, requests, shared) = LiveHandle::without_script(name);
     let (going, writes) = mpsc::unbounded_channel();
     tokio::spawn(write(surface.clone(), writes));
+    let seen = surface.seen();
+    let wish = Box::new(move |sound| {
+        surface.wish(Wishes {
+            peaks: true,
+            loudness: true,
+            sound,
+        });
+    });
     let follower = Follower {
+        wish,
+        taps,
+        tapped: Vec::new(),
+        sounds: Sounds::default(),
+        lost: 0,
         name: name.to_string(),
         events,
         shared,
@@ -258,7 +271,7 @@ pub fn spawn(
         peaks_until: None,
         going,
     };
-    let task = tokio::spawn(follower.run(surface.seen(), live, requests));
+    let task = tokio::spawn(follower.run(seen, live, requests));
     Ok((handle, task))
 }
 
@@ -269,12 +282,18 @@ pub fn start(
     name: &str,
     address: &str,
     key: Option<&str>,
-    book: &Arc<Book>,
+    (book, taps): (&Arc<Book>, &Arc<Taps>),
     events: Events,
 ) -> (LiveHandle, Option<JoinHandle<()>>) {
     let why = match key {
         None => format!("this hub has no key for it: `fohmixer-hub mixer set-key {name}`"),
-        Some(key) => match spawn(name, address, key, Arc::clone(book), events) {
+        Some(key) => match spawn(
+            name,
+            address,
+            key,
+            (Arc::clone(book), Arc::clone(taps)),
+            events,
+        ) {
             Ok((handle, task)) => return (handle, Some(task)),
             Err(why) => why.to_string(),
         },
@@ -310,6 +329,14 @@ async fn write(surface: Surface, mut writes: mpsc::UnboundedReceiver<Going>) {
 
 /// The task of one mixer.
 struct Follower {
+    /// Asks the mixer for its levels and these sounds from now on.
+    wish: Box<dyn Fn(Vec<Wish>) + Send>,
+    taps: Arc<Taps>,
+    /// Who listens to its strips now.
+    tapped: Vec<Tapped>,
+    sounds: Sounds,
+    /// The sounds the listening did not follow.
+    lost: u64,
     name: String,
     events: Events,
     shared: Shared,
@@ -340,8 +367,15 @@ impl Follower {
         mut requests: mpsc::UnboundedReceiver<Request>,
     ) {
         seen.mark_changed();
+        let mut wanted = self.taps.wanted();
+        wanted.mark_changed();
         loop {
             tokio::select! {
+                // The sender is this task's own too.
+                Ok(()) = wanted.changed() => {
+                    let all = wanted.borrow_and_update().clone();
+                    self.listened(all);
+                }
                 changed = seen.changed() => {
                     if changed.is_err() {
                         return;
@@ -351,8 +385,15 @@ impl Follower {
                 }
                 frame = live.recv() => match frame {
                     Some(Live::Frame(frame)) => self.hear(frame),
-                    Some(Live::Given(_)) => {}
-                    Some(Live::Lost) => self.quiet(),
+                    Some(Live::Given(given)) => {
+                        for (strip, why) in self.sounds.given(given) {
+                            warn!(instance = %self.name, %strip, %why, "the mixer gives no sound of a strip");
+                        }
+                    }
+                    Some(Live::Lost) => {
+                        self.sounds.lost();
+                        self.quiet();
+                    }
                     None => return,
                 },
                 () = until(self.peaks_until) => self.quiet(),
@@ -393,6 +434,7 @@ impl Follower {
             live_version: mixer.name.clone(),
         };
         self.table.see(state);
+        self.want();
         if self.found.is_none() {
             info!(instance = %self.name, mixer = %info.live_version,
                   version = %info.script_version, "the mixer is connected");
@@ -424,6 +466,18 @@ impl Follower {
         }
     }
 
+    /// Who listens to what, at all mixers.
+    fn listened(&mut self, all: Vec<Tapped>) {
+        let own = |tapped: &Tapped| tapped.instance == self.name;
+        self.tapped = all.into_iter().filter(own).collect();
+        self.want();
+    }
+
+    /// Asks for all that is wanted now; the same again changes nothing.
+    fn want(&mut self) {
+        (self.wish)(self.sounds.want(self.table.state(), self.tapped.clone()));
+    }
+
     /// Nothing is known of its peaks now.
     fn quiet(&mut self) {
         self.peaks_until = None;
@@ -448,7 +502,17 @@ impl Follower {
                     self.tell(LiveEvent::Loudness(heard));
                 }
             }
-            Frame::Sound(_) => {}
+            Frame::Sound(sound) => {
+                let now = std::time::Instant::now();
+                for came in self.sounds.came(&sound, now) {
+                    if !self.taps.give(came) {
+                        self.lost += 1;
+                        if self.lost.is_power_of_two() {
+                            warn!(instance = %self.name, lost = self.lost, "the listening does not follow the mixer's sound");
+                        }
+                    }
+                }
+            }
         }
     }
 

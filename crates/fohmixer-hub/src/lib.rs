@@ -694,13 +694,17 @@ impl Hub {
             tracing::warn!("{warning}");
         }
         let book = Arc::new(book);
+        // What is listened to at the mixers (#385).
+        let mixers = config.instances.iter().filter(|i| i.mixer.is_some());
+        let (taps, came) = listen::taps::Taps::new(mixers.map(|i| i.name.clone()));
         let mut live = BTreeMap::new();
         for instance in &config.instances {
             if let Some(address) = &instance.mixer {
                 let events = live_events(router_tx.clone(), None);
                 let key = read_token(&automation::mixer_key(&instance.name));
                 let key = key.as_ref().map(automation::AutomationToken::text);
-                let (handle, task) = mixer::start(&instance.name, address, key, &book, events);
+                let (handle, task) =
+                    mixer::start(&instance.name, address, key, (&book, &taps), events);
                 live.insert(instance.name.clone(), handle);
                 tasks.extend(task);
                 continue;
@@ -922,8 +926,14 @@ impl Hub {
         });
         let listen = (config.listen.port != 0).then(|| {
             let (sets, lom) = (Arc::clone(&sets), Arc::clone(&lom));
-            let (listen, listen_tasks) =
-                listen::spawn_with(&config.listen, events.clone(), sets, lom, poll_ports);
+            let (listen, listen_tasks) = listen::spawn_with(
+                &config.listen,
+                events.clone(),
+                sets,
+                lom,
+                poll_ports,
+                (taps, came),
+            );
             tasks.extend(listen_tasks);
             listen
         });

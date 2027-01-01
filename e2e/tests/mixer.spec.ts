@@ -139,6 +139,23 @@ test.describe("A mixer that is no Live (#379)", () => {
     await second.getByTestId("detail-exit").click();
   });
 
+  test("a strip is heard in the page, and one that gives no sound says so", async ({ page }) => {
+    type Stats = { played: number; level: number } | null;
+    const stats = () => page.evaluate(() => (window as unknown as { __listen: () => Stats }).__listen());
+    const first = await openDetail(page, "strip:hand-1", "mbc");
+    await first.getByTestId("listen-key").click();
+    await expect(first.getByTestId("listen-key")).toHaveAttribute("data-state", "listening", { timeout: UP });
+    // Its tone at −12 dBFS, as the page's player measures it.
+    await expect.poll(async () => (await stats())?.played ?? 0, { timeout: UP }).toBeGreaterThan(20);
+    await expect.poll(async () => (await stats())?.level ?? -99, { timeout: UP }).toBeGreaterThan(-20);
+    await first.getByTestId("detail-exit").click();
+    const second = await openDetail(page, "strip:hand-2", "mbc");
+    await expect(second.getByTestId("listen-key")).toHaveAttribute("data-state", "no_source", { timeout: UP });
+    await second.getByTestId("listen-key").click();
+    await expect(second.getByTestId("listen-key")).toHaveAttribute("data-state", "off");
+    await second.getByTestId("detail-exit").click();
+  });
+
   test("there and without sound, its strips say why in its own words", async ({ page }) => {
     await harness("/mixer/plays", { because: "no sound card" });
     for (const label of ["Hand 1", "Hand 2"]) {
