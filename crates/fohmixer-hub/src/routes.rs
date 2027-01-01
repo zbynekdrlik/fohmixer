@@ -835,6 +835,7 @@ mod tests {
             name: "band".into(),
             port,
             link: None,
+            mixer: None,
         }];
         let hub = crate::Hub::start(config).unwrap();
         let response = get_as(&hub, Role::Engineer, "/api/songmap?instance=band").await;
@@ -1015,6 +1016,7 @@ mod tests {
                     name: name.into(),
                     port,
                     link: None,
+                    mixer: None,
                 }
             })
             .collect();

@@ -44,3 +44,15 @@ b59e0f542fac2b3e71588891e5a3ea6e1ee136dc22ab6375773d32c0c74db78c crates/fohmixer
 df0d541e0c9bb73772738ea586d1bae9c659bf8beebdb310179f6f49f48cdd73 crates/fohmixer-ui/Cargo.toml: the address of a shared crate
 4e5fb6e38bcc91e0e3b955c39660063ca162fefb8dc91e3f2c4d65f4a56a578c crates/fohmixer-ui/Cargo.toml: the address of a shared crate
 57fe0201e2089669568a06b27db040f8a7edee3752848a22005db2252cffebb2 crates/fohmixer-tray/Cargo.toml: the address of a shared crate
+43679df16ab2119fe0c8deefec7bc8bc36e5cbcc3c9b3bd55d55ae2bac37f299 Cargo.lock: the address of a shared crate
+9e36d7bb7dd178e986023d6adef4f64d96188ea870fd886941a686dc38b1e6b7 crates/fohmixer-hub/Cargo.toml: the address of a shared crate
+78eb64a68f9a5e737c7377d76c7531031d2619b7ddf1ebc0b8449a44ddaf6a65 crates/fohmixer-hub/Cargo.toml: the address of a shared crate
+faf041104fe4c28dbf6d714a323f3d58352042c498c7bc338d838db6f860ee85 crates/fohmixer-hub/Cargo.toml: the address of a shared crate
+9579ed36a196bde7c6f50f15aedd4d1d17e08ae0305eca234d140ac7be434fd8 crates/fohmixer-hub/Cargo.toml: the address of a shared crate
+e0f284c8a98fe9343529028d45c0a49a9d50358fb99e5e9b7e4f154a341ae4ae crates/fohmixer-hub/Cargo.toml: the address of a shared crate
+0fc6f1e85188cce4de60f663028468870f8f506e5519ee1585659ef1878eab50 crates/fohmixer-hub/Cargo.toml: the address of a shared crate
+1e68676819095d8c05c8d51755bb0a9b6f65240a4cac5539062cde09b99f0946 crates/fohmixer-tray/Cargo.toml: the address of a shared crate
+cf40f2606f4e6bcf161ac817af98a5fac4c80787dfb4e045e3448921ed79e2fb crates/fohmixer-ui/Cargo.toml: the address of a shared crate
+eeb580ee810e2dc62bcb14c3ab95403d916982a520fbe2b8859b1536e5910122 crates/fohmixer-ui/Cargo.toml: the address of a shared crate
+d39d2cdff97b3eaa70a77d542c8f119b989f4b3b3722be7a197c1b69fc6cf5f8 crates/fohmixer-ui/Cargo.toml: the address of a shared crate
+5613d30d522048f7ed6ca99caa2a4c279a6ee3de9d3ea23386405e8c667c975d crates/fohmixer-desk/Cargo.toml: the address of a shared crate

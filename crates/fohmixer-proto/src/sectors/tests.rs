@@ -1432,6 +1432,7 @@ fn the_seed_of_a_tagged_frame_uses_the_markers_labels() {
         index,
         name: name.into(),
         tuners: 1,
+        strip: None,
     };
     let composed = compose(
         &frame,
@@ -1608,6 +1609,7 @@ fn the_pool_holds_a_pool_only_pages_faders() {
         index,
         name: name.into(),
         tuners: 1,
+        strip: None,
     };
     let composed = crate::markers::compose_with(
         &frame,

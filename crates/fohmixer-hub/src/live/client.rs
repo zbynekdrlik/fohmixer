@@ -44,6 +44,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use fohmixer_proto::markers::Found;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -59,6 +60,7 @@ use super::{
 };
 use crate::config::InstanceCfg;
 use crate::link::{LinkSecret, link_token};
+use crate::mixer::Heard;
 use crate::smixer::{self, Target};
 
 /// How long a caller waits for a result.
@@ -176,6 +178,11 @@ pub enum LiveEvent {
     Lufs {
         osc: Vec<u8>,
     },
+    /// The strips of a mixer that is no Live, with their markers (#379):
+    /// after its connect, and when its list or a name in it changes.
+    Strips(Vec<Found>),
+    /// How loud the strips of such a mixer are, a few times a second.
+    Loudness(Vec<Heard>),
 }
 
 /// Where the events go: called with the instance name, from its task.
@@ -206,10 +213,30 @@ type Reply = oneshot::Sender<Result<Vec<Value>, LiveError>>;
 
 /// A request for the script. Dropping it unanswered (offline, or the
 /// connection ends) tells its caller [`LiveError::Offline`].
-struct Request {
+pub(crate) struct Request {
     uuid: String,
-    commands: Vec<Value>,
+    pub(crate) commands: Vec<Value>,
     reply: Option<Reply>,
+}
+
+impl Request {
+    /// Its caller waited for the answer and gave up: to them it is not done.
+    pub(crate) fn given_up(&self) -> bool {
+        self.reply.as_ref().is_some_and(Reply::is_closed)
+    }
+
+    /// Gives its caller the result; the event to tell when nobody waits
+    /// for it.
+    pub(crate) fn answer(self, data: Vec<Value>) -> Option<LiveEvent> {
+        let uuid = self.uuid;
+        match self.reply {
+            Some(reply) => {
+                let _ = reply.send(Ok(data));
+                None
+            }
+            None => Some(LiveEvent::Result { uuid, data }),
+        }
+    }
 }
 
 /// The instance as the hub last saw it.
@@ -233,8 +260,10 @@ pub struct LiveHandle {
     target: watch::Receiver<Target>,
     /// Whether the mixer is smixer (#314), as [`LiveEvent::Smixer`] told.
     smixer: Arc<AtomicBool>,
-    /// Reached through another hub's instance link (#184).
+    /// Reached through another hub's instance link (#184), or no Live.
     linked: bool,
+    /// A mixer that is no Live (#379).
+    mixer: bool,
     tx: mpsc::UnboundedSender<Request>,
     snapshot: Arc<Mutex<Snapshot>>,
     requests: Arc<AtomicU64>,
@@ -277,6 +306,7 @@ impl LiveHandle {
             target: target.clone(),
             smixer: Arc::clone(&smixer),
             linked: cfg.link.is_some(),
+            mixer: false,
             tx,
             snapshot: Arc::clone(&snapshot),
             requests: Arc::new(AtomicU64::new(0)),
@@ -293,6 +323,33 @@ impl LiveHandle {
         (handle, task)
     }
 
+    /// The handle of a mixer that is no Live (#379): its own task takes the
+    /// requests and says how it is.
+    pub(crate) fn without_script(name: &str) -> (Self, mpsc::UnboundedReceiver<Request>, Shared) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let shared = Shared {
+            snapshot: Arc::new(Mutex::new(Snapshot::default())),
+            // While it is away a page says to start smixer, not Live.
+            smixer: Arc::new(AtomicBool::new(true)),
+        };
+        let handle = Self {
+            name: name.to_string(),
+            target: smixer::fixed(&InstanceCfg {
+                name: name.to_string(),
+                port: 0,
+                link: None,
+                mixer: None,
+            }),
+            smixer: Arc::clone(&shared.smixer),
+            linked: true,
+            mixer: true,
+            tx,
+            snapshot: Arc::clone(&shared.snapshot),
+            requests: Arc::new(AtomicU64::new(0)),
+        };
+        (handle, rx, shared)
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -307,10 +364,16 @@ impl LiveHandle {
         self.smixer.load(Ordering::SeqCst)
     }
 
-    /// Whether another hub holds this Live, reached through its instance
-    /// link (#184).
+    /// Whether this hub has no script of its own there: another hub holds
+    /// the Live (its instance link, #184), or it is a mixer that is no Live.
     pub fn linked(&self) -> bool {
         self.linked
+    }
+
+    /// Whether it is a mixer that is no Live (#379): it has strips and no
+    /// tracks, devices or transport.
+    pub fn is_mixer(&self) -> bool {
+        self.mixer
     }
 
     /// The current state.
@@ -361,20 +424,9 @@ impl LiveHandle {
 /// sees each call's commands and answers it itself.
 #[cfg(test)]
 pub(crate) fn scripted(name: &str) -> (LiveHandle, Script) {
-    let (tx, rx) = mpsc::unbounded_channel();
-    let handle = LiveHandle {
-        name: name.to_string(),
-        target: smixer::fixed(&InstanceCfg {
-            name: name.to_string(),
-            port: 0,
-            link: None,
-        }),
-        smixer: Arc::new(AtomicBool::new(false)),
-        linked: false,
-        tx,
-        snapshot: Arc::new(Mutex::new(Snapshot::default())),
-        requests: Arc::new(AtomicU64::new(0)),
-    };
+    let (mut handle, rx, _) = LiveHandle::without_script(name);
+    (handle.linked, handle.mixer) = (false, false);
+    handle.set_smixer(false);
     (handle, Script { rx })
 }
 
@@ -558,9 +610,30 @@ pub(crate) fn first_of_outage(failures: u64) -> bool {
 }
 
 /// What a handle reads of its task.
-struct Shared {
+pub(crate) struct Shared {
     snapshot: Arc<Mutex<Snapshot>>,
     smixer: Arc<AtomicBool>,
+}
+
+impl Shared {
+    /// A mixer that is no Live is there.
+    pub(crate) fn connected(&self, info: &ConnectInfo) {
+        *lock(&self.snapshot) = Snapshot {
+            online: true,
+            info: info.clone(),
+            ..Snapshot::default()
+        };
+    }
+
+    /// It is not there, for this reason; whether that is news.
+    pub(crate) fn failed(&self, why: &str) -> bool {
+        let mut snap = lock(&self.snapshot);
+        let news = snap.last_error.as_deref() != Some(why);
+        snap.online = false;
+        snap.connect_failures += u64::from(news);
+        snap.last_error = Some(why.to_string());
+        news
+    }
 }
 
 /// Keeps which mixer it is and tells it, only when it changes.
@@ -948,6 +1021,7 @@ mod tests {
             name: "mbc".into(),
             port,
             link: link.map(str::to_string),
+            mixer: None,
         }
     }
 
@@ -1040,6 +1114,7 @@ mod tests {
                 name: "band".into(),
                 port,
                 link: None,
+                mixer: None,
             },
             events,
         );
@@ -1272,6 +1347,7 @@ mod tests {
                 name: "band".into(),
                 port,
                 link: None,
+                mixer: None,
             },
             events,
         );

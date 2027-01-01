@@ -247,6 +247,8 @@ struct Instance {
     /// A whole read answered since the hub started (#148: the sectors' seed
     /// waits for one of every instance).
     read: bool,
+    /// The markers a mixer that is no Live gives (#379); none of a Live.
+    given: Vec<Found>,
 }
 
 /// Whether a read answer drops the markers the store remembered of its
@@ -367,6 +369,7 @@ pub fn found_of(instance: &str, tuners: &BTreeMap<(TrackAt, u32), String>) -> Ve
                 index: *index,
                 name: name.clone(),
                 tuners: 0,
+                strip: None,
             });
         }
         if let Some(last) = found.last_mut() {
@@ -400,6 +403,28 @@ impl Keeper {
             actions.push(Action::Sub(Watch::Returns(name)));
         }
         actions
+    }
+
+    /// The mixers that are no Live (#379): they have no lists to follow and
+    /// give their markers ([`Keeper::given`]); until then they count as an
+    /// instance not read yet.
+    pub fn set_mixers(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            self.instances.entry(name).or_default();
+        }
+    }
+
+    /// The markers of a mixer's strips, all of them: what a whole read of a
+    /// Live is.
+    pub fn given(&mut self, instance: &str, found: Vec<Found>) -> Vec<Action> {
+        let Some(state) = self.instances.get_mut(instance) else {
+            return Vec::new();
+        };
+        state.given = found;
+        state.unsure = false;
+        state.away = false;
+        state.read = true;
+        self.report().into_iter().collect()
     }
 
     /// The router subscribed `watch` under the hub key `key`.
@@ -806,7 +831,10 @@ impl Keeper {
         let found: Vec<Found> = self
             .instances
             .iter()
-            .flat_map(|(name, state)| found_of(name, &state.tuners))
+            .flat_map(|(name, state)| {
+                let read = found_of(name, &state.tuners);
+                read.into_iter().chain(state.given.iter().cloned())
+            })
             .collect();
         if found == self.found {
             return None;

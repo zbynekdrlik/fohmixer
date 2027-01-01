@@ -428,12 +428,14 @@ jobs:
     # its default features and the real UI (wasm-dist) embedded, as each e2e
     # leg and companion built it for itself before (~130 s each). The legs
     # and companion download it and check it against the SHA-256 this job
-    # prints (its sha256 output) before they run it.
+    # prints (its sha256 output) before they run it. Beside it the small mixer
+    # that is no Live (#379, crates/fohmixer-desk), for the legs.
     needs: [wasm]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
       sha256: ${{ steps.sum.outputs.sha256 }}
+      desk-sha256: ${{ steps.sum.outputs.desk-sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -451,19 +453,26 @@ jobs:
           shared-key: e2e
       - name: Build the hub (release, the real UI embedded)
         run: cargo build --locked --release -p fohmixer-hub
-      - name: The hub's SHA-256 (the legs and companion check theirs against it)
+      # By itself: with the hub in one command its features would be the hub's too.
+      - name: Build the small mixer that is no Live (#379)
+        run: cargo build --locked --release -p fohmixer-desk
+      - name: The SHA-256 of both (the legs and companion check theirs against it)
         id: sum
         run: |
           set -euo pipefail
           sum="$(sha256sum target/release/fohmixer-hub | cut -d ' ' -f 1)"
-          echo "hub-e2e sha256 ${sum}"
+          desk="$(sha256sum target/release/fohmixer-desk | cut -d ' ' -f 1)"
+          echo "hub-e2e sha256 ${sum}, desk ${desk}"
           echo "sha256=${sum}" >> "$GITHUB_OUTPUT"
+          echo "desk-sha256=${desk}" >> "$GITHUB_OUTPUT"
       # 7 days, as wasm-dist: a failed leg's rerun (gh run rerun --failed)
       # finds it as long as a leg could rerun before hub-e2e (#43).
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: hub-e2e
-          path: target/release/fohmixer-hub
+          path: |
+            target/release/fohmixer-hub
+            target/release/fohmixer-desk
           retention-days: 7
           if-no-files-found: error
 
@@ -510,14 +519,16 @@ jobs:
         with:
           name: hub-e2e
           path: target/release
-      - name: The hub hub-e2e built (its SHA-256 checked, the executable bit an artifact does not keep)
+      - name: The hub and the small mixer hub-e2e built (their SHA-256 checked, the executable bit an artifact does not keep)
         env:
           HUB_SHA256: ${{ needs.hub-e2e.outputs.sha256 }}
+          DESK_SHA256: ${{ needs.hub-e2e.outputs.desk-sha256 }}
         run: |
           set -euo pipefail
-          sha256sum target/release/fohmixer-hub
-          echo "${HUB_SHA256}  target/release/fohmixer-hub" | sha256sum --check --strict -
-          chmod +x target/release/fohmixer-hub
+          sha256sum target/release/fohmixer-hub target/release/fohmixer-desk
+          printf '%s\n' "${HUB_SHA256}  target/release/fohmixer-hub" \
+            "${DESK_SHA256}  target/release/fohmixer-desk" | sha256sum --check --strict -
+          chmod +x target/release/fohmixer-hub target/release/fohmixer-desk
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -585,7 +596,9 @@ jobs:
           set -euo pipefail
           # band and master (the real FohMixer script on SimLive, meters at
           # 30 Hz), the MBC hub (#184, 127.0.0.1:8490) on a third host mbc
-          # (39103) with its instance link (39196) and LUFS port (39111), the hub on the import tool's synthetic layout, the impair
+          # (39103) with its instance link (39196) and LUFS port (39111), a
+          # small mixer that is no Live (#379, 39198: in the link's place when
+          # a test asks), the hub on the import tool's synthetic layout, the impair
           # proxy in front of the hub (#43, 127.0.0.1:8481: the surface opens
           # through it), the fake Companion (#52, 127.0.0.1:39192: the hub's
           # Stream Deck tab), the fake AbleSet (#90, 127.0.0.1:39193: the
@@ -612,6 +625,7 @@ jobs:
             --iem-ancestors https://foh.e2e.test:8443 \
             --fake-presenter-port 39195 \
             --mbc-hub-port 8490 --mbc-port 39103 --mbc-link-port 39196 --mbc-lufs-port 39111 \
+            --mixer ./target/release/fohmixer-desk --mixer-port 39198 \
             --listen-port 39197 \
             --log-dir "$RUNNER_TEMP/e2e-logs" > "$RUNNER_TEMP/e2e-logs/harness.log" 2>&1 &
           for i in $(seq 1 60); do

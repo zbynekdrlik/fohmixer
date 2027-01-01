@@ -12,6 +12,7 @@
 //!   fohmixer-hub stream-proof set-token the same for the read-only token of GET
 //!                                       /api/mbc/stream-proof only (#274), a file of its own
 //!   fohmixer-hub happening set-token    the same for GET /api/happening only (#334)
+//!   fohmixer-hub mixer set-key          the same for the key a mixer that is no Live takes (#379)
 //!   fohmixer-hub config check <file>    check <file> as the hub's config (the installer, before
 //!                                       it stops the hub): exit 0, or 2 with why
 //!   fohmixer-hub layout check <layout> <config>
@@ -57,7 +58,7 @@ use fohmixer_hub::provision::{self, ProvisionError};
 use fohmixer_proto::roles::Role;
 use tokio::sync::oneshot;
 
-const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | happening set-token | smixer [on [port] | off | follow <url> | follow off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
+const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | happening set-token | mixer set-key | smixer [on [port] | off | follow <url> | follow off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("FOHMIXER_DATA").unwrap_or_else(|_| ".".to_string()))
@@ -85,6 +86,7 @@ fn main() -> ExitCode {
         ["automation", "set-token"] => automation_command(fohmixer_hub::automation::AUTOMATION),
         ["stream-proof", "set-token"] => automation_command(fohmixer_hub::automation::STREAM_PROOF),
         ["happening", "set-token"] => automation_command(fohmixer_hub::automation::HAPPENING),
+        ["mixer", "set-key"] => automation_command(fohmixer_hub::automation::MIXER),
         ["smixer", rest @ ..] => smixer_command(rest),
         ["trim-day", rest @ ..] => trim_day_command(rest),
         ["config", "check", file] => config_command(file),
@@ -211,8 +213,8 @@ fn trim_day_command(words: &[&str]) -> ExitCode {
     }
 }
 
-/// `automation set-token` (#207), `stream-proof set-token` (#274) and
-/// `happening set-token` (#334): exit
+/// `automation set-token` (#207), `stream-proof set-token` (#274),
+/// `happening set-token` (#334) and `mixer set-key` (#379): exit
 /// 0 when stored, 2 for a bad token, 1 on an error. The token is never
 /// printed; the hub reads it at its start.
 fn automation_command(kind: fohmixer_hub::automation::Kind) -> ExitCode {

@@ -990,12 +990,13 @@ impl Router {
         data_dir: PathBuf,
         io: RouterIo,
     ) -> Self {
-        // The rules follow every instance's transport from the start (the
-        // table resolves it at the connect).
+        // The rules follow every Live's transport from the start (the table
+        // resolves it at the connect); a mixer that is no Live has none (#379).
         let mut subs = Subs::new(live.keys().cloned());
         let transport: BTreeMap<String, TransportWatch> = live
-            .keys()
-            .filter_map(|name| {
+            .iter()
+            .filter(|(_, handle)| !handle.is_mixer())
+            .filter_map(|(name, _)| {
                 subs.subscribe(RULES_CLIENT, name, "live_set", "is_playing", false)
                     .ok()
                     .map(|reply| {
@@ -1283,21 +1284,7 @@ impl Router {
                 }
                 let first = !self.markers.has_read(&instance);
                 let actions = self.markers.read_done(&instance, seq, step, &outcome);
-                let reported = actions
-                    .iter()
-                    .any(|a| matches!(a, markers::Action::Found(_)));
-                self.markers_apply(actions);
-                self.markers_first_read(&instance, first, reported);
-                // A read that leaves every strip where it was ends REVERB's
-                // track-list window (#130 review W1, M1) and AUTOTUNE's
-                // hold (#104, PR #139 review I1).
-                if self.reverb_settled(&instance) {
-                    self.reverb_tracks_known(&instance);
-                    self.places_known(&instance);
-                }
-                self.autotune_release(&instance, "settled");
-                // The sectors' seed waits for every instance's read (#148).
-                self.sectors_seed_if_due();
+                self.markers_known(&instance, first, actions);
             }
             RouterMsg::MarkersRetry { instance } => self.markers_retried(instance),
             RouterMsg::MarkersSettle { generation } => self.markers_settled(generation),
@@ -1694,6 +1681,12 @@ impl Router {
                     };
                 }
                 self.subs.connected(instance);
+                // A mixer that is no Live has only its strips (#379).
+                if self.live.get(instance).is_some_and(LiveHandle::is_mixer) {
+                    self.places_connected(instance);
+                    self.broadcast_instance(instance);
+                    return;
+                }
                 self.names.start(instance);
                 // The script's object refs start over with each connection:
                 // the marker keeper reads the Tuners (and their refs) again,
@@ -1724,6 +1717,12 @@ impl Router {
             // The hub's event sink takes a link's LUFS datagrams
             // (`live_events`): none reaches the router.
             LiveEvent::Lufs { .. } => {}
+            LiveEvent::Strips(found) => {
+                let first = !self.markers.has_read(instance);
+                let actions = self.markers.given(instance, found);
+                self.markers_known(instance, first, actions);
+            }
+            LiveEvent::Loudness(heard) => self.lufs_told(instance, heard),
             LiveEvent::Smixer { on, port } => {
                 self.io
                     .events
@@ -2528,6 +2527,7 @@ mod tests {
                 name: "band".into(),
                 port,
                 link: None,
+                mixer: None,
             },
             Arc::new(|_: &str, _: LiveEvent| {}),
         );
@@ -2621,6 +2621,23 @@ mod tests {
         assert_eq!(now.subscriptions["band"], 0, "the hub's own");
         assert_eq!(now.listeners["band"], 0, "the hub's own");
         assert_eq!(now.playing, BTreeMap::from([("band".to_string(), None)]));
+    }
+
+    #[tokio::test]
+    async fn a_mixer_that_is_no_live_has_no_transport_to_follow() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mixer, _requests, _shared) = LiveHandle::without_script("mbc");
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (events, _records) = EventLog::channel(16);
+        let router = Router::new(
+            BTreeMap::from([("mbc".to_string(), mixer)]),
+            HubState::default(),
+            dir.path().to_path_buf(),
+            RouterIo { tx, events },
+        );
+        assert!(router.transport.is_empty());
+        assert_eq!(router.transport_now("mbc"), None);
+        assert_eq!(router.subs.subscriptions("mbc"), 0);
     }
 
     #[tokio::test]
@@ -3773,6 +3790,7 @@ mod tests {
                 index: 3,
                 name: name.into(),
                 tuners: 1,
+                strip: None,
             }]
         };
         router.markers_found(found(r#""Vox" +G:A"#));

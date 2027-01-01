@@ -1,0 +1,16 @@
+[package]
+name = "fohmixer-desk"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "a small mixer that is no Live, for the tests of the hub and of the page (#379); in no bundle"
+
+[dependencies]
+axum = { version = "0.8", features = ["json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+# The mixer's side of what the hub follows
+wstack-mixer = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0", features = ["serve"] }

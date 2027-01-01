@@ -324,6 +324,15 @@
     background: var(--muted);
 }
 
+/* All of the pan; hidden where a strip has none (#379). */
+.detail-pan {
+    display: contents;
+}
+
+.detail-pan[hidden] {
+    display: none;
+}
+
 /* The ends and Live's display string of the pan. */
 .detail-pan-row {
     display: flex;

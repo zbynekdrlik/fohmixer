@@ -62,6 +62,13 @@
 //! # name = "mbc"
 //! # link = "ws://10.0.0.5:39201"
 //!
+//! # A mixer that is no Live (#379), in the place of a link: it speaks the
+//! # shared crate `wstack-mixer`. Its key: `fohmixer-hub mixer set-key`;
+//! # where its strips stand: `mixer-strips.json` (`mixer/book.rs`).
+//! # [[instances]]
+//! # name = "mbc"
+//! # mixer = "http://10.0.0.5:8490"
+//!
 //! # The Pro-Q 4 screen (#71 PR E), optional: which window backend shows the
 //! # editors. "off" (the default on Windows: no Pro-Q screen, the detail
 //! # says so), "windows" (Live's editor windows: written by hand on the PC
@@ -172,7 +179,7 @@ pub use crate::plugwin::capture::Capture;
 pub use crate::review::times::ServiceTime;
 
 mod link;
-pub use link::{LinkCfg, is_link_url};
+pub use link::{LinkCfg, is_link_url, is_mixer_url};
 
 /// The configuration file inside the data folder.
 pub const CONFIG_FILE: &str = "fohmixer-hub.toml";
@@ -207,9 +214,10 @@ pub const DEFAULT_ABLESET_TITLE: &str = "AbleSet";
 pub const DEFAULT_IEM_TITLE: &str = "IEM MIXER";
 
 /// One Live instance: its name (the `instance` of every command and
-/// binding) and the localhost port of its FohMixer script, or (#184) the
-/// instance link of another hub that holds it (`link`, exclusive with
-/// `port`; [`link::is_link_url`]).
+/// binding) and its one way: the localhost port of its FohMixer script, the
+/// instance link of another hub that holds it (`link`, #184;
+/// [`link::is_link_url`]), or the address of a mixer that is no Live
+/// (`mixer`, #379; [`link::is_mixer_url`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceCfg {
@@ -218,6 +226,16 @@ pub struct InstanceCfg {
     pub port: u16,
     #[serde(default)]
     pub link: Option<String>,
+    #[serde(default)]
+    pub mixer: Option<String>,
+}
+
+impl InstanceCfg {
+    /// Whether it is a Live on this PC: one this hub asks for its own things
+    /// (its script, its sets' files), not one behind a link, no mixer.
+    pub fn is_local(&self) -> bool {
+        self.link.is_none() && self.mixer.is_none()
+    }
 }
 
 fn default_http_port() -> u16 {
@@ -230,11 +248,13 @@ fn default_instances() -> Vec<InstanceCfg> {
             name: "band".to_string(),
             port: 39101,
             link: None,
+            mixer: None,
         },
         InstanceCfg {
             name: "master".to_string(),
             port: 39102,
             link: None,
+            mixer: None,
         },
     ]
 }
@@ -1345,7 +1365,7 @@ impl Config {
                 bail!("instance {name:?} is listed twice");
             }
             link::validate_instance(instance)?;
-            if instance.link.is_some() {
+            if !instance.is_local() {
                 continue;
             }
             if !ports.insert(instance.port) {
@@ -1661,11 +1681,13 @@ mod tests {
                     name: "band".into(),
                     port: 39101,
                     link: None,
+                    mixer: None,
                 },
                 InstanceCfg {
                     name: "master".into(),
                     port: 39102,
                     link: None,
+                    mixer: None,
                 }
             ]
         );
@@ -1705,7 +1727,7 @@ mod tests {
             ("[[instances]]\nname = \" a\"\nport = 1\n", "not empty"),
             (
                 "[[instances]]\nname = \"a\"\nport = 0\n",
-                "a port or a link",
+                "a port, a link or a mixer",
             ),
             (
                 "[[instances]]\nname = \"a\"\nport = 1\n[[instances]]\nname = \"b\"\nport = 1\n",

@@ -36,6 +36,7 @@ fn marker(instance: &str, index: u32, name: &str) -> Found {
         index,
         name: name.into(),
         tuners: 1,
+        strip: None,
     }
 }
 

@@ -286,6 +286,7 @@ fn cfg(port: u16) -> InstanceCfg {
         name: "band".into(),
         port,
         link: None,
+        mixer: None,
     }
 }
 

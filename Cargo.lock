@@ -18,6 +18,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "aide"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6966317188cdfe54c58c0900a195d021294afb3ece9b7073d09e4018dbb1e3a2"
+dependencies = [
+ "axum",
+ "bytes",
+ "cfg-if",
+ "http",
+ "indexmap",
+ "schemars",
+ "serde",
+ "serde_json",
+ "serde_qs 0.14.0",
+ "thiserror 2.0.18",
+ "tower-layer",
+ "tower-service",
+ "tracing",
+]
+
+[[package]]
 name = "any_spawner"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -882,6 +903,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
+name = "dyn-clone"
+version = "1.0.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
 name = "either"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -994,6 +1021,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
+name = "fohmixer-desk"
+version = "2.20.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "tokio",
+ "wstack-mixer",
+]
+
+[[package]]
 name = "fohmixer-hub"
 version = "2.20.0"
 dependencies = [
@@ -1002,6 +1040,7 @@ dependencies = [
  "axum-server",
  "base64 0.22.1",
  "bytes",
+ "fohmixer-desk",
  "fohmixer-proto",
  "fohmixer-ui",
  "fs4",
@@ -1038,6 +1077,7 @@ dependencies = [
  "wstack-https",
  "wstack-listen",
  "wstack-login",
+ "wstack-mixer",
  "wstack-page",
 ]
 
@@ -1428,6 +1468,16 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "gloo-timers"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2051,7 +2101,7 @@ dependencies = [
  "send_wrapper",
  "serde",
  "serde_json",
- "serde_qs",
+ "serde_qs 0.15.0",
  "server_fn",
  "slotmap",
  "tachys",
@@ -3038,6 +3088,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ref-cast"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+dependencies = [
+ "ref-cast-impl",
+]
+
+[[package]]
+name = "ref-cast-impl"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
+
+[[package]]
 name = "regex"
 version = "1.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3270,6 +3340,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "schemars"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4cd191f9397d57d581cddd31014772520aa448f65ef991055d7f61582c65165f"
+dependencies = [
+ "dyn-clone",
+ "indexmap",
+ "ref-cast",
+ "schemars_derive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "schemars_derive"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5016d94c77c6d32f0b8e08b781f7dc8a90c2007d4e77472cc2807bc10a8438fe"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3344,6 +3440,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_derive_internals"
+version = "0.29.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18d26a20a969b9e3fdf2fc2d9f21eda6c40e2de84c9408bb5d3b05d499aae711"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "serde_json"
 version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3365,6 +3472,19 @@ dependencies = [
  "itoa",
  "serde",
  "serde_core",
+]
+
+[[package]]
+name = "serde_qs"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b417bedc008acbdf6d6b4bc482d29859924114bbe2650b7921fb68a261d0aa6"
+dependencies = [
+ "axum",
+ "futures",
+ "percent-encoding",
+ "serde",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -3420,7 +3540,7 @@ dependencies = [
  "send_wrapper",
  "serde",
  "serde_json",
- "serde_qs",
+ "serde_qs 0.15.0",
  "server_fn_macro_default",
  "thiserror 2.0.18",
  "throw_error",
@@ -4850,11 +4970,10 @@ checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
 [[package]]
 name = "wstack-https"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "axum",
- "axum-server",
  "bytes",
  "http-body-util",
  "hyper-rustls",
@@ -4865,15 +4984,28 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
+ "tower-service",
  "tracing",
  "windows 0.62.2",
+ "wstack-keep",
  "x509-parser",
 ]
 
 [[package]]
+name = "wstack-keep"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "wstack-listen"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "js-sys",
  "opus",
@@ -4884,12 +5016,13 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "argon2",
  "axum",
  "gloo-net",
+ "gloo-timers",
  "hmac",
  "local-ip-address",
  "serde",
@@ -4898,12 +5031,14 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "web-sys",
+ "wstack-keep",
 ]
 
 [[package]]
 name = "wstack-look"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "js-sys",
  "leptos",
@@ -4912,17 +5047,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "wstack-mixer"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
+dependencies = [
+ "aide",
+ "axum",
+ "futures-util",
+ "rustls",
+ "rustls-platform-verifier",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tower",
+ "tracing",
+ "wstack-state",
+]
+
+[[package]]
 name = "wstack-page"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "axum",
 ]
 
 [[package]]
+name = "wstack-state"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
+dependencies = [
+ "aide",
+ "axum",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "wstack-tray"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "arboard",
  "gtk",

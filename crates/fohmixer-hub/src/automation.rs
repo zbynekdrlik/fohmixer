@@ -8,6 +8,8 @@
 //!   reader of the proof never gets the scenes' writes.
 //! - [`HAPPENING`] (#334): a read-only token for `GET /api/happening` only
 //!   (the program that mixes the stream).
+//! - [`MIXER`] (#379) goes the other way: the key this hub shows a mixer
+//!   that is no Live, which takes it nowhere else.
 //!
 //! Each is its own secret, never the PIN or a login token: set with
 //! `fohmixer-hub <its command>` (one line on stdin, never argv), sealed for
@@ -61,6 +63,14 @@ pub const HAPPENING: Kind = Kind {
     without: "nobody can read what goes on",
 };
 
+/// The key a mixer that is no Live takes from this hub (#379).
+pub const MIXER: Kind = Kind {
+    stem: "mixer_key",
+    what: "the mixer's key",
+    command: "mixer set-key",
+    without: "the mixer stays offline",
+};
+
 /// The shortest token taken, in characters.
 pub const MIN_CHARS: usize = 32;
 /// The longest token taken, in characters.
@@ -82,6 +92,11 @@ impl AutomationToken {
         token_problem(text)
             .is_none()
             .then(|| Self(text.as_bytes().to_vec()))
+    }
+
+    /// The token itself, to be shown to another program.
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or("")
     }
 
     /// Whether `presented` (a request's bearer) is this token.
@@ -181,7 +196,7 @@ pub fn usable(
 }
 
 /// The kinds, so each is checked against the others.
-pub const KINDS: [Kind; 3] = [AUTOMATION, STREAM_PROOF, HAPPENING];
+pub const KINDS: [Kind; 4] = [AUTOMATION, STREAM_PROOF, HAPPENING, MIXER];
 
 /// Why `token`, about to be stored as `kind`, is refused: it equals the
 /// token stored as `other` (a read-only token would then write scenes).
@@ -243,6 +258,7 @@ mod tests {
         assert_eq!(STREAM_PROOF.stem, "stream_proof_token");
         assert_eq!(HAPPENING.stem, "happening_token");
         assert_eq!(HAPPENING.command, "happening set-token");
+        assert_eq!((MIXER.stem, MIXER.command), ("mixer_key", "mixer set-key"));
         assert_eq!(MIN_CHARS, 32);
         assert_eq!(MAX_CHARS, 256);
     }
@@ -250,6 +266,7 @@ mod tests {
     #[test]
     fn a_token_is_32_to_256_visible_ascii_characters() {
         assert_eq!(token_problem(GOOD), None);
+        assert_eq!(AutomationToken::of(GOOD).unwrap().text(), GOOD);
         assert_eq!(token_problem(&"~".repeat(256)), None);
         assert_eq!(token_problem(&"!".repeat(33)), None);
         let length = Some("32 to 256 characters");
@@ -408,7 +425,7 @@ mod tests {
             same_as_other(AUTOMATION, STREAM_PROOF, Some(&a), &a).as_deref(),
             Some("the automation token equals the stream proof token: set another")
         );
-        assert_eq!(KINDS, [AUTOMATION, STREAM_PROOF, HAPPENING]);
+        assert_eq!(KINDS, [AUTOMATION, STREAM_PROOF, HAPPENING, MIXER]);
     }
 
     #[test]

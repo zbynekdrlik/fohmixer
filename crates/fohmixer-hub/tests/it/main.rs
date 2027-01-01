@@ -37,6 +37,7 @@ mod lufs_history;
 mod lufs_listener;
 mod lufs_ports;
 mod markers;
+mod mixer;
 mod mute_alarms;
 mod mute_guards;
 mod names;

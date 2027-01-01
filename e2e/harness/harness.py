@@ -11,7 +11,8 @@
         [--fake-iem-port N --iem-url URL --iem-cert FILE --iem-key FILE
          [--iem-ancestors ORIGIN]] [--fake-presenter-port N]
         [--mbc-hub-port N [--mbc-port 39103] [--mbc-link-port 39196]
-         [--mbc-lufs-port 39111]] [--listen-port N]
+         [--mbc-lufs-port 39111] [--mixer BINARY [--mixer-port 39198]]]
+        [--listen-port N]
 
 It starts ``sim/host.py`` for ``band`` and ``master`` (the real FohMixer script on
 SimLive), writes the hub's config and layout into the data folder, starts the hub
@@ -227,6 +228,22 @@ and one generated link secret goes to both with ``link set-secret``.
                                          page without sectors); the document it
                                          seeded is kept the first time
     POST /mbc-hub/sectors/restore        that kept document back
+
+A mixer that is no Live (#379): with ``--mixer`` (the program of
+``crates/fohmixer-desk``) and ``--mbc-hub-port`` the FOH hub can have ``mbc``
+straight from it in the link's place, with its key and its strips' tags
+(``mixer-strips.json``, the first two strips of the MBC set).
+
+    POST /hub/mixer {"on": bool}         ``mbc`` from the mixer, which is started,
+                                         or from the link again, the mixer
+                                         stopped; the hub restarted; {"mixer":
+                                         what it now has}
+    POST /mixer/stop                     the mixer stopped, left stopped
+    POST /mixer/start                    the mixer started again, as it was first
+    GET  /mixer                          how its strips stand, by their ids
+    POST /mixer/strip {"id": I, "to": {...}}
+                                         a strip moved at the mixer's own page:
+                                         ``{"fader": dB}`` or ``{"mute": bool}``
 
 Every process is stopped with SIGTERM and a bounded wait (spec I7). Prints
 ``HARNESS READY`` once everything answers; SIGTERM or SIGINT stops it all.
@@ -470,6 +487,7 @@ def hub_config(
     lock=None,
     voice=None,
     dfb=None,
+    mbc_mixer=None,
 ):
     """The hub's ``fohmixer-hub.toml`` for the two hosts (layout polled fast) and
     the Pro-Q 4 screen on the simulated window backend (#71 PR E), with the
@@ -489,7 +507,8 @@ def hub_config(
     ``[happening]`` when asked (#334), and ``[lock]`` of ``lock``, its
     server's address (#346), and ``[voice]`` with its recordings in the folder
     ``voice`` (#360; an event runs as the locks' server says), and ``[dfb]``
-    with the modules' files in the folder ``dfb`` (#364)."""
+    with the modules' files in the folder ``dfb`` (#364); ``mbc`` is the mixer at
+    ``mbc_mixer`` (``http://host:port``) when given, no linked Live (#379)."""
     text = (
         f"http_port = {http_port}\n"
         'layout = "layout.json"\n'
@@ -501,7 +520,9 @@ def hub_config(
         'name = "master"\n'
         f"port = {master_port}\n"
     )
-    if mbc_link:
+    if mbc_mixer:
+        text += f'[[instances]]\nname = "mbc"\nmixer = "{mbc_mixer}"\n'
+    elif mbc_link:
         text += f'[[instances]]\nname = "mbc"\nlink = "{mbc_link}"\n'
     text += '[eq]\nbackend = "sim"\n'
     if dfb:
@@ -596,6 +617,22 @@ def store_automation_token(binary, data, token):
 def link_secret_line():
     """One new link secret (#184): 32 random bytes, a line of base64."""
     return base64.b64encode(os.urandom(32)).decode() + "\n"
+
+
+def store_mixer_key(binary, data, key):
+    """``fohmixer-hub mixer set-key`` into the data folder ``data`` (#379); the
+    key only on its stdin (never argv, never printed)."""
+    env = dict(os.environ, FOHMIXER_DATA=data)
+    done = subprocess.run(
+        [binary, "mixer", "set-key"],
+        input=key + "\n",
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"mixer set-key: exit {done.returncode}: {done.stderr.strip()}")
 
 
 def store_link_secret(binary, data, line):
@@ -1024,6 +1061,76 @@ class Hub:
         stop_process(self.proc, "the hub")
 
 
+# The tags of the mixer's strips (#379): the first two of the MBC set, and the
+# sound as sent for STREAM LUFS.
+MIXER_STRIPS = {
+    "mbc": {
+        "strip:hand-1": '"Hand 1" +G:MBC:1 +LUFS',
+        "strip:hand-2": '"Hand 2" +G:MBC:2',
+        "stream": "+CTRL:stream",
+    }
+}
+
+
+class Mixer:
+    """The mixer that is no Live (#379): ``crates/fohmixer-desk``, its output in
+    a log file."""
+
+    def __init__(self, binary, port, log_dir):
+        self.binary = binary
+        self.url = f"http://127.0.0.1:{port}"
+        self.key = secrets.token_hex(24)
+        self.log = os.path.join(log_dir, "mixer.log")
+        self.proc = None
+
+    def start(self):
+        """Started (a running one is left alone), and it answers."""
+        if self.proc is not None and self.proc.poll() is None:
+            return
+        port = self.url.rpartition(":")[2]
+        with open(self.log, "a", encoding="utf-8") as log:
+            self.proc = subprocess.Popen(
+                [self.binary, port],
+                stdin=subprocess.PIPE,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+        # Left open: the mixer ends with it, also when the harness dies.
+        self.proc.stdin.write(self.key + "\n")
+        self.proc.stdin.flush()
+        deadline = time.monotonic() + READY_S
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"the mixer exited with {self.proc.returncode}")
+            try:
+                self.strips()
+                return
+            except (urllib.error.URLError, OSError):
+                time.sleep(0.05)
+        raise RuntimeError("the mixer did not answer")
+
+    def strips(self):
+        """How its strips stand, by their ids."""
+        with urllib.request.urlopen(f"{self.url}/strips", timeout=ANSWER_S) as answer:
+            return json.load(answer)
+
+    def change(self, strip, to):
+        """A strip moved at the mixer's own page."""
+        request = urllib.request.Request(
+            f"{self.url}/strips/{strip}",
+            data=json.dumps(to).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=ANSWER_S):
+            pass
+
+    def stop(self):
+        if self.proc is not None:
+            stop_process(self.proc, "the mixer")
+            self.proc.stdin.close()
+
+
 # The sectors document the hub starts with (#148): no layout, sectors off.
 SECTORS_EMPTY = {"rev": 0, "sectors": {}}
 
@@ -1071,6 +1178,11 @@ class Harness:
         self.mbc_hub = None
         self.mbc_data = None
         self.mbc_sectors_kept = None
+        # #379: a mixer that is no Live, in the link's place while it is on.
+        self.mixer = (
+            Mixer(args.mixer, args.mixer_port, log_dir) if self.mbc and args.mixer else None
+        )
+        self.mixer_on = False
         if self.mbc:
             SITES[MBC_SWAPPED] = swapped_site(log_dir)
             self.hosts["mbc"] = Host(
@@ -1145,6 +1257,10 @@ class Harness:
         self.link.start()
         if self.mbc:
             self.start_mbc(args, log_dir)
+        if self.mixer is not None:
+            store_mixer_key(args.hub, self.data, self.mixer.key)
+            with open(os.path.join(self.data, "mixer-strips.json"), "w", encoding="utf-8") as f:
+                json.dump(MIXER_STRIPS, f)
         self.hub = Hub(args.hub, self.data, args.http_port, log_dir) if args.hub else None
 
     def start_mbc(self, args, log_dir):
@@ -1192,6 +1308,7 @@ class Harness:
                     self.locks.url if self.locks else None,
                     self.voice_folder() if self.voice_on else None,
                     self.dfb.folder,
+                    self.mixer.url if self.mixer_on else None,
                 )
             )
 
@@ -1231,6 +1348,18 @@ class Harness:
         if self.hub is not None:
             self.hub.restart(False)
         return self.iem_on
+
+    def set_mixer(self, on):
+        """The hub's ``mbc`` from the mixer (#379), which runs then, or from the
+        link again; the hub restarted; answers what it now has."""
+        self.mixer_on = bool(on)
+        if self.mixer_on:
+            self.mixer.start()
+        self.write_config()
+        self.hub.restart(False)
+        if not self.mixer_on:
+            self.mixer.stop()
+        return self.mixer_on
 
     def set_takes(self, on):
         """The hub's config with or without ``[takes]`` (#299), the hub
@@ -1403,6 +1532,9 @@ class Harness:
             return (200, fake.state()) if fake else (404, {"error": "no fake iemmixer"})
         if method == "GET" and "/" + "/".join(parts) == CERTS_PATH:
             return (200, self.jwks) if self.jwks else (404, {"error": "no --access-key"})
+        if method == "GET" and parts == ["mixer"]:
+            mixer = self.mixer
+            return (200, mixer.strips()) if mixer else (404, {"error": "no --mixer"})
         if method != "POST":
             return 405, {"error": f"{method} {path}"}
         if len(parts) == 3 and parts[0] == "host" and parts[1] in self.hosts:
@@ -1492,6 +1624,17 @@ class Harness:
             return 200, {"companion": self.set_companion(on_of(body, "/hub/companion"))}
         if parts == ["hub", "ableset"] and self.hub is not None:
             return 200, {"ableset": self.set_ableset(on_of(body, "/hub/ableset"))}
+        if parts == ["hub", "mixer"] and self.mixer is not None:
+            return 200, {"mixer": self.set_mixer(on_of(body, "/hub/mixer"))}
+        if parts == ["mixer", "stop"] and self.mixer is not None:
+            self.mixer.stop()
+            return 200, {"ok": True}
+        if parts == ["mixer", "start"] and self.mixer is not None:
+            self.mixer.start()
+            return 200, {"ok": True}
+        if parts == ["mixer", "strip"] and self.mixer is not None:
+            self.mixer.change(body["id"], body["to"])
+            return 200, {"ok": True}
         if parts == ["hub", "iem"] and self.hub is not None:
             return 200, {"iem": self.set_iem(on_of(body, "/hub/iem"))}
         if parts == ["hub", "takes"] and self.hub is not None:
@@ -1586,6 +1729,8 @@ class Harness:
         if self.locks is not None:
             parts.append(("the locks' server", self.locks))
         parts.append(("dfb's modules", self.dfb))
+        if self.mixer is not None:
+            parts.append(("the mixer", self.mixer))
         parts += [(f"host {name}", host) for name, host in self.hosts.items()]
         failures = []
         for what, part in parts:
@@ -1677,6 +1822,7 @@ def fixed_ports(args):
             if args.mbc_hub_port is not None
             else []
         ),
+        *([args.mixer_port] if args.mixer else []),
     ]
 
 
@@ -1748,6 +1894,9 @@ def parse_args(argv):
     parser.add_argument("--mbc-port", type=int, default=39103)
     parser.add_argument("--mbc-link-port", type=int, default=39196)
     parser.add_argument("--mbc-lufs-port", type=int, default=39111)
+    # #379: the program of crates/fohmixer-desk, with the MBC hub only.
+    parser.add_argument("--mixer", default=None)
+    parser.add_argument("--mixer-port", type=int, default=39198)
     return parser.parse_args(argv)
 
 
@@ -1756,16 +1905,18 @@ def main(argv=None):
     check_ports(args)
     harness = Harness(args)
     server = ThreadingHTTPServer(("127.0.0.1", args.control_port), handler_for(harness))
-    stop = threading.Event()
+    # Two signals at once would catch an Event in its own lock; a SimpleQueue
+    # is made for a signal's handler.
+    stop = queue.SimpleQueue()
 
     def request_stop(signum, frame):
-        stop.set()
+        stop.put(signum)
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"HARNESS READY {server.server_address[1]}", flush=True)
-    stop.wait()
+    stop.get()
     server.shutdown()
     harness.stop()
     return 0

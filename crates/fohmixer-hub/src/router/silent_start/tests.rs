@@ -145,6 +145,7 @@ impl Rig {
             spec,
             label: "Vox 1".into(),
             mic: false,
+            told: false,
         };
         let reading = Reading {
             kind: DeviceKind::Lufs,

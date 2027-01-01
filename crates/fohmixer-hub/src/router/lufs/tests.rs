@@ -50,6 +50,10 @@ fn a_points_track_is_named_from_its_anchor_or_the_hubs_lists() {
     );
     assert_eq!(name(Anchor::Master).as_deref(), Some("Main"));
     assert_eq!(name(Anchor::Song), None);
+    let mixers = Anchor::Strip {
+        id: "strip:12".into(),
+    };
+    assert_eq!(name(mixers), None);
     // Another instance's lists name nothing here.
     assert_eq!(
         track_name(&lists(), &masters, "master", &Anchor::TrackAt { index: 1 }),

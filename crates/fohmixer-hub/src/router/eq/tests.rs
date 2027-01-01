@@ -54,6 +54,7 @@ fn offline_live() -> LiveHandle {
             name: "band".into(),
             port,
             link: None,
+            mixer: None,
         },
         Arc::new(|_: &str, _: LiveEvent| {}),
     );

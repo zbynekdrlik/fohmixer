@@ -83,6 +83,7 @@ pub mod lock;
 pub mod login;
 pub mod lufs_history;
 pub mod lufs_udp;
+pub mod mixer;
 pub mod mute_alarms;
 pub mod mute_guards;
 pub mod outbox;
@@ -675,8 +676,37 @@ impl Hub {
             Some(switcher) if smixer::switched(&config.instances) == Some(cfg) => switcher.target(),
             _ => smixer::fixed(cfg),
         };
+        // The mixers that are no Live (#379): their key and where their
+        // strips stand.
+        let secrets_dir = config.data_dir.join(secrets::SECRETS_DIR);
+        let read_token = |kind| {
+            let (token, warning) = automation::usable(kind, automation::load(kind, &secrets_dir));
+            if let Some(warning) = warning {
+                tracing::warn!("{warning}");
+            }
+            token
+        };
+        let has_mixer = config.instances.iter().any(|i| i.mixer.is_some());
+        let mixer_key = has_mixer.then(|| read_token(automation::MIXER)).flatten();
+        let (book, warning) = if has_mixer {
+            mixer::book::Book::read(&config.data_dir)
+        } else {
+            Default::default()
+        };
+        if let Some(warning) = warning {
+            tracing::warn!("{warning}");
+        }
+        let book = Arc::new(book);
         let mut live = BTreeMap::new();
         for instance in &config.instances {
+            if let Some(address) = &instance.mixer {
+                let events = live_events(router_tx.clone(), None);
+                let key = mixer_key.as_ref().map(automation::AutomationToken::text);
+                let (handle, task) = mixer::start(&instance.name, address, key, &book, events);
+                live.insert(instance.name.clone(), handle);
+                tasks.extend(task);
+                continue;
+            }
             let linked_lufs = instance.link.is_some().then(|| {
                 Arc::new(lufs_udp::LinkedLufs::new(
                     Arc::clone(&lufs),
@@ -747,14 +777,6 @@ impl Hub {
         // The automation token (#207) and the read-only tokens of the stream
         // proof (#274) and of what goes on (#334): read at the start; a
         // token that cannot be read never stops the hub, it runs without it.
-        let secrets_dir = config.data_dir.join(secrets::SECRETS_DIR);
-        let read_token = |kind| {
-            let (token, warning) = automation::usable(kind, automation::load(kind, &secrets_dir));
-            if let Some(warning) = warning {
-                tracing::warn!("{warning}");
-            }
-            token
-        };
         let automation = read_token(automation::AUTOMATION);
         let read_only = |kind| {
             let (token, same) =
@@ -2051,6 +2073,7 @@ mod tests {
             name: "mbc".into(),
             port,
             link: None,
+            mixer: None,
         }];
         let hub = Hub::start(config).expect("a test hub");
         assert!(!hub.status().await.instances[0].script_missing);

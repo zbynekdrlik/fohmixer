@@ -562,6 +562,11 @@ pub enum Anchor {
     ReturnAt {
         index: u32,
     },
+    /// A strip of a mixer that is no Live (#379), by the id the mixer gives
+    /// it: it stays the strip's own wherever the strip stands in the list.
+    Strip {
+        id: String,
+    },
     Master,
     Song,
     /// The track whose Tuner carries `+CTRL:<id>` in the binding's Live set
@@ -622,6 +627,11 @@ pub fn strip_label(name: &str) -> String {
     rest.split_whitespace().next().unwrap_or("").to_string()
 }
 
+/// The path of a strip of a mixer that is no Live (#379), by its id.
+pub fn strip_path(id: &str) -> String {
+    format!("live_set strips[name={}]", escape_name(id))
+}
+
 impl Binding {
     /// The LOM target path (S2 design note §3.1) the binding names.
     pub fn target(&self) -> Result<String, PathError> {
@@ -633,6 +643,7 @@ impl Binding {
             }
             Anchor::TrackAt { index } => format!("live_set tracks {index}"),
             Anchor::ReturnAt { index } => format!("live_set return_tracks {index}"),
+            Anchor::Strip { id } => strip_path(id),
             Anchor::Master => "live_set master_track".to_string(),
             Anchor::Song => "live_set".to_string(),
             Anchor::Ctrl { id } => return Err(PathError::unfilled(id.name())),
