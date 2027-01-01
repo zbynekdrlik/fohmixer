@@ -312,6 +312,10 @@ pub struct Strip {
     /// there; none is 0 dB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_db: Option<f64>,
+    /// dfb's module stands on the track (#364): its Tuner marker's `+DFB`,
+    /// or a frame strip's `"dfb"`. The strip has its key (`crate::dfb`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dfb: bool,
 }
 
 /// A fader link's leader: its Live set and its `+ID` (#130, D18).

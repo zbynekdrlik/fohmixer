@@ -173,6 +173,9 @@ pub fn outbound(role: Role, msg: ServerMsg) -> Option<ServerMsg> {
         ServerMsg::Trims { items } => Some(ServerMsg::Trims {
             items: items.into_iter().filter(|i| mbc(&i.instance)).collect(),
         }),
+        ServerMsg::Dfb { items } => Some(ServerMsg::Dfb {
+            items: items.into_iter().filter(|i| mbc(&i.instance)).collect(),
+        }),
         ServerMsg::Instance { ref name, .. } => mbc(name).then_some(msg),
         ServerMsg::Link { ref instance, .. } => mbc(instance).then_some(msg),
         ServerMsg::Sectors { doc } => Some(ServerMsg::Sectors {

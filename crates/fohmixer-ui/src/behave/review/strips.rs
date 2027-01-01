@@ -60,6 +60,7 @@ pub fn strips(history: &History, looks: &[Option<&ReviewLook>]) -> Vec<Strip> {
             mute_links: Vec::new(),
             reverb: false,
             claps: false,
+            dfb: false,
             fader_link: None,
             fader_follows: Vec::new(),
             lufs: look.and_then(|look| look.lufs),

@@ -9,7 +9,7 @@
 //!   `Trim IN…` are read once per list ([`trim_walk`]: `class_name` and
 //!   `parameters`); a Utility's `Output` is then followed. A set that goes
 //!   takes all of it along; it is found anew at the next connect. What
-//!   failed is due again after [`RETRY_MS`] (`trim/tries.rs`).
+//!   failed is due again after [`RETRY_MS`] (`tries.rs`).
 //! - A followed value sits on an index path, which can come to name another
 //!   object when a list changes; so while a mic's list or its walk is out
 //!   ([`MicIo::settled`]), and from a change of the set's tracks until the
@@ -39,6 +39,7 @@ use fohmixer_proto::trim::{
 use serde_json::{Value, json};
 
 use super::retries::{Due, RETRY_MS};
+use super::tries::Tries;
 use super::{Router, RouterMsg, transport_heard};
 use crate::day_files;
 use crate::eq::walk::DEVICES;
@@ -48,12 +49,9 @@ use crate::rules::lufs::known::{Known, KnownTrims, TrimId};
 use crate::rules::lufs::verdict::{Judge, Mic, Monitoring, counts, passes};
 use crate::trims::{Job, KNOWN, TODAY, TrimStore};
 
-#[path = "trim/tries.rs"]
-mod tries;
 #[path = "trim/wire.rs"]
 mod wire;
 
-use tries::Tries;
 pub use wire::Found;
 use wire::{Failed, db, monitoring_of, named, trim_walk, write_answer, write_commands};
 

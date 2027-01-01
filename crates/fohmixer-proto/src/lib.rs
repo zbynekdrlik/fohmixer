@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 pub mod claps;
 pub mod client;
 pub mod colors;
+pub mod dfb;
 pub mod eq;
 pub mod happening;
 pub mod layout;

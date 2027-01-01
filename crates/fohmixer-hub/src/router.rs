@@ -78,6 +78,8 @@ mod autotune;
 mod claps;
 #[path = "router/deck.rs"]
 mod deck;
+/// dfb's modules on the microphones (#364).
+mod dfb;
 mod eq;
 #[path = "router/hall.rs"]
 mod hall;
@@ -107,6 +109,7 @@ mod script;
 mod silent_start;
 #[path = "router/takes.rs"]
 mod takes;
+mod tries;
 #[path = "router/trim.rs"]
 mod trim;
 pub use script::shown as script_shown;
@@ -156,7 +159,7 @@ pub const MARKERS_CLIENT: ClientId = ClientId::MAX - 1;
 
 /// Every subscriber of the hub itself: no page, so none of what they follow
 /// counts as a page's in `/api/status`.
-const OWN_CLIENTS: [ClientId; 13] = [
+const OWN_CLIENTS: [ClientId; 14] = [
     RULES_CLIENT,
     UNFOLD_CLIENT,
     MARKERS_CLIENT,
@@ -170,6 +173,7 @@ const OWN_CLIENTS: [ClientId; 13] = [
     takes::TAKES_CLIENT,
     trim::TRIM_CLIENT,
     review::REVIEW_CLIENT,
+    dfb::DFB_CLIENT,
 ];
 
 /// A message to the router.
@@ -294,6 +298,8 @@ pub enum RouterMsg {
         review: Vec<fohmixer_proto::layout::ReviewStrip>,
         /// The Claps track (`Layout::claps_track`, #220).
         claps: Option<fohmixer_proto::layout::ClapsTrack>,
+        /// The tracks with dfb's module (`Layout::dfb_tracks`, #364).
+        dfb: Vec<fohmixer_proto::dfb::DfbTrack>,
     },
     /// The router's part of `/api/status`.
     Status {
@@ -732,6 +738,8 @@ pub enum RouterMsg {
     Hall(hall::HallMsg),
     /// The input trims' own messages (#319), a page's `set_trim` too.
     Trim(trim::TrimMsg),
+    /// dfb's modules on the microphones (#364).
+    Dfb(dfb::DfbMsg),
     /// The script's answer when it was asked for the silent start it owes
     /// (#373).
     SilentStart {
@@ -908,6 +916,8 @@ pub struct Router {
     hall: Option<hall::HallIo>,
     /// The mics' input trims and their verdicts (#319).
     trim: trim::TrimIo,
+    /// dfb's modules (#364).
+    dfb: dfb::DfbIo,
     /// Every instance's transport (#104, D18), by instance.
     transport: BTreeMap<String, TransportWatch>,
     layout_rev: u64,
@@ -1049,6 +1059,7 @@ impl Router {
             voice: None,
             hall: None,
             trim: trim::TrimIo::default(),
+            dfb: dfb::DfbIo::default(),
             state,
             transport,
             layout_rev: 0,
@@ -1138,6 +1149,7 @@ impl Router {
                 self.autotune_attach(&outbox);
                 self.lufs_attach(&outbox);
                 self.trim_attach(&outbox);
+                self.dfb_attach(&outbox);
                 self.rec_attach(&outbox);
                 self.links_attach(&outbox);
                 self.sectors_attach(&outbox);
@@ -1319,6 +1331,7 @@ impl Router {
                 autotune,
                 lufs,
                 claps,
+                dfb,
                 review,
             } => {
                 // Two producers (the file's poll and the markers, #68): an
@@ -1338,6 +1351,7 @@ impl Router {
                 self.links_layout(fader_leaders);
                 self.scenes_watch();
                 self.claps_layout(claps);
+                self.dfb_layout(dfb);
                 self.review_layout(review);
                 self.hall_strip();
                 let actions = self.unfold.set_strips(strips);
@@ -1657,6 +1671,7 @@ impl Router {
             RouterMsg::ReviewTick => self.review_tick(),
             RouterMsg::Hall(msg) => self.hall_msg(msg),
             RouterMsg::Trim(msg) => self.trim_msg(msg),
+            RouterMsg::Dfb(msg) => self.dfb_msg(msg),
             RouterMsg::SilentStart { instance, answer } => {
                 self.silent_start_answer(&instance, answer);
             }
@@ -1700,6 +1715,8 @@ impl Router {
                 self.hall_connected(instance);
                 // The mics' input trims are found in the set (#319).
                 self.trim_connected(instance);
+                // dfb's modules are followed (#364).
+                self.dfb_connected(instance);
                 // The pages wait for the strips' places (#329).
                 self.places_connected(instance);
                 self.broadcast_instance(instance);
@@ -1751,6 +1768,7 @@ impl Router {
                 self.claps_offline(instance);
                 self.takes_offline(instance);
                 self.trim_offline(instance);
+                self.dfb_offline(instance);
                 self.review_offline(instance);
                 self.hall_offline(instance);
                 self.silent_start_offline(instance);
@@ -2184,6 +2202,7 @@ impl Router {
         let mut takes_items: Vec<ValueItem> = Vec::new();
         let mut review_items: Vec<ValueItem> = Vec::new();
         let mut trim_items: Vec<ValueItem> = Vec::new();
+        let mut dfb_items: Vec<ValueItem> = Vec::new();
         for (client, item) in self.subs.take_deliveries() {
             if client == RULES_CLIENT {
                 if let Some(heard) = transport_heard(item.value, item.error) {
@@ -2224,6 +2243,8 @@ impl Router {
                 review_items.push(item);
             } else if client == trim::TRIM_CLIENT {
                 trim_items.push(item);
+            } else if client == dfb::DFB_CLIENT {
+                dfb_items.push(item);
             } else if let Some(outbox) = self.clients.get(&client) {
                 // A meter key that carries a point's levels (#151 §3.4)
                 // never gets Live's own value; an instance whose places
@@ -2261,6 +2282,7 @@ impl Router {
         self.claps_delivery(claps_items, crate::live::wall_ms().unwrap_or(0.0));
         self.takes_delivery(takes_items);
         self.trim_delivery(trim_items);
+        self.dfb_delivery(dfb_items);
         // The recording watch reads the takes: after them.
         self.rec_values(rec_items);
         // The keeper's values before the transport: a list change and a start
@@ -2300,6 +2322,7 @@ pub fn layout_msg(rev: u64, served: Option<&Layout>, stage_ctrl: Option<CtrlId>)
         autotune: served.map(Layout::autotune_targets).unwrap_or_default(),
         lufs: served.map(Layout::lufs_points).unwrap_or_default(),
         claps: served.and_then(Layout::claps_track),
+        dfb: served.map(Layout::dfb_tracks).unwrap_or_default(),
         review: served.map(Layout::review_strips).unwrap_or_default(),
     }
 }
@@ -3403,6 +3426,7 @@ mod tests {
             lufs: Vec::new(),
             review: Vec::new(),
             claps: None,
+            dfb: Vec::new(),
         });
         assert_eq!(first.take().unwrap(), vec![ServerMsg::Layout { rev: 1 }]);
         let second = attach(&mut router, 2);
@@ -3437,6 +3461,7 @@ mod tests {
             lufs: Vec::new(),
             review: Vec::new(),
             claps: None,
+            dfb: Vec::new(),
         };
         router.handle(layout(2));
         router.handle(layout(1));
@@ -3460,6 +3485,7 @@ mod tests {
             lufs: Vec::new(),
             review: Vec::new(),
             claps: None,
+            dfb: Vec::new(),
         };
         router.handle(layout(1, vec![("band".into(), "Keys 1".into())]));
         assert_eq!(
@@ -3500,6 +3526,7 @@ mod tests {
             lufs: Vec::new(),
             review: Vec::new(),
             claps: None,
+            dfb: Vec::new(),
         });
         // The read goes to an offline instance: its failure comes back…
         let failed = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
