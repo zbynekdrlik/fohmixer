@@ -326,6 +326,9 @@ pub struct Suggested {
     pub tenths: i16,
     /// Whether that is worth a turn ([`TURN_DB`] or more from now).
     pub turn: bool,
+    /// By how much to turn it, whole dB; none where its range leaves no way
+    /// to go there.
+    pub by: Option<i16>,
     /// From how many services.
     pub services: usize,
     /// Whether one among them was left out, sung into another microphone.
@@ -373,9 +376,11 @@ pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
         .filter(|_| wanted.len() >= LEAST)?;
     let missing = f64::from(wanted.iter().sum::<i32>()) / f64::from(count) - f64::from(now);
     let tenths = whole(f64::from(last) + missing);
+    let by = (f64::from(tenths - last) / 10.0).round();
     Some(Suggested {
         tenths,
         turn: worth(missing),
+        by: (by * missing > 0.0).then_some(by as i16),
         services: wanted.len(),
         skipped: kept[..wanted.len()]
             .iter()
@@ -399,9 +404,8 @@ pub fn whole(tenths: f64) -> i16 {
 /// beside `TRIM` a signed number is read as a change, and `+13` at a trim of
 /// +8 was. `ALL MICS` has the value, beside the trim as it stands.
 pub fn advice(item: &TrimItem, days: &TrimDays) -> Option<String> {
-    let to = suggested(item, days).filter(|s| s.turn)?.tenths;
-    let by = to - item.trims.last()?.tenths?;
-    Some(signed((f64::from(by) / 10.0).round() as i16))
+    let by = suggested(item, days).filter(|s| s.turn)?.by?;
+    Some(signed(by))
 }
 
 /// A mic's suggestion in `ALL MICS`: `→ 0.0`, `OK`, a dash.

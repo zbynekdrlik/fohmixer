@@ -502,6 +502,7 @@ fn beside_another_trim_the_suggestion_only_names_its_own() {
     let hint = Some(Suggested {
         tenths: 40,
         turn: true,
+        by: None,
         services: 3,
         skipped: false,
     });
@@ -798,6 +799,7 @@ fn the_warning_opens_on_the_old_value_the_suggestion_or_the_trim() {
         Some(Suggested {
             tenths,
             turn,
+            by: None,
             services: 3,
             skipped: false,
         })
@@ -908,6 +910,7 @@ fn the_suggestions_source_is_named() {
         source_text(Some(Suggested {
             tenths: 0,
             turn,
+            by: None,
             services,
             skipped,
         }))
@@ -920,6 +923,7 @@ fn the_suggestions_source_is_named() {
         suggestion_text(Some(Suggested {
             tenths: 0,
             turn,
+            by: None,
             services: 3,
             skipped: false,
         }))
