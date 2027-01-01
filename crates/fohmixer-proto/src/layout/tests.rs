@@ -530,6 +530,18 @@ fn binding_targets_follow_the_anchor() {
             .unwrap(),
         "live_set return_tracks 0 mixer_device volume"
     );
+    // A mixer's strip by its id, whatever stands in it (#379).
+    let strip = |id: &str| Anchor::Strip { id: id.into() };
+    for (id, target) in [
+        ("strip:12", "live_set strips[name=strip:12] mute"),
+        ("a]b", r"live_set strips[name=a\]b] mute"),
+    ] {
+        assert_eq!(b(strip(id), Some("mute")).target().unwrap(), target);
+    }
+    assert_eq!(
+        serde_json::to_value(b(strip("stream"), None)).unwrap(),
+        json!({"instance": "band", "anchor": {"kind": "strip", "id": "stream"}})
+    );
     assert_eq!(
         serde_json::to_value(b(Anchor::TrackAt { index: 3 }, None)).unwrap(),
         json!({"instance": "band", "anchor": {"kind": "track_at", "index": 3}})
@@ -1687,4 +1699,15 @@ fn an_unfilled_readout_is_no_point_yet() {
     assert_eq!(layout.validate(), vec![]);
     assert_eq!(layout.lufs_points(), vec![]);
     assert_eq!(readouts(&layout).len(), 1);
+}
+
+/// The path of a mixer's strip (#379) is the one its value goes by on every
+/// way through the hub, whatever its id holds.
+#[test]
+fn a_mixers_strip_has_one_path() {
+    assert_eq!(strip_path("strip:vox"), "live_set strips[name=strip:vox]");
+    for id in ["strip:vox", "a]b", "a\\b", "with a space", "+1"] {
+        let path = strip_path(id);
+        assert_eq!(crate::path::canonical_target(&path), path, "{id}");
+    }
 }

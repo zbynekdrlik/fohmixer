@@ -14,7 +14,7 @@ pub const GAP: Duration = Duration::from_secs(10);
 /// At most this many characters of a client's own text (a path, a method,
 /// a `Sec-Fetch-*` value, a target, an `Origin`) in a record or a log line
 /// (#90 B3h review 2): a path may be 64 KB and a head 400 KB, and neither
-/// the day's event-log cap nor `hub.out.log` is meant for them. [`clip`]
+/// the day's event-log cap nor the hub's log is meant for them. [`clip`]
 /// cuts it.
 pub const CLIENT_TEXT: usize = 256;
 

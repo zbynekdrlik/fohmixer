@@ -79,6 +79,7 @@ async fn hub(dir: &Path, review: bool) -> TestHub {
         name: "band".into(),
         port: crate::support::free_port(),
         link: None,
+        mixer: None,
     }];
     config.lufs.port = 0;
     config.claps.port = 0;

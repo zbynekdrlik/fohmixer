@@ -30,13 +30,21 @@ pub struct LinkCfg {
     pub instance: String,
 }
 
-/// Whether `url` may be a linked instance's link: `ws://`, a host name or
-/// an IPv4 address, an explicit port (not 0), at most a `/` after it, no
-/// credentials, no query or fragment.
+/// Whether `url` may be a linked instance's link: `ws://` and [`is_place`].
 pub fn is_link_url(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("ws://") else {
-        return false;
-    };
+    url.strip_prefix("ws://").is_some_and(is_place)
+}
+
+/// Whether `url` may be a mixer's address (#379): `http://` and
+/// [`is_place`]. The mixer stands on the same network; no way to it goes
+/// over the internet.
+pub fn is_mixer_url(url: &str) -> bool {
+    url.strip_prefix("http://").is_some_and(is_place)
+}
+
+/// A host name or an IPv4 address, an explicit port (not 0), at most a `/`
+/// after it, no credentials, no query or fragment.
+fn is_place(rest: &str) -> bool {
     let rest = rest.strip_suffix('/').unwrap_or(rest);
     if rest.contains(['@', '/', '?', '#', '[']) {
         return false;
@@ -51,29 +59,38 @@ pub fn is_link_url(url: &str) -> bool {
     host_ok && port.parse::<u16>().is_ok_and(|p| p != 0)
 }
 
-/// One instance's way to its Live: a port of a local script, or a link.
+/// One instance's one way: a port of a local script, a link or a mixer.
 pub(super) fn validate_instance(instance: &InstanceCfg) -> anyhow::Result<()> {
     let name = instance.name.as_str();
-    match (instance.port, &instance.link) {
-        (0, None) => bail!("instance {name:?}: a port or a link"),
-        (p, Some(_)) if p != 0 => bail!("instance {name:?}: port or link, not both"),
-        (_, Some(url)) if !is_link_url(url) => {
-            bail!("instance {name:?}: link {url:?} is ws://<host>:<port> with nothing after it")
-        }
-        _ => Ok(()),
+    let ways = [
+        instance.port != 0,
+        instance.link.is_some(),
+        instance.mixer.is_some(),
+    ];
+    match ways.iter().filter(|way| **way).count() {
+        0 => bail!("instance {name:?}: a port, a link or a mixer"),
+        1 => {}
+        _ => bail!("instance {name:?}: one of port, link and mixer, not more"),
     }
+    if let Some(url) = instance.link.as_deref().filter(|url| !is_link_url(url)) {
+        bail!("instance {name:?}: link {url:?} is ws://<host>:<port> with nothing after it");
+    }
+    if let Some(url) = instance.mixer.as_deref().filter(|url| !is_mixer_url(url)) {
+        bail!("instance {name:?}: mixer {url:?} is http://<host>:<port> with nothing after it");
+    }
+    Ok(())
 }
 
-/// No two instances share a link.
+/// No two instances share a link or a mixer.
 pub(super) fn validate_links(instances: &[InstanceCfg]) -> anyhow::Result<()> {
-    let mut links = HashSet::new();
+    let mut places = HashSet::new();
     for instance in instances {
         // `ws://h:1` and `ws://h:1/` are one link.
-        if let Some(url) = &instance.link
-            && !links.insert(url.strip_suffix('/').unwrap_or(url))
+        if let Some(url) = instance.link.as_ref().or(instance.mixer.as_ref())
+            && !places.insert(url.strip_suffix('/').unwrap_or(url))
         {
             bail!(
-                "instance {:?}: link {url:?} is another instance's",
+                "instance {:?}: {url:?} is another instance's",
                 instance.name
             );
         }
@@ -95,7 +112,7 @@ pub(super) fn validate_listen(link: &LinkCfg, instances: &[InstanceCfg]) -> anyh
     }
     let local = instances
         .iter()
-        .any(|i| i.name == link.instance && i.link.is_none());
+        .any(|i| i.name == link.instance && i.is_local());
     if !local {
         bail!(
             "[link] instance {:?}: not a local instance of this hub",
@@ -105,11 +122,12 @@ pub(super) fn validate_listen(link: &LinkCfg, instances: &[InstanceCfg]) -> anyh
     Ok(())
 }
 
-/// The names of the linked instances.
+/// The names of the instances that are no Live of this PC: the linked ones
+/// and the mixers.
 pub(super) fn linked(instances: &[InstanceCfg]) -> BTreeSet<String> {
     instances
         .iter()
-        .filter(|i| i.link.is_some())
+        .filter(|i| !i.is_local())
         .map(|i| i.name.clone())
         .collect()
 }
@@ -153,11 +171,11 @@ mod tests {
             refused(
                 "[[instances]]\nname = \"mbc\"\nport = 39103\nlink = \"ws://10.0.0.5:39201\"\n"
             )
-            .contains("instance \"mbc\": port or link, not both")
+            .contains("instance \"mbc\": one of port, link and mixer, not more")
         );
         assert!(
             refused("[[instances]]\nname = \"mbc\"\n")
-                .contains("instance \"mbc\": a port or a link")
+                .contains("instance \"mbc\": a port, a link or a mixer")
         );
         assert!(
             refused(
@@ -178,6 +196,66 @@ mod tests {
             refused("[[instances]]\nname = \"mbc\"\nlink = \"wss://10.0.0.5:39201\"\n")
                 .contains("ws://<host>:<port>")
         );
+    }
+
+    /// An instance `mbc` whose mixer is at `url`, with `more` lines.
+    fn mixer(url: &str, more: &str) -> String {
+        format!("[[instances]]\nname = \"mbc\"\nmixer = \"{url}\"\n{more}")
+    }
+
+    #[test]
+    fn a_mixer_is_an_instance_of_its_own_kind() {
+        let text = format!(
+            "[[instances]]\nname = \"band\"\nport = 39101\n{}",
+            mixer("http://10.0.0.5:8490", "")
+        );
+        let config = parse(&text).unwrap();
+        let mbc = &config.instances[1];
+        assert_eq!(
+            (mbc.port, mbc.link.as_deref(), mbc.mixer.as_deref()),
+            (0, None, Some("http://10.0.0.5:8490"))
+        );
+        assert!(!mbc.is_local() && config.instances[0].is_local());
+        assert_eq!(
+            config.linked_instances(),
+            BTreeSet::from(["mbc".to_string()]),
+            "its strips are no conflict to a Live's, as a linked Live's"
+        );
+    }
+
+    #[test]
+    fn a_mixer_beside_another_way_or_at_a_wrong_address_is_refused() {
+        let way = "one of port, link and mixer, not more";
+        for (text, why) in [
+            (mixer("http://10.0.0.5:8490", "port = 39103\n"), way),
+            (
+                mixer("http://10.0.0.5:8490", "link = \"ws://10.0.0.5:39201\"\n"),
+                way,
+            ),
+            (mixer("https://10.0.0.5:8490", ""), "http://<host>:<port>"),
+            (mixer("http://10.0.0.5", ""), "http://<host>:<port>"),
+            (
+                mixer("http://10.0.0.5:8490/api", ""),
+                "http://<host>:<port>",
+            ),
+            (
+                mixer(
+                    "http://10.0.0.5:8490",
+                    "[[instances]]\nname = \"b\"\nmixer = \"http://10.0.0.5:8490/\"\n",
+                ),
+                "is another instance's",
+            ),
+            (
+                mixer(
+                    "http://10.0.0.5:8490",
+                    "[link]\nlisten = \"10.0.0.5:39201\"\ninstance = \"mbc\"\n",
+                ),
+                "not a local instance",
+            ),
+        ] {
+            let said = refused(&text);
+            assert!(said.contains(why), "{said}");
+        }
     }
 
     #[test]

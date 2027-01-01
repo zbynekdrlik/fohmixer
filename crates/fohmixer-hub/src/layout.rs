@@ -1020,6 +1020,7 @@ mod tests {
             index: 7,
             name: name.into(),
             tuners: 1,
+            strip: None,
         };
         let _ = store.set_markers(vec![found(&planned[0].marker)]);
         assert_eq!(store.migration().unwrap().problems, Vec::<String>::new());
@@ -1058,6 +1059,7 @@ mod tests {
                     index: 0,
                     name: r#""Hand 1" +G:MBC:1"#.into(),
                     tuners: 1,
+                    strip: None,
                 },
                 // The stream group's Tuner (PR C): a strip and the readout's
                 // `+CTRL:stream`, as `sim/fixtures/mbc-site.json` has it.
@@ -1067,6 +1069,7 @@ mod tests {
                     index: 8,
                     name: r#""Stream" +G:MBC:12 +CTRL:stream"#.into(),
                     tuners: 1,
+                    strip: None,
                 },
             ],
             &BTreeSet::new(),
@@ -1110,6 +1113,7 @@ mod tests {
             index: 0,
             name: name.into(),
             tuners: 1,
+            strip: None,
         };
         let found = vec![
             marker("band", r#""Vox 1" +G:VOCALS"#),
@@ -1222,6 +1226,7 @@ mod tests {
                 index: 2,
                 name: name.into(),
                 tuners: 1,
+                strip: None,
             }]
         };
         assert_eq!(store.set_markers(found(r#""Vox" +G:A"#)), None);
@@ -1317,6 +1322,7 @@ mod tests {
             index: 2,
             name: "+CTRL:stage".into(),
             tuners: 1,
+            strip: None,
         };
         assert_eq!(store.set_markers(vec![tuner]), Some(2));
         assert_eq!(store.markers_status().ctrls, vec![report(CtrlId::Stage, 1)]);
@@ -1356,6 +1362,7 @@ mod tests {
             index: 10,
             name: "+FADER:PODKLADY".into(),
             tuners: 1,
+            strip: None,
         };
         assert_eq!(store.set_markers(vec![partner]), Some(2));
         assert_eq!(store.markers_status().links, vec![report(1)]);
@@ -1385,6 +1392,7 @@ mod tests {
             index: 2,
             name: r#""Vox" +G:VOCALS"#.into(),
             tuners: 1,
+            strip: None,
         };
         let log = crate::ws::tests::logged(|| assert_eq!(store.set_markers(vec![vox]), Some(2)));
         assert_eq!(

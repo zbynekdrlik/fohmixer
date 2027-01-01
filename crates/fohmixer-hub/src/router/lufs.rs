@@ -52,6 +52,7 @@ use crate::eq::walk::{answered, get};
 use crate::live::client::LiveHandle;
 use crate::live::subs::{Cached, ClientId};
 use crate::lufs_history::LufsHistory;
+use crate::mixer::Heard;
 use crate::outbox::Outbox;
 use crate::rules::lufs::confirm::{self, Confirm, Step};
 use crate::rules::lufs::history::{Sample, SetSample};
@@ -174,7 +175,7 @@ pub(super) fn track_name(
         Anchor::TrackAt { index } => list(TRACKS, *index),
         Anchor::ReturnAt { index } => list(RETURNS, *index),
         Anchor::Master => masters.get(instance).cloned(),
-        Anchor::Song | Anchor::Ctrl { .. } => None,
+        Anchor::Strip { .. } | Anchor::Song | Anchor::Ctrl { .. } => None,
     }
 }
 
@@ -332,6 +333,7 @@ impl Router {
                 spec: p.spec,
                 label: p.label.clone(),
                 mic: p.mic,
+                told: self.live.get(&p.instance).is_some_and(LiveHandle::is_mixer),
             })
             .collect()
     }
@@ -440,6 +442,13 @@ impl Router {
     pub(super) fn lufs_reading(&mut self, reading: &Reading) {
         let now = self.lufs_now();
         let acts = self.lufs.rule.reading(reading, now);
+        self.lufs_apply(acts);
+    }
+
+    /// What a mixer that is no Live measured (#379).
+    pub(super) fn lufs_told(&mut self, instance: &str, heard: Vec<Heard>) {
+        let now = self.lufs_now();
+        let acts = self.lufs.rule.told(instance, heard, now);
         self.lufs_apply(acts);
     }
 

@@ -12,6 +12,7 @@
 //!   fohmixer-hub stream-proof set-token the same for the read-only token of GET
 //!                                       /api/mbc/stream-proof only (#274), a file of its own
 //!   fohmixer-hub happening set-token    the same for GET /api/happening only (#334)
+//!   fohmixer-hub mixer set-key          the same for the key a mixer that is no Live takes (#379)
 //!   fohmixer-hub config check <file>    check <file> as the hub's config (the installer, before
 //!                                       it stops the hub): exit 0, or 2 with why
 //!   fohmixer-hub layout check <layout> <config>
@@ -40,14 +41,14 @@
 //! (DPAPI) for that account.
 //! The data folder is `$FOHMIXER_DATA` (default: the working folder): the
 //! config `fohmixer-hub.toml`, `secrets/`, the layout, its backups and
-//! `hub-state.json`. Logging: `RUST_LOG` when set (e.g.
-//! `fohmixer_hub=debug`), else `fohmixer_hub::DEFAULT_LOG_FILTER`; an invalid
-//! `RUST_LOG` stops the start. SIGTERM or SIGINT (Windows: Ctrl-Break or Ctrl-C) stop
-//! it gracefully: open requests get up to 5 s, then it exits 0. Nothing is
+//! `hub-state.json`. The log is `logs/fohmixer-hub.<day>.log` in it (#380;
+//! the day is that of UTC, 30 are kept): `RUST_LOG` when set (e.g.
+//! `fohmixer_hub=debug`), else `fohmixer_hub::DEFAULT_LOG_FILTER`. SIGTERM or
+//! SIGINT (Windows: Ctrl-Break or Ctrl-C) stop it gracefully: open requests get up to 5 s, then it exits 0. Nothing is
 //! force-killed (spec I7).
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -57,7 +58,7 @@ use fohmixer_hub::provision::{self, ProvisionError};
 use fohmixer_proto::roles::Role;
 use tokio::sync::oneshot;
 
-const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | happening set-token | smixer [on [port] | off | follow <url> | follow off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
+const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | happening set-token | mixer set-key | smixer [on [port] | off | follow <url> | follow off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("FOHMIXER_DATA").unwrap_or_else(|_| ".".to_string()))
@@ -75,7 +76,7 @@ fn main() -> ExitCode {
         [] => match run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                // stderr, not the logger: it may not be up yet (a bad RUST_LOG).
+                // stderr too: who starts it by hand does not look in the log.
                 eprintln!("fohmixer-hub: {e:#}");
                 ExitCode::FAILURE
             }
@@ -85,6 +86,7 @@ fn main() -> ExitCode {
         ["automation", "set-token"] => automation_command(fohmixer_hub::automation::AUTOMATION),
         ["stream-proof", "set-token"] => automation_command(fohmixer_hub::automation::STREAM_PROOF),
         ["happening", "set-token"] => automation_command(fohmixer_hub::automation::HAPPENING),
+        ["mixer", "set-key"] => automation_command(fohmixer_hub::automation::MIXER),
         ["smixer", rest @ ..] => smixer_command(rest),
         ["trim-day", rest @ ..] => trim_day_command(rest),
         ["config", "check", file] => config_command(file),
@@ -211,8 +213,8 @@ fn trim_day_command(words: &[&str]) -> ExitCode {
     }
 }
 
-/// `automation set-token` (#207), `stream-proof set-token` (#274) and
-/// `happening set-token` (#334): exit
+/// `automation set-token` (#207), `stream-proof set-token` (#274),
+/// `happening set-token` (#334) and `mixer set-key` (#379): exit
 /// 0 when stored, 2 for a bad token, 1 on an error. The token is never
 /// printed; the hub reads it at its start.
 fn automation_command(kind: fohmixer_hub::automation::Kind) -> ExitCode {
@@ -329,17 +331,14 @@ fn probe_command(args: &[&str]) -> ExitCode {
     };
     // #215: the backend's own lines (a capture's failed start, its
     // warnings) on stderr, so a probe on the PC shows them.
-    let rust_log = std::env::var("RUST_LOG").ok();
-    match fohmixer_hub::log_filter(rust_log.as_deref()) {
-        Ok(filter) => tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_writer(std::io::stderr)
-            .init(),
+    let version = fohmixer_proto::full_version();
+    let _log = match wstack_log::start("eq-probe", &version, None, "fohmixer_hub=info") {
+        Ok(log) => log,
         Err(why) => {
-            eprintln!("fohmixer-hub: eq-probe: {why:#}");
+            eprintln!("fohmixer-hub: eq-probe: {why}");
             return ExitCode::from(2);
         }
-    }
+    };
     // #215: a step that never returns (a WGC probe of Notepad on the PC ran
     // past 120 s) ends the probe, named, never a silent hang.
     let bound = probe::deadline(&parsed);
@@ -368,13 +367,18 @@ fn probe_command(args: &[&str]) -> ExitCode {
 }
 
 fn run() -> anyhow::Result<()> {
-    let rust_log = std::env::var("RUST_LOG").ok();
-    tracing_subscriber::fmt()
-        .with_env_filter(fohmixer_hub::log_filter(rust_log.as_deref())?)
-        .init();
-    tracing::info!("Starting fohmixer-hub v{}", fohmixer_proto::full_version());
     let data = data_dir();
-    let config = Config::load(&data)?;
+    let _log = fohmixer_hub::begin_log(&data).context("beginning the log")?;
+    let ended = serve(&data);
+    if let Err(why) = &ended {
+        tracing::error!("the hub ends: {why:#}");
+    }
+    ended
+}
+
+/// The hub, until it is asked to stop.
+fn serve(data: &Path) -> anyhow::Result<()> {
+    let config = Config::load(data)?;
     let port_env = std::env::var("PORT").ok();
     let port = fohmixer_hub::port_from(port_env.as_deref(), config.http_port)?;
     tracing::info!(port, from_env = port_env.is_some(), data = %data.display(), "HTTP port resolved");

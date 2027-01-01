@@ -1,9 +1,9 @@
 [workspace]
-members = ["crates/fohmixer-proto", "crates/fohmixer-hub", "crates/fohmixer-ui", "crates/fohmixer-tray"]
+members = ["crates/fohmixer-proto", "crates/fohmixer-hub", "crates/fohmixer-ui", "crates/fohmixer-tray", "crates/fohmixer-desk"]
 resolver = "2"
 
 [workspace.package]
-version = "2.19.0"
+version = "2.20.0"
 edition = "2024"
 authors = ["fohmixer contributors"]
 license = "MIT OR Apache-2.0"

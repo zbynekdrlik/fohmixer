@@ -138,11 +138,11 @@ public static class FohmixerSpawn
 
     // Starts exe (no arguments) in dir with this process's environment, no
     // console window, a process group of its own, no stdin, stdout and stderr
-    // written to the two files (created or emptied; readable while it runs).
+    // added to the two files (created if need be; readable while it runs).
     public static FohmixerChild Start(string exe, string dir, string outPath, string errPath)
     {
-        using (FileStream outFile = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
-        using (FileStream errFile = new FileStream(errPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+        using (FileStream outFile = new FileStream(outPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+        using (FileStream errFile = new FileStream(errPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
         {
             Inheritable(outFile.SafeFileHandle);
             Inheritable(errFile.SafeFileHandle);
@@ -285,53 +285,20 @@ function Stop-FohHub {
     $left = @(Wait-FohHubExit -DataDir $DataDir -TimeoutSeconds $TimeoutSeconds)
     if ($left.Count -gt 0) {
         $still = ($left | ForEach-Object { $_.pid }) -join ', '
-        throw ("the hub (pid $still) did not stop within $TimeoutSeconds s of Ctrl-Break (see $DataDir\logs\hub.out.log). " +
+        throw ("the hub (pid $still) did not stop within $TimeoutSeconds s of Ctrl-Break (see $DataDir\logs\fohmixer-hub.<day>.log). " +
             'It is not ended by force (spec I7): stop it in its session, then run the install again')
     }
     Wait-FohTaskIdle -Name $script:HubTask -TaskPath $TaskPath
     return [pscustomobject]@{ stopped = $true; text = "stopped the hub (pid $pids)" }
 }
 
-function Get-FohLogStamp {
-    # The rotation stamp of a hub log (#43): its last write time in UTC,
-    # yyyyMMdd-HHmmss-fff (the names sort by time).
-    param([Parameter(Mandatory)][datetime]$Time)
-    return $Time.ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff', [Globalization.CultureInfo]::InvariantCulture)
-}
-
-function Move-FohHubLog {
-    # Keeps the last $Keep starts of one hub log (#43, design note section
-    # 3.3; $Name: hub.out or hub.err) in the folder $Logs, run by the launcher
-    # before each start: the run that ended, <name>.log, becomes
-    # <name>.<stamp of its last write>.log, a <name>.log.prev of an older
-    # launcher joins them the same way, and the oldest past $Keep are
-    # deleted. Returns the names kept, oldest first.
-    param([Parameter(Mandatory)][string]$Logs, [Parameter(Mandatory)][string]$Name, [int]$Keep = 20)
-    foreach ($f in @((Join-Path $Logs ($Name + '.log')), (Join-Path $Logs ($Name + '.log.prev')))) {
-        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
-        $stamp = Get-FohLogStamp -Time (Get-Item -LiteralPath $f).LastWriteTimeUtc
-        $target = Join-Path $Logs ('{0}.{1}.log' -f $Name, $stamp)
-        $n = 0
-        while (Test-Path -LiteralPath $target) {
-            $n++
-            $target = Join-Path $Logs ('{0}.{1}-{2}.log' -f $Name, $stamp, $n)
-        }
-        Move-Item -LiteralPath $f -Destination $target
-    }
-    $pattern = '^' + [regex]::Escape($Name) + '\.\d{8}-\d{6}-\d{3}(-\d+)?\.log$'
-    $rotated = @(Get-ChildItem -LiteralPath $Logs -File | Where-Object { $_.Name -match $pattern } | Sort-Object Name)
-    $excess = $rotated.Count - $Keep
-    if ($excess -gt 0) {
-        $rotated | Select-Object -First $excess | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
-    }
-    return @($rotated | Select-Object -Skip ([Math]::Max($excess, 0)) | ForEach-Object { $_.Name })
-}
-
 function Get-FohLogTail {
-    # The last lines of the hub's logs, for an error message.
+    # The last lines of the hub's output, of its log's last day (#380) and of
+    # the launcher's, for an error message.
     param([Parameter(Mandatory)][string]$DataDir, [int]$Lines = 8)
     $out = @()
-    foreach ($n in @('hub.err.log', 'hub.out.log', 'hub-launch.log')) {
+    $day = @(Get-ChildItem -Path (Join-Path $DataDir 'logs\fohmixer-hub.*.log') -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { $_.Name })
+    foreach ($n in @('hub.err.log') + $day + @('hub-launch.log')) {
         $p = Join-Path $DataDir "logs\$n"
         if (Test-Path -LiteralPath $p -PathType Leaf) {
             $out += "--- $n"

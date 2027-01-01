@@ -757,8 +757,8 @@ async fn a_write_that_fails_is_an_error_to_the_asker_and_changes_nothing() {
     let _ = records(&rx);
     let taken = router.sectors.store.doc().clone();
     // The file's temporary name is taken by a folder: its write fails.
-    std::fs::create_dir(dir.path().join("sectors.tmp")).unwrap();
-    std::fs::write(dir.path().join("sectors.tmp").join("x"), "x").unwrap();
+    std::fs::create_dir(dir.path().join("sectors.json.new")).unwrap();
+    std::fs::write(dir.path().join("sectors.json.new").join("x"), "x").unwrap();
     router.handle(tick(1, "t2", "lu-1", "Klavir", true));
     let mut edited = taken.sectors.clone();
     edited.get_mut(&SectorId::Lu).unwrap()[0].title = "VOCALS".into();

@@ -398,6 +398,10 @@ def _format(kind, value, items):
         return f"{value:.0f} %"
     if kind == "int":
         return str(round(value))
+    # A plug-in's setting that counts to 16: Live holds it between 0 and 1
+    # (#364, the PC: number 1 is 0.0625 and "1").
+    if kind == "of_16":
+        return str(round(value * 16))
     return f"{value:.2f}"
 
 

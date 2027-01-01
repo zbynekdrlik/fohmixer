@@ -156,7 +156,7 @@ class Log:
             rtt_ms=rtt_ms,
         )
 
-    def line(self, text, name="hub.out.log"):
+    def line(self, text, name="fohmixer-hub.2026-10-03.log"):
         self.lines.setdefault(name, []).append(text)
 
     def write(self, folder):
@@ -648,7 +648,7 @@ class LiveLane(ReportCase):
             ],
         )
         self.assertEqual(len(page.of_class("late-heartbeat")), 1)
-        self.assertIn(earlier, page.text, "every hub.out*.log is read")
+        self.assertIn(earlier, page.text, "the log of an older hub is read too")
         self.assertEqual(summary["notes"], "0")
 
 

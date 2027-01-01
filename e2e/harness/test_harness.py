@@ -879,6 +879,13 @@ class EphemeralPorts(unittest.TestCase):
         off = harness.parse_args(["--data", "d", "--layout", "l"])
         self.assertNotIn(39196, harness.fixed_ports(off))
 
+    def test_the_mixers_port_is_fixed_only_with_a_mixer(self):
+        off = [*("--data", "d", "--layout", "l"), *("--mbc-hub-port", "8490")]
+        self.assertNotIn(39198, harness.fixed_ports(harness.parse_args(off)))
+        on = harness.fixed_ports(harness.parse_args([*off, *("--mixer", "a-mixer")]))
+        self.assertIn(39198, on)
+        self.assertEqual(harness.ports_at_risk([39198], "32768 60999", "39100-39199"), [])
+
 
 class MbcConfig(unittest.TestCase):
     def test_the_foh_hub_config_links_mbc_and_the_mbc_hub_serves_it(self):
@@ -900,6 +907,13 @@ class MbcConfig(unittest.TestCase):
             "[claps]\nport = 0\ndevice_port = 0\n"
             '[link]\nlisten = "127.0.0.1:39196"\ninstance = "mbc"\n',
         )
+
+    def test_a_mixer_is_mbc_in_the_links_place(self):
+        link = "ws://127.0.0.1:39196"
+        text = harness.hub_config(8480, 1, 2, mbc_link=link, mbc_mixer="http://127.0.0.1:39198")
+        self.assertIn('[[instances]]\nname = "mbc"\nmixer = "http://127.0.0.1:39198"\n', text)
+        self.assertNotIn(link, text)
+        self.assertEqual(text.count('name = "mbc"'), 1)
 
     def test_replace_doc_keeps_the_first_document_to_restore(self):
         with tempfile.TemporaryDirectory(prefix="fohmixer-harness-doc-") as folder:

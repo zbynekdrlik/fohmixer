@@ -64,9 +64,54 @@ pub fn volume_of(db: f64) -> f64 {
     }
 }
 
+/// The Live volume whose [`value2db`] is exactly `db` (#379): a mixer that
+/// is no Live says its faders in dB, and a fader the page has put at 0 dB
+/// comes back as the 0.85 it wrote. The fit's three ranges meet with steps
+/// of up to 0.03 dB; a level inside such a step is the upper range's start.
+pub fn volume_at(db: f64) -> f64 {
+    if db >= -18.0 {
+        ((db + 34.0) / 40.0).min(1.0)
+    } else if db >= value2db(0.15) {
+        let root = (-db * 799.503788 - 12630.61132).sqrt();
+        ((201.871345 - root) / 399.751894).min(0.4)
+    } else {
+        let part = ((db - FLOOR_DB) / 118.426374).max(0.0);
+        part.powf(7504.0 / 5567.0).min(0.15)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_level_in_db_has_the_volume_that_reads_it() {
+        for (db, v) in [
+            (0.0, 0.85),
+            (6.0, 1.0),
+            (-6.0, 0.7),
+            (-18.0, 0.4),
+            (-34.39049787108893, 0.2),
+            (-48.54258355581338, 0.1),
+            (-69.995809918992, 1e-6),
+        ] {
+            assert!((volume_at(db) - v).abs() < 1e-9, "{db}: {}", volume_at(db));
+        }
+        for v in [0.999, 0.72, 0.41, 0.399, 0.3, 0.151, 0.149, 0.05, 0.001] {
+            let back = volume_at(value2db(v));
+            assert!((back - v).abs() < 1e-9, "{v}: {back}");
+        }
+        // Over the top, and at the floor and under it.
+        assert_eq!(volume_at(7.0), 1.0);
+        assert_eq!(volume_at(-70.0), 0.0);
+        assert_eq!(volume_at(-80.0), 0.0);
+        assert_eq!(volume_at(f64::NEG_INFINITY), 0.0);
+        // Where the ranges meet: never over the upper one's start.
+        assert_eq!(volume_at(-18.0005), 0.4);
+        assert_eq!(volume_at(-40.99), 0.15);
+        let low = volume_at(-18.01);
+        assert!(low < 0.4 && low > 0.399, "{low}");
+    }
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-12

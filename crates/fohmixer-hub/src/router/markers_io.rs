@@ -18,8 +18,15 @@ impl Router {
     /// Follows the instances' Tuner markers and serves them through `store`.
     pub fn with_layout(mut self, store: Arc<LayoutStore>) -> Self {
         self.layout_store = Some(store);
-        let names: Vec<String> = self.live.keys().cloned().collect();
-        let actions = self.markers.set_instances(names);
+        let (mixers, lives): (Vec<_>, Vec<_>) = self
+            .live
+            .iter()
+            .map(|(name, live)| (name.clone(), live.is_mixer()))
+            .partition(|(_, mixer)| *mixer);
+        self.markers
+            .set_mixers(mixers.into_iter().map(|(name, _)| name));
+        let lives = lives.into_iter().map(|(name, _)| name);
+        let actions = self.markers.set_instances(lives);
         self.markers_apply(actions);
         self
     }
@@ -227,6 +234,32 @@ impl Router {
             tokio::time::sleep(std::time::Duration::from_millis(super::retries::RETRY_MS)).await;
             let _ = tx.send(RouterMsg::MarkersRetry { instance });
         });
+    }
+
+    /// The markers of `instance` are known anew: a read of its Live
+    /// answered, or its mixer gave them (#379). `first`: none were known
+    /// since the hub started.
+    pub(super) fn markers_known(
+        &mut self,
+        instance: &str,
+        first: bool,
+        actions: Vec<markers::Action>,
+    ) {
+        let reported = actions
+            .iter()
+            .any(|a| matches!(a, markers::Action::Found(_)));
+        self.markers_apply(actions);
+        self.markers_first_read(instance, first, reported);
+        // A read that leaves every strip where it was ends REVERB's
+        // track-list window (#130 review W1, M1) and AUTOTUNE's hold
+        // (#104, PR #139 review I1).
+        if self.reverb_settled(instance) {
+            self.reverb_tracks_known(instance);
+            self.places_known(instance);
+        }
+        self.autotune_release(instance, "settled");
+        // The sectors' seed waits for every instance's read (#148).
+        self.sectors_seed_if_due();
     }
 
     /// After a read answer of `instance` (#178): when it was the first

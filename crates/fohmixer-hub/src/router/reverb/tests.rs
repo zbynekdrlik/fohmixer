@@ -1536,6 +1536,7 @@ async fn a_live_not_read_since_the_start_writes_nothing_by_its_remembered_faders
         index,
         name: name.into(),
         tuners: 1,
+        strip: None,
     };
     std::fs::write(
         dir.path().join(crate::layout::MARKERS_FILE),

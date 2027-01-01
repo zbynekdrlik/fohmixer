@@ -37,13 +37,20 @@ jiff = { version = "0.2", default-features = false, features = ["std", "tz-syste
 
 # The login (#321): the PINs, who is in, and the cookie, as in our other
 # programs with a page
-wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0", features = ["serve"] }
+wstack-login = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0", features = ["serve"] }
 # The certificates of the public names (#321): Let's Encrypt by a record at
 # Cloudflare, kept sealed and renewed in time
-wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0", features = ["serve"] }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0", features = ["serve"] }
 # The page that Trunk built, to a browser: what each file is, how long it is
 # kept, and the loader (#361).
-wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+# The hub's text log: a file for each day, and a panic in it (#380)
+wstack-log = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+# A file that is replaced in one step (#380)
+wstack-keep = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+# A mixer that is no Live (#379): what it has, what a page writes, and its
+# levels and loudness; the mixer's own side is only in the tests
+wstack-mixer = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0", features = ["follow"] }
 
 # JWT of the Access check and the instance link, random secrets
 jsonwebtoken = "9"
@@ -58,7 +65,6 @@ mime_guess = "2"
 anyhow = "1.0"
 thiserror = "2.0"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Remote access (#17): the HTTPS listener (axum-server's rustls acceptor),
 # rustls on ring (no C toolchain for the PC build, as iemmixer), and the
@@ -80,7 +86,7 @@ jpeg-encoder = { version = "0.7", features = ["simd"] }
 # Listen (#210): the tracks' audio to the pages as Opus (libopus 1.6 built from
 # source with CMake by opusic-sys) and what a page is sent so that it hears
 # nothing late, both from the crate our programs share (#325)
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0", features = ["encode", "send"] }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0", features = ["encode", "send"] }
 # The recording of the band's mix (#320): the same packets in an Ogg file (pure Rust),
 # and the free space of the disk they go to
 ogg = "0.9"
@@ -124,8 +130,12 @@ windows = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# The log's lines in the tests of them
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # The page's own decisions, against the hub's rule (#344; tests/it/hall_page.rs)
 fohmixer-ui = { path = "../fohmixer-ui" }
+# A mixer that is no Live, for the tests of the task that follows one (#379)
+fohmixer-desk = { path = "../fohmixer-desk" }
 # Test doubles of #17: a test CA signs certificates (rcgen); ring reads the
 # public half of the test RSA keys (made by `openssl genrsa`: the RSA crate
 # carries an unfixed advisory) that sign test Access JWTs

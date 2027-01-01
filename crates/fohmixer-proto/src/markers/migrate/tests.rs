@@ -189,6 +189,7 @@ fn the_migrated_frame_with_its_markers_shows_the_same_strips() {
             index: index_of(p),
             name: p.marker.clone(),
             tuners: 1,
+            strip: None,
         })
         .collect();
     let composed = compose(&m.frame, &found);
@@ -542,6 +543,7 @@ fn the_e2e_fixture_migrates_and_composes_the_same_strips_but_their_width() {
             index: u32::try_from(i).unwrap(),
             name: p.marker.clone(),
             tuners: 1,
+            strip: None,
         })
         .collect();
     let composed = compose(&m.frame, &found);

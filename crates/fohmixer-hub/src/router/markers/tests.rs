@@ -83,6 +83,7 @@ fn found(index: u32, kind: TrackKind, name: &str, tuners: u32) -> Found {
         index,
         name: name.into(),
         tuners,
+        strip: None,
     }
 }
 
@@ -1061,4 +1062,39 @@ fn only_a_first_whole_read_that_reported_nothing_drops_the_remembered_markers() 
         !drops_remembered(true, true, false, false),
         "nothing remembered"
     );
+}
+
+fn of_mixer(id: &str, name: &str) -> Found {
+    Found {
+        instance: "mbc".to_string(),
+        strip: Some(id.to_string()),
+        ..found(0, TrackKind::Track, name, 1)
+    }
+}
+
+#[test]
+fn a_mixer_gives_its_markers_beside_a_lives_and_is_settled_by_them() {
+    let mut k = keeper();
+    read_band(&mut k);
+    let band = k.found().to_vec();
+    k.set_mixers(["mbc".to_string()]);
+    assert!(!k.has_read("mbc") && !k.settled("mbc"));
+    let vox = of_mixer("strip:vox", "\"Vox\" +G:MBC");
+    let both: Vec<Found> = band.iter().cloned().chain([vox.clone()]).collect();
+    assert_eq!(k.given("mbc", vec![vox.clone()]), [Action::Found(both)]);
+    assert!(k.has_read("mbc") && k.settled("mbc"));
+    // Away it may have other strips; the same ones again are no news.
+    k.disconnected("mbc");
+    assert!(!k.settled("mbc"));
+    assert_eq!(k.given("mbc", vec![vox]), []);
+    assert!(k.settled("mbc"));
+    assert_eq!(k.given("mbc", Vec::new()), [Action::Found(band)]);
+}
+
+#[test]
+fn an_instance_the_keeper_does_not_follow_gives_nothing() {
+    let mut k = keeper();
+    let vox = of_mixer("strip:vox", "\"Vox\" +G:MBC");
+    assert_eq!(k.given("mbc", vec![vox]), []);
+    assert!(!k.has_read("mbc"));
 }

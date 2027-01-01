@@ -170,12 +170,12 @@ function Get-ScriptProcess([string]$Script) {
 }
 
 function Get-TrayLogText {
-    # This user's tray logs (%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.log.<date>),
+    # This user's tray logs (%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.<day>.log),
     # oldest first, read while a running tray still holds them open for writing.
     $dir = Join-Path $env:LOCALAPPDATA 'fohmixer\logs'
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return '' }
     $text = ''
-    foreach ($f in @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -like 'fohmixer-tray.log*' } | Sort-Object -Property Name)) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -like 'fohmixer-tray.*.log' } | Sort-Object -Property Name)) {
         $fs = New-Object IO.FileStream($f.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
         try { $text += (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
     }
@@ -296,43 +296,6 @@ try {
     $meSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     Assert ((Get-FohSid $me) -ceq $meSid -and (Get-FohSid (Get-FohLeafName $me)) -ceq $meSid) 'sid-of-an-account-with-or-without-its-computer'
     Assert ((Get-FohSid 'S-1-5-18') -ceq 'S-1-5-18' -and (Get-FohSid ('no-such-account-' + $id)) -ceq '') 'sid-taken-as-it-is-or-empty-for-an-unknown-account'
-
-    # ---- the hub logs' rotation (#43): the last 20 starts, by UTC stamp ----
-    $utc = [DateTimeKind]::Utc
-    Assert ((Get-FohLogStamp -Time (New-Object DateTime 2026, 10, 3, 12, 0, 0, 123, $utc)) -ceq '20261003-120000-123') 'log-stamp-is-the-utc-time-to-the-millisecond'
-    $rot = Join-Path $base 'log-rotation'
-    New-Item -ItemType Directory -Force -Path $rot | Out-Null
-    foreach ($d in 1..21) {
-        [IO.File]::WriteAllText((Join-Path $rot ('hub.out.202601{0:D2}-000000-000.log' -f $d)), "run $d`n")
-    }
-    $current = Join-Path $rot 'hub.out.log'
-    [IO.File]::WriteAllText($current, "the last run`n")
-    [IO.File]::SetLastWriteTimeUtc($current, (New-Object DateTime 2026, 10, 3, 12, 0, 0, 123, $utc))
-    $prev = Join-Path $rot 'hub.out.log.prev'
-    [IO.File]::WriteAllText($prev, "an older launcher's previous run`n")
-    [IO.File]::SetLastWriteTimeUtc($prev, (New-Object DateTime 2026, 10, 2, 8, 0, 0, 0, $utc))
-    [IO.File]::WriteAllText((Join-Path $rot 'hub.err.log'), "errors`n")
-    [IO.File]::WriteAllText((Join-Path $rot 'hub-launch.log'), "launch`n")
-    $kept = @(Move-FohHubLog -Logs $rot -Name 'hub.out' -Keep 20)
-    Assert ($kept.Count -eq 20) "rotation-keeps-20-starts ($($kept.Count))"
-    Assert ($kept[19] -ceq 'hub.out.20261003-120000-123.log' -and $kept[18] -ceq 'hub.out.20261002-080000-000.log') "rotation-names-the-run-by-its-last-write ($($kept[18]), $($kept[19]))"
-    Assert ([IO.File]::ReadAllText((Join-Path $rot 'hub.out.20261003-120000-123.log')) -ceq "the last run`n") 'rotation-moves-the-last-run-whole'
-    Assert (-not (Test-Path -LiteralPath $current) -and -not (Test-Path -LiteralPath $prev)) 'rotation-leaves-no-current-and-no-prev'
-    foreach ($d in 1..3) {
-        Assert (-not (Test-Path -LiteralPath (Join-Path $rot ('hub.out.202601{0:D2}-000000-000.log' -f $d)))) "rotation-deletes-the-oldest-$d"
-    }
-    Assert (Test-Path -LiteralPath (Join-Path $rot 'hub.out.20260104-000000-000.log')) 'rotation-keeps-the-oldest-of-the-20'
-    Assert ((Test-Path -LiteralPath (Join-Path $rot 'hub.err.log')) -and (Test-Path -LiteralPath (Join-Path $rot 'hub-launch.log'))) 'rotation-of-hub-out-leaves-the-other-logs'
-    # A run ending in the same millisecond as a kept one gets a suffix.
-    [IO.File]::WriteAllText($current, "a twin`n")
-    [IO.File]::SetLastWriteTimeUtc($current, (New-Object DateTime 2026, 10, 3, 12, 0, 0, 123, $utc))
-    $kept = @(Move-FohHubLog -Logs $rot -Name 'hub.out' -Keep 20)
-    Assert ([IO.File]::ReadAllText((Join-Path $rot 'hub.out.20261003-120000-123-1.log')) -ceq "a twin`n") 'rotation-suffixes-a-twin-stamp'
-    Assert ($kept.Count -eq 20 -and -not (Test-Path -LiteralPath (Join-Path $rot 'hub.out.20260104-000000-000.log'))) 'rotation-still-keeps-20'
-    $errKept = @(Move-FohHubLog -Logs $rot -Name 'hub.err' -Keep 20)
-    Assert ($errKept.Count -eq 1 -and $errKept[0] -like 'hub.err.*.log' -and -not (Test-Path -LiteralPath (Join-Path $rot 'hub.err.log'))) "rotation-of-hub-err ($($errKept -join ', '))"
-    $none = @(Move-FohHubLog -Logs $rot -Name 'hub.none' -Keep 20)
-    Assert ($none.Count -eq 0) 'rotation-with-nothing-to-rotate-keeps-nothing'
 
     # ---- Live's Library.cfg (#9) ----
     # Live uses the Library.cfg of its newest version (by number: 12.10 is
@@ -895,10 +858,11 @@ try {
         Show-StopDiagnostics -DataDir $data -StopPs $stopPs
         throw
     }
-    $hubLog = [IO.File]::ReadAllText((Join-Path $data 'logs\hub.out.log'))
+    $hubLog = (@(Get-ChildItem -Path (Join-Path $data 'logs\fohmixer-hub.*.log') -File | Sort-Object Name) | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ''
     Write-Host $hubLog
     Assert ($hubLog.Contains('Ctrl-Break: stopping') -and $hubLog.Contains('fohmixer-hub stopped')) 'hub-stopped-gracefully-on-ctrl-break'
     Assert (-not $hubLog.Contains([string][char]27)) 'hub-log-without-colour-codes'
+    Assert ((Get-FohLogTail -DataDir $data -Lines 2) -like '*--- fohmixer-hub.*fohmixer-hub stopped*--- hub-launch.log*exited with 0*') 'log-tail-has-the-hubs-last-day-and-the-launcher'
     Assert ([IO.File]::ReadAllText((Join-Path $data 'logs\hub-stop.log')) -like "*Ctrl-Break sent to pid $($hubs[0].pid)*") 'stop-log-names-the-pid'
     Assert ([IO.File]::ReadAllText((Join-Path $data 'logs\hub-launch.log')) -like "*pid $($hubs[0].pid) exited with 0*") 'hub-exit-code-0-in-the-launch-log'
 
@@ -912,10 +876,12 @@ try {
     $diesData = Join-Path $base 'dies-data'
     New-Item -ItemType Directory -Force -Path $diesDir, $diesData | Out-Null
     Get-ChildItem -LiteralPath $appV1 -File | Where-Object { $_.Extension -in '.ps1', '.psm1' } | Copy-Item -Destination $diesDir
-    Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $diesDir 'fohmixer-hub.exe') -TypeDefinition 'public static class Dies { public static int Main() { string f = System.IO.Path.Combine(System.Environment.GetEnvironmentVariable("FOHMIXER_DATA"), "runs"); System.IO.File.AppendAllText(f, "x"); return System.IO.File.ReadAllText(f).Length == 1 ? 3 : 0; } }'
+    Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $diesDir 'fohmixer-hub.exe') -TypeDefinition 'public static class Dies { public static int Main() { string f = System.IO.Path.Combine(System.Environment.GetEnvironmentVariable("FOHMIXER_DATA"), "runs"); System.IO.File.AppendAllText(f, "x"); System.Console.Error.WriteLine("said aside"); return System.IO.File.ReadAllText(f).Length == 1 ? 3 : 0; } }'
     $dies = Invoke-Ps (Join-Path $diesDir 'Start-FohmixerHub.ps1') @('-DataDir', $diesData, '-BackAfterSeconds', '0')
     $diesLog = [IO.File]::ReadAllText((Join-Path $diesData 'logs\hub-launch.log'))
     Assert ($dies.code -eq 0 -and [IO.File]::ReadAllText((Join-Path $diesData 'runs')) -ceq 'xx') "launcher-starts-a-hub-that-died-once-more ($($dies.out) $diesLog)"
+    $diesErr = [IO.File]::ReadAllText((Join-Path $diesData 'logs\hub.err.log'))
+    Assert ($diesErr -like '*--- start *said aside*--- start *said aside*') "what-each-run-says-aside-stays-behind-its-start ($diesErr)"
     Assert ($diesLog -like '*exited with 3*started again*exited with 0*') "launch-log-says-that-the-hub-came-back ($diesLog)"
 
     # ---- the tray (#39), started and ended exactly as its tasks do it ----

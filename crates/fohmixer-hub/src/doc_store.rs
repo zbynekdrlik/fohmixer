@@ -84,11 +84,16 @@ pub struct DocStore<D> {
 /// PowerShell 5's `Set-Content -Encoding UTF8` does).
 pub const BOM: &[u8] = b"\xEF\xBB\xBF";
 
-/// A document's text: one leading [`BOM`] skipped, serde, then its checks
+/// The JSON of a file's text, one leading [`BOM`] skipped.
+pub fn json_of<T: DeserializeOwned>(text: &[u8]) -> Result<T, String> {
+    let text = text.strip_prefix(BOM).unwrap_or(text);
+    serde_json::from_slice(text).map_err(|e| e.to_string())
+}
+
+/// A document's text: its JSON ([`json_of`]), then its checks
 /// ([`Document::problems`]) joined with `; `, then [`Document::served`].
 pub fn parse<D: Document>(text: &[u8]) -> Result<D, String> {
-    let text = text.strip_prefix(BOM).unwrap_or(text);
-    let doc: D = serde_json::from_slice(text).map_err(|e| e.to_string())?;
+    let doc: D = json_of(text)?;
     let problems = doc.problems();
     if problems.is_empty() {
         Ok(doc.served())
@@ -383,7 +388,8 @@ mod tests {
         assert_eq!(read(dir.path()), doc(&["Vox", "Bass"]));
         assert_eq!(store.doc(), &doc(&["Vox", "Bass"]));
         assert_eq!(store.poll(), None);
-        assert!(!dir.path().join("words.tmp").exists());
+        let names = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(names, 1, "nothing is left beside it");
     }
 
     #[test]

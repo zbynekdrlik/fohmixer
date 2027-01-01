@@ -746,6 +746,10 @@ pub struct Found {
     pub name: String,
     /// How many marker Tuners the track holds (more than one: a problem).
     pub tuners: u32,
+    /// The strip's id in a mixer that is no Live (#379), whose `index` is
+    /// its place in the mixer's list; none for a Live's track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip: Option<String>,
 }
 
 impl Found {
@@ -838,15 +842,14 @@ struct Entry<'a> {
 }
 
 impl Entry<'_> {
-    /// Its track, by index (D16 binds everything so).
+    /// Its track, by index (D16 binds everything so); a mixer's strip by its
+    /// id (#379).
     fn track(&self) -> Binding {
-        let anchor = match self.found.kind {
-            TrackKind::Track => Anchor::TrackAt {
-                index: self.found.index,
-            },
-            TrackKind::Return => Anchor::ReturnAt {
-                index: self.found.index,
-            },
+        let index = self.found.index;
+        let anchor = match (&self.found.strip, self.found.kind) {
+            (Some(id), _) => Anchor::Strip { id: id.clone() },
+            (None, TrackKind::Track) => Anchor::TrackAt { index },
+            (None, TrackKind::Return) => Anchor::ReturnAt { index },
         };
         Binding {
             instance: self.found.instance.clone(),

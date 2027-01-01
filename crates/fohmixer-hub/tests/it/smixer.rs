@@ -76,6 +76,7 @@ fn both_hubs_move_to_smixer_and_back_in_place() {
                 name: "mbc".to_string(),
                 port: 0,
                 link: Some(format!("ws://{link}")),
+                mixer: None,
             },
         ];
         config.lufs.port = 0;

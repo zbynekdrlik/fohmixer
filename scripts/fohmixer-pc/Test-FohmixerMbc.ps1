@@ -28,8 +28,11 @@ Set-StrictMode -Version Latest
 $link = 'ws://10.0.0.5:39201'
 $wantLinked = "`r`n[[instances]]`r`nname = `"mbc`"`r`nlink = `"$link`"`r`n"
 Assert ((Get-FohLinkedToml -Link $link) -ceq $wantLinked) 'mbc-linked-toml'
+$mixer = 'http://10.0.0.5:8490'
+$wantMixer = "`r`n[[instances]]`r`nname = `"mbc`"`r`nmixer = `"$mixer`"`r`n"
+Assert ((Get-FohLinkedToml -Link $mixer) -ceq $wantMixer) 'mbc-mixer-toml'
 Assert ((Get-FohLinkedToml -Link '') -ceq '') 'mbc-linked-toml-empty-without-a-link'
-foreach ($bad in @('ws://10.0.0.5 :39201', 'ws://"x":1', 'http://10.0.0.5:39201', 'ws://a\b:1')) {
+foreach ($bad in @('ws://10.0.0.5 :39201', 'ws://"x":1', 'https://10.0.0.5:39201', 'ws://a\b:1', 'http://a b:1')) {
     Assert ((ErrorOf { Get-FohLinkedToml -Link $bad }) -like '*MBC link refused*') "mbc-linked-toml-refuses-[$bad]"
 }
 $withLinked = New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3 -Linked $wantLinked -Eq "`r`n[eq]`r`nbackend = `"windows`"`r`n"
@@ -39,6 +42,9 @@ Assert ((Get-FohInstalledLinkedToml -Text (New-FohHubToml -HttpPort 1 -BandPort 
 Assert ((Get-FohInstalledLinkedToml -Text ((New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3) + "`r`n[tls]`r`nname = `"x`"`r`n" + $wantLinked)) -ceq '') 'mbc-installed-linked-instance-never-after-tls'
 $fohLinked = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Linked $wantLinked
 Assert ((Test-FohHubToml -Exe $HubExe -Text $fohLinked -Dir $checkDir) -like '*: OK*') 'mbc-hub-toml-check-accepts-the-linked-instance'
+$fohMixer = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Linked $wantMixer
+Assert ((Get-FohInstalledLinkedToml -Text $fohMixer) -ceq $wantMixer) 'mbc-installed-mixer-read-back'
+Assert ((Test-FohHubToml -Exe $HubExe -Text $fohMixer -Dir $checkDir) -like '*: OK*') 'mbc-hub-toml-check-accepts-the-mixer'
 
 # ---- the MBC hub's toml (#184) ----
 $wantMbc = (@(
@@ -221,6 +227,15 @@ Assert ([IO.File]::ReadAllText($tomlR) -ceq $wantR4) 'mbc-install-4-toml-has-the
 $m5 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR })
 Assert ($m5.code -eq 0) 'mbc-install-5-foh-without-the-link-exits-0'
 Assert ([IO.File]::ReadAllText($tomlR) -ceq $wantR4) 'mbc-install-5-keeps-the-linked-instance-and-autotune'
+# A mixer that is no Live in the Live's place (#379), kept by an update, and the Live back.
+$m6 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR; MbcLink = $mixer })
+Assert ($m6.code -eq 0) "mbc-install-6-foh-with-a-mixer-exits-0 ($($m6.out))"
+$wantR6 = $wantR4.Replace($wantLinked, $wantMixer)
+Assert ($wantR6 -cne $wantR4 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR6) 'mbc-install-6-toml-has-the-mixer-in-the-links-place'
+$m7 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR })
+Assert ($m7.code -eq 0 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR6) 'mbc-install-7-keeps-the-mixer'
+$m8 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR; MbcLink = $link })
+Assert ($m8.code -eq 0 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR4) 'mbc-install-8-has-the-link-again'
 $res = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR; MbcLink = 'ws://10.0.0.5:0' })
 Assert ($res.code -ne 0 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR4) 'mbc-install-refuses-a-link-the-hub-refuses-before-any-change'
 foreach ($o in @(@{ MbcUser = 'mbc-user' }, @{ LinkListen = '10.0.0.5:39201' }, @{ ScriptFolder = $scripts })) {

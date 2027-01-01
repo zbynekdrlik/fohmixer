@@ -157,6 +157,7 @@ fn found(instance: &str, kind: TrackKind, index: u32, name: &str) -> Found {
         index,
         name: name.to_string(),
         tuners: 1,
+        strip: None,
     }
 }
 
@@ -2959,4 +2960,57 @@ fn a_frame_strip_cannot_carry_a_home_level() {
         .map(|e| e.message)
         .collect();
     assert_eq!(messages, ["a home level: the Tuner markers make those"]);
+}
+
+/// A strip of a mixer that is no Live (#379), the `index`th of its list.
+fn mixer_strip(index: u32, id: &str, name: &str) -> Found {
+    Found {
+        strip: Some(id.to_string()),
+        ..found("mbc", TrackKind::Track, index, name)
+    }
+}
+
+#[test]
+fn a_mixers_strip_is_bound_by_its_id() {
+    let strips_now = |first: u32| {
+        vec![
+            mixer_strip(first, "strip:hand1", r#""Hand 1" +G:MBC:1 +ID:H1 +PIN"#),
+            mixer_strip(first + 1, "submaster:band", r#""Band" +G:MBC:2 +MUTE:H1"#),
+            mixer_strip(first + 2, "strip:new", "+G:MBC"),
+        ]
+    };
+    let served = |found: &[Found]| {
+        let composed = compose_with(&frame(), found, &linked_mbc());
+        strips(&group(&composed.layout, "view-MBC-strips").controls)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<Strip>>()
+    };
+    let shown = served(&strips_now(0));
+    let strip = |id: &str| at("mbc", Anchor::Strip { id: id.into() });
+    let bound: Vec<&Binding> = shown.iter().map(|s| &s.binding).collect();
+    assert_eq!(
+        bound,
+        [
+            &strip("strip:hand1"),
+            &strip("submaster:band"),
+            &strip("strip:new")
+        ]
+    );
+    // Group, pin and links are as on a Live's track; a link names the id.
+    assert!(shown[0].pinned);
+    assert_eq!(shown[0].mute_links, [strip("submaster:band")]);
+    // Its id names it for good, so even a strip without a label is one a
+    // detail can follow.
+    assert!(!has_placeholder_label(&shown[2]));
+    // Another place in the mixer's list is no other binding.
+    let moved = served(&strips_now(7));
+    assert_eq!(moved[..2], shown[..2]);
+    // As the hub keeps it over a restart.
+    let found = &strips_now(3)[1];
+    let kept = serde_json::to_value(found).unwrap();
+    assert_eq!(kept["strip"], "submaster:band");
+    assert_eq!(&serde_json::from_value::<Found>(kept).unwrap(), found);
+    let track = serde_json::to_value(self::found("band", TrackKind::Track, 1, "+G:X")).unwrap();
+    assert_eq!(track.get("strip"), None, "a Live's track is kept as before");
 }

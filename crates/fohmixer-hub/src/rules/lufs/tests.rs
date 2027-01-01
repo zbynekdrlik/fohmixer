@@ -10,6 +10,7 @@ fn strip(instance: &str, index: u32, track: &str, target: Option<i8>) -> LufsStr
         spec: LufsSpec { target },
         label: track.to_string(),
         mic: target.is_some(),
+        told: false,
     }
 }
 
@@ -647,6 +648,7 @@ fn candidates_match_track_and_set() {
             spec: LufsSpec { target: None },
             label: "#3".to_string(),
             mic: false,
+            told: false,
         },
     ];
     let sets = BTreeMap::from([
@@ -1253,4 +1255,56 @@ fn a_peak_reads_its_own_strip_of_its_own_live() {
     let want =
         fohmixer_proto::meter::post_fader(-120, -180, fohmixer_proto::volume::volume_of(0.0), 0.0);
     assert_eq!(meter["level_left"], want.0);
+}
+
+/// The points of a mixer that is no Live (#379): an output and an input.
+fn told_strips() -> Vec<LufsStrip> {
+    let of = |index, target| LufsStrip {
+        told: true,
+        track: None,
+        ..strip("mbc", index, "", target)
+    };
+    vec![of(1, None), of(2, Some(-25))]
+}
+
+fn heard(index: u32, short: i16, after: Option<i16>) -> Heard {
+    Heard {
+        target: format!("live_set tracks {index}"),
+        short,
+        voice: -190,
+        after,
+    }
+}
+
+#[test]
+fn a_mixer_that_measures_itself_is_shown_behind_or_before_the_fader() {
+    let mut rule = Lufs::new();
+    rule.set_strips(told_strips(), true, 0);
+    let both = vec![heard(1, -200, Some(-260)), heard(2, -210, Some(-270))];
+    let acts = rule.told("mbc", both, 10);
+    let voice = LufsItem {
+        voice: Some(-190),
+        ..item("mbc", 2, Some(-210))
+    };
+    assert_eq!(told(&acts), [item("mbc", 1, Some(-260)), voice]);
+    // The mixer does not know the one's fader, and the other one is gone.
+    let acts = rule.told("mbc", vec![heard(1, -200, None)], 20);
+    assert_eq!(told(&acts), [item("mbc", 1, None), item("mbc", 2, None)]);
+}
+
+#[test]
+fn a_mixer_that_falls_silent_or_goes_shows_nothing_and_is_no_problem() {
+    let mut rule = Lufs::new();
+    rule.set_strips(told_strips(), true, 0);
+    let one = || vec![heard(1, -200, Some(-260))];
+    rule.told("mbc", one(), 10);
+    assert!(sends(&rule.tick(10 + STALE_MS - 1)).is_empty());
+    let gone = [item("mbc", 1, None)];
+    assert_eq!(sends(&rule.tick(10 + STALE_MS)), gone);
+    rule.told("mbc", one(), 5000);
+    // Another one that goes takes nothing of it.
+    assert!(sends(&rule.offline("band", 5010)).is_empty());
+    assert_eq!(sends(&rule.offline("mbc", 5020)), gone);
+    let acts = rule.tick(5020 + NO_METER_GRACE_MS * 2);
+    assert!(sends(&acts).is_empty() && whats(&acts).is_empty());
 }
