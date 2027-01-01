@@ -10,7 +10,7 @@ use super::*;
 use crate::config::TakesPair;
 use crate::live::client::{Asked, LiveError, Script, scripted};
 use crate::rules::HubState;
-use crate::rules::takes::{LEAD_BEATS, Seen};
+use crate::rules::takes::Seen;
 
 fn ok(data: Value) -> Value {
     json!({"ok": true, "data": data})
@@ -612,37 +612,38 @@ async fn both_tracks_inputs_and_the_vocals_mute_are_followed() {
 async fn a_change_told_together_with_the_next_song_counts_for_that_song() {
     // A change of an input holds Live for seconds: the input and the place
     // in the next song come in one flush, in any order.
-    let dir = tempfile::tempdir().unwrap();
-    let mut rig = rig(dir.path());
-    rig.ready().await;
-    let songs = [
-        ("001 One {C 120}", 0.0),
-        ("002 Two {C 120}", 1.2 + LEAD_BEATS),
-    ]
-    .map(|(name, time)| Cue {
-        name: name.into(),
-        time: Some(time),
-    });
-    let songs = songs_of(&build(&songs, &[]));
-    rig.router.takes.as_mut().unwrap().rule.set_songs(songs);
-    rig.router.takes_transport("band", Some(true));
-    while rig.script.try_call().is_some() {}
-    let fired = |rig: &Rig| -> Vec<Value> {
-        let fires = rig.steps("fire");
-        fires.iter().map(|fire| fire["song"].clone()).collect()
-    };
-    assert_eq!(fired(&rig), ["001 One"]);
-    let item = |target: &str, prop: &str, value: Value| ValueItem {
-        sub: hub_key("band", target, prop, false),
-        value: Some(value),
-        display: None,
-        error: None,
-    };
-    rig.router.takes_delivery(vec![
-        item(SONG, SONG_TIME, json!(1.3)),
-        item(&track_target(1), INPUT[1], json!("9")),
-    ]);
-    assert!(rig.steps("fire").is_empty(), "the input is read first");
+    for (changed, fires) in [(false, vec!["002 Two"]), (true, Vec::new())] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rig = rig(dir.path());
+        rig.ready().await;
+        let songs = [("001 One {C 120}", 0.0), ("002 Two {C 120}", 50.0)].map(|(name, time)| Cue {
+            name: name.into(),
+            time: Some(time),
+        });
+        let songs = songs_of(&build(&songs, &[]));
+        rig.router.takes.as_mut().unwrap().rule.set_songs(songs);
+        rig.router.takes_transport("band", Some(true));
+        while rig.script.try_call().is_some() {}
+        let fired = |rig: &Rig| -> Vec<Value> {
+            let fires = rig.steps("fire");
+            fires.iter().map(|fire| fire["song"].clone()).collect()
+        };
+        assert_eq!(fired(&rig), ["001 One"]);
+        // It jumps into the next one: that counts with the place after it.
+        rig.heard(SONG, SONG_TIME, Some(json!(50.1)), None);
+        let item = |target: &str, prop: &str, value: Value| ValueItem {
+            sub: hub_key("band", target, prop, false),
+            value: Some(value),
+            display: None,
+            error: None,
+        };
+        let mut flush = vec![item(SONG, SONG_TIME, json!(50.2))];
+        if changed {
+            flush.push(item(&track_target(1), INPUT[1], json!("9")));
+        }
+        rig.router.takes_delivery(flush);
+        assert_eq!(fired(&rig), fires, "the input is read first");
+    }
 }
 
 #[tokio::test(start_paused = true)]
