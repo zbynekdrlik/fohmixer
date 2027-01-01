@@ -208,6 +208,40 @@ fn a_sent_request_answers_as_an_event_in_order_with_the_pushes() {
     });
 }
 
+#[test]
+fn a_silent_start_that_is_owed_is_told_at_each_change() {
+    let _serial = serial();
+    runtime().block_on(async {
+        // Each request's commands are what the next heartbeats say (#373).
+        let port = fake_script(|request| {
+            let said = request["commands"].as_array().unwrap().iter();
+            said.map(|owed| {
+                json!({"event": "heartbeat",
+                       "data": {"main_tick_age_ms": 1.0, "start_owed": owed}})
+                .to_string()
+            })
+            .collect()
+        })
+        .await;
+        let seen = Seen::default();
+        let (live, _task) = LiveHandle::spawn(&cfg(port), seen.events());
+        seen.wait(Duration::from_secs(3), |e| {
+            matches!(e, LiveEvent::Connected(_)).then_some(())
+        })
+        .await;
+        let owed = |e: &LiveEvent| match e {
+            LiveEvent::StartOwed(owed) => Some(*owed),
+            _ => None,
+        };
+        let says = [json!(false), json!(true), json!(true), json!(false)];
+        live.send("u".into(), says.to_vec());
+        assert!(seen.wait(Duration::from_secs(1), owed).await);
+        assert!(!seen.wait(Duration::from_secs(1), owed).await);
+        let told = seen.0.lock().unwrap().iter().filter_map(owed).count();
+        assert_eq!(told, 0, "told once a change");
+    });
+}
+
 /// A fake script of `band` on a port of its own: it sends `connect`, then
 /// answers every request with `answer(request)` (frames to send back).
 async fn fake_script<F>(answer: F) -> u16

@@ -1830,6 +1830,10 @@ pub struct HubStatus {
     /// (and in an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<crate::voice::VoiceState>,
+    /// The silent start a Live owes (#373); none while none is owed (and in
+    /// an older hub's answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_start: Option<SilentStartStatus>,
     /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
     /// defaults in an older hub's answer.
     #[serde(default)]
@@ -1837,6 +1841,15 @@ pub struct HubStatus {
     /// Who can log in (#321); the defaults in an older hub's answer.
     #[serde(default)]
     pub login: LoginStatus,
+}
+
+/// `/api/status` `silent_start` (#373).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SilentStartStatus {
+    pub instance: String,
+    /// What it waits for: `person`, `plays` or `sounds`; none when it was
+    /// just asked for.
+    pub waits: Option<String>,
 }
 
 /// `/api/status` `follow` (#314).

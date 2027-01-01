@@ -2,7 +2,8 @@
 
 ``name`` is ``get_prop``, ``set_prop``, ``add_listener``, ``remove_listener``,
 ``describe``, ``safe_writes`` (#140 PR 3a: the hub's DRY writes for its loss,
-``safe.py``), or any function of the target, called with positional (list) or
+``safe.py``), ``silent_start`` (#373: the start the script owes,
+``first_start.py``), or any function of the target, called with positional (list) or
 keyword (dict) ``args``. Names starting with ``_`` are rejected. A failure
 raises a ``FohError``; an exception raised by Live is wrapped as
 ``OpError("live error")`` that keeps the original type in ``error_type``.
@@ -30,17 +31,27 @@ SAFE_MAX = 64
 
 class Context:
     """What a command may touch: the song, the app, ids, subscriptions, its
-    connection, and the connections' DRY writes (``safe``, a ``SafeWrites``)."""
+    connection, the connections' DRY writes (``safe``, a ``SafeWrites``), and
+    the silent start (``first_start``, a ``FirstStart`` or None)."""
 
-    __slots__ = ("app", "connection", "registry", "safe", "song", "subscriptions")
+    __slots__ = (
+        "app",
+        "connection",
+        "first_start",
+        "registry",
+        "safe",
+        "song",
+        "subscriptions",
+    )
 
-    def __init__(self, song, app, registry, subscriptions, connection, safe=None):
+    def __init__(self, song, app, registry, subscriptions, connection, safe=None, first_start=None):
         self.song = song
         self.app = app
         self.registry = registry
         self.subscriptions = subscriptions
         self.connection = connection
         self.safe = safe
+        self.first_start = first_start
 
 
 def execute(command, ctx):
@@ -227,6 +238,14 @@ def _safe_writes(obj, where, args, ctx):
     return {"armed": ctx.safe.arm(ctx.connection, resolved)}
 
 
+def _silent_start(obj, where, args, ctx):
+    """The owed silent start (#373): it begins at the next tick. Why it is owed."""
+    _check_keys(args, "silent_start", ())
+    if ctx.first_start is None:
+        raise OpError("not now", "this Live makes no silent start")
+    return ctx.first_start.ask()
+
+
 _HANDLERS = {
     "get_prop": _get_prop,
     "set_prop": _set_prop,
@@ -234,6 +253,7 @@ _HANDLERS = {
     "remove_listener": _remove_listener,
     "describe": _describe,
     "safe_writes": _safe_writes,
+    "silent_start": _silent_start,
 }
 
 

@@ -163,6 +163,27 @@ impl Router {
         quiet(io.last.kind, io.from.map(|from| now.saturating_sub(from)))
     }
 
+    /// The Live whose songs are followed; none without `[happening]`.
+    pub(super) fn happening_songs(&self) -> Option<&str> {
+        self.happening.as_ref().map(|io| io.cfg.songs.as_str())
+    }
+
+    /// Whether the band is heard in the hall at `now`, or was within a
+    /// pause's length; also as long as that is not known (#373).
+    pub(super) fn happening_band_sounds(&self, now: u64) -> bool {
+        self.happening.as_ref().is_none_or(|io| {
+            let judged = io.from.is_some_and(|from| now - from >= PAUSE_MS);
+            !judged || io.rule.plays(now)
+        })
+    }
+
+    /// The band sounds in the hall at `now`.
+    #[cfg(test)]
+    pub(super) fn happening_band_heard(&mut self, now: u64) {
+        let io = self.happening.as_mut().unwrap();
+        io.rule.step(false, true, now);
+    }
+
     /// The band's set as AUTOTUNE follows it.
     fn happening_band(&self, songs: &str) -> HappeningBand {
         let time = self.autotune.positions.get(songs).and_then(|p| p.time);

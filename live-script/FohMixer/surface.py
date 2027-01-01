@@ -282,6 +282,8 @@ class FohMixer(ControlSurface):
         self._last_write_point = point
         heartbeat = self._heartbeats.on_tick(point, silence_s, self._drain.max_cmd_ms)
         if heartbeat is not None:
+            if self._first_start is not None and self._first_start.owed is not None:
+                heartbeat["start_owed"] = True
             self._server.broadcast_heartbeat(heartbeat)
 
     def _guarded(self, what, step, *args):
@@ -309,7 +311,13 @@ class FohMixer(ControlSurface):
 
     def _run_command(self, command, conn):
         ctx = ops.Context(
-            self.song(), self.application(), self._registry, self._subs, conn, self._safe
+            self.song(),
+            self.application(),
+            self._registry,
+            self._subs,
+            conn,
+            self._safe,
+            self._first_start,
         )
         try:
             return {"ok": True, "data": ops.execute(command, ctx)}

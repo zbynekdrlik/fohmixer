@@ -581,6 +581,7 @@ impl HubInner {
             lock: self.lock.as_ref().map(|lock| lock.view()),
             hall: router.hall,
             voice: router.voice,
+            silent_start: router.silent_start,
             happening: router.happening.map(|mut happening| {
                 happening.token = self.happening_token.is_some();
                 happening

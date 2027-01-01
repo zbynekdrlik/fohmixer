@@ -1,12 +1,19 @@
-"""One silent start after each load of the set (#304).
+"""One silent start after each load of the set (#304), and again when Live lost
+what it prepared (#373).
 
 The first time playback starts beyond the furthest point reached since a load,
 Live works through all automation up to there and misses audio blocks (33 to
 42 on the band set, whichever song it was). So the script makes that start
 itself: one beat behind the set's last event, where no clip, automation or
-locator lies, for ``PLAY_S``. The script lives as long as the set is loaded,
-so this is once per load. The surface serves nobody during the ticks of the
-start (``step`` says which), so no rule of the hub hears a playing Live.
+locator lies, for ``PLAY_S``. The surface serves nobody during the ticks of
+the start (``step`` says which), so no rule of the hub hears a playing Live.
+
+A change in the loaded set can throw all of that away: a track's input given
+another channel holds Live's main thread for 4.85 s, and the next start misses
+as many blocks as the first after a load (1.1.2027, #373). So after a stall of
+``LOST_S`` a start is owed again, and after a load whose start did not play.
+It costs blocks itself, so the hub says when nothing of this Live is heard
+(``ask``, the command ``silent_start``); where nothing was lost it costs none.
 
 A start while Live still loads leaves a part of the blocks to the first song
 (13 and 14 of about 50, 23.12.2026). Live stalls its main thread as long as it
@@ -18,6 +25,8 @@ and is left alone. The start marker (``start_playing`` begins there, not at
 the playhead) and the playhead go back. Each outcome is one log line.
 ``Config.FIRST_START`` switches it on. Runs on Live's main thread only.
 """
+
+from .lom.errors import OpError
 
 # Live is calm after this long without a tick gap over MAX_GAP_S: during a load
 # the pauses between such gaps were up to 16 s (14 loads, 23.12.2026).
@@ -37,6 +46,14 @@ SETTLE_S = 0.3
 # How far (beats) a place read back may be from the one set; the last event is
 # a whole beat away.
 TOLERANCE = 0.1
+# A stall this long may have thrown the preparation away. Measured: 1.7 s did
+# not, 4.8 s did (31.12.2026).
+LOST_S = 2.0
+# How long Live must be calm before a start it is asked for: no load any more.
+CALM_AGAIN_S = 5.0
+
+
+PLAYS = "none, Live plays already"
 
 
 class FirstStart:
@@ -49,7 +66,11 @@ class FirstStart:
         self._since = None
         self._now = None
         self._began = None
-        self._previous = None
+        self._calm = None
+        # Why a start is owed, or None; and what it is called in the log.
+        self._owed = None
+        self._title = "first start after the load"
+        self._played = False
         self._saved = None
         self._silent = None
         self._what = None
@@ -58,10 +79,20 @@ class FirstStart:
     def done(self):
         return self._phase is None
 
+    @property
+    def owed(self):
+        """Why one more start is owed, or None; until it has played."""
+        return self._owed
+
     def step(self, now):
         """One tick at ``now`` (``time.monotonic()`` seconds); whether it is the
         silent start's own: until Live shows the place back."""
+        gap = 0.0 if self._now is None else now - self._now
+        if self._now is None or gap > MAX_GAP_S:
+            self._calm = now
         self._now = now
+        if self.done and gap > LOST_S:
+            self._owed = f"Live stood still for {gap:.1f} s"
         own = self._saved is not None and not self.done
         if self._phase is not None:
             try:
@@ -69,6 +100,25 @@ class FirstStart:
             except Exception as e:  # noqa: BLE001 - logged; the hub must be served
                 self._finish(f"failed: {e}")
         return own or (self._saved is not None and not self.done)
+
+    def ask(self):
+        """The hub asks for the owed start: nothing of this Live is heard now.
+        Why it is owed; an ``OpError`` when it cannot be now."""
+        if self._owed is None:
+            raise OpError("not now", "none is owed")
+        if not self.done:
+            raise OpError("not now", "it is under way")
+        song = self._song()
+        if song.is_playing:
+            raise OpError("not now", "Live plays")
+        if song.record_mode:
+            raise OpError("not now", "arrangement record is on")
+        if self._now - self._calm < CALM_AGAIN_S:
+            raise OpError("not now", "Live is not calm yet")
+        self._title = f"silent start again ({self._owed})"
+        self._saved = None
+        self._next(self._place, self._now)
+        return self._owed
 
     def cancel(self):
         """The script goes: its own start does not run on without it."""
@@ -90,20 +140,19 @@ class FirstStart:
     # --- the phases, one call per tick ---
 
     def _wait(self, song, now):
-        if self._previous is None:
-            self._previous = self._since = self._began = now
-        gap = now - self._previous
-        self._previous = now
-        if gap > MAX_GAP_S:
-            self._since = now
+        if self._began is None:
+            self._began = now
         if song.is_playing:
-            self._finish("none, Live plays already")
-        elif now - self._since >= CALM_S:
+            self._finish(PLAYS)
+        elif now - self._calm >= CALM_S:
             self._place(song, now)
         elif now - self._began >= GIVE_UP_S:
             self._finish(f"none, Live was never calm in {GIVE_UP_S:.0f} s")
 
     def _place(self, song, now):
+        if song.is_playing:
+            self._finish(PLAYS)
+            return
         if song.record_mode:
             self._finish("none, arrangement record is on")
             return
@@ -134,6 +183,8 @@ class FirstStart:
             self._what = "arrangement record came on, stopped"
         elif now - self._since < PLAY_S:
             return
+        else:
+            self._played = True
         # Only a playing Live: a stop while it stands jumps to the set's start.
         if song.is_playing:
             song.stop_playing()
@@ -174,12 +225,14 @@ class FirstStart:
     def _finish(self, what, playhead=True):
         """Over: what is still the script's own goes back, then the one line."""
         self._phase = None
+        self._owed = None if self._played else f"the one before: {what}"
+        self._played = False
         try:
             if self._saved is not None and self._put_back(self._song(), playhead):
                 self._next(self._arrive, self._now)
         except Exception as e:  # noqa: BLE001 - logged; the hub must be served
             what = f"{what}; the place did not go back: {e}"
-        self._log.warning("first start after the load: %s", what)
+        self._log.warning("%s: %s", self._title, what)
 
     def _put_back(self, song, playhead):
         """A marker somebody moved stays, and the playhead with it; a playhead

@@ -153,6 +153,8 @@ pub enum Frame {
         gap_ms: Option<f64>,
         /// When the script set it (its `ts`, ms since the Unix epoch).
         sent_ms: Option<f64>,
+        /// The script owes a silent start (#373).
+        start_owed: bool,
     },
     Result {
         uuid: String,
@@ -220,6 +222,7 @@ pub fn parse_frame(text: &str) -> Result<Frame, String> {
                 main_tick_age_ms: age,
                 gap_ms: data.and_then(|d| d.get("gap_ms")).and_then(Value::as_f64),
                 sent_ms: message.get("ts").and_then(Value::as_f64),
+                start_owed: data.and_then(|d| d.get("start_owed")) == Some(&Value::Bool(true)),
             })
         }
         "result" => {
@@ -449,16 +452,18 @@ mod tests {
                 main_tick_age_ms: 412.5,
                 gap_ms: None,
                 sent_ms: None,
+                start_owed: false,
             })
         );
         assert_eq!(
             parse_frame(
-                r#"{"event":"heartbeat","data":{"main_tick_age_ms":31.0,"max_cmd_ms":0.2,"gap_ms":107.5},"ts":1790000000123}"#
+                r#"{"event":"heartbeat","data":{"main_tick_age_ms":31.0,"max_cmd_ms":0.2,"gap_ms":107.5,"start_owed":true},"ts":1790000000123}"#
             ),
             Ok(Frame::Heartbeat {
                 main_tick_age_ms: 31.0,
                 gap_ms: Some(107.5),
                 sent_ms: Some(1_790_000_000_123.0),
+                start_owed: true,
             })
         );
         assert_eq!(
