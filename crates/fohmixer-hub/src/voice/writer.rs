@@ -335,6 +335,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_live_that_stands_at_the_beginning_does_not_move_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = Instant::now();
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
+        // Live's main thread stood from 100 ms before the beginning to 50 ms
+        // after it: its sound comes at once, in two matrices.
+        raw(at(from, 50), 96_000, vec![0.9; 60 * 96]);
+        let second = [vec![0.9; 40 * 96], vec![0.5; 50 * 96]].concat();
+        raw(at(from, 50), 96_000, second);
+        // Until after the first second, as the rest of a recording.
+        for n in 6..=120 {
+            raw(at(from, n * 10), 96_000, vec![0.25; 960]);
+        }
+        drop(raw);
+        let done = writing.file().await.unwrap().unwrap();
+        assert_eq!((done.ms, done.peak, done.missing_ms), (1_200, 0.5, 0));
+    }
+
+    #[tokio::test]
     async fn a_file_that_begins_late_says_how_much() {
         let dir = tempfile::tempdir().unwrap();
         let from = Instant::now();
