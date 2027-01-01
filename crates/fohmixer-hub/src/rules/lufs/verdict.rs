@@ -53,14 +53,15 @@ impl Monitoring {
     }
 }
 
-/// Whether a track passes its input: monitored In, or Auto and armed. What
-/// is not known does not pass.
-pub fn passes(monitoring: Option<Monitoring>, arm: Option<bool>) -> bool {
-    match monitoring {
+/// Whether a track passes its input to the mix: not muted, and monitored
+/// In, or Auto and armed. What is not known does not pass.
+pub fn passes(monitoring: Option<Monitoring>, arm: Option<bool>, mute: Option<bool>) -> bool {
+    let input = match monitoring {
         Some(Monitoring::In) => true,
         Some(Monitoring::Auto) => arm == Some(true),
         Some(Monitoring::Off) | None => false,
-    }
+    };
+    input && mute == Some(false)
 }
 
 /// The reading of a second that counts; none for one that does not.

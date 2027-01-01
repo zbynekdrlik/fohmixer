@@ -20,7 +20,7 @@
 
 use fohmixer_proto::lufs::{HistoryDay, text as lufs_text};
 use fohmixer_proto::trim::{
-    MAX_TENTHS, MIN_TENTHS, MicLine, STEP_TENTHS, TURN_DB, TrimChange, TrimDays, TrimDevice,
+    MAX_TENTHS, MIN_TENTHS, MicLine, Part, STEP_TENTHS, TURN_DB, TrimChange, TrimDays, TrimDevice,
     TrimItem, text,
 };
 
@@ -208,7 +208,11 @@ pub fn verdict(item: Option<&TrimItem>, days: &TrimDays, day: Option<i64>, today
     };
     let line = kept[at];
     let off = line.off.unwrap_or_default();
-    let fits = kept[at..].iter().filter_map(|l| l.off).map(Fit::of);
+    let fits = kept[at..]
+        .iter()
+        .filter(|l| same_input(&l.input, &line.input))
+        .filter_map(|l| l.off)
+        .map(Fit::of);
     let changed = changes_of(&days.changes, item).find(|c| c.ms > line.last);
     Verdict {
         when: day_label(utc_day(line.first), today),
@@ -257,6 +261,7 @@ fn running(item: &TrimItem, kept: &[&MicLine], today: i64) -> Verdict {
     let earlier = kept
         .iter()
         .filter(|l| utc_day(l.first) != today)
+        .filter(|l| same_input(&l.input, &item.input))
         .filter_map(|l| l.off)
         .map(Fit::of);
     Verdict {
@@ -274,8 +279,8 @@ fn note(minutes: u32, more: Option<String>) -> String {
     more.map_or(sung.clone(), |more| format!("{sung} \u{b7} {more}"))
 }
 
-/// `low at 3 services in a row`: the services (newest first) that missed
-/// the target the same way as the newest; none for one alone or a fit.
+/// `low at 3 services in a row`: the services with one microphone (newest
+/// first) that missed the target the same way as the newest; none for one alone or a fit.
 fn row_text(fits: impl Iterator<Item = Fit>) -> Option<String> {
     let mut fits = fits.peekable();
     let first = fits.peek().copied().filter(|f| f.turn())?;
@@ -322,12 +327,26 @@ pub struct Suggested {
     pub turn: bool,
     /// From how many services.
     pub services: usize,
+    /// Whether one among them was left out, sung into another microphone.
+    pub skipped: bool,
 }
 
-/// Whether a service was sung into the microphone the track has now (#374);
-/// one that is not known, now's or the service's, is taken for it.
-fn same_input(line: &MicLine, item: &TrimItem) -> bool {
-    line.input.is_none() || item.input.is_none() || line.input == item.input
+/// Whether these are one microphone (#374); one that is not known is taken
+/// for the other.
+fn same_input(a: &Option<String>, b: &Option<String>) -> bool {
+    a.is_none() || b.is_none() || a == b
+}
+
+/// What a service says of the microphone the track has now: its verdict, else
+/// its newest one sung into that microphone; none without one.
+fn of_input(line: &MicLine, item: &TrimItem) -> Option<MicLine> {
+    let mut of = line.clone();
+    if !same_input(&line.input, &item.input) {
+        let sung = |p: &&Part| p.off.is_some() && p.input == item.input;
+        let part = line.parts.iter().rev().find(sung)?;
+        (of.last, of.level, of.trim) = (part.last, Some(part.level), part.trim);
+    }
+    Some(of)
 }
 
 /// The trim the last [`LAST`] services sung into the track's microphone ask
@@ -337,12 +356,13 @@ pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
     let now = item.sum()?;
     let last = item.trims.last()?.tenths?;
     let goal = i32::from(item.goal) * 10;
-    let wanted: Vec<i32> = services(&days.lines, item)
-        .into_iter()
-        .filter(|l| same_input(l, item))
+    let kept = services(&days.lines, item);
+    let wanted: Vec<i32> = kept
+        .iter()
+        .filter_map(|l| of_input(l, item))
         .take(LAST)
         .map(|l| {
-            let then = trim_then(l, item, &days.changes, now)?;
+            let then = trim_then(&l, item, &days.changes, now)?;
             Some(i32::from(then) + goal - i32::from(l.level?))
         })
         .collect::<Option<_>>()?;
@@ -353,6 +373,9 @@ pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
         tenths,
         turn: worth(missing),
         services: wanted.len(),
+        skipped: kept[..wanted.len()]
+            .iter()
+            .any(|l| of_input(l, item).is_none()),
     })
 }
 
