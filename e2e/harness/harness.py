@@ -164,6 +164,11 @@ what only the harness can do:
                                          ``trim`` folder) replaced whole by these
                                          files while the hub is stopped, then the
                                          hub started ({} forgets them all)
+    POST /dfb {"files": {NAME: {...}}}   what dfb's modules say (#364): each file
+                                         of the hub's ``[dfb]`` folder with its
+                                         ``state``, ``takes_db`` and ``fault``,
+                                         written again with the time a few times
+                                         a second; a module not named writes none
     POST /hub/ableset {"on": <bool>}     the hub's config with or without
                                          ``[ableset]``, and the hub restarted
                                          (also when it already was so: a
@@ -367,6 +372,50 @@ class LocksServer:
         self._serving.__exit__(None, None, None)
 
 
+class DfbModules:
+    """What dfb's modules write beside the hub (#364): each its small file in
+    ``folder``, a few times a second, until :meth:`put` says otherwise."""
+
+    EVERY_S = 0.3
+
+    def __init__(self, folder):
+        self.folder = folder
+        self._say = {}
+        self._put = threading.Lock()
+        self._ended = threading.Event()
+        os.makedirs(folder, exist_ok=True)
+        self._thread = threading.Thread(target=self._write, name="dfb-modules", daemon=True)
+        self._thread.start()
+
+    def put(self, files):
+        """``files``: a name's word (``state``, ``takes_db``, ``fault``); the
+        files of no other module are left."""
+        if any(os.path.basename(name) != name for name in files):
+            raise BadRequest("/dfb wants plain file names")
+        with self._put:
+            for name in set(self._say) - set(files):
+                os.remove(os.path.join(self.folder, name))
+            self._say = dict(files)
+            self._write_all()
+
+    def _write_all(self):
+        # Written beside the folder: the hub never reads half a file.
+        part = self.folder + ".part"
+        for name, word in self._say.items():
+            with open(part, "w", encoding="utf-8") as f:
+                json.dump({"at": time.time(), **word}, f)
+            os.replace(part, os.path.join(self.folder, name))
+
+    def _write(self):
+        while not self._ended.wait(self.EVERY_S):
+            with self._put:
+                self._write_all()
+
+    def stop(self):
+        self._ended.set()
+        self._thread.join()
+
+
 TIMELINE = os.path.join(REPO, "tools", "forensics", "timeline.py")
 # The longest a timeline run may take (it reads the window's day files only).
 TIMELINE_S = 120
@@ -380,6 +429,8 @@ ANSWERS = {
     "meter": "METER",
     "tuner": "TUNER",
     "trimdev": "TRIMDEV",
+    # #364: dfb's module and a Gate (dfb.spec.ts).
+    "dfbdev": "DFBDEV",
     "delete-track": "DELETED",
     # #140 PR 3c (autotune.spec.ts): a locator, the playhead, another
     # writer's parameter (or a Max map's hold), Live's setter count.
@@ -418,6 +469,7 @@ def hub_config(
     happening=False,
     lock=None,
     voice=None,
+    dfb=None,
 ):
     """The hub's ``fohmixer-hub.toml`` for the two hosts (layout polled fast) and
     the Pro-Q 4 screen on the simulated window backend (#71 PR E), with the
@@ -436,7 +488,8 @@ def hub_config(
     asked (#299), and ``review``, the text of ``[review]`` (#320), and
     ``[happening]`` when asked (#334), and ``[lock]`` of ``lock``, its
     server's address (#346), and ``[voice]`` with its recordings in the folder
-    ``voice`` (#360; an event runs as the locks' server says)."""
+    ``voice`` (#360; an event runs as the locks' server says), and ``[dfb]``
+    with the modules' files in the folder ``dfb`` (#364)."""
     text = (
         f"http_port = {http_port}\n"
         'layout = "layout.json"\n'
@@ -451,6 +504,8 @@ def hub_config(
     if mbc_link:
         text += f'[[instances]]\nname = "mbc"\nlink = "{mbc_link}"\n'
     text += '[eq]\nbackend = "sim"\n'
+    if dfb:
+        text += f"[dfb]\nfolder = {json.dumps(dfb)}\n"
     if lufs_port is not None:
         text += f"[lufs]\nport = {lufs_port}\n"
     if listen:
@@ -1054,6 +1109,8 @@ class Harness:
         self.locks = None
         # [voice] (#360): off until a test asks for it with the locks.
         self.voice_on = False
+        # [dfb] (#364): always, its modules silent until a test says a word.
+        self.dfb = DfbModules(os.path.join(self.data, "dfb"))
         self.presenter_fake = None
         if args.fake_presenter_port is not None:
             self.presenter_fake = fake_presenter.Child(args.fake_presenter_port)
@@ -1134,6 +1191,7 @@ class Harness:
                     self.happening_on or self.hall_on or self.voice_on,
                     self.locks.url if self.locks else None,
                     self.voice_folder() if self.voice_on else None,
+                    self.dfb.folder,
                 )
             )
 
@@ -1451,6 +1509,9 @@ class Harness:
         if parts == ["hub", "trim"] and self.hub is not None:
             self.write_trims(body["files"])
             return 200, {"ok": True}
+        if parts == ["dfb"]:
+            self.dfb.put(body["files"])
+            return 200, {"ok": True}
         if parts and parts[0] == "companion":
             if self.fake is None:
                 return 404, {"error": "no fake Companion"}
@@ -1524,6 +1585,7 @@ class Harness:
             parts.append(("the fake Presenter", self.presenter_fake))
         if self.locks is not None:
             parts.append(("the locks' server", self.locks))
+        parts.append(("dfb's modules", self.dfb))
         parts += [(f"host {name}", host) for name, host in self.hosts.items()]
         failures = []
         for what, part in parts:
