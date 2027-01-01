@@ -104,6 +104,29 @@ def began_of(take, ends):
     return ended.ran[0] / 1000 if ended is not None and ended.ran[0] else take.made
 
 
+def laid_of(clip, ends):
+    """When a clip on a vocal track was recorded: one that was a take, by the
+    hub's log as in ``began_of``; None when nothing tells which take it was.
+    Live makes a recording's file as the one before it on that track starts,
+    so it is the helper track's first take after that; and it names the file
+    after the track."""
+    named = NAME.fullmatch(clip.name)
+    if named is None or named["at"] == "?" or clip.made is None:
+        return clip.made
+    firsts = {}
+    for (helper, _, *its), end in ends.items():
+        at = end.ran[0] / 1000
+        if at >= clip.made and (helper not in firsts or at < firsts[helper][0]):
+            firsts[helper] = at, its
+    file = re.split(r"[\\/]", clip.file)[-1]
+    own = {helper for helper in firsts if file.startswith(f"{helper} ")} or set(firsts)
+    its = [named["song"], float(named["at"])]
+    began = {firsts[helper][0] for helper in own if firsts[helper][1] == its}
+    if len(began) > 1:
+        return None
+    return began.pop() if began else clip.made
+
+
 def span_of(take, ends):
     """``(start, end, cut)`` of a take by itself, or why it is left (text)."""
     named = NAME.fullmatch(take.name)
@@ -283,8 +306,9 @@ def decide(takes, laid, ends, replace=False, unheard=False):
             for j, (s, e, _) in spans.items()
             if j != i and _meets(start, end, s, e) and not ordered(began[j], began[i])
         ]
-        unknown = [c for c in clips if not ordered(c.made, began[i])]
-        later = [c for c in clips if ordered(c.made, began[i]) and c.made > began[i]]
+        made = [(c, laid_of(c, ends)) for c in clips]
+        unknown = [c for c, at in made if not ordered(at, began[i])]
+        later = [c for c, at in made if ordered(at, began[i]) and at > began[i]]
         if clips and not replace:
             more = f" and {len(clips) - 1} more" if len(clips) > 1 else ""
             first = clips[0]

@@ -10,7 +10,7 @@ use super::*;
 use crate::config::TakesPair;
 use crate::live::client::{Asked, LiveError, Script, scripted};
 use crate::rules::HubState;
-use crate::rules::takes::Seen;
+use crate::rules::takes::{LEAD_BEATS, Seen};
 
 fn ok(data: Value) -> Value {
     json!({"ok": true, "data": data})
@@ -615,7 +615,11 @@ async fn a_change_told_together_with_the_next_song_counts_for_that_song() {
     let dir = tempfile::tempdir().unwrap();
     let mut rig = rig(dir.path());
     rig.ready().await;
-    let songs = [("001 One {C 120}", 0.0), ("002 Two {C 120}", 1.25)].map(|(name, time)| Cue {
+    let songs = [
+        ("001 One {C 120}", 0.0),
+        ("002 Two {C 120}", 1.2 + LEAD_BEATS),
+    ]
+    .map(|(name, time)| Cue {
         name: name.into(),
         time: Some(time),
     });

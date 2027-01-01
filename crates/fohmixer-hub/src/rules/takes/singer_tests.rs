@@ -128,12 +128,12 @@ fn a_microphone_changed_in_a_song_counts_for_the_next_one() {
         9,
         1100.0,
     );
-    let acts = takes.vocal_input(1);
+    let acts = takes.input_changed(1);
     assert_eq!(acts, vec![Act::Check { after_ms: 0 }]);
     // The running takes stay as they are, and no song begins before the read.
     let acts = takes.checked(Ok(vec![on("3", "3"), on("4", "3")]));
     assert!(fires(&acts).is_empty() && stops(&acts).is_empty());
-    takes.vocal_input(0);
+    takes.input_changed(0);
     takes.position(Some(450.0), 2000.0);
     let acts = takes.position(Some(451.0), 2500.0);
     assert!(fires(&acts).is_empty(), "the inputs are not read yet");
@@ -161,7 +161,7 @@ fn a_helper_with_a_microphone_of_no_vocal_track_is_named() {
     assert_eq!(spare(&on_mics("4", "3")), json!([]));
     // Not while an input is not read.
     let mut takes = on_mics("3", "3");
-    takes.vocal_input(0);
+    takes.input_changed(0);
     assert_eq!(spare(&takes), json!([]));
 }
 

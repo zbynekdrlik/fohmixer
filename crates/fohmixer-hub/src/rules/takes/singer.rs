@@ -5,8 +5,8 @@
 //! track's input holds the whole Live for about five seconds (measured on
 //! the PC, 1.1.2027), and with it every fader of the mixer.
 
-use super::track::Ready;
-use super::{Act, Run, Takes};
+use super::track::{Mic, Ready};
+use super::{Act, Checked, Run, Takes};
 
 /// A singer while takes run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +16,10 @@ pub(super) struct Singer {
     pub(super) helper: usize,
     /// Whether the vocal track was unmuted at any time in the takes.
     pub(super) open: bool,
+    /// The microphone both tracks had when the takes began.
+    pub(super) mic: Mic,
+    /// Whether one of them was read with another input since.
+    pub(super) moved: bool,
 }
 
 impl Run {
@@ -24,12 +28,29 @@ impl Run {
         let singer = self.singers.iter().find(|s| s.pair == pair);
         singer.map(|s| s.helper)
     }
+
+    /// The tracks of the pairs were read, in their order.
+    pub(super) fn inputs_read(&mut self, read: &[Checked]) {
+        for singer in &mut self.singers {
+            let vocal = read.get(singer.pair).map(|r| &r.vocal);
+            let helper = read.get(singer.helper).map(|r| &r.mic);
+            for mic in [vocal, helper].into_iter().flatten() {
+                singer.moved |= mic.as_ref() != Ok(&singer.mic);
+            }
+        }
+    }
+
+    /// Whether a helper's running take holds another microphone than at its
+    /// beginning, or one of its singers went to another.
+    pub(super) fn moved_on(&self, helper: usize) -> bool {
+        self.singers.iter().any(|s| s.helper == helper && s.moved)
+    }
 }
 
 impl Takes {
-    /// A pair's vocal track got another input, or its first is heard: both
-    /// are read before the next takes begin, also without a stop.
-    pub fn vocal_input(&mut self, pair: usize) -> Vec<Act> {
+    /// One of a pair's two tracks got another input, or its first is heard:
+    /// both are read before the next takes begin, also without a stop.
+    pub fn input_changed(&mut self, pair: usize) -> Vec<Act> {
         if let Some(helper) = self.helpers.get_mut(pair) {
             helper.vocal_mic = None;
         }
@@ -101,9 +122,33 @@ impl Takes {
                     pair,
                     helper: self.recorder(pair).ok()?,
                     open: !self.helpers[pair].muted,
+                    mic: self.helpers[pair].vocal_mic.clone()?.ok()?,
+                    moved: false,
                 })
             })
             .collect()
+    }
+
+    /// The helper tracks whose microphone no vocal track of a pair has, with
+    /// it: whoever sings into that one is not recorded. None while an input
+    /// is not read.
+    pub(super) fn spare(&self) -> Vec<String> {
+        let vocals: Option<Vec<_>> = self.helpers.iter().map(|h| h.vocal_mic.as_ref()).collect();
+        let Some(vocals) = vocals else {
+            return Vec::new();
+        };
+        let named = self.helpers.iter().filter_map(|h| {
+            let mic = h.mic.as_ref()?.as_ref().ok()?;
+            let nobody = !vocals.iter().any(|vocal| vocal.as_ref() == Ok(mic));
+            nobody.then(|| format!("{}: {mic}", h.name))
+        });
+        named.collect()
+    }
+
+    /// The helper track a pair's problem is about: the one that would record
+    /// its singer, else the pair's own.
+    pub(super) fn blamed(&self, pair: usize) -> &str {
+        &self.helpers[self.recorder(pair).unwrap_or(pair)].name
     }
 
     /// The vocal tracks a helper's running take is of, in the records: the

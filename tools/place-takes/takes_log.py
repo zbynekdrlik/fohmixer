@@ -53,6 +53,8 @@ class End(typing.NamedTuple):
     unheard: bool = False
     # The vocal tracks it is of; empty: its own pair's.
     singers: tuple[str, ...] = ()
+    # Whether its microphone changed while it ran (#374).
+    moved: bool = False
 
 
 class _Open(typing.NamedTuple):
@@ -151,8 +153,15 @@ class Follower:
         elif closing.get("why") == "jump" and jump is None:
             doubt = "a jump ended it, and the hub's log does not say where"
         ran = (found.since, closing["ts"])
-        singers = tuple(take.get("singers", ()))
-        self.ends[found.key] = End(jump, take["beats"], doubt, ran, found.vocals, singers=singers)
+        self.ends[found.key] = End(
+            jump,
+            take["beats"],
+            doubt,
+            ran,
+            found.vocals,
+            singers=tuple(take.get("singers", ())),
+            moved=take.get("moved", False),
+        )
 
 
 def read_log(folder):

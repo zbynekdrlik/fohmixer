@@ -45,9 +45,9 @@ pub enum TakesWatch {
     /// The switch is on and nothing is to be recorded now, or the takes were
     /// just fired.
     Ready,
-    /// Every helper track was seen recording.
+    /// Every singer's helper track was seen recording.
     Recording,
-    /// A song goes on and a helper track does not record.
+    /// A song goes on and a singer is not recorded.
     NotRec,
 }
 
@@ -95,6 +95,10 @@ pub struct TakesStatus {
     pub why: Option<String>,
     #[serde(default)]
     pub tracks: Vec<TakeTrack>,
+    /// Helper tracks whose microphone no vocal track of a pair has, with it:
+    /// whoever sings into that one is not recorded.
+    #[serde(default)]
+    pub spare: Vec<String>,
 }
 
 #[cfg(test)]
@@ -142,6 +146,7 @@ mod tests {
             song: Some("001 One".into()),
             why: None,
             tracks: vec![TakeTrack::default()],
+            spare: vec!["Vox 2 REC take: Ext. In 4".into()],
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["phase"], "recording");

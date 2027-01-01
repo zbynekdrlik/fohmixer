@@ -4,10 +4,11 @@
 //! - The tracks are found by name in the marker keeper's track list, at
 //!   every change of it. The rule's own subscriber [`TAKES_CLIENT`] (in the
 //!   `Status` `own` lists) follows `live_set` `record_mode`,
-//!   `current_song_time` and `tempo`, the switch track's `mute` and each
-//!   helper track's `arm`; a failed one is made afresh with the
-//!   connect-time retries. The transport is the rules' own (`on_transport`),
-//!   the songs are the song map's ([`Router::takes_songs`]).
+//!   `current_song_time` and `tempo`, the switch track's `mute`, each
+//!   helper track's `arm` and input and each vocal track's input and
+//!   `mute`; a failed one is made afresh with the connect-time retries. The
+//!   transport is the rules' own (`on_transport`), the songs are the song
+//!   map's ([`Router::takes_songs`]).
 //! - What the rule asks for ([`Act`]) goes to Live as calls queued at once,
 //!   so a stop never passes the fire before it; an answer comes back as a
 //!   [`TakesMsg`]. The slots are fired and the tracks stopped with no
@@ -63,6 +64,7 @@ enum Part {
     Arm(usize),
     /// A pair's vocal track: a box of its input, its mute.
     Input(usize, &'static str),
+    HelperInput(usize, &'static str),
     Mute(usize),
 }
 
@@ -258,6 +260,8 @@ impl TakesIo {
         }
         for (i, track) in self.helpers.iter().enumerate() {
             if let Some(track) = track {
+                let boxes = INPUT.map(|of| (track_target(*track), of, Part::HelperInput(i, of)));
+                wanted.extend(boxes);
                 wanted.push((track_target(*track), "arm", Part::Arm(i)));
             }
         }
@@ -497,13 +501,15 @@ impl Router {
         }
     }
 
-    /// The deliveries of one flush.
+    /// The deliveries of one flush, the playhead's place last: a change of
+    /// an input holds Live for seconds (#374), so the flush that tells it
+    /// can also hold the next song's first place, in any order.
     pub(super) fn takes_delivery(&mut self, items: Vec<ValueItem>) {
-        for item in items {
-            let part = self
-                .takes
-                .as_ref()
-                .and_then(|io| io.subs.get(&item.sub).copied());
+        let subs = self.takes.as_ref().map(|io| &io.subs);
+        let part_of = |item: &ValueItem| subs.and_then(|subs| subs.get(&item.sub).copied());
+        let mut parts: Vec<_> = items.into_iter().map(|i| (part_of(&i), i)).collect();
+        parts.sort_by_key(|(part, _)| *part == Some(Part::Time));
+        for (part, item) in parts {
             let (Some(part), Some(heard)) = (part, transport_heard(item.value, item.error)) else {
                 continue;
             };
@@ -537,7 +543,7 @@ impl Router {
             }
             Part::Switch => io.rule.set_switch(flag()),
             Part::Arm(helper) => io.rule.set_arm(helper, flag()),
-            Part::Input(pair, _) => io.rule.vocal_input(pair),
+            Part::Input(pair, _) | Part::HelperInput(pair, _) => io.rule.input_changed(pair),
             Part::Mute(pair) => {
                 io.rule.vocal_mute(pair, &flag());
                 Vec::new()

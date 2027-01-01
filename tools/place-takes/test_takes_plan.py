@@ -253,15 +253,25 @@ class Replacing(unittest.TestCase):
         self.assertEqual(
             [(v.act, v.why[:26]) for v in got], [(LEAVE, "a later recording lies the")]
         )
-        # Two runs began at that very place: which one it is, nobody can tell.
+        # A run on another helper track began at that very place too.
+        early = {("Vox 3 REC take", 0, SONG, 100.0): End(None, 1.0, None, (10_000, 15_000))}
+        for file, act, why in (
+            ("/other.wav", LEAVE, "cannot be told"),
+            ("D:\\Rec\\Vox 2 REC take 0007 [2026].wav", LEAVE, "a later recording"),
+            ("D:\\Rec\\Vox 3 REC take 0002 [2026].wav", PLACE, ""),
+        ):
+            one = dataclasses.replace(clip, file=file)
+            got = decide([take(101.0, made=15.0)], [one], event | mine | early, replace=True)
+            self.assertEqual(got[0].act, act, file)
+            self.assertIn(why, got[0].why)
+        # Two helper tracks of one run began together.
+        both = {("Vox 3 REC take", 0, SONG, 100.0): End(None, 1.0, None, (40_000, 50_000))}
+        got = decide([take(101.0, made=15.0)], [clip], event | mine | both, replace=True)
+        self.assertIn("a later recording", got[0].why)
+        # A later take of the same helper track is not the one of this file.
         event[OTHER_HELPER, 1, SONG, 100.0] = End(None, 1.0, None, (10_000, 15_000))
         got = decide([take(101.0, made=15.0)], [clip], event | mine, replace=True)
-        self.assertEqual(got[0].act, LEAVE)
-        self.assertIn("cannot be told", got[0].why)
-        # Two helper tracks of one run began together.
-        event[OTHER_HELPER, 1, SONG, 100.0] = End(None, 1.0, None, (40_000, 50_000))
-        got = decide([take(101.0, made=15.0)], [clip], event | mine, replace=True)
-        self.assertIn("a later recording", got[0].why)
+        self.assertEqual(got[0].act, PLACE)
 
     def test_the_last_bit_into_the_next_clip_is_still_cut(self):
         (got,) = self.act([take()], [laid(116.46, 130.0)], end())

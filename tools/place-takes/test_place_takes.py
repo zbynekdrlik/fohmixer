@@ -142,10 +142,11 @@ class Placing(unittest.TestCase):
         self.folder = folder.name
         self.files = 0
 
-    def file(self, made):
-        """A recording on the disk, its file made at ``made``."""
+    def file(self, made, track="take"):
+        """A recording on the disk, its file made at ``made`` and named after
+        its track, as Live does."""
         self.files += 1
-        path = os.path.join(self.folder, f"take {self.files}.wav")
+        path = os.path.join(self.folder, f"{track} {self.files:04}.wav")
         with open(path, "wb"):
             pass
         os.utime(path, (made, made))
@@ -163,7 +164,7 @@ class Placing(unittest.TestCase):
         clip = helper.clip_slots[slot].clip
         clip.name = f"001 One @{start}" + ("" if sure else " unsure")
         # Each one later than the one before it.
-        clip._v["file_path"] = self.file(1000.0 + self.files)
+        clip._v["file_path"] = self.file(1000.0 + self.files, helper.name)
         self.ends[(helper.name, slot, "001 One", start)] = End(jump, beats, None)
         return clip
 

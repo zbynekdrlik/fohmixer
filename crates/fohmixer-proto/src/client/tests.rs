@@ -1153,6 +1153,7 @@ fn api_bodies_round_trip() {
                 recording: true,
                 problem: None,
             }],
+            spare: Vec::new(),
         }),
         stream_proof: StreamProofStatus {
             automation: false,

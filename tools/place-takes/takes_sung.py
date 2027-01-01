@@ -142,7 +142,8 @@ def with_quiet(ends, takes, at, loudness):
         since, until = ended.ran
         # A file made later is another run's: the log then tells of the wrong one.
         ours = take.made is not None and take.made * 1000 < since
-        if vocal is not None and ours:
+        # After a change the track's loudness is another microphone's (#374).
+        if vocal is not None and ours and not ended.moved:
             loudest = loudness.loudest(f"live_set tracks {vocal}", since, until)
         if loudest is None:
             told[key] = ended._replace(unheard=True)
