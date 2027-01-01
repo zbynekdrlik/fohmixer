@@ -148,6 +148,7 @@ def expression(text: str, values: dict[int, float]) -> int:
     names = {
         "int": int,
         "min": min,
+        "max": max,
         "i": lambda n: int(values.get(n, 0)),
         "f": lambda n: float(values.get(n, 0)),
     }
@@ -197,12 +198,12 @@ class Ring(unittest.TestCase):
         for before in (0, 1, 511, 1_500):
             with self.subTest(before=before):
                 memory = Memory()
-                memory.count = 192_000 * 80 - before
-                memory.play(64)
+                memory.count = 192_000 * 80 - before - 5_000
+                memory.play(5_064)
                 memory.start()
                 memory.run(1)
                 self.whole(memory)
-                self.assertLess(memory.sent[0], 3_000)
+                self.assertLess(memory.sent[0], 5_064 + 3_000)
 
     def test_an_audio_engine_that_starts_again_brings_no_old_sound(self) -> None:
         for seconds in (1.05, 2.5, 7.77):

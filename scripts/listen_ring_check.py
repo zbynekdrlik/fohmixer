@@ -123,7 +123,7 @@ def ring_boxes(frame: int, most: int) -> dict[str, str]:
         "obj-ring-out": f"jit.buffer~ {NAME} @vizmode 0",
         "obj-ring-start": "t b",
         "obj-ring-begin": "snapshot~ 0",
-        "obj-ring-now": f"expr (int($f1) - {LATE - 1} + {turn}) % {turn} / {frame} * {frame}",
+        "obj-ring-now": f"expr max((int($f1) - {LATE - 1}) / {frame}\\, 1) * {frame}",
     }
 
 

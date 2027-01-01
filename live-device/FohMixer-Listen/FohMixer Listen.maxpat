@@ -432,7 +432,7 @@
 				"box": {
 					"id": "obj-ring-now",
 					"maxclass": "newobj",
-					"text": "expr (int($f1) - 511 + 15360000) % 15360000 / 960 * 960",
+					"text": "expr max((int($f1) - 511) / 960\\, 1) * 960",
 					"numinlets": 1,
 					"numoutlets": 1,
 					"outlettype": [
