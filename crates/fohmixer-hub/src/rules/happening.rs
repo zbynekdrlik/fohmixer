@@ -37,6 +37,11 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// Whether the band sounds at `now`, or did within a pause's length.
+    pub fn plays(&self, now: u64) -> bool {
+        self.played.is_some_and(|at| now - at < PAUSE_MS)
+    }
+
     /// The state at `now`: whether a speaking microphone sounds (`speech`)
     /// and whether the band does (`music`).
     pub fn step(&mut self, speech: bool, music: bool, now: u64) -> HappeningKind {
@@ -50,7 +55,7 @@ impl Rule {
         if music {
             self.played = Some(now);
         }
-        let plays = within(self.played, PAUSE_MS);
+        let plays = self.plays(now);
         let speaks = if self.kind == HappeningKind::Speech {
             within(self.spoke, if music { OVER_BAND_MS } else { PAUSE_MS })
         } else {

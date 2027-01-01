@@ -1868,14 +1868,33 @@ test.describe("The Pro-Q 4 screen on a slow link", () => {
       expect([phases[0], phases[phases.length - 1]], JSON.stringify(tap)).toEqual(["down", "up"]);
       expect(phases.slice(1, -1).every((p) => p === "update"), JSON.stringify(tap)).toBe(true);
       // The picture's latency, from the page's eq_lat records: every input a
-      // picture was the first to show, from its send to the draw.
-      const lat = await until(
-        async () => pageEvents(await hubEvents()).filter((e: any) => e.ev === "eq_lat" && e.t >= since && e.dec < HELD_DECODE),
-        (all) => all.flatMap((e: any) => e.ms).length >= 5,
-        "the latency samples",
-        20_000,
-      );
-      const ms = lat.flatMap((e: any) => e.ms).sort((a: number, b: number) => a - b);
+      // picture was the first to show, from its send to the draw. A second
+      // the runner held takes its samples along (PR run 53068968861: all but
+      // two of the drag's, its decode 380 ms), so the finger then drags once
+      // more.
+      let samples: number[] = [];
+      for (let drags = 1; samples.length < 5 && drags <= 3; drags++) {
+        if (drags > 1) {
+          await page.mouse.move(from.x, from.y);
+          await page.mouse.down();
+          for (let i = 1; i <= 3 * DRAG_STEPS; i++) {
+            await page.mouse.move(from.x + 3 * i, from.y);
+            await frames(page, 2);
+          }
+          await page.mouse.up();
+          await caughtUp(screen);
+        }
+        const done = Date.now();
+        const lat = await until(
+          async () => pageEvents(await hubEvents()).filter((e: any) => e.ev === "eq_lat" && e.t >= since),
+          (all) => all.some((e: any) => e.t > done),
+          "the drag's last second in the recorder",
+          20_000,
+        );
+        samples = lat.filter((e: any) => e.dec < HELD_DECODE).flatMap((e: any) => e.ms);
+      }
+      expect(samples.length, "latency samples").toBeGreaterThanOrEqual(5);
+      const ms = samples.sort((a: number, b: number) => a - b);
       const median = ms[Math.floor(ms.length / 2)];
       const p95 = ms[Math.min(ms.length - 1, Math.floor(ms.length * 0.95))];
       console.log(`eq latency on a ${DOWN_RATE} B/s downlink: n=${ms.length} median=${median} ms p95=${p95} ms`);

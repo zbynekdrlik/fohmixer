@@ -104,8 +104,23 @@ test.describe("The key LOCK", () => {
       await dispatchPointer(lockKey(page), HOLD);
       await expect(who(page)).toHaveText(/^dasio · to /);
 
+      // In an event no program may work there either: lit, but not as a hold.
       await harness("/lock", { event: [NOW, NOW + 7200], down: false });
-      await expect(who(page)).toHaveText(`event · to ${await clock(page, NOW + 7200)}`, TOLD);
+      const event = `event · to ${await clock(page, NOW + 7200)}`;
+      await expect(who(page)).toHaveText(event, TOLD);
+      const key = lockKey(page);
+      await expect(key).toHaveAttribute("data-state", "event");
+      await expect(key).toHaveCSS("border-top-color", LIT);
+      expect(await clipped(key)).toEqual([]);
+      const fill = () => key.evaluate((el) => getComputedStyle(el).backgroundColor);
+      const inEvent = await fill();
+      await dispatchPointer(key, HOLD);
+      await expect(key).toHaveAttribute("data-state", "mine");
+      expect(await lockStates()).toEqual(["person", "person"]);
+      await expect.poll(fill).not.toBe(inEvent);
+      await dispatchPointer(key, HOLD);
+      await expect(who(page)).toHaveText(event);
+      await expect(key).toHaveAttribute("data-state", "event");
     });
 
     test("without an answer it says so and takes no hold", async ({ page }) => {

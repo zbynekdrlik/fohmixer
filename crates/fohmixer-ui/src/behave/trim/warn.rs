@@ -123,12 +123,16 @@ pub fn words(line: &str) -> Vec<(bool, String)> {
         .collect()
 }
 
-/// Where the suggestion comes from: `from the last 3 services`.
+/// Where the suggestion comes from: `from the last 3 services`, and `with
+/// this mic` where one between them had another.
 pub fn source_text(suggested: Option<Suggested>) -> String {
-    match suggested {
-        None => "no service yet".to_string(),
-        Some(s) if !s.turn => "the level fits".to_string(),
-        Some(s) if s.services == 1 => "from the last service".to_string(),
-        Some(s) => format!("from the last {} services", s.services),
+    let Some(s) = suggested else {
+        return "none for this mic yet".to_string();
+    };
+    let with = if s.skipped { " with this mic" } else { "" };
+    match s.services {
+        _ if !s.turn => "the level fits".to_string(),
+        1 => format!("from the last service{with}"),
+        n => format!("from the last {n} services{with}"),
     }
 }

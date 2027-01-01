@@ -54,6 +54,27 @@ fn the_configured_sets_are_read_in_their_order() {
 }
 
 #[test]
+fn an_event_that_runs_past_its_plan_is_still_an_event() {
+    // dcontroller's answer of 1.1.2027, 00:00 to 00:05: the service ran on
+    // after its planned end, so its holder has no beginning and no end.
+    let mut over = told();
+    over["locks"][2]["state"] = json!("event");
+    over["locks"][2]["holder"] =
+        json!({"who": "service", "reason": "event", "since": null, "until": null});
+    let view = view_of(&ids(), &reply(200, over)).unwrap();
+    assert_eq!(
+        view.sets[0],
+        SetLock {
+            id: "band-live".into(),
+            state: LockState::Event,
+            who: Some("service".into()),
+            since: None,
+            until: None,
+        }
+    );
+}
+
+#[test]
 fn what_does_not_read_is_never_free() {
     let changed = |at: &str, to: Value| {
         let mut told = told();

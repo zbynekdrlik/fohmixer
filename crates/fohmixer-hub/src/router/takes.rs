@@ -4,10 +4,11 @@
 //! - The tracks are found by name in the marker keeper's track list, at
 //!   every change of it. The rule's own subscriber [`TAKES_CLIENT`] (in the
 //!   `Status` `own` lists) follows `live_set` `record_mode`,
-//!   `current_song_time` and `tempo`, the switch track's `mute` and each
-//!   helper track's `arm`; a failed one is made afresh with the
-//!   connect-time retries. The transport is the rules' own (`on_transport`),
-//!   the songs are the song map's ([`Router::takes_songs`]).
+//!   `current_song_time` and `tempo`, the switch track's `mute`, each
+//!   helper track's `arm` and input and each vocal track's input and
+//!   `mute`; a failed one is made afresh with the connect-time retries. The
+//!   transport is the rules' own (`on_transport`), the songs are the song
+//!   map's ([`Router::takes_songs`]).
 //! - What the rule asks for ([`Act`]) goes to Live as calls queued at once,
 //!   so a stop never passes the fire before it; an answer comes back as a
 //!   [`TakesMsg`]. The slots are fired and the tracks stopped with no
@@ -36,15 +37,15 @@ use crate::config::TakesCfg;
 use crate::eq::walk::{answered, get, refused};
 use crate::live::client::LiveHandle;
 use crate::live::subs::{Cached, ClientId};
-use crate::rules::takes::{Act, Checked, Shot, Takes, WATCH_MS, find_track, same_input, songs_of};
+use crate::rules::takes::{Act, Checked, Shot, Takes, WATCH_MS, find_track, songs_of};
 
 #[path = "takes/wire.rs"]
 mod wire;
 
 pub(super) use wire::unquantized;
 use wire::{
-    arm_answers, arm_commands, empty_of, fire_answers, fire_commands, input_of, look_answers,
-    look_commands, pair_reads, slot_target, stop_command, track_target,
+    INPUT, arm_answers, arm_commands, empty_of, fire_answers, fire_commands, input_of,
+    look_answers, look_commands, pair_reads, slot_target, stop_command, track_target,
 };
 
 /// The rule's own subscriber.
@@ -61,6 +62,10 @@ enum Part {
     Tempo,
     Switch,
     Arm(usize),
+    /// A pair's vocal track: a box of its input, its mute.
+    Input(usize, &'static str),
+    HelperInput(usize, &'static str),
+    Mute(usize),
 }
 
 /// The takes' own messages: a wait that ended, or Live's answer.
@@ -136,20 +141,15 @@ async fn read_pair(live: &LiveHandle, pair: Pair) -> Result<Checked, String> {
     let (Some(helper), vocal, slots) = pair else {
         // Its missing track is the rule's to say.
         return Ok(Checked {
-            input: Ok(()),
+            mic: Err("no such track".to_string()),
+            vocal: Err("no such track".to_string()),
             playing: None,
             empty: None,
         });
     };
     let reads = pair_reads(helper, *vocal.as_ref().unwrap_or(&helper), slots);
     let first = call(live, reads).await?;
-    let input = vocal.and_then(|_| {
-        same_input(
-            input_of(first.get(..2).unwrap_or_default())?,
-            input_of(first.get(2..4).unwrap_or_default())
-                .map_err(|why| format!("the vocal track: {why}"))?,
-        )
-    });
+    let of = |reads: std::ops::Range<usize>| input_of(first.get(reads).unwrap_or_default());
     let mut empty = None;
     if slots {
         let list = first
@@ -167,7 +167,8 @@ async fn read_pair(live: &LiveHandle, pair: Pair) -> Result<Checked, String> {
         empty = Some(empty_of(&answers));
     }
     Ok(Checked {
-        input,
+        mic: of(0..2),
+        vocal: vocal.and_then(|_| of(2..4).map_err(|why| format!("the vocal track: {why}"))),
         playing: first.get(4).and_then(answered).and_then(Value::as_i64),
         empty,
     })
@@ -259,7 +260,16 @@ impl TakesIo {
         }
         for (i, track) in self.helpers.iter().enumerate() {
             if let Some(track) = track {
+                let boxes = INPUT.map(|of| (track_target(*track), of, Part::HelperInput(i, of)));
+                wanted.extend(boxes);
                 wanted.push((track_target(*track), "arm", Part::Arm(i)));
+            }
+        }
+        for (i, track) in self.vocals.iter().enumerate() {
+            if let Ok(track) = track {
+                let boxes = INPUT.map(|of| (track_target(*track), of, Part::Input(i, of)));
+                wanted.extend(boxes);
+                wanted.push((track_target(*track), "mute", Part::Mute(i)));
             }
         }
         wanted
@@ -315,6 +325,14 @@ impl Router {
     pub(super) fn takes_status(&self) -> Option<TakesStatus> {
         let io = self.takes.as_ref()?;
         Some(io.rule.status(&io.cfg.instance))
+    }
+
+    /// Whether the takes of `instance` are switched on, and their switch
+    /// track; none while that is not known.
+    pub(super) fn takes_switch(&self, instance: &str) -> Option<(bool, String)> {
+        let io = self.takes.as_ref()?;
+        let on = io.rule.switched().filter(|_| io.cfg.instance == instance)?;
+        Some((on, track_target(io.switch?)))
     }
 
     /// What the takes do, for the recording watch of `instance`; none
@@ -491,13 +509,15 @@ impl Router {
         }
     }
 
-    /// The deliveries of one flush.
+    /// The deliveries of one flush, the playhead's place last: a change of
+    /// an input holds Live for seconds (#374), so the flush that tells it
+    /// can also hold the next song's first place, in any order.
     pub(super) fn takes_delivery(&mut self, items: Vec<ValueItem>) {
-        for item in items {
-            let part = self
-                .takes
-                .as_ref()
-                .and_then(|io| io.subs.get(&item.sub).copied());
+        let subs = self.takes.as_ref().map(|io| &io.subs);
+        let part_of = |item: &ValueItem| subs.and_then(|subs| subs.get(&item.sub).copied());
+        let mut parts: Vec<_> = items.into_iter().map(|i| (part_of(&i), i)).collect();
+        parts.sort_by_key(|(part, _)| *part == Some(Part::Time));
+        for (part, item) in parts {
             let (Some(part), Some(heard)) = (part, transport_heard(item.value, item.error)) else {
                 continue;
             };
@@ -531,6 +551,11 @@ impl Router {
             }
             Part::Switch => io.rule.set_switch(flag()),
             Part::Arm(helper) => io.rule.set_arm(helper, flag()),
+            Part::Input(pair, _) | Part::HelperInput(pair, _) => io.rule.input_changed(pair),
+            Part::Mute(pair) => {
+                io.rule.vocal_mute(pair, &flag());
+                Vec::new()
+            }
         };
         self.takes_do(acts);
     }

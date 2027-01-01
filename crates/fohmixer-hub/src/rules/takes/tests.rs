@@ -7,9 +7,17 @@ pub(super) fn slots(slots: &[u32]) -> BTreeSet<u32> {
     slots.iter().copied().collect()
 }
 
+pub(super) fn mic(channel: &str) -> Mic {
+    Mic {
+        from: "Ext. In".into(),
+        channel: channel.into(),
+    }
+}
+
 pub(super) fn read(playing: i64, empty: Option<&[u32]>) -> Checked {
     Checked {
-        input: Ok(()),
+        mic: Ok(mic("3")),
+        vocal: Ok(mic("3")),
         playing: Some(playing),
         empty: empty.map(slots),
     }
@@ -276,10 +284,11 @@ fn a_track_that_cannot_record_is_refused_aloud_and_the_other_records() {
         (
             |t| {
                 let mut other = read(-2, None);
-                other.input = Err("its input differs".into());
+                other.mic = Err("its input did not read: gone".into());
+                other.vocal = Ok(mic("4"));
                 drop(t.checked(Ok(vec![other, read(-2, None)])));
             },
-            "its input differs",
+            "its input did not read: gone",
         ),
     ];
     for (spoil, want) in cases {

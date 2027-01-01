@@ -997,6 +997,7 @@ fn api_bodies_round_trip() {
                     unsaved: None,
                 }],
                 changed: Some(1_790_000_100_000),
+                input: Some("6".into()),
             }],
         },
         sectors: SectorsStatus {
@@ -1116,6 +1117,10 @@ fn api_bodies_round_trip() {
             free_bytes: Some(200_000_000_000),
             error: None,
         }),
+        silent_start: Some(SilentStartStatus {
+            instance: "band".into(),
+            waits: Some("plays".into()),
+        }),
         follow: Some(FollowStatus {
             url: "https://desk.example.org/last".into(),
             scene: Some("stream mix smixer".into()),
@@ -1153,6 +1158,7 @@ fn api_bodies_round_trip() {
                 recording: true,
                 problem: None,
             }],
+            spare: Vec::new(),
         }),
         stream_proof: StreamProofStatus {
             automation: false,
@@ -1193,6 +1199,19 @@ fn api_bodies_round_trip() {
     assert_eq!(
         serde_json::from_value::<HubStatus>(no_login).unwrap().login,
         LoginStatus::default()
+    );
+    // #373: the silent start that is owed, none for an older hub.
+    assert_eq!(
+        json["silent_start"],
+        json!({"instance": "band", "waits": "plays"})
+    );
+    let mut none_owed = json.clone();
+    none_owed.as_object_mut().unwrap().remove("silent_start");
+    assert_eq!(
+        serde_json::from_value::<HubStatus>(none_owed)
+            .unwrap()
+            .silent_start,
+        None
     );
     // #220: claps, the defaults for an older hub.
     assert_eq!(json["claps"]["state"], "clip");
@@ -2384,6 +2403,7 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         happening: None,
         lock: None,
         follow: None,
+        silent_start: None,
         stream_proof: StreamProofStatus::default(),
         login: LoginStatus::default(),
     };

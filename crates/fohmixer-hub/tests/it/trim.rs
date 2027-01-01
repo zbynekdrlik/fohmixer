@@ -217,6 +217,7 @@ fn line(instance: &str, day: &str) -> String {
         level: Some(-293),
         off: Some(4),
         trim: Some(-40),
+        input: None,
         parts: Vec::new(),
     });
     serde_json::to_string(&line).unwrap() + "\n"

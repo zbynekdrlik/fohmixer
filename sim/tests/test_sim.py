@@ -68,10 +68,23 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(type(stream.input_routing_type).__name__, "RoutingType")
         self.assertEqual(by_name["Room"].input_routing_type.display_name, "Ext. In")
         self.assertEqual(by_name["Talk grp"].input_routing_type.display_name, "No Input")
-        with self.assertRaises(AttributeError):
+        with self.assertRaises(TypeError):
             stream.input_routing_type = None
 
-    def test_the_routing_is_read_only_here(self):
+    def test_a_track_takes_another_tracks_input_and_tells_it(self):
+        by_name = {t.name: t for t in self.song.tracks}
+        stream, room = by_name["OM STREAM"], by_name["Room"]
+        told = []
+        stream.add_input_routing_type_listener(lambda: told.append("type"))
+        stream.add_input_routing_channel_listener(lambda: told.append("channel"))
+        stream.input_routing_type = room.input_routing_type
+        stream.input_routing_channel = room.input_routing_channel
+        self.assertEqual(stream.input_routing_type.display_name, "Ext. In")
+        self.assertEqual(told, ["type", "channel"])
+        with self.assertRaises(TypeError):
+            stream.input_routing_channel = room.input_routing_type
+
+    def test_the_output_routing_is_read_only_here(self):
         track = self.song.tracks[0]
         with self.assertRaises(AttributeError):
             track.output_routing_type = None

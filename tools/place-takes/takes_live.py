@@ -104,25 +104,25 @@ class Script:
     def tracks(self):
         return self._do(_get(SONG, "tracks"))
 
-    def takes(self, helper):
-        """The clips in the slots of the track ``helper``."""
+    def takes(self, helper, name):
+        """The clips in the slots of the track ``helper``, called ``name``."""
         slots = self._do(_get(_target(helper), "clip_slots"))
         filled = self._values([_get(_target(slot), "has_clip") for slot in slots])
         found = [(i, _target(slot)) for i, slot in enumerate(slots) if filled[i]]
         clips = self._values([_get(slot, "clip") for _, slot in found])
         return [
-            self.take(i, slot, _target(clip))
+            self.take(name, i, slot, _target(clip))
             for (i, slot), clip in zip(found, clips, strict=True)
             if clip is not None
         ]
 
-    def take(self, index, slot, clip):
+    def take(self, helper, index, slot, clip):
         """The take ``clip`` in the slot, read now."""
         name, audio, recording = self._values(
             [_get(clip, prop) for prop in ("name", "is_audio_clip", "is_recording")]
         )
         if not audio:
-            return Take(index, slot, clip, name, False, recording)
+            return Take(helper, index, slot, clip, name, False, recording)
         props = ("warping", "looping", "start_marker", "end_marker", "loop_end", "file_path")
         warping, looping, start, marker, end, file = self._values(
             [_get(clip, prop) for prop in props]
@@ -131,6 +131,7 @@ class Script:
         # with one it is the loop's, and the marker says how much is recorded.
         end = marker if looping else end
         return Take(
+            helper,
             index,
             slot,
             clip,
@@ -142,7 +143,7 @@ class Script:
             start,
             end,
             file,
-            _made(file),
+            file_made(file),
         )
 
     def laid(self, vocal):
@@ -157,7 +158,7 @@ class Script:
             # A MIDI clip has no file.
             path = file["data"] if file.get("ok") else None
             places = _value(name), _value(start), _value(end)
-            laid.append(Laid(clip["$ref"], *places, path, _made(path)))
+            laid.append(Laid(clip["$ref"], *places, path, file_made(path)))
         return sorted(laid, key=lambda clip: clip.start)
 
     # --- writes ---
@@ -189,13 +190,17 @@ class Script:
         return self._do(_get(take.slot_ref, "has_clip")) is False
 
 
-def _made(path):
-    """When the file ``path`` was made; None without a file. A recording does
-    not move the time of its file, neither while it runs nor at its end."""
+def file_made(path):
+    """When the file ``path`` was made; None without a file: the earlier of
+    its two times. A recording's last write stands at its beginning or at its
+    end, as Windows wrote it (both were seen); a copy is made later than it
+    was written. Before Python 3.12 Windows tells the making as `st_ctime`."""
     try:
-        return os.stat(path).st_mtime if path else None
+        stat = os.stat(path) if path else None
     except OSError:
         return None
+    old = "st_ctime" if os.name == "nt" else "st_mtime"
+    return stat and min(stat.st_mtime, getattr(stat, "st_birthtime", getattr(stat, old)))
 
 
 def _value(slot):

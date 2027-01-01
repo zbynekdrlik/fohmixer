@@ -9,7 +9,7 @@ use super::super::lufs::mute_of;
 use super::super::markers::TRACKS;
 use super::SONG;
 use crate::eq::walk::{answered, get, refused};
-use crate::rules::takes::{SPREAD_MAX, Seen, Shot};
+use crate::rules::takes::{Mic, SPREAD_MAX, Seen, Shot};
 
 /// The LOM path of track `index`, and of a slot on it.
 pub(super) fn track_target(index: u32) -> String {
@@ -151,20 +151,23 @@ pub(super) fn look_answers(slots: &[Value]) -> (Option<bool>, Option<bool>, Vec<
     (flag(slots.first()), flag(slots.get(1)), seen)
 }
 
+/// The two boxes of a track's input.
+pub(super) const INPUT: [&str; 2] = ["input_routing_type", "input_routing_channel"];
+
 /// The reads of a track's input: its type's and its channel's name.
 pub(super) fn input_reads(track: u32) -> [Value; 2] {
     let track = track_target(track);
-    ["input_routing_type", "input_routing_channel"]
-        .map(|box_| get(&format!("{track} {box_}"), "display_name"))
+    INPUT.map(|box_| get(&format!("{track} {box_}"), "display_name"))
 }
 
 /// A track's input by its two reads.
-pub(super) fn input_of(slots: &[Value]) -> Result<(&str, &str), String> {
+pub(super) fn input_of(slots: &[Value]) -> Result<Mic, String> {
     let text = |i: usize| {
         slots
             .get(i)
             .and_then(answered)
             .and_then(Value::as_str)
+            .map(str::to_string)
             .ok_or_else(|| {
                 format!(
                     "its input did not read: {}",
@@ -172,7 +175,10 @@ pub(super) fn input_of(slots: &[Value]) -> Result<(&str, &str), String> {
                 )
             })
     };
-    Ok((text(0)?, text(1)?))
+    Ok(Mic {
+        from: text(0)?,
+        channel: text(1)?,
+    })
 }
 
 /// A check's first call of one pair: the helper's input, the vocal's, the

@@ -222,6 +222,7 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
             lock: None,
             voice: None,
             follow: None,
+            silent_start: None,
             // Whether a token is set, never a value: the MBC sees it too.
             stream_proof: status.stream_proof,
             login: Default::default(),

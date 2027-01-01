@@ -162,6 +162,9 @@ pub enum LiveEvent {
     /// (#319); just before [`LiveEvent::Disconnected`]. A connection that
     /// only dropped has none.
     SetClosed,
+    /// The script owes a silent start (#373), or owes none any more; told at
+    /// each change, none owed at a connect.
+    StartOwed(bool),
     /// Another mixer from now on (#314): smixer, or Live (`port`: a local
     /// instance's, 0 for a linked one). Told before the next connection.
     Smixer {
@@ -695,6 +698,8 @@ struct Health {
     connected: bool,
     /// The link said which mixer it leads to (#314).
     told: bool,
+    /// The script owes a silent start (#373).
+    start_owed: bool,
     busy: bool,
     age_ms: f64,
     last_heartbeat: Instant,
@@ -755,6 +760,7 @@ impl Session<'_> {
         let mut health = Health {
             connected: false,
             told: false,
+            start_owed: false,
             busy: false,
             age_ms: 0.0,
             last_heartbeat: Instant::now(),
@@ -877,6 +883,7 @@ impl Session<'_> {
                 main_tick_age_ms,
                 gap_ms,
                 sent_ms,
+                start_owed,
             } => {
                 // A heartbeat can come before the connect from a script
                 // older than the main-tick transport: it listed a new
@@ -894,6 +901,10 @@ impl Session<'_> {
                 lock(self.snapshot).main_tick_age_ms = Some(main_tick_age_ms);
                 if health.connected {
                     self.check_busy(health, late.as_deref());
+                    if start_owed != health.start_owed {
+                        health.start_owed = start_owed;
+                        self.emit(LiveEvent::StartOwed(start_owed));
+                    }
                 }
             }
             Frame::Result { uuid, data } => match pending.remove(&uuid) {

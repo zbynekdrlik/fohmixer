@@ -16,6 +16,7 @@ pub(super) fn mic_line(day: &str, label: &str, level: i16) -> MicLine {
         level: Some(level),
         off: Some(4),
         trim: Some(-40),
+        input: None,
         parts: Vec::new(),
     }
 }

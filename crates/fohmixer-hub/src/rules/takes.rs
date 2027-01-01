@@ -1,7 +1,7 @@
 //! The vocal takes in Session slots (#299; the design comment on #299 of
 //! 2026-12-22): the pure rule. The glue is `router/takes.rs`.
 //!
-//! While Live plays a song, each helper track (the vocal track's input,
+//! While Live plays a song, each helper track (a vocal track's input,
 //! monitoring off, sends only) records into an empty Session slot, so no
 //! take is written into the arrangement (dasio#22: such a take costs missed
 //! audio blocks at the next start). A script places the takes afterwards.
@@ -38,6 +38,9 @@
 //!   rule makes each one's arm the switch's when the switch changes and when
 //!   its arm is first heard ([`Takes::arms`]), a take that runs first ends. A
 //!   change by hand after that stays, and is said.
+//! - **A take belongs to a microphone** (#374): a singer is recorded by the
+//!   helper track that has the vocal track's input, its own or another's
+//!   (`takes/singer.rs`); the inputs are only read.
 //!
 //! The rule arms, fires, stops and names; it creates and deletes nothing.
 
@@ -46,6 +49,8 @@ use std::collections::BTreeSet;
 use fohmixer_proto::takes::{TakeTrack, TakesPhase, TakesStatus};
 use serde_json::{Value, json};
 
+#[path = "takes/singer.rs"]
+mod singer;
 #[path = "takes/song.rs"]
 mod song;
 #[path = "takes/take.rs"]
@@ -59,8 +64,9 @@ pub use song::{
     BACK_BEATS, FASTEST, JUMP_BEATS, LATE, LEAD_BEATS, OFF_BEATS, Song, jumped, song_at, songs_of,
 };
 pub use take::{DRIFTS, MEASURES, SPREAD_MAX, Seen, cause_of, spread};
-pub use track::{Checked, Shot, find_track, same_input};
+pub use track::{Checked, Mic, Shot, find_track};
 
+use singer::Singer;
 use song::Line;
 use take::measure;
 use track::{Helper, Ready};
@@ -119,6 +125,19 @@ fn warn(fields: Value) -> Act {
     Act::Log { fields, warn: true }
 }
 
+/// A take's record with the vocal tracks it is of, where these are not its
+/// helper's own alone, and whether a microphone changed in it (#374): the
+/// placing tool reads both.
+fn with_singers(mut record: Value, sung: Option<Vec<String>>, moved: bool) -> Value {
+    if let Some(sung) = sung {
+        record["singers"] = json!(sung);
+    }
+    if moved {
+        record["moved"] = json!(true);
+    }
+    record
+}
+
 /// One song's takes.
 #[derive(Debug, Clone, PartialEq)]
 struct Run {
@@ -133,6 +152,9 @@ struct Run {
     /// It may have jumped by less than a jump's size: only a look at this
     /// place or later that finds a take on its line proves it did not.
     doubt: Option<f64>,
+    /// Who is recorded, and why each other pair's singer is not.
+    singers: Vec<Singer>,
+    missed: Vec<Option<String>>,
 }
 
 /// The rule.
@@ -179,7 +201,9 @@ impl Takes {
                     owed: true,
                     asked: None,
                     fails: 0,
-                    input: None,
+                    mic: None,
+                    vocal_mic: None,
+                    muted: false,
                     empty: None,
                     due: true,
                     take: None,
@@ -239,7 +263,8 @@ impl Takes {
             self.epoch += 1;
             if helper.track.is_err() {
                 // New to the list: nothing known of it holds.
-                helper.input = None;
+                helper.mic = None;
+                helper.vocal_mic = None;
                 helper.empty = None;
                 helper.due = true;
             }
@@ -272,6 +297,12 @@ impl Takes {
         let mut acts = self.arms();
         acts.extend(self.judge());
         acts
+    }
+
+    /// Whether the takes are switched on, where that is known.
+    pub fn switched(&self) -> Option<bool> {
+        let muted = self.switch.as_ref()?.as_ref().ok()?;
+        Some(!muted)
     }
 
     /// Whether the takes are switched on.
@@ -518,7 +549,8 @@ impl Takes {
             .as_ref()
             .ok_or("the song map is not read yet".to_string())?;
         let song = song_at(songs, pos).ok_or("no song at the playhead".to_string())?;
-        let ready: Vec<Ready> = self.helpers.iter().map(|h| h.ready(true)).collect();
+        let pairs = 0..self.helpers.len();
+        let ready: Vec<Ready> = pairs.map(|pair| self.ready(pair, true)).collect();
         if ready.contains(&Ready::Unknown) {
             return Err("the helper tracks are not read yet".into());
         }
@@ -528,13 +560,20 @@ impl Takes {
         Ok(song.clone())
     }
 
-    /// Every helper track's problem in words.
+    /// Every pair's problem in words.
     fn words(&self) -> String {
         let on = self.on();
         let words: Vec<String> = self
             .helpers
             .iter()
-            .filter_map(|h| Some(format!("{}: {}", h.name, h.problem(on)?)))
+            .enumerate()
+            .filter_map(|(pair, _)| {
+                Some(format!(
+                    "{}: {}",
+                    self.blamed(pair),
+                    self.problem(pair, on)?
+                ))
+            })
             .collect();
         words.join("; ")
     }
@@ -590,10 +629,13 @@ impl Takes {
     /// next empty slot fired; the takes that ran are closed (the fire ends
     /// them; a track that gets none is stopped).
     fn fire(&mut self, song: Song, pos: f64, why: &str) -> Vec<Act> {
-        let problems: Vec<Option<String>> = self.helpers.iter().map(|h| h.problem(true)).collect();
+        let pairs = 0..self.helpers.len();
+        let missed: Vec<Option<String>> = pairs.map(|pair| self.problem(pair, true)).collect();
+        let singers = self.singers();
+        let records = |helper: usize| singers.iter().any(|s| s.helper == helper);
         let mut stops = Vec::new();
-        for (helper, problem) in self.helpers.iter_mut().zip(&problems) {
-            if problem.is_some()
+        for (i, helper) in self.helpers.iter_mut().enumerate() {
+            if !records(i)
                 && helper.take.is_some()
                 && let Ok(track) = helper.track
             {
@@ -603,15 +645,14 @@ impl Takes {
         }
         let closed = self.close(why);
         let mut shots = Vec::new();
-        for (i, (helper, problem)) in self.helpers.iter_mut().zip(&problems).enumerate() {
-            helper.lost.clone_from(problem);
-            if problem.is_none() {
+        for (i, helper) in self.helpers.iter_mut().enumerate() {
+            if records(i) {
                 shots.extend(helper.shot(i, 0));
             }
         }
         self.runs += 1;
         let run = self.runs;
-        let refused = self.words_of(&problems);
+        let refused = self.words_of(&missed);
         let mut acts = vec![Act::Fire {
             run,
             shots: shots.clone(),
@@ -622,7 +663,8 @@ impl Takes {
         }
         acts.extend(closed);
         let fields = json!({"step": "fire", "run": run, "song": song.name, "pos": pos,
-            "song_start": song.start, "slots": self.slots_of(&shots), "refused": refused});
+            "song_start": song.start, "slots": self.slots_of(&shots), "refused": refused,
+            "spare": self.spare()});
         acts.push(Act::Log {
             fields,
             warn: !refused.is_empty(),
@@ -636,15 +678,17 @@ impl Takes {
             jump: None,
             line: Line::default(),
             doubt: None,
+            singers,
+            missed,
         });
         acts
     }
 
     fn words_of(&self, problems: &[Option<String>]) -> Vec<Value> {
-        self.helpers
-            .iter()
+        (0..)
             .zip(problems)
-            .filter_map(|(h, why)| why.as_ref().map(|why| json!({"track": h.name, "why": why})))
+            .filter_map(|(pair, why)| Some((self.blamed(pair), why.as_ref()?)))
+            .map(|(track, why)| json!({"track": track, "why": why}))
             .collect()
     }
 
@@ -687,18 +731,20 @@ impl Takes {
             return Vec::new();
         };
         let (song, jump, doubt) = (run.song.name.clone(), run.jump, run.doubt.is_some());
+        let sung: Vec<_> = (0..self.helpers.len())
+            .map(|i| (self.sung_on(i), run.moved_on(i)))
+            .collect();
         let mut acts = Vec::new();
         let mut takes = Vec::new();
-        for helper in &mut self.helpers {
+        for (helper, (sung, moved)) in self.helpers.iter_mut().zip(sung) {
             let Some(mut take) = helper.take.take() else {
                 continue;
             };
             let renamed = take.over(doubt);
             let name = take.name(&song);
-            takes.push(
-                json!({"track": helper.name, "slot": take.slot, "name": name,
-                "beats": take.beats, "recorded": take.recording, "sure": take.sure()}),
-            );
+            let fields = json!({"track": helper.name, "slot": take.slot, "name": name,
+                "beats": take.beats, "recorded": take.recording, "sure": take.sure()});
+            takes.push(with_singers(fields, sung, moved));
             if let (true, Ok(track)) = (renamed, &helper.track) {
                 acts.push(Act::Name {
                     track: *track,
@@ -861,6 +907,8 @@ impl Takes {
         let mut proof = None;
         if epoch == self.epoch && played == Some(true) {
             for (shot, seen) in shots.iter().zip(seen) {
+                let sung = self.sung_on(shot.helper);
+                let moved = self.run.as_ref().is_some_and(|r| r.moved_on(shot.helper));
                 let helper = &mut self.helpers[shot.helper];
                 let Some(take) = helper.take.as_mut().filter(|t| t.slot == shot.slot) else {
                     continue;
@@ -892,13 +940,15 @@ impl Takes {
                     }
                 };
                 let renamed = take.over(doubt);
-                acts.push(warn(
+                acts.push(warn(with_singers(
                     json!({"step": "early_end", "run": run, "track": helper.name,
                     "slot": shot.slot, "song": song.name, "why": lost, "beats": take.beats,
                     "jump": jump, "sure": take.sure(),
                     "at": seen.time.or(self.heard.map(|h| h.0)),
                     "back_to_arranger": back_to_arranger, "plays": seen.playing}),
-                ));
+                    sung,
+                    moved,
+                )));
                 // An empty slot has no clip to name.
                 if renamed && seen.recording.is_some() {
                     acts.push(Act::Name {
@@ -945,13 +995,17 @@ impl Takes {
             Ok(read) => read,
             Err(why) => {
                 for helper in &mut self.helpers {
-                    helper.input = Some(Err(format!("not read: {why}")));
+                    helper.mic = Some(Err(format!("not read: {why}")));
+                    helper.vocal_mic = helper.mic.clone();
                 }
                 let mut acts = vec![warn(json!({"step": "checked", "error": why}))];
                 acts.extend(self.judge());
                 return acts;
             }
         };
+        if let Some(run) = &mut self.run {
+            run.inputs_read(&read);
+        }
         let mut stops = Vec::new();
         let mut kept = Vec::new();
         // Clips on a helper track that no take of this run explains: one the
@@ -959,7 +1013,8 @@ impl Takes {
         // next start, or record on without an end.
         let mut left = Vec::new();
         for (helper, read) in self.helpers.iter_mut().zip(read) {
-            helper.input = Some(read.input);
+            helper.mic = Some(read.mic);
+            helper.vocal_mic = Some(read.vocal);
             if let Some(empty) = read.empty {
                 let ours = helper.take.as_ref().map(|take| take.slot);
                 helper.empty = Some(empty.into_iter().filter(|s| Some(*s) != ours).collect());
@@ -1023,21 +1078,31 @@ impl Takes {
             },
             song: self.run.as_ref().map(|run| run.song.name.clone()),
             why: self.told.clone(),
-            tracks: self
-                .helpers
-                .iter()
-                .map(|h| TakeTrack {
-                    helper: h.name.clone(),
-                    vocal: h.vocal.clone(),
-                    slot: h.take.as_ref().map(|t| t.slot),
-                    recording: h.take.as_ref().is_some_and(|t| t.recording),
-                    problem: match (&h.take, &self.run) {
-                        (Some(_), _) => None,
-                        (None, Some(_)) => h.lost.clone(),
-                        (None, None) => h.problem(self.on()),
-                    },
-                })
-                .collect(),
+            tracks: (0..self.helpers.len()).map(|i| self.track(i)).collect(),
+            spare: self.spare(),
+        }
+    }
+
+    /// A pair in [`Takes::status`]: the helper track its singer is recorded
+    /// on, and what that one does.
+    fn track(&self, pair: usize) -> TakeTrack {
+        let own = &self.helpers[pair];
+        let on = match &self.run {
+            Some(run) => run.recorder(pair),
+            None => self.recorder(pair).ok(),
+        };
+        let helper = on.map_or(own, |i| &self.helpers[i]);
+        let take = on.and(helper.take.as_ref());
+        TakeTrack {
+            helper: helper.name.clone(),
+            vocal: own.vocal.clone(),
+            slot: take.map(|t| t.slot),
+            recording: take.is_some_and(|t| t.recording),
+            problem: match (take, &self.run) {
+                (Some(_), _) => None,
+                (None, Some(run)) => run.missed[pair].clone().or_else(|| helper.lost.clone()),
+                (None, None) => self.problem(pair, self.on()),
+            },
         }
     }
 }

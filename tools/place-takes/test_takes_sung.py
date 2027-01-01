@@ -134,10 +134,10 @@ class Quiet(History):
         takes = []
         for i, end in enumerate(ends):
             time = end.ran[0] / 1000 - 90 if made is None else MINUTE / 1000 + made
-            takes.append(Take(i, {}, {}, "001 One @10.5", True, False, made=time))
-        takes.append(Take(len(ends), {}, {}, "mine", True, False))
+            takes.append(Take(HELPER, i, {}, {}, "001 One @10.5", True, False, made=time))
+        takes.append(Take(HELPER, len(ends), {}, {}, "mine", True, False))
         loudness = Loudness(self.folder, "band", self.log)
-        told = with_quiet(found, takes, HELPER, at, loudness)
+        told = with_quiet(found, takes, at, loudness)
         self.assertEqual(list(found.values()), list(ends), "a new one is given")
         return [(end.quiet, end.unheard) for end in told.values()]
 
@@ -160,6 +160,12 @@ class Quiet(History):
         for vocals in ((), (None, 1)):
             gone = self.ended(10, 30, vocals)
             self.assertEqual(self.told(gone, at=0), [(None, True)], "where it was is not known")
+
+    def test_a_take_whose_microphone_changed_is_not_known(self):
+        # The vocal track's loudness is another microphone's from there on.
+        self.write((MINUTE, [point(QUIET)]))
+        moved = self.ended(10, 30)._replace(moved=True)
+        self.assertEqual(self.told(moved, self.ended(10, 30)), [(None, True), (-52.9, False)])
 
     def test_a_file_made_after_the_take_began_is_not_the_take_the_log_tells_of(self):
         # Live makes a recording's file as the one before it starts, minutes

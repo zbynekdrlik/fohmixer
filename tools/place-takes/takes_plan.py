@@ -26,8 +26,9 @@ SILENT = "nobody sang"
 
 @dataclasses.dataclass(frozen=True)
 class Take:
-    """A clip in a slot of a helper track."""
+    """A clip in a slot of the track ``helper`` (its name)."""
 
+    helper: str
     slot: int
     slot_ref: dict
     ref: dict
@@ -82,15 +83,51 @@ def same(a, b):
     return abs(a - b) <= SAME
 
 
-def key_of(helper, take):
+def place_of(take):
+    """Where it is: its helper track and its slot."""
+    return take.helper, take.slot
+
+
+def key_of(take):
     """What names the take in the hub's log, or None."""
     named = NAME.fullmatch(take.name)
     if named is None or named["at"] == "?":
         return None
-    return (helper, take.slot, named["song"], float(named["at"]))
+    return (take.helper, take.slot, named["song"], float(named["at"]))
 
 
-def span_of(helper, take, ends):
+def began_of(take, ends):
+    """When it was recorded, for the order of the recordings: by the hub's
+    log, else when its file was made (s). The file of a helper track that
+    recorded nothing for a while was made long before."""
+    ended = ends.get(key_of(take))
+    return ended.ran[0] / 1000 if ended is not None and ended.ran[0] else take.made
+
+
+def laid_of(clip, ends):
+    """When a clip on a vocal track was recorded: one that was a take, by the
+    hub's log as in ``began_of``; None when nothing tells which take it was.
+    Live makes a recording's file as the one before it on that track starts,
+    so it is the helper track's first take after that; and it names the file
+    after the track."""
+    named = NAME.fullmatch(clip.name)
+    if named is None or named["at"] == "?" or clip.made is None:
+        return clip.made
+    firsts = {}
+    for (helper, _, *its), end in ends.items():
+        at = end.ran[0] / 1000
+        if at >= clip.made and (helper not in firsts or at < firsts[helper][0]):
+            firsts[helper] = at, its
+    file = re.split(r"[\\/]", clip.file)[-1]
+    own = {helper for helper in firsts if file.startswith(f"{helper} ")} or set(firsts)
+    its = [named["song"], float(named["at"])]
+    began = {firsts[helper][0] for helper in own if firsts[helper][1] == its}
+    if len(began) > 1:
+        return None
+    return began.pop() if began else clip.made
+
+
+def span_of(take, ends):
     """``(start, end, cut)`` of a take by itself, or why it is left (text)."""
     named = NAME.fullmatch(take.name)
     if named is None:
@@ -108,7 +145,7 @@ def span_of(helper, take, ends):
         return "its warping is off, so its length is not in beats"
     if not same(take.start_marker, 0.0):
         return "its start marker was moved"
-    ended = ends.get(key_of(helper, take))
+    ended = ends.get(key_of(take))
     if ended is None:
         return "the hub's log does not say how it ended (a jump in it is not ruled out)"
     if ended.doubt is not None:
@@ -199,24 +236,24 @@ def _after(laid, take, start, end, changes):
     return sorted([*clips, *rests, copy], key=lambda clip: clip.start)
 
 
-def decide(helper, takes, laid, ends, replace=False, unheard=False):
-    """The verdicts of one helper track's takes over the clips ``laid`` on
-    its vocal track, in the order of their starts; the ones left come last.
+def decide(takes, laid, ends, replace=False, unheard=False):
+    """The verdicts of one vocal track's takes over the clips ``laid`` on
+    it, in the order of their starts; the ones left come last.
     With ``replace`` a take that can be placed replaces what lies in its
     range; ``changes`` then counts on the ones before it being placed. They
-    then go in the order they were recorded (that of ``made``), the later one over
+    then go in the order they were recorded (``began_of``), the later one over
     the earlier, as arrangement record did, and none goes over a clip that is
     not known to be older. A take in which nobody sang counts for nothing;
     one of which that is not known goes over another only with ``unheard``."""
     spans, left = {}, []
     for i, take in enumerate(takes):
-        ended = ends.get(key_of(helper, take))
+        ended = ends.get(key_of(take))
         if ended is not None and ended.quiet is not None:
             left.append(
                 Verdict(take, SILENT, why=f"nobody sang in it, {ended.quiet:.1f} LUFS at most")
             )
             continue
-        span = span_of(helper, take, ends)
+        span = span_of(take, ends)
         if isinstance(span, str):
             left.append(Verdict(take, LEAVE, why=span))
         else:
@@ -231,20 +268,24 @@ def decide(helper, takes, laid, ends, replace=False, unheard=False):
         others = [s for j, s in starts.items() if j != i]
         others += [c.start for c in laid if c not in copies[i]]
         spans[i] = _joined(span, others)
-        ended = ends[key_of(helper, takes[i])]
+        ended = ends[key_of(takes[i])]
         stops = others if ended.jump is None else [*others, ended.jump]
         if _at_loop_end(takes[i], spans[i][1], stops):
             looped.add(i)
     verdicts = []
     planned = laid
 
+    began = {i: began_of(takes[i], ends) for i in spans}
+    waiting = {began_of(take, ends) for take in takes} - {None}
+    files = {take.file for take in takes}
+
     def turn(item):
         i, (start, _, _) = item
-        return ((takes[i].made or 0.0) if replace else 0.0, start)
+        return ((began[i] or 0.0) if replace else 0.0, start)
 
     def ordered(a, b):
-        """Whether it is known which of the two is the later one."""
-        return replace and None not in (a.made, b.made) and a.made != b.made
+        """Whether these times tell which of the two is the later one."""
+        return replace and None not in (a, b) and a != b
 
     for i, (start, end, cut) in sorted(spans.items(), key=turn):
         take = takes[i]
@@ -265,17 +306,23 @@ def decide(helper, takes, laid, ends, replace=False, unheard=False):
         rivals = [
             takes[j]
             for j, (s, e, _) in spans.items()
-            if j != i and _meets(start, end, s, e) and not ordered(takes[j], take)
+            if j != i and _meets(start, end, s, e) and not ordered(began[j], began[i])
         ]
-        unknown = [c for c in clips if not ordered(c, take)]
-        later = [c for c in clips if ordered(c, take) and c.made > take.made]
+        # Of two takes with one slot, song and start (a rehearsal's and the
+        # event's) the log keeps the later: a clip it gives the time of a take
+        # still in its slot is the one before it, as old as its file; the
+        # take's own copy, which a run that stopped left there, is not.
+        ages = [(c, laid_of(c, ends)) for c in clips]
+        made = [(c, c.made if at in waiting and c.file not in files else at) for c, at in ages]
+        unknown = [c for c, at in made if not ordered(at, began[i])]
+        later = [c for c, at in made if ordered(at, began[i]) and at > began[i]]
         if clips and not replace:
             more = f" and {len(clips) - 1} more" if len(clips) > 1 else ""
             first = clips[0]
             leave(f"{first.name!r} lies there ({first.start:.3f} to {first.end:.3f}){more}")
         elif rivals:
-            slots = ", ".join(str(rival.slot + 1) for rival in rivals)
-            leave(f"it overlaps the take in slot {slots}: keep one of them")
+            slots = ", ".join(f"{rival.helper!r} slot {rival.slot + 1}" for rival in rivals)
+            leave(f"it overlaps the take in {slots}: keep one of them")
         elif later:
             leave(f"a later recording lies there ({later[0].start:.3f} to {later[0].end:.3f})")
         elif unknown:
@@ -288,7 +335,7 @@ def decide(helper, takes, laid, ends, replace=False, unheard=False):
             leave("it ends on a whole beat: that may be its old loop's end, not the recording's")
         else:
             changes = overwritten(planned, start, end)
-            if changes and ends[key_of(helper, take)].unheard and not unheard:
+            if changes and ends[key_of(take)].unheard and not unheard:
                 first = changes[0].clip
                 leave(
                     f"{first.name!r} lies there ({first.start:.3f} to {first.end:.3f}), and "

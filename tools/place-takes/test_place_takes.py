@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from unittest import mock
 
@@ -33,7 +34,7 @@ from FohMixer.lom.errors import FohError  # noqa: E402
 from FohMixer.lom.registry import Registry  # noqa: E402
 from locks_server import serving  # noqa: E402
 from probe import ProbeError  # noqa: E402
-from takes_live import Refused, Script  # noqa: E402
+from takes_live import Refused, Script, file_made  # noqa: E402
 from takes_log import End, Follower  # noqa: E402
 from takes_sung import Loudness  # noqa: E402
 
@@ -103,6 +104,26 @@ class Conn:
         return [n for n in self.names if not n.startswith("get_prop")]
 
 
+class FileAge(unittest.TestCase):
+    def test_a_recordings_file_is_as_old_as_the_earlier_of_its_two_times(self):
+        # 27.12.: the last write stood at the recording's beginning. 31.12.:
+        # at its end, 13 minutes after the file was made. A copy is made
+        # later than it was written.
+        for born, written in ((100.0, 100.0), (100.0, 900.0), (900.0, 100.0)):
+            stat = types.SimpleNamespace(st_birthtime=born, st_mtime=written)
+            with mock.patch("takes_live.os.stat", return_value=stat):
+                self.assertEqual(file_made("take.wav"), 100.0, (born, written))
+        old = types.SimpleNamespace(st_mtime=7.0)
+        with mock.patch("takes_live.os.stat", return_value=old):
+            self.assertEqual(file_made("take.wav"), 7.0, "no time of birth is told")
+        old = types.SimpleNamespace(st_mtime=7.0, st_ctime=3.0)
+        with mock.patch("takes_live.os") as fake:
+            fake.stat.return_value, fake.name = old, "nt"
+            self.assertEqual(file_made("take.wav"), 3.0, "Windows before Python 3.12")
+        self.assertIsNone(file_made(None))
+        self.assertIsNone(file_made("no such file.wav"))
+
+
 class Placing(unittest.TestCase):
     """Two pairs; takes are recorded by SimLive as Live records them."""
 
@@ -121,10 +142,11 @@ class Placing(unittest.TestCase):
         self.folder = folder.name
         self.files = 0
 
-    def file(self, made):
-        """A recording on the disk, its file made at ``made``."""
+    def file(self, made, track="take"):
+        """A recording on the disk, its file made at ``made`` and named after
+        its track, as Live does."""
         self.files += 1
-        path = os.path.join(self.folder, f"take {self.files}.wav")
+        path = os.path.join(self.folder, f"{track} {self.files:04}.wav")
         with open(path, "wb"):
             pass
         os.utime(path, (made, made))
@@ -142,7 +164,7 @@ class Placing(unittest.TestCase):
         clip = helper.clip_slots[slot].clip
         clip.name = f"001 One @{start}" + ("" if sure else " unsure")
         # Each one later than the one before it.
-        clip._v["file_path"] = self.file(1000.0 + self.files)
+        clip._v["file_path"] = self.file(1000.0 + self.files, helper.name)
         self.ends[(helper.name, slot, "001 One", start)] = End(jump, beats, None)
         return clip
 
@@ -215,7 +237,7 @@ class Placing(unittest.TestCase):
         files = [s.clip.file_path for s in self.helper.clip_slots if s.has_clip]
         asked = {"replace": True, "loudness": loudness, "empty_silent": True}
         self.assertEqual(self.run_it(write=False, **asked), place_takes.DONE, self.said())
-        self.assertIn("NOBODY SANG: slot 2 '001 One @100.0'", self.said())
+        self.assertIn("NOBODY SANG: 'Vox 1 REC take' slot 2 '001 One @100.0'", self.said())
         self.assertEqual(self.conn.writes(), [])
         self.assertEqual(self.run_it(**asked), place_takes.DONE, self.said())
         self.assertIn(
@@ -275,7 +297,9 @@ class Placing(unittest.TestCase):
         self.record(0, 100.0, 16.5)
         self.assertEqual(self.run_it(write=False), place_takes.DONE)
         self.assertEqual(self.conn.writes(), [])
-        self.assertIn("PLACE: slot 1 '001 One @100.0': 100.000 to 116.500", self.said())
+        self.assertIn(
+            "PLACE: 'Vox 1 REC take' slot 1 '001 One @100.0': 100.000 to 116.500", self.said()
+        )
         self.assertIn("Nothing was changed", self.said())
         self.record(1, 300.0, 4.5, sure=False)
         self.assertEqual(self.run_it(write=False), place_takes.LEFT)
@@ -491,6 +515,89 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.run_it(), place_takes.ENDED)
         self.assertEqual(self.filled(), [0])
         self.assertIn("another clip", self.said())
+
+    def of(self, clip, *singers):
+        """The hub's log says that the take ``clip`` is of ``singers``."""
+        key = next(k for k in self.ends if self.clip_of(k) is clip)
+        self.ends[key] = self.ends[key]._replace(singers=singers)
+
+    def clip_of(self, key):
+        return next(t for t in self.song.tracks if t.name == key[0]).clip_slots[key[1]].clip
+
+    def test_singers_that_changed_microphones_get_their_own_takes(self):
+        first = self.record(0, 100.0, 16.5)
+        second = self.record(0, 100.0, 16.25, self.helper_2)
+        third = self.record(1, 200.0, 8.5)
+        self.of(first, "Vox 2")
+        self.of(second, "Vox 1")
+        files = [clip.file_path for clip in (first, second, third)]
+        self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+        self.assertEqual(self.spans(), [(100.0, 116.25), (200.0, 208.5)])
+        self.assertEqual(self.spans(self.vocal_2), [(100.0, 116.5)])
+        self.assertEqual([c.file_path for c in self.vocal.arrangement_clips], files[1:])
+        self.assertEqual(self.filled() + self.filled(self.helper_2), [])
+
+    def test_of_a_singers_takes_on_two_helpers_the_later_one_stays(self):
+        # The second helper's file was made before the first's and waited:
+        # nobody had its microphone in the sound check.
+        check = self.record(0, 100.0, 16.5)
+        event = self.record(0, 100.0, 16.5, self.helper_2)
+        self.of(event, "Vox 1")
+        os.utime(event.file_path, (1.0, 1.0))
+        for key, ran in zip(list(self.ends), (TEN, TEN + 3_600_000), strict=True):
+            self.ends[key] = self.ends[key]._replace(ran=(ran, ran + 9_000))
+        files = [check.file_path, event.file_path]
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertIn("it overlaps the take in 'Vox 2 REC take' slot 1", self.said())
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual([c.file_path for c in self.vocal.arrangement_clips], files[1:])
+
+    def test_the_events_take_goes_over_the_rehearsals_of_the_same_slot(self):
+        # The same slot, song and start: the log keeps the later one only.
+        key = ("Vox 1 REC take", 0, "001 One", 100.0)
+        self.record(0, 100.0, 16.5)
+        self.ends[key] = self.ends[key]._replace(ran=(TEN, TEN + 9_000))
+        self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+        self.record(0, 100.0, 12.5)
+        later = TEN + 3_600_000
+        self.ends[key] = self.ends[key]._replace(ran=(later, later + 9_000))
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.5), (112.5, 116.5)], []))
+
+    def test_a_rehearsals_clip_gives_way_to_every_take_of_the_event(self):
+        # Sung with another microphone first, then again in the rehearsal's
+        # slot: for the clip the log has the time of that second take.
+        def sung(beats, ran, helper):
+            take = self.record(0, 100.0, beats, helper)
+            self.of(take, "Vox 1")
+            key = (helper.name, 0, "001 One", 100.0)
+            self.ends[key] = self.ends[key]._replace(ran=(ran, ran + 9_000))
+
+        sung(16.5, TEN, self.helper)
+        self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+        sung(14.5, TEN + 3_600_000, self.helper_2)
+        sung(12.5, TEN + 3_660_000, self.helper)
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        placed = [(100.0, 112.5), (112.5, 114.5), (114.5, 116.5)]
+        self.assertEqual((self.spans(), self.filled(self.helper_2)), (placed, []))
+
+    def test_a_take_of_two_open_vocal_tracks_stays_unless_nobody_sang(self):
+        take = self.record(0, 100.0, 16.5)
+        self.of(take, "Vox 1", "Vox 2")
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertIn("'Vox 1' and 'Vox 2' had its microphone and were open", self.said())
+        self.assertEqual((self.spans(), self.filled()), ([], [0]))
+        loudness = self.loop((-50, -50))
+        self.of(self.helper.clip_slots[0].clip, "Vox 1", "Vox 2")
+        asked = {"loudness": loudness, "empty_silent": True}
+        self.assertEqual(self.run_it(**asked), place_takes.DONE, self.said())
+        self.assertEqual((self.spans(), self.filled()), ([], []))
+
+    def test_a_take_of_a_vocal_track_that_is_in_no_pair_stays(self):
+        self.of(self.record(0, 100.0, 16.5), "Vox 7")
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertIn("it has no vocal track 'Vox 7'", self.said())
+        self.assertEqual((self.spans(), self.filled()), ([], [0]))
 
     def test_a_missing_track_is_named_and_the_other_pairs_go_on(self):
         self.record(0, 100.0, 16.5)
@@ -922,7 +1029,7 @@ class Command(unittest.TestCase):
                 {"track": "Vox 1 REC take", "slot": 2, "beats": 15.0}]},
         ]  # fmt: skip
         with open(os.path.join(self.logs, "events-2026-12-24.jsonl"), "w", encoding="utf-8") as f:
-            f.writelines(json.dumps({"ev": "takes", "ts": 1, **r}) + "\n" for r in records)
+            f.writelines(json.dumps({"ev": "takes", "ts": 30_000, **r}) + "\n" for r in records)
 
     def serve(self, clips):
         """Live with ``clips`` on the vocal track and the take in its slot."""
@@ -993,7 +1100,7 @@ class Command(unittest.TestCase):
     def test_dry_then_write_then_nothing_left(self):
         code, out = self.main()
         self.assertEqual(code, place_takes.DONE, out)
-        self.assertIn("PLACE: slot 3 '001 One @100.5': 100.500 to 116.750", out)
+        self.assertIn("PLACE: 'Vox 1 REC take' slot 3 '001 One @100.5': 100.500 to 116.750", out)
         self.assertEqual(self.clips(), 120)
         self.assertEqual(self.locks.asked, [], "a dry run only reads")
         code, out = self.main("--write")

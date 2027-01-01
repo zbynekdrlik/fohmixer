@@ -37,7 +37,18 @@ pub(super) struct HappeningIo {
     rule: Rule,
     /// When it was judged first (the ticks' clock).
     from: Option<u64>,
+    /// Whether the loudness of every music strip is known.
+    read: bool,
+    /// When a strip of the songs' Live was heard last.
+    heard: Option<u64>,
     last: Happening,
+}
+
+#[cfg(test)]
+impl HappeningIo {
+    pub(super) fn music_of(&mut self, strips: Vec<HappeningStripCfg>) {
+        self.cfg.music = strips;
+    }
 }
 
 /// The state of a hub that starts at `utc`: nothing was heard yet.
@@ -102,6 +113,31 @@ fn heard(spec: LufsSpec, shown: i16, fader: Option<&Fader>) -> Option<i16> {
     reading_of(LufsSpec { target: None }, shown, *fader?)
 }
 
+/// What the hall hears of `point`'s strip now.
+fn reading_at(
+    point: &LufsPoint,
+    items: &[LufsItem],
+    faders: &BTreeMap<(String, String), Fader>,
+) -> Option<i16> {
+    let fader = faders.get(&(point.instance.clone(), point.target.clone()));
+    let is = |i: &&LufsItem| i.instance == point.instance && i.target == point.target;
+    heard(point.spec, items.iter().find(is)?.tenths?, fader)
+}
+
+/// Whether the hall hears any strip of the Live `instance` now: a singer who
+/// speaks between the songs does so through the band's.
+fn live_sounds(
+    instance: &str,
+    points: &[LufsPoint],
+    items: &[LufsItem],
+    faders: &BTreeMap<(String, String), Fader>,
+) -> bool {
+    points
+        .iter()
+        .filter(|p| p.instance == instance)
+        .any(|p| sounds(reading_at(p, items, faders)))
+}
+
 /// The configured `strips` as they sound now.
 fn sources_of(
     strips: &[HappeningStripCfg],
@@ -112,10 +148,7 @@ fn sources_of(
     let source = |strip: &HappeningStripCfg| {
         let point = point_of(strip, points);
         let fader = point.and_then(|p| faders.get(&(p.instance.clone(), p.target.clone())));
-        let reading = point.and_then(|p| {
-            let is = |i: &&LufsItem| i.instance == p.instance && i.target == p.target;
-            heard(p.spec, items.iter().find(is)?.tenths?, fader)
-        });
+        let reading = point.and_then(|p| reading_at(p, items, faders));
         HappeningSource {
             instance: strip.instance.clone(),
             label: strip.label.clone(),
@@ -124,6 +157,18 @@ fn sources_of(
         }
     };
     strips.iter().map(source).collect()
+}
+
+/// Whether every strip's device says how loud it is, also how silent.
+fn are_read(strips: &[HappeningStripCfg], points: &[LufsPoint], items: &[LufsItem]) -> bool {
+    strips.iter().all(|strip| {
+        let point = point_of(strip, points);
+        let item = point.and_then(|p| {
+            let is = |i: &&LufsItem| i.instance == p.instance && i.target == p.target;
+            items.iter().find(is)
+        });
+        item.is_some_and(|item| item.tenths.is_some())
+    })
 }
 
 /// The song at `beat` of the arrangement and the place in it.
@@ -144,6 +189,8 @@ impl Router {
             to,
             rule: Rule::default(),
             from: None,
+            read: false,
+            heard: None,
             last,
         });
         self
@@ -161,6 +208,30 @@ impl Router {
         let io = self.happening.as_ref().ok_or(HallWhy::Unheard)?;
         let now = self.lufs_now();
         quiet(io.last.kind, io.from.map(|from| now.saturating_sub(from)))
+    }
+
+    /// The Live whose songs are followed; none without `[happening]`.
+    pub(super) fn happening_songs(&self) -> Option<&str> {
+        self.happening.as_ref().map(|io| io.cfg.songs.as_str())
+    }
+
+    /// Whether the band, or a voice in its Live, is heard in the hall at
+    /// `now`, or was within a pause's length; also as long as that is not
+    /// known (#373): right after the hub's start, and while a music strip has
+    /// no loudness.
+    pub(super) fn happening_live_sounds(&self, now: u64) -> bool {
+        self.happening.as_ref().is_none_or(|io| {
+            let past = |at: u64| now.saturating_sub(at) >= PAUSE_MS;
+            let quiet = io.from.is_some_and(past) && io.heard.is_none_or(past);
+            !quiet || !io.read || io.rule.plays(now)
+        })
+    }
+
+    /// The band sounds in the hall at `now`.
+    #[cfg(test)]
+    pub(super) fn happening_band_heard(&mut self, now: u64) {
+        let io = self.happening.as_mut().unwrap();
+        io.rule.step(false, true, now);
     }
 
     /// The band's set as AUTOTUNE follows it.
@@ -186,6 +257,8 @@ impl Router {
         let (points, faders) = (&self.lufs.points, &self.lufs.faders);
         let speech = sources_of(&io.cfg.speech, points, &items, faders);
         let music = sources_of(&io.cfg.music, points, &items, faders);
+        let read = are_read(&io.cfg.music, points, &items);
+        let voices = live_sounds(&io.cfg.songs, points, &items, faders);
         let band = self.happening_band(&io.cfg.songs);
         let scene = self.scenes.last.as_ref().map(|s| HappeningScene {
             name: s.name.clone(),
@@ -196,6 +269,10 @@ impl Router {
         };
         let any = |list: &[HappeningSource]| list.iter().any(|s| s.sounds);
         io.from.get_or_insert(now);
+        io.read = read;
+        if voices {
+            io.heard = Some(now);
+        }
         let kind = io.rule.step(any(&speech), any(&music), now);
         let was = (io.last.kind, io.last.since_ms);
         let state = Happening {

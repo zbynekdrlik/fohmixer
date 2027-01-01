@@ -3,8 +3,9 @@
 Out: primitives as-is; an enum as ``{"$enum": name, "value": int}``; a Live
 vector or a tuple/list as a list; a Live object as
 ``{"$ref", "path", "class", "name"?}`` (registered for later ``$ref`` use);
-anything else as ``str()``. ``list()`` is applied only to vectors (a generic
-``list(obj)`` on a Live object can hang Live: ableton-js issue #115).
+a track's routing as the name Live shows; anything else as ``str()``.
+``list()`` is applied only to vectors (a generic ``list(obj)`` on a Live
+object can hang Live: ableton-js issue #115).
 
 In: ``{"$ref"}`` / ``{"path"}`` resolve to the object; ``{"$enum": name}``
 becomes a member of the expected value's enum type (``set_prop``) or of a
@@ -76,6 +77,13 @@ def is_vector(value):
     return cls.__name__.endswith("Vector") and _live_module(module)
 
 
+def is_routing(value):
+    """A track's input or output routing. Live makes a new object at each
+    read, and the next one can lie at the address of the last (#374): only
+    its ``display_name`` tells two of them apart."""
+    return type(value).__name__ in ("RoutingType", "RoutingChannel")
+
+
 def is_live_object(value):
     return _is_live_type(type(value)) or hasattr(value, "_live_ptr")
 
@@ -96,6 +104,8 @@ def encode(value, registry, path=None):
         return value if math.isfinite(value) else str(value)
     if is_vector(value):
         return [encode(item, registry, child_path(path, i)) for i, item in enumerate(value)]
+    if is_routing(value):
+        return value.display_name
     if is_live_object(value):
         return encode_object(value, registry, path)
     return str(value)

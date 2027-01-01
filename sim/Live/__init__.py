@@ -705,6 +705,17 @@ def _monitoring(track, value):
     raise TypeError(_SIGNATURE_ERROR)
 
 
+def _routing(name):
+    """An input's box takes one of Live's own routing objects, nothing else."""
+
+    def coerce(_obj, value):
+        if type(value).__name__ != name:
+            raise TypeError(_SIGNATURE_ERROR)
+        return value
+
+    return coerce
+
+
 def _arm(obj, value):
     if not obj._v["can_be_armed"]:
         raise RuntimeError("Track cannot be armed")
@@ -764,13 +775,13 @@ class _TrackClass(_session.SessionTrack, _LiveObject):
     # read only (a fixture's `output` sets them).
     output_routing_type = _Prop(readonly=True, observable=False)
     output_routing_channel = _Prop(readonly=True, observable=False)
-    # The input routing type (#267: the proof reads the stream track's),
-    # read only as the output: a fixture's `input` sets it. A new audio
-    # track's is `Ext. In` in Live; a group takes no input (`No Input`).
-    input_routing_type = _Prop(readonly=True, observable=False)
-    # The second box of the input menu (#299: a helper track's input must be
-    # its vocal track's).
-    input_routing_channel = _Prop(readonly=True, observable=False)
+    # The input routing type (#267: the proof reads the stream track's): a
+    # fixture's `input` sets it. A new audio track's is `Ext. In` in Live; a
+    # group takes no input (`No Input`). It and the second box of the input
+    # menu (#299) take another track's own object and tell their listeners,
+    # as Live does (tried on the PC, #374).
+    input_routing_type = _Prop(coerce=_routing("RoutingType"))
+    input_routing_channel = _Prop(coerce=_routing("RoutingChannel"))
     # The Session view (#299, ``_session.py``).
     playing_slot_index = _Prop(readonly=True)
     fired_slot_index = _Prop(readonly=True)

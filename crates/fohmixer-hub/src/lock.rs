@@ -50,7 +50,8 @@ struct ToldLock {
 #[derive(Deserialize)]
 struct Holder {
     who: String,
-    since: u64,
+    /// None for an event that runs on past its planned end.
+    since: Option<u64>,
     until: Option<u64>,
 }
 
@@ -71,7 +72,7 @@ fn view_of(ids: &[String], answer: &Reply) -> Result<LockView, String> {
             id: id.clone(),
             state: lock.state,
             who: holder.map(|h| h.who.clone()),
-            since: holder.map(|h| h.since),
+            since: holder.and_then(|h| h.since),
             until: holder.and_then(|h| h.until),
         })
     };

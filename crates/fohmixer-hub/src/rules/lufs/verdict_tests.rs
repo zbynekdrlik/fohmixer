@@ -26,7 +26,7 @@ fn verdict(judge: &Judge) -> Verdict {
 }
 
 #[test]
-fn a_track_passes_its_input_monitored_in_or_auto_and_armed() {
+fn a_track_passes_its_input_open_and_monitored_in_or_auto_and_armed() {
     use Monitoring::{Auto, In, Off};
     for (state, arm, yes) in [
         (Some(In), None, true),
@@ -37,7 +37,9 @@ fn a_track_passes_its_input_monitored_in_or_auto_and_armed() {
         (Some(Off), Some(true), false),
         (None, Some(true), false),
     ] {
-        assert_eq!(passes(state, arm), yes, "{state:?} {arm:?}");
+        assert_eq!(passes(state, arm, Some(false)), yes, "{state:?} {arm:?}");
+        assert!(!passes(state, arm, Some(true)), "muted: {state:?} {arm:?}");
+        assert!(!passes(state, arm, None), "not said: {state:?} {arm:?}");
     }
     let of: Vec<_> = (-1..=3).map(Monitoring::of).collect();
     assert_eq!(of, [None, Some(In), Some(Auto), Some(Off), None]);
@@ -205,6 +207,46 @@ fn a_turned_trim_starts_the_verdict_anew_and_the_day_keeps_both_parts() {
         (line.parts[1].first, line.parts[1].last),
         (400_000, 519_000)
     );
+}
+
+#[test]
+fn another_microphone_starts_the_verdict_anew_as_a_turned_trim_does() {
+    let mut judge = judge();
+    judge.trim(&MIC, Some(-40));
+    judge.input(&MIC, Some("4"));
+    sing(&mut judge, 0, 300, -293);
+    judge.input(&MIC, Some("6"));
+    assert_eq!(verdict(&judge).off, None);
+    sing(&mut judge, 300, 60, -253);
+    let line = &judge.lines()[0];
+    assert_eq!(
+        (line.input.as_deref(), line.level),
+        (Some("4"), Some(-293)),
+        "the newest part with a verdict"
+    );
+    sing(&mut judge, 360, 60, -253);
+    // Live went: the microphone it had stands.
+    judge.input(&MIC, None);
+    sing(&mut judge, 420, 10, -253);
+    let line = &judge.lines()[0];
+    assert_eq!((line.input.as_deref(), line.level), (Some("6"), Some(-253)));
+    let inputs: Vec<_> = line.parts.iter().map(|p| p.input.as_deref()).collect();
+    assert_eq!(inputs, [Some("4"), Some("6")]);
+    // The old one back at once: nothing of it goes to the other's part.
+    judge.input(&MIC, Some("4"));
+    sing(&mut judge, 430, 10, -293);
+    assert_eq!(judge.lines()[0].parts.len(), 3);
+}
+
+#[test]
+fn a_microphone_heard_late_belongs_to_the_part_that_runs() {
+    let mut judge = judge();
+    sing(&mut judge, 0, 100, -293);
+    judge.input(&MIC, Some("4"));
+    sing(&mut judge, 100, 100, -293);
+    let line = &judge.lines()[0];
+    assert_eq!(line.parts.len(), 1);
+    assert_eq!((line.input.as_deref(), line.secs), (Some("4"), 200));
 }
 
 #[test]

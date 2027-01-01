@@ -1,7 +1,8 @@
-//! The helper tracks: found by name, their input compared with the vocal
-//! track's, their slots and what runs on them (#299).
+//! The helper tracks: found by name, their input, their slots and what runs on
+//! them (#299).
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use super::take::Take;
 
@@ -18,16 +19,17 @@ pub fn find_track(names: &[Option<String>], name: &str) -> Result<u32, String> {
     }
 }
 
-/// What a helper track's inputs say against its vocal track's: each the
-/// routing's type and channel as Live shows them.
-pub fn same_input(helper: (&str, &str), vocal: (&str, &str)) -> Result<(), String> {
-    if helper == vocal {
-        return Ok(());
+/// A track's input as Live shows it: the names in its two boxes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mic {
+    pub from: String,
+    pub channel: String,
+}
+
+impl fmt::Display for Mic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.from, self.channel)
     }
-    Err(format!(
-        "its input {} {} is not the vocal track's {} {}",
-        helper.0, helper.1, vocal.0, vocal.1
-    ))
 }
 
 /// A slot to fire or fired: the helper (its place in the list), its track's
@@ -42,7 +44,9 @@ pub struct Shot {
 /// What a read of one helper track gave.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
-    pub input: Result<(), String>,
+    /// Its input, and its vocal track's.
+    pub mic: Result<Mic, String>,
+    pub vocal: Result<Mic, String>,
     /// Live's `playing_slot_index`: a slot, or below 0 for none.
     pub playing: Option<i64>,
     /// Its empty slots, when the read asked for them.
@@ -73,43 +77,36 @@ pub(super) struct Helper {
     /// row it failed.
     pub(super) asked: Option<bool>,
     pub(super) fails: u32,
-    /// Whether its input is the vocal track's; none until read.
-    pub(super) input: Option<Result<(), String>>,
+    /// Its input, and its vocal track's; none until read.
+    pub(super) mic: Option<Result<Mic, String>>,
+    pub(super) vocal_mic: Option<Result<Mic, String>>,
+    /// The vocal track's `mute`.
+    pub(super) muted: bool,
     /// Its empty slots; none until read.
     pub(super) empty: Option<BTreeSet<u32>>,
     /// Whether the next check reads its slots.
     pub(super) due: bool,
     pub(super) take: Option<Take>,
-    /// Why this run's take ended early or never started.
+    /// Why this run's take ended early or did not begin.
     pub(super) lost: Option<String>,
     /// Stops asked since its last take; 0: none owed.
     pub(super) stops: u32,
 }
 
 impl Helper {
-    /// `on`: whether the takes are switched on; only then its arm counts.
+    /// Whether it can record, its input aside; `on`: whether the takes are
+    /// switched on, only then its arm counts.
     pub(super) fn ready(&self, on: bool) -> Ready {
-        if let Err(why) = &self.track {
-            return Ready::No(why.clone());
-        }
-        match (&self.arm, &self.input) {
-            (None, _) | (_, None) => Ready::Unknown,
-            (Some(Err(why)), _) | (_, Some(Err(why))) => Ready::No(why.clone()),
-            (Some(Ok(false)), _) if on && self.asked == Some(true) => Ready::Unknown,
-            (Some(Ok(false)), _) if on => Ready::No("not armed".to_string()),
+        match &self.arm {
+            None => Ready::Unknown,
+            Some(Err(why)) => Ready::No(why.clone()),
+            Some(Ok(false)) if on && self.asked == Some(true) => Ready::Unknown,
+            Some(Ok(false)) if on => Ready::No("not armed".to_string()),
             _ => match &self.empty {
                 None => Ready::Unknown,
                 Some(empty) if empty.is_empty() => Ready::No("no empty slot".to_string()),
                 Some(_) => Ready::Yes,
             },
-        }
-    }
-
-    /// Why it cannot record, where that is known.
-    pub(super) fn problem(&self, on: bool) -> Option<String> {
-        match self.ready(on) {
-            Ready::No(why) => Some(why),
-            Ready::Yes | Ready::Unknown => None,
         }
     }
 

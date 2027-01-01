@@ -103,6 +103,8 @@ mod reverb;
 #[path = "router/review.rs"]
 mod review;
 mod script;
+#[path = "router/silent_start.rs"]
+mod silent_start;
 #[path = "router/takes.rs"]
 mod takes;
 #[path = "router/trim.rs"]
@@ -730,6 +732,12 @@ pub enum RouterMsg {
     Hall(hall::HallMsg),
     /// The input trims' own messages (#319), a page's `set_trim` too.
     Trim(trim::TrimMsg),
+    /// The script's answer when it was asked for the silent start it owes
+    /// (#373).
+    SilentStart {
+        instance: String,
+        answer: Result<Vec<Value>, LiveError>,
+    },
     /// The claps' tick (#220): the device's words again.
     ClapsTick,
     /// The hello listener bound (its address) or not (why) (#220).
@@ -789,6 +797,8 @@ pub struct RouterStatus {
     pub takes: Option<fohmixer_proto::takes::TakesStatus>,
     /// What goes on in the hall (#334); none without `[happening]`.
     pub happening: Option<fohmixer_proto::happening::HappeningStatus>,
+    /// The silent start the band's Live owes (#373).
+    pub silent_start: Option<fohmixer_proto::client::SilentStartStatus>,
     /// The recording played in the hall (#344); none without `[review]`
     /// `hall`.
     pub hall: Option<fohmixer_proto::review::hall::HallState>,
@@ -887,6 +897,8 @@ pub struct Router {
     review: Option<review::ReviewIo>,
     /// What goes on in the hall (#334); none without `[happening]`.
     happening: Option<happening::HappeningIo>,
+    /// The silent start the band's Live owes (#373).
+    silent_start: crate::rules::silent_start::Rule,
     /// Who works in the Ableton sets (#346); none without `[lock]`.
     lock: Option<fohmixer_proto::lock::LockView>,
     /// The recording of the voices (#360); none without `[voice]`.
@@ -1032,6 +1044,7 @@ impl Router {
             takes: None,
             review: None,
             happening: None,
+            silent_start: crate::rules::silent_start::Rule::default(),
             lock: None,
             voice: None,
             hall: None,
@@ -1382,6 +1395,7 @@ impl Router {
                     claps: self.claps_status(std::time::Instant::now()),
                     takes: self.takes_status(),
                     happening: self.happening_status(),
+                    silent_start: self.silent_start_status(),
                     hall: self.hall_status(),
                     voice: self.voice_status(),
                     clients: self.clients.len(),
@@ -1643,6 +1657,9 @@ impl Router {
             RouterMsg::ReviewTick => self.review_tick(),
             RouterMsg::Hall(msg) => self.hall_msg(msg),
             RouterMsg::Trim(msg) => self.trim_msg(msg),
+            RouterMsg::SilentStart { instance, answer } => {
+                self.silent_start_answer(&instance, answer);
+            }
             RouterMsg::ClapsTick => self.claps_tick(std::time::Instant::now()),
             RouterMsg::ClapsListen { addr, error } => self.claps_listen(&addr, error),
             RouterMsg::ClapsClips { read, outcome, ms } => self.claps_clips(read, outcome, ms),
@@ -1703,6 +1720,7 @@ impl Router {
             }
             // A set opened after this one was opened anew (#319).
             LiveEvent::SetClosed => self.trim_set_closed(instance),
+            LiveEvent::StartOwed(owed) => self.silent_start_owed(instance, owed),
             LiveEvent::Disconnected => {
                 if let Some(state) = self.states.get_mut(instance) {
                     *state = InstanceState::default();
@@ -1735,6 +1753,7 @@ impl Router {
                 self.trim_offline(instance);
                 self.review_offline(instance);
                 self.hall_offline(instance);
+                self.silent_start_offline(instance);
                 // The recording watch reads the takes: after them.
                 self.rec_offline(instance);
                 self.places.end(instance);

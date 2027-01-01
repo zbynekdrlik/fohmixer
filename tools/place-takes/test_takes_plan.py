@@ -1,5 +1,6 @@
 """What happens to a take (#299): the pure decisions."""
 
+import dataclasses
 import unittest
 
 from takes_log import End
@@ -20,6 +21,7 @@ from takes_plan import (
 )
 
 HELPER = "Vox 1 REC take"
+OTHER_HELPER = "Vox 2 REC take"
 SONG = "001 One"
 
 
@@ -27,6 +29,7 @@ def take(start=100.0, beats=16.5, slot=0, name=None, **fields):
     fields.setdefault("file", f"/takes/{slot}.wav")
     fields.setdefault("made", 10.0)
     return Take(
+        fields.pop("helper", HELPER),
         slot,
         {"$ref": f"slot{slot}"},
         {"$ref": f"clip{slot}"},
@@ -52,7 +55,7 @@ def brief(verdicts):
 
 class Alone(unittest.TestCase):
     def span(self, a_take, ends=None):
-        return span_of(HELPER, a_take, end() if ends is None else ends)
+        return span_of(a_take, end() if ends is None else ends)
 
     def test_a_take_lies_from_its_names_start_over_its_length(self):
         self.assertEqual(self.span(take()), (100.0, 116.5, ""))
@@ -106,49 +109,49 @@ class Alone(unittest.TestCase):
 class Overlaps(unittest.TestCase):
     def test_what_lies_there_keeps_the_take_in_its_slot(self):
         for start, stop in ((90.0, 101.0), (105.0, 106.0), (110.0, 130.0), (90.0, 130.0)):
-            got = decide(HELPER, [take()], [laid(start, stop)], end())
+            got = decide([take()], [laid(start, stop)], end())
             self.assertEqual(brief(got), [(0, LEAVE, 100.0, 116.5)])
             self.assertIn("lies there", got[0].why)
         near = [laid(90.0, 100.0, "a"), laid(116.5, 120.0, "b")]
-        self.assertEqual(brief(decide(HELPER, [take()], near, end()))[0][1], PLACE)
+        self.assertEqual(brief(decide([take()], near, end()))[0][1], PLACE)
 
     def test_only_the_last_bit_into_the_next_clip_is_cut(self):
-        got = decide(HELPER, [take()], [laid(116.46, 130.0)], end())
+        got = decide([take()], [laid(116.46, 130.0)], end())
         self.assertEqual(brief(got), [(0, PLACE, 100.0, 116.46)])
         self.assertIn("next begins", got[0].why)
-        got = decide(HELPER, [take()], [laid(116.5 - JOIN - 0.001, 130.0)], end())
+        got = decide([take()], [laid(116.5 - JOIN - 0.001, 130.0)], end())
         self.assertEqual(got[0].act, LEAVE)
         # The clip before is never shortened instead.
-        got = decide(HELPER, [take()], [laid(90.0, 100.01)], end())
+        got = decide([take()], [laid(90.0, 100.01)], end())
         self.assertEqual(got[0].act, LEAVE)
 
     def test_two_songs_in_a_row_are_both_placed(self):
         ends = end() | end(116.499, 1)
-        got = decide(HELPER, [take(116.499, slot=1), take()], [], ends)
+        got = decide([take(116.499, slot=1), take()], [], ends)
         self.assertEqual(brief(got), [(0, PLACE, 100.0, 116.499), (1, PLACE, 116.499, 132.999)])
 
     def test_two_takes_of_one_place_both_stay(self):
         ends = end() | end(101.0, 1) | end(200.0, 2)
-        got = decide(HELPER, [take(), take(101.0, slot=1), take(200.0, slot=2)], [], ends)
+        got = decide([take(), take(101.0, slot=1), take(200.0, slot=2)], [], ends)
         self.assertEqual([(v.take.slot, v.act) for v in got], [(2, PLACE), (0, LEAVE), (1, LEAVE)])
         self.assertIn("slot 2", got[1].why)
         self.assertIn("slot 1", got[2].why)
 
     def test_a_take_that_cannot_be_placed_is_no_rival(self):
         unsure = take(slot=1, name=f"{SONG} @100 unsure")
-        got = decide(HELPER, [take(), unsure], [], end())
+        got = decide([take(), unsure], [], end())
         self.assertEqual([v.act for v in got], [PLACE, LEAVE])
 
     def test_a_copy_that_lies_there_leaves_only_the_slot(self):
         copy = laid(100.00000008, 116.50000008, file="/takes/0.wav")
-        self.assertEqual(decide(HELPER, [take()], [copy], end())[0].act, EMPTY)
+        self.assertEqual(decide([take()], [copy], end())[0].act, EMPTY)
         short = laid(100.0, 114.0, file="/takes/0.wav")
-        got = decide(HELPER, [take()], [short], end())[0]
+        got = decide([take()], [short], end())[0]
         self.assertEqual((got.act, got.why), (LEAVE, "a copy of it lies there with another end"))
-        both = decide(HELPER, [take()], [copy, short], end())[0]
+        both = decide([take()], [copy, short], end())[0]
         self.assertEqual(both.act, LEAVE)
         for replace in (False, True):
-            over = decide(HELPER, [take()], [copy, laid(90.0, 101.0)], end(), replace)[0]
+            over = decide([take()], [copy, laid(90.0, 101.0)], end(), replace)[0]
             self.assertEqual((over.act, over.changes), (LEAVE, ()))
             self.assertIn("'Vox 1' over it", over.why)
 
@@ -157,7 +160,7 @@ class WholeBeats(unittest.TestCase):
     """A take whose marker stands on a beat: its old loop's end, or a cut?"""
 
     def act(self, a_take, ends=None, there=()):
-        return decide(HELPER, [a_take], list(there), end() if ends is None else ends)[0]
+        return decide([a_take], list(there), end() if ends is None else ends)[0]
 
     def test_it_stays_unless_something_else_ends_it_there(self):
         whole = take(beats=16.0)
@@ -182,7 +185,7 @@ class Replacing(unittest.TestCase):
     """``--replace-old``: a take over what lies in its range."""
 
     def act(self, takes, there, ends):
-        return decide(HELPER, takes, there, ends, replace=True)
+        return decide(takes, there, ends, replace=True)
 
     def test_each_clip_in_its_range_is_named_with_what_stays_of_it(self):
         there = [
@@ -228,6 +231,87 @@ class Replacing(unittest.TestCase):
                 self.assertEqual(self.act([take(made=one)], there, end())[0].act, LEAVE)
         self.assertEqual(self.act([take(made=None)], [], end())[0].act, PLACE)
 
+    def test_the_hubs_log_says_when_a_take_was_recorded_before_its_file_does(self):
+        # The file of the second one waited since before the first was made.
+        ends = {**end(), **end(101.0, 1)}
+        for (key, entry), since in zip(list(ends.items()), (50_000, 60_000), strict=True):
+            ends[key] = entry._replace(ran=(since, since + 9_000))
+        takes = [take(), take(101.0, slot=1, made=5.0)]
+        self.assertEqual([v.take.slot for v in self.act(takes, [], ends)], [0, 1])
+        for made, want in ((49.9, PLACE), (50.0, LEAVE), (50.1, LEAVE)):
+            (got,) = self.act([take()], [laid(90.0, 130.0, made=made)], ends)
+            self.assertEqual(got.act, want, made)
+
+    def test_a_clip_that_was_a_take_is_as_old_as_the_log_says(self):
+        # Its helper track had recorded nothing for hours: its file is older
+        # than the take in the slot, its recording is not.
+        name = f"{SONG} @100.0"
+        event = {(OTHER_HELPER, 0, SONG, 100.0): End(None, 1.0, None, (40_000, 50_000))}
+        mine = {(HELPER, 0, SONG, 101.0): End(None, 1.0, None, (20_000, 30_000))}
+        clip = dataclasses.replace(laid(100.0, 120.0, made=5.0), name=name)
+        got = decide([take(101.0, made=15.0)], [clip], event | mine, replace=True)
+        self.assertEqual(
+            [(v.act, v.why[:26]) for v in got], [(LEAVE, "a later recording lies the")]
+        )
+        # A run on another helper track began at that very place too.
+        early = {("Vox 3 REC take", 0, SONG, 100.0): End(None, 1.0, None, (10_000, 15_000))}
+        for file, act, why in (
+            ("/other.wav", LEAVE, "cannot be told"),
+            ("D:\\Rec\\Vox 2 REC take 0007 [2026].wav", LEAVE, "a later recording"),
+            ("D:\\Rec\\Vox 3 REC take 0002 [2026].wav", PLACE, ""),
+        ):
+            one = dataclasses.replace(clip, file=file)
+            got = decide([take(101.0, made=15.0)], [one], event | mine | early, replace=True)
+            self.assertEqual(got[0].act, act, file)
+            self.assertIn(why, got[0].why)
+        # Two helper tracks of one run began together.
+        both = {("Vox 3 REC take", 0, SONG, 100.0): End(None, 1.0, None, (40_000, 50_000))}
+        got = decide([take(101.0, made=15.0)], [clip], event | mine | both, replace=True)
+        self.assertIn("a later recording", got[0].why)
+        # A later take of the same helper track is not the one of this file.
+        event[OTHER_HELPER, 1, SONG, 100.0] = End(None, 1.0, None, (10_000, 15_000))
+        got = decide([take(101.0, made=15.0)], [clip], event | mine, replace=True)
+        self.assertEqual(got[0].act, PLACE)
+
+    def both(self, second, its, clip):
+        """A take of 30 s on the other helper, then ``second`` at 60 s in the
+        slot of a rehearsal's ``clip``, which the log takes for it: the acts
+        of both."""
+        first = take(beats=14.5, helper=OTHER_HELPER, file="/takes/first.wav")
+        ends = {
+            (OTHER_HELPER, 0, SONG, 100.0): End(None, 1.0, None, (30_000, 39_000)),
+            (HELPER, 0, SONG, 100.0): End(None, 1.0, None, (60_000, 69_000))._replace(**its),
+        }
+        clip = dataclasses.replace(clip, name=f"{SONG} @100.0")
+        got = decide([first, second], [clip], ends, replace=True)
+        return {v.take.file: v.act for v in got}
+
+    def test_a_clip_is_no_take_that_still_waits_in_its_slot(self):
+        clip = laid(100.0, 116.5, file="/Vox 1 REC take 0001.wav", made=5.0)
+        quiet, unsure = {"quiet": -60.0}, {"doubt": "why"}
+        for its, act in (({}, PLACE), (quiet, SILENT), (unsure, LEAVE)):
+            got = self.both(take(beats=12.5), its, clip)
+            self.assertEqual(got, {"/takes/first.wav": PLACE, "/takes/0.wav": act})
+
+    def test_a_copy_that_a_stopped_run_left_is_as_young_as_its_take(self):
+        copy = laid(100.0, 112.5, file="/takes/0.wav", made=5.0)
+        got = self.both(take(beats=12.5, made=5.0), {}, copy)
+        self.assertEqual(got, {"/takes/first.wav": LEAVE, "/takes/0.wav": EMPTY})
+
+    def test_a_take_of_no_known_age_makes_no_clip_older(self):
+        # Two helper tracks began another run there: whose is not told.
+        runs = {
+            (helper, 0, SONG, 100.0): End(None, 1.0, None, ran)
+            for helper, ran in ((HELPER, (20_000, 1)), (OTHER_HELPER, (21_000, 1)))
+        }
+        clip = dataclasses.replace(laid(100.0, 120.0, made=5.0), name=f"{SONG} @100.0")
+        known = {(HELPER, 1, SONG, 101.0): End(None, 1.0, None, (30_000, 39_000))}
+        aged = take(101.0, slot=1)
+        ageless = take(300.0, slot=2, made=None)
+        for takes in ([aged], [aged, ageless]):
+            got = decide(takes, [clip], runs | known | end(300.0, 2), replace=True)
+            self.assertIn("cannot be told", next(v.why for v in got if v.take is aged))
+
     def test_the_last_bit_into_the_next_clip_is_still_cut(self):
         (got,) = self.act([take()], [laid(116.46, 130.0)], end())
         self.assertEqual((got.end, got.changes), (116.46, ()))
@@ -261,20 +345,20 @@ class Silent(unittest.TestCase):
     def test_a_take_in_which_nobody_sang_counts_for_nothing(self):
         sung, round_2 = take(made=10.0), take(slot=1, made=20.0)
         ends = {**end(), **end(slot=1)}
-        got = decide(HELPER, [sung, round_2], [], ends, replace=True)
+        got = decide([sung, round_2], [], ends, replace=True)
         self.assertEqual([(v.take.slot, v.act) for v in got], [(0, PLACE), (1, PLACE)])
         key = (HELPER, 1, SONG, 100.0)
         ends[key] = ends[key]._replace(quiet=-52.9, doubt="the hub was not sure")
         for replace in (False, True):
-            got = decide(HELPER, [sung, round_2], [], ends, replace)
+            got = decide([sung, round_2], [], ends, replace)
             self.assertEqual(brief(got), [(0, PLACE, 100.0, 116.5), (1, SILENT, None, None)])
             self.assertEqual(got[1].why, "nobody sang in it, -52.9 LUFS at most")
 
     def test_also_one_whose_start_is_not_sure(self):
         ends = {key: e._replace(quiet=-70.0) for key, e in end().items()}
-        got = decide(HELPER, [take(name=f"{SONG} @100.0 unsure")], [], ends)
+        got = decide([take(name=f"{SONG} @100.0 unsure")], [], ends)
         self.assertEqual([v.act for v in got], [SILENT])
-        got = decide(HELPER, [take(name=f"{SONG} @?"), take(name="mine")], [], ends)
+        got = decide([take(name=f"{SONG} @?"), take(name="mine")], [], ends)
         self.assertEqual([v.act for v in got], [LEAVE, LEAVE])
 
 

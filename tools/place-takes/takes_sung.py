@@ -127,13 +127,13 @@ class Loudness:
         return None if found <= SUNG < before else found
 
 
-def with_quiet(ends, takes, helper, at, loudness):
-    """``ends`` with what is known of the singing in each of the ``takes`` of
-    ``helper``, whose vocal track is the ``at``-th of the pairs: its loudest
-    second where nobody sang, or that it could not be told."""
+def with_quiet(ends, takes, at, loudness):
+    """``ends`` with what is known of the singing in each of the ``takes``,
+    whose vocal track is the ``at``-th of the pairs: its loudest second where
+    nobody sang, or that it could not be told."""
     told = dict(ends)
     for take in takes:
-        key = key_of(helper, take)
+        key = key_of(take)
         ended = ends.get(key)
         if ended is None:
             continue
@@ -142,7 +142,8 @@ def with_quiet(ends, takes, helper, at, loudness):
         since, until = ended.ran
         # A file made later is another run's: the log then tells of the wrong one.
         ours = take.made is not None and take.made * 1000 < since
-        if vocal is not None and ours:
+        # After a change the track's loudness is another microphone's (#374).
+        if vocal is not None and ours and not ended.moved:
             loudest = loudness.loudest(f"live_set tracks {vocal}", since, until)
         if loudest is None:
             told[key] = ended._replace(unheard=True)

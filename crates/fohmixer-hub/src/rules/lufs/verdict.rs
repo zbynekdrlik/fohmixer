@@ -12,8 +12,9 @@
 //!   whole dB missing to the target, moved only once it is more than
 //!   0.75 dB from the one shown ([`moved`]); the hint comes from
 //!   `trim::TURN_DB` off and goes under `trim::CALM_DB` ([`hinted`]).
-//! - **A turned trim** begins a new part ([`RunPart`]): the verdict starts
-//!   anew, the day's line keeps every part of at least [`PART_SECS`].
+//! - **A turned trim or another microphone** (#374) begins a new part
+//!   ([`RunPart`]): the verdict starts anew, the day's line keeps every part
+//!   of at least [`PART_SECS`].
 //! - **The day's line** ([`Judge::lines`]) stands from [`VERDICT_SECS`] in
 //!   the day on; its verdict is its newest part's that has one.
 
@@ -52,14 +53,15 @@ impl Monitoring {
     }
 }
 
-/// Whether a track passes its input: monitored In, or Auto and armed. What
-/// is not known does not pass.
-pub fn passes(monitoring: Option<Monitoring>, arm: Option<bool>) -> bool {
-    match monitoring {
+/// Whether a track passes its input to the mix: not muted, and monitored
+/// In, or Auto and armed. What is not known does not pass.
+pub fn passes(monitoring: Option<Monitoring>, arm: Option<bool>, mute: Option<bool>) -> bool {
+    let input = match monitoring {
         Some(Monitoring::In) => true,
         Some(Monitoring::Auto) => arm == Some(true),
         Some(Monitoring::Off) | None => false,
-    }
+    };
+    input && mute == Some(false)
 }
 
 /// The reading of a second that counts; none for one that does not.
@@ -114,10 +116,12 @@ struct RunSong {
     tally: Tally,
 }
 
-/// The seconds sung under one trim, while the day runs.
+/// The seconds sung under one trim into one microphone, while the day runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct RunPart {
     trim: Option<i16>,
+    #[serde(default)]
+    input: Option<String>,
     first: i64,
     last: i64,
     tally: Tally,
@@ -128,9 +132,10 @@ struct RunPart {
 }
 
 impl RunPart {
-    fn new(trim: Option<i16>, ms: i64) -> Self {
+    fn new(trim: Option<i16>, input: Option<String>, ms: i64) -> Self {
         Self {
             trim,
+            input,
             first: ms,
             last: ms,
             tally: Tally::default(),
@@ -177,6 +182,7 @@ impl RunPart {
             level,
             off: self.off.map(|_| whole_db(missing(goal, level))),
             trim: self.trim,
+            input: self.input.clone(),
             songs: self
                 .songs
                 .iter()
@@ -229,19 +235,22 @@ struct MicDay {
     label: String,
     goal: i8,
     trim: Option<i16>,
+    #[serde(default)]
+    input: Option<String>,
     parts: Vec<RunPart>,
 }
 
 impl MicDay {
-    /// The part the trim as it is now belongs to.
+    /// The part the trim and the microphone as they are now belong to.
     fn current(&self) -> Option<&RunPart> {
         self.parts
             .last()
             .filter(|p| p.trim.is_none() || p.trim == self.trim)
+            .filter(|p| p.input.is_none() || p.input == self.input)
     }
 
     /// The part a second at `ms` goes to: the running one, or a new one
-    /// after the trim turned (a part too short to be kept is let go).
+    /// after one of them changed (a part too short to be kept is let go).
     fn part_at(&mut self, ms: i64) -> &mut RunPart {
         if self.current().is_none()
             && self
@@ -252,10 +261,12 @@ impl MicDay {
             self.parts.pop();
         }
         if self.current().is_none() {
-            self.parts.push(RunPart::new(self.trim, ms));
+            self.parts
+                .push(RunPart::new(self.trim, self.input.clone(), ms));
         }
         let part = self.parts.last_mut().expect("pushed above");
         part.trim = part.trim.or(self.trim);
+        part.input = part.input.take().or(self.input.clone());
         part
     }
 
@@ -294,6 +305,7 @@ impl MicDay {
             level: said.map(|p| p.level),
             off: said.and_then(|p| p.off),
             trim: said.and_then(|p| p.trim),
+            input: said.and_then(|p| p.input.clone()),
             parts,
         })
     }
@@ -332,6 +344,7 @@ impl Judge {
                 label: mic.label.to_string(),
                 goal: mic.goal,
                 trim: None,
+                input: None,
                 parts: Vec::new(),
             });
             self.mics.len() - 1
@@ -349,6 +362,15 @@ impl Judge {
     pub fn trim(&mut self, mic: &Mic<'_>, trim: Option<i16>) {
         let day = self.mic(mic);
         day.trim = trim.or(day.trim);
+    }
+
+    /// The microphone of `mic`'s track as known now (one not known changes
+    /// nothing either).
+    pub fn input(&mut self, mic: &Mic<'_>, input: Option<&str>) {
+        let day = self.mic(mic);
+        if input.is_some() && day.input.as_deref() != input {
+            day.input = input.map(str::to_string);
+        }
     }
 
     /// One counted second ([`counts`]) of `mic` at `ms`.

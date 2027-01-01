@@ -1,7 +1,9 @@
 /* fohmixer: the key LOCK (#346, the owner's approved
    docs/mockups/lock-v1.html; components/lock.rs): a two-line rail button
-   (rule.css) that is lit in amber only while a person works in the Ableton
-   sets; a program's or an event's hold is dim text. Linked after rule.css. */
+   (rule.css) that is lit in amber while no program of ours may work in the
+   Ableton sets: filled for a person's hold, its border for an event (#371,
+   docs/mockups/lock-v2.html); a program's hold is dim text. Linked after
+   rule.css. */
 
 .lock-key {
     --c: #c98a2b;
@@ -20,10 +22,16 @@
     color: var(--text);
 }
 
-.lock-key[data-state="mine"]::before {
+.lock-key[data-state="event"] {
+    border-color: var(--c);
+    background: color-mix(in srgb, var(--c) 10%, var(--panel));
+    color: var(--text);
+}
+
+.lock-key:is([data-state="mine"], [data-state="event"])::before {
     background: var(--c);
 }
 
-.lock-key[data-state="mine"] .btn-sub {
+.lock-key:is([data-state="mine"], [data-state="event"]) .btn-sub {
     color: var(--text);
 }

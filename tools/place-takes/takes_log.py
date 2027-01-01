@@ -11,6 +11,9 @@ fire; then the take is in doubt when that one may be missing: records that
 were lost or do not read, a jump as the reason of its end with no ``jump``.
 A take with no closing record is one the hub lost sight of (Live offline, a
 hub that went, a track that left the list): it has no entry here.
+
+Whose voice it is the closing record says too (``singers``, #374), where that
+is not the vocal track of the helper track's own pair alone.
 """
 
 import fnmatch
@@ -48,6 +51,10 @@ class End(typing.NamedTuple):
     quiet: float | None = None
     # Whether anybody sang in it could not be told.
     unheard: bool = False
+    # The vocal tracks it is of; empty: its own pair's.
+    singers: tuple[str, ...] = ()
+    # Whether its microphone changed while it ran (#374).
+    moved: bool = False
 
 
 class _Open(typing.NamedTuple):
@@ -146,7 +153,15 @@ class Follower:
         elif closing.get("why") == "jump" and jump is None:
             doubt = "a jump ended it, and the hub's log does not say where"
         ran = (found.since, closing["ts"])
-        self.ends[found.key] = End(jump, take["beats"], doubt, ran, found.vocals)
+        self.ends[found.key] = End(
+            jump,
+            take["beats"],
+            doubt,
+            ran,
+            found.vocals,
+            singers=tuple(take.get("singers", ())),
+            moved=take.get("moved", False),
+        )
 
 
 def read_log(folder):

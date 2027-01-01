@@ -39,6 +39,8 @@ pub mod rec;
 pub mod reverb;
 #[path = "rules/scenes.rs"]
 pub mod scenes;
+#[path = "rules/silent_start.rs"]
+pub mod silent_start;
 #[path = "rules/takes.rs"]
 pub mod takes;
 

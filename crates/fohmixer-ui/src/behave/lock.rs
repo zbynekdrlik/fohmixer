@@ -2,7 +2,9 @@
 //! pure: one key for the Ableton sets, held for a second. While a person
 //! works in one of them no program of ours does; the key says who works
 //! there and since or until when, and its hold takes the sets for the sound
-//! engineer or gives back what a person holds. `components/lock.rs` draws it.
+//! engineer or gives back what a person holds. In an event no program may
+//! work there either, and the key is lit by its border (#371, the owner's
+//! approved `docs/mockups/lock-v2.html`). `components/lock.rs` draws it.
 
 use fohmixer_proto::lock::{LockPress, LockState, LockView, SeenHold, SetLock};
 
@@ -39,7 +41,7 @@ pub fn look(
             let name = who.rsplit('/').next().unwrap_or(who);
             ("other", until(name))
         }
-        LockState::Event => ("other", until("event")),
+        LockState::Event => ("event", until("event")),
     }
 }
 
@@ -141,8 +143,8 @@ mod tests {
             (Person, Person, "mine", "engineer · 12:21"),
             (Program, Free, "other", "dasio · to 14:00"),
             (Free, Program, "other", "dasio · to 14:00"),
-            (Event, Event, "other", "event · to 22:00"),
-            (Program, Event, "other", "event · to 22:00"),
+            (Event, Event, "event", "event · to 22:00"),
+            (Program, Event, "event", "event · to 22:00"),
             (Event, Person, "mine", "engineer · 12:21"),
         ] {
             let shown = says(&view(band, master));

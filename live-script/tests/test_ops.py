@@ -37,6 +37,21 @@ class OpsTest(unittest.TestCase):
 
     # --- get_prop ---
 
+    def test_a_routing_is_told_by_its_name(self):
+        # Live's own object is told apart by its address alone, and two inputs
+        # one after the other had the same one (#374).
+        track = "live_set tracks 0"
+        for prop, name in (("input_routing_type", "Ext. In"), ("output_routing_type", "Main")):
+            self.assertEqual(self.run_cmd(track, "get_prop", {"prop": prop}), name)
+            path = f"{track} {prop}"
+            self.assertEqual(self.run_cmd(path, "get_prop", {"prop": "display_name"}), name)
+        self.song.tracks[0].input_routing_channel = Live.Track.RoutingChannel("7")
+        value = {"path": f"{track} input_routing_channel"}
+        args = {"prop": "input_routing_channel", "value": value}
+        self.run_cmd("live_set tracks 1", "set_prop", args)
+        got = self.run_cmd("live_set tracks 1", "get_prop", {"prop": "input_routing_channel"})
+        self.assertEqual(got, "7")
+
     def test_get_prop_name(self):
         self.assertEqual(self.run_cmd("live_set tracks 0", "get_prop", {"prop": "name"}), "Hand1 #")
 

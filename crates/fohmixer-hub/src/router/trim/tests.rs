@@ -188,9 +188,16 @@ impl Rig {
         &self.item().trims[0]
     }
 
+    /// The strip's mute as the loudness hears it.
+    fn muted(&mut self, track: &str, on: bool) {
+        let point = ("band".to_string(), track.to_string());
+        self.router.lufs.faders.entry(point).or_default().mute = Some(on);
+    }
+
     /// `n` seconds sung at `reading` from second `from`, the set playing,
-    /// the mic monitored In.
+    /// the mic open and monitored In.
     fn sing(&mut self, from: i64, n: i64, reading: i16) {
+        self.muted(TRACK, false);
         self.heard(TRACK, MONITORING, json!({"$enum": "IN", "value": 0}));
         self.router.transport.get_mut("band").unwrap().playing = Some(true);
         let readings = [LufsItem {
@@ -261,6 +268,7 @@ async fn a_mics_trim_is_found_by_its_name_and_class_and_followed() {
         [
             hub_key("band", TRACK, MONITORING, false),
             hub_key("band", TRACK, "devices", false),
+            hub_key("band", TRACK, INPUT, false),
         ]
     );
     rig.heard(
@@ -284,7 +292,7 @@ async fn a_mics_trim_is_found_by_its_name_and_class_and_followed() {
         rig.keys()
             .contains(&hub_key("band", OUTPUT, "value", false))
     );
-    assert_eq!(rig.keys().len(), 3);
+    assert_eq!(rig.keys().len(), 4);
     assert_eq!(rig.device().tenths, None, "not said yet");
     rig.gain(-40);
     assert_eq!(
@@ -304,6 +312,37 @@ async fn a_mics_trim_is_found_by_its_name_and_class_and_followed() {
         devices(&["Trim IN 1", "Trim", "Trim IN old"]),
     );
     assert!(rig.script.try_call().is_none());
+}
+
+#[tokio::test]
+async fn the_microphone_a_mic_was_sung_into_is_kept_and_told() {
+    let mut rig = rig();
+    rig.found(-40).await;
+    assert_eq!(rig.item().input, None, "not said yet");
+    rig.heard(TRACK, INPUT, json!("4 Hand mic"));
+    rig.sing(0, 200, -293);
+    assert_eq!(rig.item().input.as_deref(), Some("4"));
+    assert_eq!(rig.item().off, Some(4));
+    rig.heard(TRACK, INPUT, json!("6 Other mic"));
+    rig.sing(200, 130, -250);
+    assert_eq!(rig.item().input.as_deref(), Some("6"));
+    assert_eq!(rig.item().off, Some(0), "the other one's own");
+    let line = &rig.router.trim.judge.lines()[0];
+    let parts: Vec<_> = line
+        .parts
+        .iter()
+        .map(|p| (p.input.as_deref(), p.level))
+        .collect();
+    assert_eq!(parts, [(Some("4"), -293), (Some("6"), -250)]);
+    // Only renamed: the same one.
+    rig.heard(TRACK, INPUT, json!("6 Renamed"));
+    rig.sing(330, 20, -250);
+    assert_eq!(rig.router.trim.judge.lines()[0].parts.len(), 2);
+    // A layout that keeps the mic keeps it, a set that goes does not.
+    rig.router.trim_layout();
+    assert_eq!(rig.item().input.as_deref(), Some("6"));
+    rig.disconnect();
+    assert_eq!(rig.item().input, None);
 }
 
 #[tokio::test]
@@ -380,9 +419,9 @@ async fn a_read_that_failed_or_was_refused_is_tried_again() {
     assert_eq!(rig.device().tenths, Some(-40));
     // A followed value that fails is followed again.
     rig.failed(OUTPUT, "value", "gone");
-    assert_eq!(rig.keys().len(), 2);
-    rig.turn().await;
     assert_eq!(rig.keys().len(), 3);
+    rig.turn().await;
+    assert_eq!(rig.keys().len(), 4);
 }
 
 #[tokio::test(start_paused = true)]
@@ -563,7 +602,7 @@ async fn another_mic_on_the_track_begins_anew() {
         .collect();
     assert_eq!(told, [("Vox 0", 0), ("Vox 1", 0)]);
     assert_eq!(rig.router.trim.mics[0].monitoring, None);
-    assert_eq!(rig.keys().len(), 4, "devices and monitoring of both");
+    assert_eq!(rig.keys().len(), 6, "devices, monitoring and input of both");
     // It is walked although its list was heard for the other one.
     rig.found(20).await;
     assert_eq!(rig.device().tenths, Some(20));
@@ -968,7 +1007,7 @@ async fn a_set_opened_again_with_the_old_trim_says_so() {
     rig.router.trim_connected("band");
     assert!(rig.keys().is_empty(), "not online yet");
     rig.connect();
-    assert_eq!(rig.keys().len(), 2);
+    assert_eq!(rig.keys().len(), 3);
     let _ = rig.changes();
     rig.found(-40).await;
     assert_eq!(
@@ -1055,8 +1094,14 @@ async fn a_second_counts_only_while_the_track_passes_its_input() {
     rig.heard(TRACK, MONITORING, json!({"$enum": "OFF", "value": 2}));
     assert_eq!(minute(&mut rig), 2);
     rig.heard(TRACK, MONITORING, json!(0));
-    rig.router.transport.get_mut("band").unwrap().playing = Some(false);
+    // Muted: its device reads the microphone, and who sings is somebody
+    // else with the same one.
+    rig.muted(TRACK, true);
     assert_eq!(minute(&mut rig), 2);
+    rig.muted(TRACK, false);
+    assert_eq!(minute(&mut rig), 3);
+    rig.router.transport.get_mut("band").unwrap().playing = Some(false);
+    assert_eq!(minute(&mut rig), 3);
 }
 
 #[tokio::test]
@@ -1216,6 +1261,7 @@ async fn each_mic_hears_only_its_own_track() {
     // Each has its own level, in whatever order the readings come.
     for track in [TRACK, TRACK_2] {
         rig.heard(track, MONITORING, json!({"$enum": "IN", "value": 0}));
+        rig.muted(track, false);
     }
     rig.router.transport.get_mut("band").unwrap().playing = Some(true);
     let readings = [reading(TRACK_2, -250), reading(TRACK, -293)];
@@ -1271,7 +1317,7 @@ async fn only_what_changed_is_asked_for_again() {
     // the second mic's go on.
     rig.router.lufs.points[0].label = "Vox 0".into();
     rig.router.trim_layout();
-    let track = [DEVICES, MONITORING].map(|prop| format!("{TRACK} {prop}"));
+    let track = [DEVICES, MONITORING, INPUT].map(|prop| format!("{TRACK} {prop}"));
     let mut asked = track.to_vec();
     asked.sort();
     assert_eq!(rig.asked_for(), asked);

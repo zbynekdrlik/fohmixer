@@ -11,16 +11,6 @@ fn the_spread_is_the_widest_distance() {
 }
 
 #[test]
-fn an_input_is_its_type_and_its_channel() {
-    assert_eq!(same_input(("Ext. In", "3"), ("Ext. In", "3")), Ok(()));
-    assert_eq!(
-        same_input(("Ext. In", "4"), ("Ext. In", "3")),
-        Err("its input Ext. In 4 is not the vocal track's Ext. In 3".into())
-    );
-    assert!(same_input(("No Input", "3"), ("Ext. In", "3")).is_err());
-}
-
-#[test]
 fn a_track_is_found_by_its_one_exact_name() {
     let names = ["Vox 1", "Vox 1 REC take", "Vox 2", "Vox 2"].map(|n| Some(n.to_string()));
     assert_eq!(find_track(&names, "Vox 1"), Ok(0));

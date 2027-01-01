@@ -122,6 +122,10 @@ pub struct TrimItem {
     /// know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed: Option<i64>,
+    /// The microphone its track has now ([`card_channel`]); none until Live
+    /// told it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
 }
 
 impl TrimItem {
@@ -149,7 +153,14 @@ pub struct SongLevel {
     pub level: i16,
 }
 
-/// The seconds of a day sung under one trim.
+/// The microphone a track has, by the name of its input channel: the sound
+/// card's number Live begins it with (`6` of `6 Hand mic`), so a channel that
+/// is only renamed stays the same one.
+pub fn card_channel(name: &str) -> Option<String> {
+    name.split_whitespace().next().map(str::to_string)
+}
+
+/// The seconds of a day sung under one trim, into one microphone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Part {
     pub first: i64,
@@ -162,12 +173,16 @@ pub struct Part {
     /// All the mic's trims together; none when it was not known.
     #[serde(default)]
     pub trim: Option<i16>,
+    /// The microphone it was sung into ([`card_channel`]); none when it was
+    /// not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
     #[serde(default)]
     pub songs: Vec<SongLevel>,
 }
 
 /// A mic's day as it is kept: the verdict (its last part's that has one),
-/// the trim it was sung with, and every part.
+/// the trim and the microphone it was sung with, and every part.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MicLine {
     /// The UTC day, `YYYY-MM-DD`.
@@ -185,6 +200,8 @@ pub struct MicLine {
     pub off: Option<i8>,
     #[serde(default)]
     pub trim: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
     #[serde(default)]
     pub parts: Vec<Part>,
 }
@@ -235,6 +252,14 @@ pub struct TrimDays {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_microphone_is_told_by_the_sound_cards_number_alone() {
+        assert_eq!(card_channel("6 Hand mic").as_deref(), Some("6"));
+        assert_eq!(card_channel("6 Renamed").as_deref(), Some("6"));
+        assert_eq!(card_channel("17").as_deref(), Some("17"));
+        assert_eq!(card_channel(""), None);
+    }
 
     #[test]
     fn the_scale_is_the_one_checked_on_the_saved_set() {
@@ -302,6 +327,7 @@ mod tests {
             level: Some(-293),
             off: Some(4),
             trim: None,
+            input: Some("6".into()),
             parts: Vec::new(),
         });
         let text = serde_json::to_string(&line).unwrap();
