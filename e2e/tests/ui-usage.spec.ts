@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import { BASE, dispatchPointer, openDeck, openDetail, openSurface, selectPage, strip, login } from "./support/live";
-import { openMore, openRules, pickFromMore } from "./support/column";
+import { openMore, openRules } from "./support/column";
 
 // The per-control UI usage log (#291, the fleet rule of airuleset#1450):
 // every control the page's user touches goes to the hub, generically by its
@@ -79,7 +79,7 @@ test.describe("The UI usage log", () => {
     expect(countOf(people, where.page, "detail-key", where.label)).toBe(0);
   });
 
-  test("every control on the login page, every page of the surface, the deck, the manual and a channel detail has an id", async ({
+  test("every control on the login page, every page of the surface, the deck and a channel detail has an id", async ({
     page,
   }) => {
     await page.goto("/login");
@@ -125,13 +125,6 @@ test.describe("The UI usage log", () => {
     expect(await withoutId(page), "the rules").toEqual([]);
     await openMore(page);
     expect(await withoutId(page), "MORE").toEqual([]);
-    // The tag manual, once its fetched text is in.
-    await pickFromMore(page, "manual-open");
-    await expect(page.getByTestId("manual")).toBeVisible();
-    await expect(page.getByTestId("znacky")).toBeVisible();
-    expect(await withoutId(page), "manual").toEqual([]);
-    await page.getByTestId("manual-close").click();
-    await expect(page.getByTestId("manual")).toHaveCount(0);
     await openDetail(page, "Hand2 #");
     expect(await withoutId(page), "detail").toEqual([]);
   });

@@ -247,7 +247,7 @@
     display: none;
 }
 
-.column[data-opened="more"] .more-item .btn:not(.on, [data-state="on"], [data-state="mixed"], [data-binding="unresolved"]) {
+.column[data-opened="more"] .more-item .btn:not(.on, [data-state="on"], [data-state="mixed"], [data-state="mine"], [data-binding="unresolved"]) {
     background: none;
     color: var(--text);
 }

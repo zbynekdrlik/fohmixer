@@ -1,8 +1,8 @@
 //! The fohmixer tray on the Ableton PC (#39) and the MBC PC (#280): an icon
 //! with the hub's state in the text over it, and a menu with the hub's
 //! version, **Open fohmixer** (the hub's local URL in the default browser),
-//! **Tag manual**, **Copy URL** (the public URL, while remote access is set
-//! up) and **Quit** (the tray only, never the hub).
+//! **Copy URL** (the public URL, while remote access is set up) and **Quit**
+//! (the tray only, never the hub).
 //!
 //! With `[tray] app` in the hub's config (#280, the MBC PC: a Brave app
 //! window on the local hub) Open never opens a browser tab: it brings the

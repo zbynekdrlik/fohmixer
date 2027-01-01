@@ -2,7 +2,8 @@
    docs/mockups/lock-v1.html; components/lock.rs): a two-line rail button
    (rule.css) that is lit in amber while no program of ours may work in the
    Ableton sets: filled for a person's hold, its border for an event (#371,
-   docs/mockups/lock-v2.html); a program's hold is dim text. Linked after
+   docs/mockups/lock-v2.html); a program's hold is dim text. Its place is
+   behind MORE (#383), and the column while a person holds them. Linked after
    rule.css. */
 
 .lock-key {

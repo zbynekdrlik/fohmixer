@@ -4,7 +4,7 @@ import { column, openMore, railKeysWhole } from "./support/column";
 import { clipped, dispatchPointer, hubEvents, openSurface, pageEvents, until } from "./support/live";
 import type { PointerStep } from "./support/live";
 
-// The key HALL (#366): the tablet's own microphone as a level under LOCK. The
+// The key HALL (#366): the tablet's own microphone as a level under the marks. The
 // microphone here is a tone of a known level, made by the page's own audio,
 // so both browsers measure the same.
 
@@ -83,7 +83,7 @@ const tracks = (page: Page): Promise<string[]> => page.evaluate(() => (window as
 test.describe("The key HALL", () => {
   test.use({ viewport: { width: 1194, height: 834 } });
 
-  test("it stands under LOCK, off, and a tap measures the plain microphone", async ({ page }) => {
+  test("it stands in the column, off, and a tap measures the plain microphone", async ({ page }) => {
     const since = Date.now();
     await hears(page, 1000);
     await openSurface(page);

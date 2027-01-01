@@ -118,13 +118,13 @@ test.describe("The key REC VOICE", () => {
 
     test("it asks once more while a person works there, and leaves an open PA alone in an event", async ({ page }) => {
       await openSurface(page);
+      await openMore(page);
       await dispatchPointer(page.getByTestId("lock-key"), [
         { type: "pointerdown" },
         { wait: 1200 },
         { type: "pointerup" },
       ]);
       await expect(page.getByTestId("lock-key")).toHaveAttribute("data-state", "mine");
-      await openMore(page);
       await tap(page);
       await shows(page, "sure");
       await expect(key(page)).toHaveText(/^TAP AGAIN/);

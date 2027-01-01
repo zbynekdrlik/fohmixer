@@ -1,6 +1,7 @@
-//! The key LOCK in the column under the rail's own buttons (#346; the words
-//! and what a hold does: `behave::lock`): a [`HoldKey`] in the look of a
-//! two-line rail button. Not there on a hub that keeps no locks. The hub's
+//! The key LOCK behind MORE (#346, #383; the words and what a hold does:
+//! `behave::lock`): a [`HoldKey`] in the look of a two-line rail button. While
+//! a person holds the sets it stands in the column, to be given back. Not
+//! there on a hub that keeps no locks. The hub's
 //! answer to the hold is the new state, shown at once; a refusal flashes the
 //! key and the state the hub reads next says why.
 
@@ -8,10 +9,11 @@ use fohmixer_proto::lock::{LOCK, LockPress, LockView};
 use leptos::prelude::*;
 
 use super::hold_key::{Flash, HoldKey};
+use super::more::MoreItem;
 use super::scene_news::local_hours_minutes;
 use crate::behave::eq::hh_mm;
 use crate::behave::label::word_room;
-use crate::behave::lock::{LABEL, already, look, press};
+use crate::behave::lock::{HELD, LABEL, already, look, press};
 use crate::store::LiveStore;
 use crate::{auth, dom, net};
 
@@ -82,27 +84,30 @@ fn Key() -> impl IntoView {
     let act = move |press: LockPress, flash: Flash| {
         leptos::task::spawn_local(send(store, press, flash));
     };
+    let held = Signal::derive(move || state.try_get() == Some(HELD));
     let can = Signal::derive(move || state.try_get().is_some_and(|state| state != "unknown"));
     view! {
-        <HoldKey
-            keys=Vec::new()
-            wanted=wanted
-            already=done
-            can=can
-            act=act
-            button="lock"
-            class="btn rule-btn lock-key"
-            testid="lock-key"
-            label="Lock Ableton for the engineer (hold)"
-            state=state
-        >
-            <span class="btn-text" style=word_room(LABEL)>
-                {LABEL}
-            </span>
-            <span class="btn-sub" data-testid="lock-who">
-                {text}
-            </span>
-            <span class="hold" aria-hidden="true"></span>
-        </HoldKey>
+        <MoreItem up=held>
+            <HoldKey
+                keys=Vec::new()
+                wanted=wanted
+                already=done
+                can=can
+                act=act
+                button="lock"
+                class="btn rule-btn lock-key"
+                testid="lock-key"
+                label="Lock Ableton for the engineer (hold)"
+                state=state
+            >
+                <span class="btn-text" style=word_room(LABEL)>
+                    {LABEL}
+                </span>
+                <span class="btn-sub" data-testid="lock-who">
+                    {text}
+                </span>
+                <span class="hold" aria-hidden="true"></span>
+            </HoldKey>
+        </MoreItem>
     }
 }

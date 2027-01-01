@@ -203,42 +203,6 @@
     pointer-events: none;
 }
 
-/* The tag manual over the screen (#68; MORE's key TAGS): the hub's
-   znacky.html, its own style. */
-.manual-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 30;
-    overflow: auto;
-    padding: 12px;
-    background: color-mix(in srgb, var(--page) 97%, transparent);
-}
-
-/* No `.btn`: its look (the dot, the padding) is not a close button's, and
-   buttons.css, linked later, would win over this file. */
-.manual-close {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    float: right;
-    min-height: 36px;
-    padding: 0 12px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--panel);
-    color: var(--text);
-    font: 700 10.5px/1.15 var(--ui);
-    letter-spacing: 0.5px;
-    cursor: pointer;
-    touch-action: none;
-}
-
-.manual-note {
-    color: var(--muted);
-    font-weight: 400;
-    text-align: center;
-}
-
 /* A line's arrows: ◀, where its window stands, ▶. */
 .shifts {
     display: flex;

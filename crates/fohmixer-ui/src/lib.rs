@@ -24,7 +24,6 @@ pub mod flow;
 pub mod hall;
 pub mod lifecycle;
 pub mod listen;
-pub mod manual;
 pub mod net;
 pub mod pages;
 pub mod raf;

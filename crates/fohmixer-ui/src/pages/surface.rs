@@ -44,7 +44,6 @@ use crate::diag;
 use crate::diag::trace::{self, IemStep};
 use crate::dom;
 use crate::flow::{is_column, shared_instance};
-use crate::manual::manual_parts;
 use crate::pages::ableset::{AbleSetView, take_return};
 use crate::pages::column::{Column, ColumnShade};
 use crate::pages::deck::DeckView;
@@ -152,10 +151,6 @@ pub(crate) struct Nav {
     /// The page shown before a view (#68): a second tap on the view's
     /// button goes back to it.
     pub(crate) before_view: RwSignal<Option<String>>,
-    /// The tag manual's overlay is open (#68: MORE's key TAGS opens it).
-    /// Here, not in a layout's shell: a Tuner edit in Live is a new layout,
-    /// and it must not close the manual explaining it.
-    manual: RwSignal<bool>,
     /// iemmixer's frame lives (#166): from the tab's first open until the
     /// ✕, whatever tab shows meanwhile (`behave::iem::alive_after`). Here,
     /// not in a layout's shell, as the frame. Written only on a change.
@@ -218,11 +213,6 @@ impl Nav {
             dom::storage_set(PAGES_KEY, &text);
         }
         let _ = self.path.try_set(selected_path(&layout, &remembered));
-    }
-
-    /// The tag manual opens (#68).
-    pub(crate) fn open_manual(self) {
-        let _ = self.manual.try_set(true);
     }
 
     /// A view's button was tapped (#68): the view, or back to the page shown
@@ -367,7 +357,6 @@ pub fn Surface(session: RwSignal<Session>) -> impl IntoView {
         extra,
         shown: Memo::new(move |_| extra.get()),
         before_view: RwSignal::new(None),
-        manual: RwSignal::new(false),
         iem_frame: RwSignal::new(false),
         detail: RwSignal::new(None),
         detail_opened: StoredValue::new(f64::NEG_INFINITY),
@@ -465,8 +454,6 @@ pub fn Surface(session: RwSignal<Session>) -> impl IntoView {
     };
     // iemmixer's frame (#166) lives through a new layout too: here, outside
     // the shell, and never moved (a moved iframe loads again).
-    // The tag manual (#68) stays open through a new layout.
-    let manual_view = move || nav.manual.get().then(|| view! { <ManualView /> });
     // The Pro-Q 4 screen too (#71 PR E).
     let eq_view = move || {
         eq.target
@@ -488,7 +475,6 @@ pub fn Surface(session: RwSignal<Session>) -> impl IntoView {
         >
             {content}
             <IemPane />
-            {manual_view}
             {eq_view}
             <crate::components::scene_news::SceneFlash />
         </div>
@@ -635,57 +621,6 @@ pub(crate) fn ExtraPane() -> impl IntoView {
 /// The page's `data-extra` (#148): the extra tab over its left half.
 pub(crate) fn extra_attr(nav: Nav) -> impl Fn() -> &'static str + Copy {
     move || nav.shown.try_get().unwrap_or_default().name()
-}
-
-/// The tag manual over the screen (#68): `znacky.html`, fetched from the
-/// hub (one source with the page the tray opens), its `<main>` with its
-/// `<style>` (`manual::manual_parts`); "✕ Close" closes it.
-#[component]
-fn ManualView() -> impl IntoView {
-    let open = expect_context::<Nav>().manual;
-    let parts: RwSignal<Option<Result<(String, String), String>>> = RwSignal::new(None);
-    leptos::task::spawn_local(async move {
-        let answer = match crate::net::get_text("/znacky.html").await {
-            Ok((200, text)) => {
-                manual_parts(&text).ok_or_else(|| "no manual in the page".to_string())
-            }
-            Ok((status, _)) => Err(format!("HTTP {status}")),
-            Err(e) => Err(e),
-        };
-        if let Err(why) = &answer {
-            dom::log(&format!("the tag manual did not load: {why}"));
-        }
-        let _ = parts.try_set(Some(answer));
-    });
-    let no_keys: Vec<String> = Vec::new();
-    let content = move || match parts.try_get().flatten() {
-        None => view! { <p class="manual-note">"Loading…"</p> }.into_any(),
-        Some(Err(why)) => {
-            view! { <p class="manual-note">{format!("The manual did not load: {why}")}</p> }
-                .into_any()
-        }
-        Some(Ok((style, main))) => view! {
-            <style>{style}</style>
-            <div class="manual-body" inner_html=main></div>
-        }
-        .into_any(),
-    };
-    view! {
-        <div class="manual-overlay" data-testid="manual">
-            <button
-                type="button"
-                class="manual-close"
-                use:owns_touches=no_keys
-                data-testid="manual-close"
-                on:pointerdown=move |_| {
-                    let _ = open.try_set(false);
-                }
-            >
-                "✕ Close"
-            </button>
-            {content}
-        </div>
-    }
 }
 
 /// A page: its lines, each cut in two by the column (the column: its head,

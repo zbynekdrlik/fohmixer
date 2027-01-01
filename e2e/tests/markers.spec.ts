@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "./support/fixtures";
 import { LiveClient, centre, clipped, frames, harness, hostLine, hubEvents, hubStatus, openSurface, ready, selectPage, servedLayout, until, volume, MBC_MARKERS } from "./support/live";
-import { openMore, openRules, pickFromMore } from "./support/column";
+import { openMore, openRules } from "./support/column";
 
 // Strips from Tuner markers (#68, spec D16): a Tuner in a track's device
 // chain, renamed with the strip's quoted label and its tags, puts the strip
@@ -201,52 +201,6 @@ test("a tags group's own controls follow its marker strips", async ({ page }) =>
     await markersGone();
   }
   await expect(own).toHaveCount(0, { timeout: 10_000 });
-});
-
-test("TAGS behind MORE opens the tag manual over the screen and closes it", async ({ page }) => {
-  await openSurface(page);
-  // The same page the tray opens.
-  const served = await page.request.get("/znacky.html");
-  expect(served.status()).toBe(200);
-  expect(await served.text()).toContain("TAGS IN THE TUNER");
-  await pickFromMore(page, "manual-open");
-  const manual = page.getByTestId("manual");
-  await expect(manual).toBeVisible();
-  const text = manual.getByTestId("znacky");
-  await expect(text).toContainText("TAGS IN THE TUNER", { timeout: 10_000 });
-  await expect(text).toContainText("+G:VOCALS:2");
-  // Over the whole screen, the column too.
-  expect(Number(await manual.evaluate((e) => getComputedStyle(e).zIndex))).toBeGreaterThan(10);
-  const box = (await manual.boundingBox())!;
-  const viewport = page.viewportSize()!;
-  expect(box.width).toBeGreaterThanOrEqual(viewport.width - 1);
-  await page.getByTestId("manual-close").click();
-  await expect(manual).toHaveCount(0);
-});
-
-test("the tag manual stays open through a new layout (a Tuner edited in Live)", async ({ page }) => {
-  await openSurface(page);
-  const tab = page.locator('[data-testid="tab"][data-page="foh"]');
-  await expect(tab).toHaveText("FOH");
-  try {
-    await pickFromMore(page, "manual-open");
-    const manual = page.getByTestId("manual");
-    await expect(manual.getByTestId("znacky")).toContainText("TAGS IN THE TUNER", { timeout: 10_000 });
-    await manual.evaluate((e) => e.setAttribute("data-e2e-kept", "1"));
-    // A new layout (the markers' compositions come the same way): the
-    // page under the manual is rebuilt, the manual is the same element.
-    const frame = withMarkers();
-    frame.pages.find((p: any) => p.id === "foh").title = "FOH 2";
-    await harness("/hub/layout", { layout: frame });
-    await expect(tab).toHaveText("FOH 2", { timeout: 10_000 });
-    await expect(manual).toHaveAttribute("data-e2e-kept", "1");
-    await expect(manual.getByTestId("znacky")).toContainText("TAGS IN THE TUNER");
-    await page.getByTestId("manual-close").click();
-    await expect(manual).toHaveCount(0);
-  } finally {
-    await harness("/hub/layout/reset");
-  }
-  await expect(tab).toHaveText("FOH", { timeout: 10_000 });
 });
 
 /** The fixture with STAGE, TechAlert and one toggle named by `+CTRL` ids instead of their tracks (#104). */
