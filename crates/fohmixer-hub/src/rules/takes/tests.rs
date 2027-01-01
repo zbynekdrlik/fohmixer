@@ -407,24 +407,125 @@ fn another_microphone_follows_and_the_song_waits_for_it() {
 }
 
 #[test]
-fn a_microphone_that_does_not_follow_is_said_and_the_other_track_records() {
+fn a_microphone_that_does_not_follow_twice_is_said_and_the_other_track_records() {
     let mut takes = ready();
     takes.checked(Ok(vec![other(-2), read(-2, None)]));
-    let acts = takes.followed(takes.epoch(), &[0], &[Err("busy".into())]);
+    let busy = || [Err("busy".to_string())];
+    let refused = json!([{"track": "Vox 1 REC take", "why": "busy"}]);
+    // Once: Live may have done it all the same, so the track is read again.
+    let acts = takes.followed(takes.epoch(), &[0], &busy());
     let (fields, warn) = logged(&acts, "followed").unwrap();
     assert!(warn);
     assert_eq!(
-        fields["refused"],
-        json!([{"track": "Vox 1 REC take", "why": "busy"}])
+        (&fields["refused"], &fields["again"]),
+        (&refused, &json!(true))
     );
+    assert!(acts.contains(&Act::Check { after_ms: CHECK_MS }));
+    assert_eq!(takes.status("band").tracks[0].problem, None);
+    let acts = takes.checked(Ok(vec![other(-2), read(-2, None)]));
+    assert_eq!(follows(&acts), [vec![0]]);
+    let acts = takes.followed(takes.epoch(), &[0], &busy());
+    let (fields, _) = logged(&acts, "followed").unwrap();
+    assert_eq!(
+        (&fields["refused"], &fields["again"]),
+        (&refused, &json!(false))
+    );
+    assert!(!acts.contains(&Act::Check { after_ms: CHECK_MS }));
     let status = takes.status("band");
     assert_eq!(status.tracks[0].problem.as_deref(), Some("busy"));
     let acts = takes.transport(Some(true), 1000.0);
     assert_eq!(fires(&acts), [(1, vec![(185, 0)])]);
-    // The next check asks again.
+    // The next check asks again, twice too.
     takes.transport(Some(false), 2000.0);
     let acts = takes.checked(Ok(vec![other(-2), read(-2, None)]));
     assert_eq!(follows(&acts), [vec![0]]);
+    takes.followed(takes.epoch(), &[0], &busy());
+    assert_eq!(takes.status("band").tracks[0].problem, None);
+}
+
+#[test]
+fn a_microphone_that_followed_counts_its_refusals_anew() {
+    let mut takes = ready();
+    for answer in [Err("busy".to_string()), Ok(()), Err("busy".to_string())] {
+        takes.checked(Ok(vec![other(-2), read(-2, None)]));
+        takes.followed(takes.epoch(), &[0], &[answer]);
+        assert_eq!(takes.status("band").tracks[0].problem, None);
+    }
+    // And so does another microphone.
+    takes.vocal_input(0);
+    takes.checked(Ok(vec![other(-2), read(-2, None)]));
+    takes.followed(takes.epoch(), &[0], &[Err("busy".into())]);
+    assert_eq!(takes.status("band").tracks[0].problem, None);
+}
+
+#[test]
+fn a_microphone_changed_in_a_song_counts_for_the_next_one_without_a_stop() {
+    let mut takes = playing();
+    assert_eq!(takes.vocal_input(0), [Act::Check { after_ms: 0 }]);
+    assert_eq!(takes.status("band").phase, TakesPhase::Recording);
+    takes.fired(
+        1,
+        &takes.looks(1),
+        Some(true),
+        &[Ok(true), Ok(true)],
+        9,
+        1100.0,
+    );
+    // The next song begins before the check's answer: nothing is fired with
+    // the microphone of before.
+    takes.position(Some(200.0), 1400.0);
+    let acts = takes.position(Some(200.1), 1450.0);
+    assert!(fires(&acts).is_empty());
+    assert_eq!(stops(&acts), [vec![184, 185]]);
+    let acts = takes.checked(Ok(vec![other(-2), read(-2, None)]));
+    assert!(fires(&acts).is_empty());
+    assert_eq!(follows(&acts), [vec![0]], "the song waits for it");
+    let acts = takes.followed(takes.epoch(), &[0], &[Ok(())]);
+    assert_eq!(fires(&acts), [(2, vec![(184, 1), (185, 1)])]);
+}
+
+#[test]
+fn an_answer_of_before_another_change_says_nothing() {
+    let mut takes = ready();
+    takes.checked(Ok(vec![read(-2, None), other(-2)]));
+    takes.vocal_input(1);
+    for answer in [Ok(()), Err("busy".to_string())] {
+        assert!(takes.followed(takes.epoch(), &[1], &[answer]).is_empty());
+    }
+    let acts = takes.transport(Some(true), 1000.0);
+    assert_eq!(why(&acts, "idle"), "the helper tracks are not read yet");
+    let acts = takes.checked(Ok(vec![read(-2, None), read(-2, None)]));
+    assert_eq!(fires(&acts).len(), 1);
+}
+
+#[test]
+fn an_input_follows_only_while_live_stands_or_a_song_waits_for_it() {
+    // Live plays with the takes switched off.
+    let mut off = ready();
+    off.set_switch(Ok(true));
+    off.transport(Some(true), 1000.0);
+    let one = || Ok(vec![other(-2), read(-2, None)]);
+    assert!(follows(&off.checked(one())).is_empty());
+    off.transport(Some(false), 2000.0);
+    assert_eq!(follows(&off.checked(one())), [vec![0]]);
+
+    // Outside every song; the song begins.
+    let mut before = ready();
+    before.position(Some(390.0), 500.0);
+    before.transport(Some(true), 1000.0);
+    assert!(follows(&before.checked(one())).is_empty());
+    assert_eq!(follows(&before.position(Some(392.0), 2000.0)), [vec![0]]);
+
+    // A track without a take while the other one records.
+    let mut one_lost = ready();
+    one_lost.set_arm(0, Err("gone".into()));
+    one_lost.transport(Some(true), 1000.0);
+    assert!(follows(&one_lost.checked(Ok(vec![other(-2), read(0, None)]))).is_empty());
+
+    // Whether Live plays is not known.
+    let mut unheard = ready();
+    unheard.transport(None, 1000.0);
+    assert!(follows(&unheard.checked(one())).is_empty());
 }
 
 #[test]
