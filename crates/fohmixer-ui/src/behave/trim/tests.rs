@@ -383,6 +383,31 @@ fn a_row_of_services_is_one_microphones() {
     assert_eq!(note(&item), "23 min sung \u{b7} low at 2 services in a row");
     item.input = Some("8".into());
     assert_eq!(note(&item), "23 min sung");
+    // A service between them that ended with a spare one counts by what was
+    // sung into theirs.
+    let with = |off: i8| {
+        let (mut days, mut item) = (days.clone(), item.clone());
+        let line = &mut days.lines[1];
+        line.input = Some("9".into());
+        line.parts = vec![Part {
+            first: line.first,
+            last: line.first + 1000,
+            secs: 600,
+            level: -250 - i16::from(off) * 10,
+            off: Some(off),
+            trim: Some(-40),
+            input: Some("4".into()),
+            songs: Vec::new(),
+        }];
+        item.input = Some("4".into());
+        let running = verdict(Some(&item), &days, None, TODAY).note;
+        (item.off, item.minutes) = (None, 0);
+        (running, verdict(Some(&item), &days, None, TODAY).note)
+    };
+    let low = |n: u8| format!("23 min sung \u{b7} low at {n} services in a row");
+    assert_eq!(with(4), (low(4), low(3)));
+    let one = "23 min sung".to_string();
+    assert_eq!(with(0), (low(2), one), "nobody's row");
 }
 
 #[test]
@@ -862,7 +887,7 @@ fn the_suggestions_source_is_named() {
     assert_eq!(of(true, 3, true), "from the last 3 services with this mic");
     assert_eq!(of(true, 1, true), "from the last service with this mic");
     assert_eq!(of(false, 3, true), "the level fits");
-    assert_eq!(source_text(None), "no service with this mic yet");
+    assert_eq!(source_text(None), "none for this mic yet");
     let text = |turn: bool| {
         suggestion_text(Some(Suggested {
             tenths: 0,

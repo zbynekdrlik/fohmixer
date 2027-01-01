@@ -273,6 +273,45 @@ class Replacing(unittest.TestCase):
         got = decide([take(101.0, made=15.0)], [clip], event | mine, replace=True)
         self.assertEqual(got[0].act, PLACE)
 
+    def both(self, second, its, clip):
+        """A take of 30 s on the other helper, then ``second`` at 60 s in the
+        slot of a rehearsal's ``clip``, which the log takes for it: the acts
+        of both."""
+        first = take(beats=14.5, helper=OTHER_HELPER, file="/takes/first.wav")
+        ends = {
+            (OTHER_HELPER, 0, SONG, 100.0): End(None, 1.0, None, (30_000, 39_000)),
+            (HELPER, 0, SONG, 100.0): End(None, 1.0, None, (60_000, 69_000))._replace(**its),
+        }
+        clip = dataclasses.replace(clip, name=f"{SONG} @100.0")
+        got = decide([first, second], [clip], ends, replace=True)
+        return {v.take.file: v.act for v in got}
+
+    def test_a_clip_is_no_take_that_still_waits_in_its_slot(self):
+        clip = laid(100.0, 116.5, file="/Vox 1 REC take 0001.wav", made=5.0)
+        quiet, unsure = {"quiet": -60.0}, {"doubt": "why"}
+        for its, act in (({}, PLACE), (quiet, SILENT), (unsure, LEAVE)):
+            got = self.both(take(beats=12.5), its, clip)
+            self.assertEqual(got, {"/takes/first.wav": PLACE, "/takes/0.wav": act})
+
+    def test_a_copy_that_a_stopped_run_left_is_as_young_as_its_take(self):
+        copy = laid(100.0, 112.5, file="/takes/0.wav", made=5.0)
+        got = self.both(take(beats=12.5, made=5.0), {}, copy)
+        self.assertEqual(got, {"/takes/first.wav": LEAVE, "/takes/0.wav": EMPTY})
+
+    def test_a_take_of_no_known_age_makes_no_clip_older(self):
+        # Two helper tracks began another run there: whose is not told.
+        runs = {
+            (helper, 0, SONG, 100.0): End(None, 1.0, None, ran)
+            for helper, ran in ((HELPER, (20_000, 1)), (OTHER_HELPER, (21_000, 1)))
+        }
+        clip = dataclasses.replace(laid(100.0, 120.0, made=5.0), name=f"{SONG} @100.0")
+        known = {(HELPER, 1, SONG, 101.0): End(None, 1.0, None, (30_000, 39_000))}
+        aged = take(101.0, slot=1)
+        ageless = take(300.0, slot=2, made=None)
+        for takes in ([aged], [aged, ageless]):
+            got = decide(takes, [clip], runs | known | end(300.0, 2), replace=True)
+            self.assertIn("cannot be told", next(v.why for v in got if v.take is aged))
+
     def test_the_last_bit_into_the_next_clip_is_still_cut(self):
         (got,) = self.act([take()], [laid(116.46, 130.0)], end())
         self.assertEqual((got.end, got.changes), (116.46, ()))
