@@ -518,6 +518,11 @@ pub enum ServerMsg {
         /// start Live for it; absent (false) from an older hub.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         smixer: bool,
+        /// A mixer that is no Live is there and does not play: why not, in
+        /// its own words (#385); absent while it plays or is away, for a
+        /// Live and from an older hub.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_playing: Option<String>,
         /// The layout revision whose strips stand where this instance has
         /// them (#329): a page shows the instance online only once it shows
         /// that revision; absent while it is offline, without a layout and

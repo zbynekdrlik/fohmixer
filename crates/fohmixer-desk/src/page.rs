@@ -1,5 +1,5 @@
 //! What a person does at the mixer's own page, for a test to do: read how its
-//! strips stand, and move one.
+//! strips stand, move one, and switch its sound off and on.
 
 use std::collections::BTreeMap;
 
@@ -21,12 +21,25 @@ struct Stands {
 }
 
 /// `GET /strips`, and `POST /strips/<id>` with `{"fader": -12.0}` or
-/// `{"mute": true}`.
+/// `{"mute": true}`; `POST /plays` with `{"because": "no sound card"}`, or
+/// with null: it plays again.
 pub(crate) fn router(desk: Desk) -> Router {
     Router::new()
         .route("/strips", get(strips))
         .route("/strips/{id}", post(change))
+        .route("/plays", post(plays))
         .with_state(desk)
+}
+
+/// Why it does not play; none: it plays.
+#[derive(Deserialize)]
+struct Plays {
+    because: Option<String>,
+}
+
+async fn plays(State(desk): State<Desk>, Json(plays): Json<Plays>) -> StatusCode {
+    desk.ready(plays.because.map_or(Ok(()), Err));
+    StatusCode::NO_CONTENT
 }
 
 async fn strips(State(desk): State<Desk>) -> Json<BTreeMap<String, Stands>> {

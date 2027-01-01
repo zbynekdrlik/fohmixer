@@ -160,6 +160,8 @@ async fn it_is_connected_once_it_is_ready_and_then_its_strips_are_told() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(!hub.live.snapshot().online);
+    let silent = LiveEvent::NotPlaying(Some("no sound card".into()));
+    assert_eq!(hub.next().await, silent);
     assert!(hub.told.try_recv().is_err());
     assert_eq!(hub.ask(Vec::new()).await, Err(LiveError::Offline));
 
@@ -170,6 +172,7 @@ async fn it_is_connected_once_it_is_ready_and_then_its_strips_are_told() {
         script_version: "1.2.3".into(),
         live_version: "Test mixer".into(),
     };
+    assert_eq!(hub.next().await, LiveEvent::NotPlaying(None));
     assert_eq!(hub.next().await, LiveEvent::Connected(info.clone()));
     let LiveEvent::Strips(strips) = hub.next().await else {
         panic!("its strips come next");
@@ -253,6 +256,8 @@ async fn a_mixer_that_goes_says_why_and_forgets_its_listeners() {
         .await
         .unwrap();
     desk.ready(Err("no sound card".into()));
+    let silent = LiveEvent::NotPlaying(Some("no sound card".into()));
+    assert_eq!(hub.next().await, silent);
     let LiveEvent::Closed { why } = hub.next().await else {
         panic!("the reason comes first");
     };
@@ -265,6 +270,7 @@ async fn a_mixer_that_goes_says_why_and_forgets_its_listeners() {
         (Some(why), 1)
     );
     desk.ready(Ok(()));
+    assert_eq!(hub.next().await, LiveEvent::NotPlaying(None));
     assert_eq!(hub.there().await.len(), 1);
     hub.ask(vec![set(VOX, "mute", true)]).await.unwrap();
     hub.nothing_but_an_answer().await;
@@ -412,6 +418,7 @@ fn fed() -> (Hub, watch::Sender<Seen>, mpsc::Sender<Live>) {
         book: Arc::new(Book::default()),
         table: Table::default(),
         found: None,
+        not_playing: None,
         peaks_until: None,
         going,
     };

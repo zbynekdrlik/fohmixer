@@ -244,6 +244,8 @@ straight from it in the link's place, with its key and its strips' tags
     POST /mixer/strip {"id": I, "to": {...}}
                                          a strip moved at the mixer's own page:
                                          ``{"fader": dB}`` or ``{"mute": bool}``
+    POST /mixer/plays {"because": S}     its sound off, for this reason, or on
+                                         again (null)
 
 Every process is stopped with SIGTERM and a bounded wait (spec I7). Prints
 ``HARNESS READY`` once everything answers; SIGTERM or SIGINT stops it all.
@@ -1117,9 +1119,16 @@ class Mixer:
 
     def change(self, strip, to):
         """A strip moved at the mixer's own page."""
+        self.post(f"/strips/{strip}", to)
+
+    def plays(self, because):
+        """Its sound off, for this reason, or on again (none)."""
+        self.post("/plays", {"because": because})
+
+    def post(self, path, body):
         request = urllib.request.Request(
-            f"{self.url}/strips/{strip}",
-            data=json.dumps(to).encode(),
+            f"{self.url}{path}",
+            data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
         )
         with urllib.request.urlopen(request, timeout=ANSWER_S):
@@ -1634,6 +1643,9 @@ class Harness:
             return 200, {"ok": True}
         if parts == ["mixer", "strip"] and self.mixer is not None:
             self.mixer.change(body["id"], body["to"])
+            return 200, {"ok": True}
+        if parts == ["mixer", "plays"] and self.mixer is not None:
+            self.mixer.plays(body["because"])
             return 200, {"ok": True}
         if parts == ["hub", "iem"] and self.hub is not None:
             return 200, {"iem": self.set_iem(on_of(body, "/hub/iem"))}

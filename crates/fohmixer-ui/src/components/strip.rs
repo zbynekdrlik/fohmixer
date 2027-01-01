@@ -600,11 +600,12 @@ pub fn StripView(
         down.try_get()
             .flatten()
             .and_then(|word| {
-                let smixer = store
+                let view = store
                     .instances
-                    .try_with(|all| all.get(&hint_of).is_some_and(|view| view.smixer))
-                    .unwrap_or(false);
-                word.hint(&hint_of, smixer)
+                    .try_with(|all| all.get(&hint_of).cloned())
+                    .flatten()
+                    .unwrap_or_default();
+                word.hint(&hint_of, &view).map(str::to_string)
             })
             .map(|text| {
                 view! { <span class="strip-hint" data-testid="strip-hint">{text}</span> }

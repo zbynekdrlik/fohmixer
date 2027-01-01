@@ -251,6 +251,7 @@ fn badges_are_offline_busy_or_online() {
         linked: false,
         script_missing: false,
         smixer: false,
+        not_playing: None,
     };
     assert_eq!(Badge::of(&view(false, false)), Badge::Offline);
     assert_eq!(Badge::of(&view(false, true)), Badge::Offline);

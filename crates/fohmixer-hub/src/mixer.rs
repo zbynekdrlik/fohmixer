@@ -62,6 +62,9 @@ pub struct Heard {
     pub after: Option<i16>,
 }
 
+/// What a mixer that gives no reason is said to say.
+const NO_REASON: &str = "it does not say why";
+
 /// Why a mixer whose state is `seen` is not online; none when it is.
 pub fn why_away(seen: &Seen) -> Option<String> {
     if let Some(why) = &seen.away {
@@ -69,16 +72,18 @@ pub fn why_away(seen: &Seen) -> Option<String> {
     }
     match &seen.state {
         None => Some("its state did not come yet".to_string()),
-        Some(state) if !state.mixer.ready => {
-            let because = state
-                .mixer
-                .because
-                .as_deref()
-                .unwrap_or("it does not say why");
-            Some(format!("it is not ready: {because}"))
-        }
-        Some(_) => None,
+        Some(_) => why_not_playing(seen).map(|why| format!("it is not ready: {why}")),
     }
+}
+
+/// Why the mixer that is there does not play, in its own words; none when
+/// it does, and while nothing is heard of it.
+pub fn why_not_playing(seen: &Seen) -> Option<String> {
+    let mixer = match (&seen.away, &seen.state) {
+        (None, Some(state)) if !state.mixer.ready => &state.mixer,
+        _ => return None,
+    };
+    Some(mixer.because.as_deref().unwrap_or(NO_REASON).to_string())
 }
 
 /// Tenths of a LUFS; none for what the mixer does not know.
@@ -249,6 +254,7 @@ pub fn spawn(
         book,
         table: Table::default(),
         found: None,
+        not_playing: None,
         peaks_until: None,
         going,
     };
@@ -311,6 +317,8 @@ struct Follower {
     table: Table,
     /// The strips' markers as told last; none while it is not online.
     found: Option<Vec<Found>>,
+    /// Why it does not play, as told last.
+    not_playing: Option<String>,
     /// Until when the peaks heard last count; none: none do.
     peaks_until: Option<Instant>,
     going: mpsc::UnboundedSender<Going>,
@@ -363,6 +371,11 @@ impl Follower {
     /// The mixer's state changed, or the way to it.
     fn see(&mut self, seen: Seen) {
         let away = why_away(&seen);
+        let silent = why_not_playing(&seen);
+        if self.not_playing != silent {
+            self.not_playing.clone_from(&silent);
+            self.tell(LiveEvent::NotPlaying(silent));
+        }
         if let (None, Some(state)) = (&away, seen.state) {
             self.online(state);
         } else {
