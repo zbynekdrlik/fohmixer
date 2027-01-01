@@ -36,6 +36,7 @@ fn mic(tenths: i16) -> TrimItem {
         first: None,
         trims: vec![device("Trim IN 1", Some(tenths))],
         changed: None,
+        input: None,
     }
 }
 
@@ -55,6 +56,7 @@ fn sung(day: i64, level: i16, trim: Option<i16>) -> MicLine {
         level: Some(level),
         off: Some(missing.round() as i8),
         trim,
+        input: None,
         parts: Vec::new(),
     }
 }
@@ -260,6 +262,37 @@ fn the_suggestion_is_the_mean_of_the_last_three_services_in_whole_db() {
     assert_eq!(to(&mic(200), &days).tenths, 110);
     days.lines[0].trim = Some(200);
     assert_eq!(to(&mic(200), &days).tenths, 240);
+}
+
+#[test]
+fn only_services_sung_into_the_same_microphone_count() {
+    // 31.12.: the singer got another microphone; the three before it were
+    // sung into the old one.
+    let into = |mut line: MicLine, input: &str| {
+        line.input = Some(input.into());
+        line
+    };
+    let mut days = three();
+    let old: Vec<_> = days.lines.drain(..).map(|l| into(l, "4")).collect();
+    days.lines = vec![into(sung(TODAY - 1, -250, Some(-40)), "6")];
+    days.lines.extend(old);
+    let mut item = mic(-40);
+    item.input = Some("6".into());
+    let s = suggested(&item, &days).unwrap();
+    assert_eq!((s.tenths, s.turn, s.services), (-40, false, 1));
+    // The old one back: its last three, the newest day left out.
+    item.input = Some("4".into());
+    let s = suggested(&item, &days).unwrap();
+    assert_eq!((s.tenths, s.turn, s.services), (0, true, 3));
+    item.input = Some("8".into());
+    assert_eq!(suggested(&item, &days), None, "never sung into");
+    // A day from before the hub kept the microphone counts, and so does
+    // every day until Live told the track's.
+    days.lines[1].input = None;
+    item.input = Some("6".into());
+    assert_eq!(suggested(&item, &days).unwrap().services, 2);
+    item.input = None;
+    assert_eq!(suggested(&item, &days).unwrap().services, 3);
 }
 
 #[test]

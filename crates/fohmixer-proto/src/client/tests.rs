@@ -997,6 +997,7 @@ fn api_bodies_round_trip() {
                     unsaved: None,
                 }],
                 changed: Some(1_790_000_100_000),
+                input: Some("6".into()),
             }],
         },
         sectors: SectorsStatus {

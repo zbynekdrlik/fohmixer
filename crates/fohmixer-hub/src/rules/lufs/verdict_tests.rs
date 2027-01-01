@@ -208,6 +208,46 @@ fn a_turned_trim_starts_the_verdict_anew_and_the_day_keeps_both_parts() {
 }
 
 #[test]
+fn another_microphone_starts_the_verdict_anew_as_a_turned_trim_does() {
+    let mut judge = judge();
+    judge.trim(&MIC, Some(-40));
+    judge.input(&MIC, Some("4"));
+    sing(&mut judge, 0, 300, -293);
+    judge.input(&MIC, Some("6"));
+    assert_eq!(verdict(&judge).off, None);
+    sing(&mut judge, 300, 60, -253);
+    let line = &judge.lines()[0];
+    assert_eq!(
+        (line.input.as_deref(), line.level),
+        (Some("4"), Some(-293)),
+        "the newest part with a verdict"
+    );
+    sing(&mut judge, 360, 60, -253);
+    // Live went: the microphone it had stands.
+    judge.input(&MIC, None);
+    sing(&mut judge, 420, 10, -253);
+    let line = &judge.lines()[0];
+    assert_eq!((line.input.as_deref(), line.level), (Some("6"), Some(-253)));
+    let inputs: Vec<_> = line.parts.iter().map(|p| p.input.as_deref()).collect();
+    assert_eq!(inputs, [Some("4"), Some("6")]);
+    // The old one back at once: nothing of it goes to the other's part.
+    judge.input(&MIC, Some("4"));
+    sing(&mut judge, 430, 10, -293);
+    assert_eq!(judge.lines()[0].parts.len(), 3);
+}
+
+#[test]
+fn a_microphone_heard_late_belongs_to_the_part_that_runs() {
+    let mut judge = judge();
+    sing(&mut judge, 0, 100, -293);
+    judge.input(&MIC, Some("4"));
+    sing(&mut judge, 100, 100, -293);
+    let line = &judge.lines()[0];
+    assert_eq!(line.parts.len(), 1);
+    assert_eq!((line.input.as_deref(), line.secs), (Some("4"), 200));
+}
+
+#[test]
 fn a_kept_day_says_what_its_level_misses_not_the_number_shown_last() {
     // The shown number stands still within 0.75 dB; beside a kept level of
     // -29.4 a "5" would read as a mistake.

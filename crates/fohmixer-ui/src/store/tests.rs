@@ -462,6 +462,7 @@ fn the_trims_are_the_hubs_last_list_and_a_close_forgets_them() {
         first: None,
         trims: Vec::new(),
         changed: None,
+        input: None,
     };
     let mut trims = HubTrims::default();
     assert_eq!(trims.mic("band", "a"), None);

@@ -324,15 +324,22 @@ pub struct Suggested {
     pub services: usize,
 }
 
-/// The trim the last [`LAST`] services ask for, set at the mic's last trim
-/// device; none without a service or while a trim, now's or a service's, is
-/// unknown.
+/// Whether a service was sung into the microphone the track has now (#374);
+/// one that is not known, now's or the service's, is taken for it.
+fn same_input(line: &MicLine, item: &TrimItem) -> bool {
+    line.input.is_none() || item.input.is_none() || line.input == item.input
+}
+
+/// The trim the last [`LAST`] services sung into the track's microphone ask
+/// for, set at the mic's last trim device; none without a service or while a
+/// trim, now's or a service's, is unknown.
 pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
     let now = item.sum()?;
     let last = item.trims.last()?.tenths?;
     let goal = i32::from(item.goal) * 10;
     let wanted: Vec<i32> = services(&days.lines, item)
         .into_iter()
+        .filter(|l| same_input(l, item))
         .take(LAST)
         .map(|l| {
             let then = trim_then(l, item, &days.changes, now)?;

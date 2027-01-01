@@ -204,6 +204,7 @@ fn a_days_list_says_the_part_the_clock_and_what_is_missing() {
         level: None,
         off,
         trim: None,
+        input: None,
         parts: Vec::new(),
     };
     let mics = vec![mic("VOX 1", Some(5)), mic("VOX 2", None)];

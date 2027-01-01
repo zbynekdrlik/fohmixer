@@ -4,11 +4,12 @@
 //! point (`LufsPoint::mic`).
 //!
 //! - Its own subscriber [`TRIM_CLIENT`] (in the `Status` `own` lists)
-//!   follows each mic track's `devices` and `current_monitoring_state`. The
-//!   devices named `Trim IN…` are read once per list ([`trim_walk`]:
-//!   `class_name` and `parameters`); a Utility's `Output` is then followed.
-//!   A set that goes takes all of it along; it is found anew at the next
-//!   connect. What failed is due again after [`RETRY_MS`] (`trim/tries.rs`).
+//!   follows each mic track's `devices`, `current_monitoring_state` and
+//!   input channel (its microphone, #374; never written). The devices named
+//!   `Trim IN…` are read once per list ([`trim_walk`]: `class_name` and
+//!   `parameters`); a Utility's `Output` is then followed. A set that goes
+//!   takes all of it along; it is found anew at the next connect. What
+//!   failed is due again after [`RETRY_MS`] (`trim/tries.rs`).
 //! - A followed value sits on an index path, which can come to name another
 //!   object when a list changes; so while a mic's list or its walk is out
 //!   ([`MicIo::settled`]), and from a change of the set's tracks until the
@@ -33,7 +34,7 @@ use std::time::Duration;
 use fohmixer_proto::client::{LufsItem, ServerMsg, ValueItem, hub_key};
 use fohmixer_proto::layout::LufsPoint;
 use fohmixer_proto::trim::{
-    ChangeBy, TrimChange, TrimDevice, TrimItem, offered, sum_of, tenths_of,
+    ChangeBy, TrimChange, TrimDevice, TrimItem, card_channel, offered, sum_of, tenths_of,
 };
 use serde_json::{Value, json};
 
@@ -63,6 +64,7 @@ pub const REST_MS: i64 = 2000;
 /// How often the running day is kept while it changes.
 pub const KEEP_MS: i64 = 30_000;
 const MONITORING: &str = "current_monitoring_state";
+const INPUT: &str = "input_routing_channel";
 
 /// The trims' own messages.
 #[derive(Debug)]
@@ -114,6 +116,7 @@ fn key_of(id: &TrimId<'_>) -> TrimKey {
 enum Part {
     Devices,
     Monitoring,
+    Input,
     /// The gain of its trim with this place.
     Gain(usize),
 }
@@ -134,6 +137,8 @@ struct MicIo {
     point: LufsPoint,
     goal: i8,
     monitoring: Option<Monitoring>,
+    /// Its microphone.
+    input: Option<String>,
     /// The devices as last listed.
     list: Option<Value>,
     /// The walk of that list failed: it is listed and walked again.
@@ -149,6 +154,7 @@ impl MicIo {
             goal: point.spec.target.filter(|_| point.mic)?,
             point,
             monitoring: None,
+            input: None,
             list: None,
             stale: false,
             trims: Vec::new(),
@@ -190,6 +196,7 @@ impl MicIo {
         let mut wanted = vec![
             (track.clone(), DEVICES, Part::Devices),
             (track.clone(), MONITORING, Part::Monitoring),
+            (track.clone(), INPUT, Part::Input),
         ];
         for (i, trim) in self.trims.iter().enumerate() {
             wanted.push((trim.found.path.clone(), "value", Part::Gain(i)));
@@ -200,6 +207,7 @@ impl MicIo {
     /// Everything Live said is void.
     fn forget(&mut self) {
         self.monitoring = None;
+        self.input = None;
         self.list = None;
         self.stale = false;
         self.trims.clear();
@@ -269,6 +277,7 @@ impl Router {
             }) {
                 let old = before.swap_remove(at);
                 mic.monitoring = old.monitoring;
+                mic.input = old.input;
                 mic.list = old.list;
                 mic.stale = old.stale;
                 mic.trims = old.trims;
@@ -458,6 +467,10 @@ impl Router {
             Part::Monitoring => {
                 self.trim.tries.well(key);
                 self.trim.mics[at].monitoring = monitoring_of(&value);
+            }
+            Part::Input => {
+                self.trim.tries.well(key);
+                self.trim.mics[at].input = value.as_str().and_then(card_channel);
             }
             Part::Devices => self.trim_devices(at, value),
             Part::Gain(place) => {
@@ -668,11 +681,12 @@ impl Router {
         }
     }
 
-    /// Tells the verdict's rule every mic's trim as known now.
+    /// Tells the verdict's rule every mic's trim and microphone as known now.
     fn trim_sums(&self, judge: &mut Judge) {
         for io in &self.trim.mics {
             let sum = sum_of(self.trim_devices_of(io).iter().map(|d| d.tenths));
             judge.trim(&io.mic(), sum);
+            judge.input(&io.mic(), io.input.as_deref());
         }
     }
 
@@ -746,6 +760,7 @@ impl Router {
                     first: verdict.first,
                     trims: self.trim_devices_of(mic),
                     changed: self.trim_changed_at(mic),
+                    input: mic.input.clone(),
                 }
             })
             .collect()
