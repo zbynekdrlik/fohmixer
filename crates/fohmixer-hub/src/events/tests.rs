@@ -70,7 +70,7 @@ fn day_files_are_named_by_the_utc_date() {
         Some(date(2026, 1, 9))
     );
     for other in [
-        "hub.out.log",
+        "fohmixer-hub.2026-10-03.log",
         "events-2026-01-09.json",
         "x-events-2026-01-09.jsonl",
         "events-2026-13-01.jsonl",
@@ -428,7 +428,7 @@ fn a_sweep_deletes_only_day_files_past_retention() {
         "events-2026-01-01.jsonl",
         "events-2026-08-04.jsonl",
         "events-2026-10-03.jsonl",
-        "hub.out.log",
+        "fohmixer-hub.2026-10-03.log",
         "events-garbage.jsonl",
     ] {
         std::fs::write(dir.path().join(name), "{}\n").unwrap();
@@ -446,7 +446,7 @@ fn a_sweep_deletes_only_day_files_past_retention() {
             "events-2026-08-04.jsonl",
             "events-2026-10-03.jsonl",
             "events-garbage.jsonl",
-            "hub.out.log",
+            "fohmixer-hub.2026-10-03.log",
         ]
     );
     // A folder that does not exist yet has nothing to sweep.

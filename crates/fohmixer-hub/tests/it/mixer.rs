@@ -181,7 +181,9 @@ fn a_mixer_that_was_away_comes_back_by_itself_and_its_strips_keep_their_own() {
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
         files(dir.path(), Some(KEY));
-        let mixer = a_mixer("127.0.0.1:0", false);
+        // A port the OS gives to nobody else while this mixer is away.
+        let at = format!("127.0.0.1:{}", crate::support::free_port());
+        let mixer = a_mixer(&at, false);
         let hub = hub(dir.path(), mixer.address).await;
         let mut page = hub.client().await;
         page.instance_state("mbc", true, None, LIMIT).await;
@@ -189,7 +191,6 @@ fn a_mixer_that_was_away_comes_back_by_itself_and_its_strips_keep_their_own() {
             level(&mut page, strip).await;
         }
         page.clear();
-        let at = mixer.address.to_string();
         mixer.stop();
         page.instance_state("mbc", false, None, LIMIT).await;
         let status = hub.status().await;

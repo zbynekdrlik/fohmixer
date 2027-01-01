@@ -175,12 +175,10 @@ pub const COMPANION_STOP_WAIT: Duration = Duration::from_secs(1);
 #[folder = "../fohmixer-ui/dist/"]
 pub struct Assets;
 
-/// Writes `data` to `path` atomically: a temporary file, then a rename (a
-/// crash never leaves half a file).
+/// Writes `data` to `path` whole or not at all (#380): whoever reads it sees
+/// the old one or the new one, also after a crash or a loss of power.
 pub fn atomic_write(path: &std::path::Path, data: &str) -> std::io::Result<()> {
-    let tmp_path = path.with_extension("tmp");
-    std::fs::write(&tmp_path, data)?;
-    std::fs::rename(&tmp_path, path)
+    wstack_keep::replace(path, data.as_bytes(), wstack_keep::For::Everybody)
 }
 
 /// The running hub: cheap to clone, shared by every request.
@@ -1387,22 +1385,27 @@ pub fn https_router(hub: Hub) -> Router {
     router(hub, false)
 }
 
-/// The log filter when `RUST_LOG` is not set (or empty): the hub's lines and
-/// those of the shared crates it logs in, keeps its certificates and sends
-/// what a page listens to with.
-pub const DEFAULT_LOG_FILTER: &str =
-    "wstack_listen=info,wstack_login=info,wstack_https=info,fohmixer_hub=info";
+/// What the log has when `RUST_LOG` is not set (or cannot be read): the hub's lines and those of the shared parts it runs on, that a
+/// person looks for after a service: who logged in, the certificate, the
+/// way to a mixer, and what a page listens to with.
+pub const DEFAULT_LOG_FILTER: &str = "wstack_log=info,wstack_listen=info,wstack_login=info,wstack_https=info,wstack_mixer=info,fohmixer_hub=info";
 
-/// The log filter from the `RUST_LOG` environment value: exactly what it
-/// says when set (so `fohmixer_hub=debug` raises the hub's own level),
-/// [`DEFAULT_LOG_FILTER`] when it is not set or empty, and an error naming it
-/// when it does not parse (never silently ignored).
-pub fn log_filter(rust_log: Option<&str>) -> anyhow::Result<tracing_subscriber::EnvFilter> {
-    match rust_log.map(str::trim).filter(|spec| !spec.is_empty()) {
-        None => Ok(tracing_subscriber::EnvFilter::new(DEFAULT_LOG_FILTER)),
-        Some(spec) => tracing_subscriber::EnvFilter::try_new(spec)
-            .with_context(|| format!("RUST_LOG={spec} is not a valid log filter")),
-    }
+/// Begins the hub's log (#380): `<data>/logs/fohmixer-hub.<day>.log`, 30 days
+/// of them, and a panic is in it too. A hub that cannot write there runs all
+/// the same, and its log goes to the standard error.
+///
+/// # Errors
+///
+/// It cannot go there either.
+pub fn begin_log(data: &std::path::Path) -> std::io::Result<wstack_log::Log> {
+    let version = fohmixer_proto::full_version();
+    let begin = |folder| wstack_log::start("fohmixer-hub", &version, folder, DEFAULT_LOG_FILTER);
+    let folder = data.join("logs");
+    begin(Some(folder.as_path())).or_else(|why| {
+        let log = begin(None)?;
+        tracing::error!(%why, "the log goes to the standard error");
+        Ok(log)
+    })
 }
 
 /// The HTTP port from the `PORT` environment value: `default` (the
@@ -1744,40 +1747,6 @@ mod tests {
     }
 
     #[test]
-    fn the_log_filter_defaults_to_the_hub_at_info() {
-        assert_eq!(log_filter(None).unwrap().to_string(), DEFAULT_LOG_FILTER);
-        for of in ["fohmixer_hub", "wstack_listen"] {
-            assert!(DEFAULT_LOG_FILTER.contains(&format!("{of}=info")), "{of}");
-        }
-        assert_eq!(
-            log_filter(Some("")).unwrap().to_string(),
-            DEFAULT_LOG_FILTER
-        );
-        assert_eq!(
-            log_filter(Some("  ")).unwrap().to_string(),
-            DEFAULT_LOG_FILTER
-        );
-    }
-
-    #[test]
-    fn rust_log_is_the_whole_filter() {
-        assert_eq!(
-            log_filter(Some("fohmixer_hub=debug")).unwrap().to_string(),
-            "fohmixer_hub=debug"
-        );
-        assert_eq!(log_filter(Some("warn")).unwrap().to_string(), "warn");
-    }
-
-    #[test]
-    fn a_bad_rust_log_is_an_error_naming_it() {
-        let error = log_filter(Some("fohmixer_hub=loud")).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "RUST_LOG=fohmixer_hub=loud is not a valid log filter"
-        );
-    }
-
-    #[test]
     fn a_bad_port_is_an_error_naming_it() {
         for bad in ["", "http", "65536", "-1"] {
             let error = port_from(Some(bad), 8480).unwrap_err();
@@ -1795,7 +1764,8 @@ mod tests {
         atomic_write(&path, "first").unwrap();
         atomic_write(&path, "second").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
-        assert!(!dir.path().join("state.tmp").exists());
+        let names = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(names, 1, "nothing is left beside it");
     }
 
     #[tokio::test]

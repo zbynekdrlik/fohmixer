@@ -713,15 +713,17 @@ jobs:
         with:
           # One per leg, e.g. e2e-failure-ipad-1of2.
           name: e2e-failure-${{ steps.leg.outputs.id }}
-          # The hub's event log (#71 PR Q): the pages' flight recorders
+          # The hub's event log (#71 PR Q), the pages' flight recorders
           # (a refused finger's eq_touch, a dropout) and the hub's records,
-          # which hub.log does not hold.
+          # and its text log (#380).
           path: |
             e2e/test-results/
             e2e/playwright-report/
             ${{ runner.temp }}/e2e-logs/
             ${{ runner.temp }}/hub-data/logs/events-*.jsonl
+            ${{ runner.temp }}/hub-data/logs/fohmixer-hub.*.log
             ${{ runner.temp }}/hub-data-mbc/logs/events-*.jsonl
+            ${{ runner.temp }}/hub-data-mbc/logs/fohmixer-hub.*.log
           retention-days: 7
 
   companion:
@@ -897,12 +899,13 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: companion-failure
-          # The hub's event log too (#71 PR Q), as the e2e job's.
+          # The hub's event log and its text log too, as the e2e job's.
           path: |
             e2e/test-results/
             e2e/playwright-report/
             ${{ runner.temp }}/e2e-logs/
             ${{ runner.temp }}/hub-data/logs/events-*.jsonl
+            ${{ runner.temp }}/hub-data/logs/fohmixer-hub.*.log
           retention-days: 7
 
   supply-chain:

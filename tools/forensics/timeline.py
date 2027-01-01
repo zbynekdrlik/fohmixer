@@ -8,9 +8,8 @@ jumped at 19:40" is answered from the logs alone.
 
 - ``--events``: the hub's ``logs`` folder. It holds the event log
   ``events-YYYY-MM-DD.jsonl`` (one file per UTC date, one JSON object per
-  line) and the hub's text logs ``hub.out.log`` (the running hub) and
-  ``hub.out.<UTC stamp>.log`` (earlier starts), read for Live's busy changes
-  and late heartbeats.
+  line) and the hub's text logs ``fohmixer-hub.<day>.log`` (#380; before 2.20.0
+  ``hub.out*.log``), read for Live's busy changes and late heartbeats.
 - ``--from`` / ``--to``: local time of the machine that runs the tool:
   ``YYYY-MM-DD HH:MM``, ``YYYY-MM-DD HH:MM:SS`` or ``YYYY-MM-DD HH:MM:SS.fff``
   (``T`` instead of the space too), or ``HH:MM[:SS[.fff]]`` for today. An

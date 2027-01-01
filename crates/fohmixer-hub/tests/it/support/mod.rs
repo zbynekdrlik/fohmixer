@@ -718,3 +718,18 @@ pub fn runtime() -> tokio::runtime::Runtime {
         .build()
         .unwrap()
 }
+
+/// What a hub process wrote in its log, a file for each day (#380), in the
+/// data folder `data`.
+#[cfg(unix)]
+pub fn hub_log(data: &std::path::Path) -> String {
+    let files = std::fs::read_dir(data.join("logs"));
+    let mut files: Vec<_> = files.into_iter().flatten().flatten().collect();
+    files.sort_by_key(std::fs::DirEntry::file_name);
+    let is_log = |name: &str| name.starts_with("fohmixer-hub.2") && name.ends_with(".log");
+    files
+        .into_iter()
+        .filter(|file| file.file_name().to_str().is_some_and(is_log))
+        .map(|file| std::fs::read_to_string(file.path()).unwrap_or_default())
+        .collect()
+}

@@ -388,7 +388,8 @@ mod tests {
         assert_eq!(read(dir.path()), doc(&["Vox", "Bass"]));
         assert_eq!(store.doc(), &doc(&["Vox", "Bass"]));
         assert_eq!(store.poll(), None);
-        assert!(!dir.path().join("words.tmp").exists());
+        let names = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(names, 1, "nothing is left beside it");
     }
 
     #[test]

@@ -23,9 +23,9 @@ toml = { version = "1", default-features = false, features = ["std", "serde", "p
 # menu, one in a session, the clipboard, the browser, the question to the hub.
 # Not on Linux, where it needs GTK.
 wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+# Its log: a file for each day, 30 of them, and a panic in it (#380).
+wstack-log = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-tracing-appender = "0.2"
 # %LOCALAPPDATA% for the log folder.
 dirs = "6.0"
 # Open with an app command (#280): find the open app window (its title and

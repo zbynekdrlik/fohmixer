@@ -25,7 +25,7 @@
 //! and ends it before an update with a second start `fohmixer-tray.exe
 //! --exit` (`\fohmixer\fohmixer-tray-stop`), which reaches the tray of its own
 //! session only (spec I7: nothing is ended by force). The log is
-//! `%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.log.<date>` ([`logs`]).
+//! `%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.<day>.log` ([`logs`]).
 
 pub mod args;
 pub mod front;

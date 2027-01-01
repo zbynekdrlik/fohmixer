@@ -5,7 +5,7 @@
 //! Quit and `--exit` end this tray only.
 
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{ExitCode, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -35,7 +35,7 @@ const TRAY_VERSION: &str = fohmixer_proto::VERSION;
 const NAME: &str = "fohmixer-tray";
 
 /// What the log has when `RUST_LOG` says nothing.
-const FILTERS: [&str; 2] = ["fohmixer_tray=debug", "wstack_tray=info"];
+const FILTER: &str = "fohmixer_tray=debug,wstack_tray=info,wstack_log=info";
 
 /// Runs the tray until the menu's Quit or a second start with `--exit`; with
 /// `--exit` itself, ends the running tray of this session.
@@ -48,10 +48,10 @@ pub fn run() -> ExitCode {
         }
     };
     let log_dir = crate::logs::log_dir(dirs::data_local_dir());
-    let _flush = init_logging(&log_dir);
-    std::panic::set_hook(Box::new(|info| {
-        tracing::error!("PANIC: {info}");
-    }));
+    let version = fohmixer_proto::full_version();
+    let begin = |folder| wstack_log::start(NAME, &version, folder, FILTER);
+    // A tray that cannot write there runs all the same.
+    let _log = begin(Some(log_dir.as_path())).or_else(|_| begin(None));
     tracing::info!(
         version = %fohmixer_proto::full_version(),
         git_hash = fohmixer_proto::git_hash(),
@@ -67,33 +67,6 @@ pub fn run() -> ExitCode {
         )),
         Command::Exit => end(),
     }
-}
-
-/// The file logger: `<log_dir>\fohmixer-tray.log.<date>`, daily, no colour
-/// codes; `RUST_LOG` adds filters to [`FILTERS`]. The guard flushes it when
-/// dropped.
-fn init_logging(log_dir: &Path) -> tracing_appender::non_blocking::WorkerGuard {
-    use tracing_subscriber::layer::SubscriberExt;
-    use tracing_subscriber::util::SubscriberInitExt;
-
-    if let Err(e) = std::fs::create_dir_all(log_dir) {
-        eprintln!("fohmixer-tray: cannot create {}: {e}", log_dir.display());
-    }
-    let appender = tracing_appender::rolling::daily(log_dir, crate::logs::LOG_FILE);
-    let (writer, guard) = tracing_appender::non_blocking(appender);
-    let filter = FILTERS.iter().fold(
-        tracing_subscriber::EnvFilter::from_default_env(),
-        |filter, directive| filter.add_directive(directive.parse().expect("a valid directive")),
-    );
-    tracing_subscriber::registry()
-        .with(filter)
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(writer)
-                .with_ansi(false),
-        )
-        .init();
-    guard
 }
 
 /// `--exit`: ends the tray of this session and waits until its icon is gone.

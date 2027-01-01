@@ -3,11 +3,12 @@
 # conhost --headless: starts the hub next to this script in the data folder,
 # with no console window (a console and a process group of its own, so the
 # stop's Ctrl-Break reaches it alone),
-# its output in <DataDir>\logs\hub.out.log and hub.err.log (the last 20 runs
-# kept as hub.out.<UTC stamp>.log and hub.err.<UTC stamp>.log, #43:
-# Move-FohHubLog), and waits for it, so the task runs exactly as long as the
-# hub and IgnoreNew keeps one. A hub that dies at work is started again after
-# 2 s (Test-FohHubBack); the task's own restarts are for a failed start only.
+# and waits for it, so the task runs exactly as long as the hub and IgnoreNew
+# keeps one. The hub keeps its own log, <DataDir>\logs\fohmixer-hub.<day>.log
+# (#380); hub.out.log and hub.err.log beside it have what it says past that (why
+# it did not begin one, a stack that ran over), and hub.err.log a line with the
+# time at each start. A hub that dies at work is started again after 2 s
+# (Test-FohHubBack); the task's own restarts are for a failed start only.
 # The hub reads its data folder from
 # FOHMIXER_DATA, which a task action cannot set: this script does, and drops an
 # inherited PORT (it would override the toml's http_port; RUST_LOG is kept as
@@ -31,12 +32,8 @@ try {
     $err = Join-Path $logs 'hub.err.log'
     $env:FOHMIXER_DATA = $DataDir
     if (Test-Path -LiteralPath 'Env:PORT') { Remove-Item -LiteralPath 'Env:PORT' }
-    # Plain log files: tracing-subscriber writes no colour codes with NO_COLOR set.
-    $env:NO_COLOR = '1'
     do {
-        foreach ($n in @('hub.out', 'hub.err')) {
-            $null = Move-FohHubLog -Logs $logs -Name $n -Keep 20
-        }
+        Add-Content -LiteralPath $err -Encoding UTF8 -Value ('--- start {0}' -f (Get-Date).ToString('o'))
         $hub = Start-FohHubProcess -Exe $exe -DataDir $DataDir -Out $out -Err $err
         $ran = [Diagnostics.Stopwatch]::StartNew()
         try {
