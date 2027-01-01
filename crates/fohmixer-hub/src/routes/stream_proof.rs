@@ -74,7 +74,7 @@ pub async fn get_stream_proof(
                 line: |skipped| refused_line(refused, &peer_ip, skipped),
             },
         );
-        return refused.response(STREAM_PROOF);
+        return refused.response(&STREAM_PROOF);
     }
     tracing::debug!(peer = %peer_ip, source, "stream proof asked");
     let answer = hub

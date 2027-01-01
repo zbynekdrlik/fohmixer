@@ -346,7 +346,7 @@ fn automation_set_token_exits_2_on_a_short_token_and_stores_a_good_one_sealed() 
     assert!(!stderr.contains(&good), "never printed");
     assert!(out.stdout.is_empty());
     let stored = fohmixer_hub::automation::load(
-        fohmixer_hub::automation::AUTOMATION,
+        &fohmixer_hub::automation::AUTOMATION,
         &dir.path().join("secrets"),
     )
     .unwrap();
@@ -355,7 +355,7 @@ fn automation_set_token_exits_2_on_a_short_token_and_stores_a_good_one_sealed() 
 
 /// `command` of a token or key: a bad one is refused, a good one stored
 /// sealed as `kind`, a file of its own.
-fn stores_its_token_apart(command: [&str; 2], kind: fohmixer_hub::automation::Kind) {
+fn stores_its_token_apart(command: &[&str], kind: &fohmixer_hub::automation::Kind) {
     use std::io::Write;
     let run = |dir: &std::path::Path, stdin: &str| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_fohmixer-hub"))
@@ -399,29 +399,43 @@ fn stores_its_token_apart(command: [&str; 2], kind: fohmixer_hub::automation::Ki
     assert_eq!(stored, fohmixer_hub::automation::AutomationToken::of(&good));
     // Its own file: no automation token was set.
     let automation =
-        fohmixer_hub::automation::load(fohmixer_hub::automation::AUTOMATION, &secrets).unwrap();
+        fohmixer_hub::automation::load(&fohmixer_hub::automation::AUTOMATION, &secrets).unwrap();
     assert_eq!(automation, None);
 }
 
 #[test]
 fn stream_proof_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
     stores_its_token_apart(
-        ["stream-proof", "set-token"],
-        fohmixer_hub::automation::STREAM_PROOF,
+        &["stream-proof", "set-token"],
+        &fohmixer_hub::automation::STREAM_PROOF,
     );
 }
 
 #[test]
 fn happening_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
     stores_its_token_apart(
-        ["happening", "set-token"],
-        fohmixer_hub::automation::HAPPENING,
+        &["happening", "set-token"],
+        &fohmixer_hub::automation::HAPPENING,
     );
 }
 
 #[test]
 fn mixer_set_key_exits_2_on_a_bad_key_and_stores_a_good_one_sealed_apart() {
-    stores_its_token_apart(["mixer", "set-key"], fohmixer_hub::automation::MIXER);
+    let key = fohmixer_hub::automation::mixer_key("mbc");
+    stores_its_token_apart(&["mixer", "set-key", "mbc"], &key);
+}
+
+#[test]
+fn mixer_set_key_wants_the_instance_it_is_for() {
+    for args in [&["mixer", "set-key"][..], &["mixer", "set-key", "../hall"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fohmixer-hub"))
+            .args(args)
+            .output()
+            .expect("run fohmixer-hub");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("mixer set-key <instance>"), "{said}");
+    }
 }
 
 fn smixer(dir: &std::path::Path, args: &[&str]) -> (Option<i32>, String) {

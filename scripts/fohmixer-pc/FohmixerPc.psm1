@@ -370,7 +370,9 @@ function Install-FohAppDir {
 
 function New-FohHubToml {
     # <DataDir>\fohmixer-hub.toml as the hub's config.rs reads it: the HTTP
-    # port, the two instances and the layout file (relative to the data folder),
+    # port, the two instances and the layout file (relative to the data folder;
+    # with $MasterMixer, the address of a mixer that is no Live, that one
+    # stands in the place of the master Live's port, #385),
     # then $Linked (Get-FohLinkedToml: the MBC PC's Live through its link,
     # #184, after the local instances), then $Eq (Get-FohInstalledEqToml: the Pro-Q 4 screen's table, #71, kept
     # from the installed file, never written by the install itself), then
@@ -391,7 +393,9 @@ function New-FohHubToml {
           [AllowEmptyString()][string]$Presenter = '', [AllowEmptyString()][string]$Linked = '',
           [AllowEmptyString()][string]$Claps = '', [AllowEmptyString()][string]$Takes = '',
           [AllowEmptyString()][string]$Review = '', [AllowEmptyString()][string]$Happening = '',
-          [AllowEmptyString()][string]$Lock = '', [AllowEmptyString()][string]$Voice = '')
+          [AllowEmptyString()][string]$Lock = '', [AllowEmptyString()][string]$Voice = '',
+          [AllowEmptyString()][string]$MasterMixer = '')
+    $master = if ($MasterMixer) { 'mixer = "{0}"' -f $MasterMixer } else { 'port = {0}' -f $MasterPort }
     $lines = @(
         '# fohmixer-hub configuration, written by Install-Fohmixer.ps1: run the install again to change it.',
         ('http_port = {0}' -f $HttpPort),
@@ -403,7 +407,7 @@ function New-FohHubToml {
         '',
         '[[instances]]',
         'name = "master"',
-        ('port = {0}' -f $MasterPort))
+        $master)
     return (($lines -join "`r`n") + "`r`n" + $Linked + $Eq + $Companion + $Presenter + $Claps + $Takes + $Review + $Happening + $Lock + $Voice + $Remote)
 }
 
@@ -733,7 +737,8 @@ function Invoke-FohInstall {
     # [happening] table kept (#334, Resolve-FohHappening); $Lock the installed
     # [lock] table kept (#346, Resolve-FohLock); $Voice the installed
     # [voice] table kept (#360, Resolve-FohVoice); $Linked the MBC Live's
-    # linked instance (#184, Resolve-FohMbcLink). -Site Mbc (#184) installs
+    # linked instance (#184, Resolve-FohMbcLink); $MasterMixer a mixer in the
+    # master Live's place (#385, Resolve-FohMasterMixer). -Site Mbc (#184) installs
     # the MBC PC instead: its hub runs as -MbcUser, its toml is
     # New-FohMbcHubToml's (the text from [tls] on kept as installed), its
     # FohMixer goes into Live's own -ScriptFolder (Install-FohMbcScript), its
@@ -754,6 +759,7 @@ function Invoke-FohInstall {
         [string]$AppBrowser = '',
         [string]$StartupFolder = '',
         [AllowEmptyString()][string]$Linked = '',
+        [AllowEmptyString()][string]$MasterMixer = '',
         [Parameter(Mandatory)][string]$DataDir,
         [Parameter(Mandatory)][int]$HttpPort,
         [Parameter(Mandatory)][int]$BandPort,
@@ -829,7 +835,7 @@ function Invoke-FohInstall {
             if (Test-Path -LiteralPath $installedToml -PathType Leaf) { $kept = Get-FohInstalledRemoteToml -Text ([IO.File]::ReadAllText($installedToml)) }
             $tomlText = New-FohMbcHubToml -HttpPort $HttpPort -MbcPort $MbcPort -LinkListen $LinkListen -Tray $appPlan.toml -Remote $kept
         } else {
-            $tomlText = New-FohHubToml -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Linked $Linked -Eq $Eq -Companion $Companion -Presenter $Presenter -Claps $Claps -Takes $Takes -Review $Review -Happening $Happening -Lock $Lock -Voice $Voice -Remote $remoteToml
+            $tomlText = New-FohHubToml -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Linked $Linked -Eq $Eq -Companion $Companion -Presenter $Presenter -Claps $Claps -Takes $Takes -Review $Review -Happening $Happening -Lock $Lock -Voice $Voice -Remote $remoteToml -MasterMixer $MasterMixer
         }
         $accepted = Test-FohHubToml -Exe (Join-Path $unpacked.dir $script:HubExe) -Text $tomlText -Dir (Split-Path -Parent $unpacked.dir)
         Write-Host "fohmixer install: the new hub accepts the config ($accepted)"

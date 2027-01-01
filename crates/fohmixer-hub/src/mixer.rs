@@ -267,7 +267,7 @@ pub fn start(
     events: Events,
 ) -> (LiveHandle, Option<JoinHandle<()>>) {
     let why = match key {
-        None => "this hub has no key for it: `fohmixer-hub mixer set-key`".to_string(),
+        None => format!("this hub has no key for it: `fohmixer-hub mixer set-key {name}`"),
         Some(key) => match spawn(name, address, key, Arc::clone(book), events) {
             Ok((handle, task)) => return (handle, Some(task)),
             Err(why) => why.to_string(),

@@ -619,12 +619,12 @@ def link_secret_line():
     return base64.b64encode(os.urandom(32)).decode() + "\n"
 
 
-def store_mixer_key(binary, data, key):
-    """``fohmixer-hub mixer set-key`` into the data folder ``data`` (#379); the
-    key only on its stdin (never argv, never printed)."""
+def store_mixer_key(binary, data, instance, key):
+    """``fohmixer-hub mixer set-key <instance>`` into the data folder ``data``
+    (#379); the key only on its stdin (never argv, never printed)."""
     env = dict(os.environ, FOHMIXER_DATA=data)
     done = subprocess.run(
-        [binary, "mixer", "set-key"],
+        [binary, "mixer", "set-key", instance],
         input=key + "\n",
         env=env,
         text=True,
@@ -1258,7 +1258,7 @@ class Harness:
         if self.mbc:
             self.start_mbc(args, log_dir)
         if self.mixer is not None:
-            store_mixer_key(args.hub, self.data, self.mixer.key)
+            store_mixer_key(args.hub, self.data, "mbc", self.mixer.key)
             with open(os.path.join(self.data, "mixer-strips.json"), "w", encoding="utf-8") as f:
                 json.dump(MIXER_STRIPS, f)
         self.hub = Hub(args.hub, self.data, args.http_port, log_dir) if args.hub else None

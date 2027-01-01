@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use fohmixer_desk::{Mixer, output, strip};
-use fohmixer_hub::automation::{AutomationToken, MIXER, store};
+use fohmixer_hub::automation::{AutomationToken, mixer_key, store};
 use fohmixer_hub::config::InstanceCfg;
 use fohmixer_proto::client::{LufsItem, ServerMsg};
 use fohmixer_proto::volume::{value2db, volume_at};
@@ -63,7 +63,7 @@ fn files(dir: &Path, key: Option<&str>) {
     std::fs::write(dir.join("mixer-strips.json"), book.to_string()).unwrap();
     if let Some(key) = key {
         let key = AutomationToken::of(key).unwrap();
-        store(MIXER, dir, &key).unwrap();
+        store(&mixer_key("mbc"), dir, &key).unwrap();
     }
 }
 

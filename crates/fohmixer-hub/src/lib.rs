@@ -674,10 +674,10 @@ impl Hub {
             Some(switcher) if smixer::switched(&config.instances) == Some(cfg) => switcher.target(),
             _ => smixer::fixed(cfg),
         };
-        // The mixers that are no Live (#379): their key and where their
+        // The mixers that are no Live (#379): their keys and where their
         // strips stand.
         let secrets_dir = config.data_dir.join(secrets::SECRETS_DIR);
-        let read_token = |kind| {
+        let read_token = |kind: &automation::Kind| {
             let (token, warning) = automation::usable(kind, automation::load(kind, &secrets_dir));
             if let Some(warning) = warning {
                 tracing::warn!("{warning}");
@@ -685,7 +685,6 @@ impl Hub {
             token
         };
         let has_mixer = config.instances.iter().any(|i| i.mixer.is_some());
-        let mixer_key = has_mixer.then(|| read_token(automation::MIXER)).flatten();
         let (book, warning) = if has_mixer {
             mixer::book::Book::read(&config.data_dir)
         } else {
@@ -699,7 +698,8 @@ impl Hub {
         for instance in &config.instances {
             if let Some(address) = &instance.mixer {
                 let events = live_events(router_tx.clone(), None);
-                let key = mixer_key.as_ref().map(automation::AutomationToken::text);
+                let key = read_token(&automation::mixer_key(&instance.name));
+                let key = key.as_ref().map(automation::AutomationToken::text);
                 let (handle, task) = mixer::start(&instance.name, address, key, &book, events);
                 live.insert(instance.name.clone(), handle);
                 tasks.extend(task);
@@ -775,8 +775,8 @@ impl Hub {
         // The automation token (#207) and the read-only tokens of the stream
         // proof (#274) and of what goes on (#334): read at the start; a
         // token that cannot be read never stops the hub, it runs without it.
-        let automation = read_token(automation::AUTOMATION);
-        let read_only = |kind| {
+        let automation = read_token(&automation::AUTOMATION);
+        let read_only = |kind: &automation::Kind| {
             let (token, same) =
                 automation::read_only_apart(kind, automation.as_ref(), read_token(kind));
             if let Some(same) = same {
@@ -784,8 +784,8 @@ impl Hub {
             }
             token
         };
-        let stream_proof_token = read_only(automation::STREAM_PROOF);
-        let happening_token = read_only(automation::HAPPENING);
+        let stream_proof_token = read_only(&automation::STREAM_PROOF);
+        let happening_token = read_only(&automation::HAPPENING);
         let mut router = router::Router::new(
             live.clone(),
             hub_state,

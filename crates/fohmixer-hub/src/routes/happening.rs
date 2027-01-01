@@ -74,7 +74,7 @@ pub async fn get_happening(
                 line: |skipped| refused_line(refused, &peer_ip, skipped),
             },
         );
-        return refused.response(HAPPENING);
+        return refused.response(&HAPPENING);
     }
     let Some(from) = &hub.happening else {
         return error_response(

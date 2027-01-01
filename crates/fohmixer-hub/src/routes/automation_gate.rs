@@ -45,7 +45,7 @@ impl Gate {
     }
 
     /// Its answer; `kind`: the route's own token.
-    pub fn response(self, kind: Kind) -> Response {
+    pub fn response(self, kind: &Kind) -> Response {
         match self {
             Gate::Internet => error_response(
                 StatusCode::FORBIDDEN,
@@ -138,7 +138,7 @@ mod tests {
             (Gate::NoToken, StatusCode::SERVICE_UNAVAILABLE, "no_token"),
             (Gate::Token, StatusCode::UNAUTHORIZED, "token"),
         ] {
-            assert_eq!(refused.response(HAPPENING).status(), status);
+            assert_eq!(refused.response(&HAPPENING).status(), status);
             assert_eq!(refused.word(), word);
         }
     }

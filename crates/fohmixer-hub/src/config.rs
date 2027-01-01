@@ -63,7 +63,7 @@
 //! # link = "ws://10.0.0.5:39201"
 //!
 //! # A mixer that is no Live (#379), in the place of a link: it speaks the
-//! # shared crate `wstack-mixer`. Its key: `fohmixer-hub mixer set-key`;
+//! # shared crate `wstack-mixer`. Its key: `mixer set-key <name>`;
 //! # where its strips stand: `mixer-strips.json` (`mixer/book.rs`).
 //! # [[instances]]
 //! # name = "mbc"
