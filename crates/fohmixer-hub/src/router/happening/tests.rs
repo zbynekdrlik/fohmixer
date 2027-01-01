@@ -107,6 +107,26 @@ fn a_source_is_open_and_sounds_as_its_own_strip_does() {
 }
 
 #[test]
+fn a_strip_is_read_when_its_device_says_how_loud_it_is() {
+    let points = [point("band", "A", 1), point("mbc", "B", 1)];
+    let read = |labels: &[(&str, &str)], items: &[LufsItem]| {
+        let strips: Vec<_> = labels.iter().map(|(i, l)| strip(i, l)).collect();
+        are_read(&strips, &points, items)
+    };
+    let (a, b) = (("band", "A"), ("mbc", "B"));
+    let silent = item("band", 1, Some(-700));
+    assert!(read(&[a], std::slice::from_ref(&silent)));
+    // Its device is gone, or never was.
+    assert!(!read(&[a], &[item("band", 1, None)]));
+    assert!(!read(&[a], &[item("mbc", 1, Some(-700))]));
+    assert!(!read(&[("band", "gone")], std::slice::from_ref(&silent)));
+    // One of two is not enough.
+    let both = [silent.clone(), item("mbc", 1, None)];
+    assert!(!read(&[a, b], &both));
+    assert!(read(&[], &[]));
+}
+
+#[test]
 fn a_microphone_with_a_target_is_heard_after_its_fader_and_mute() {
     // Its reading is taken before them (an input point).
     let mut mic = point("band", "Mic", 1);
