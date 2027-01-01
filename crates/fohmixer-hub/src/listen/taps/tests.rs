@@ -211,12 +211,15 @@ fn a_hole_in_a_microphones_sound_is_known_by_its_numbers() {
 }
 
 #[tokio::test]
-async fn what_the_listening_does_not_follow_is_said() {
+async fn what_the_listening_does_not_follow_is_counted() {
     let (taps, came) = Taps::new([MIXER.to_string()]);
     for _ in 0..WAITING {
-        assert!(taps.give(frame(Slot::Pages, "cg")));
+        taps.give(frame(Slot::Pages, "cg"));
     }
-    assert!(!taps.give(frame(Slot::Pages, "cg")));
+    assert_eq!(taps.lost(), 0);
+    taps.give(frame(Slot::Pages, "cg"));
+    assert_eq!(taps.lost(), 1);
     drop(came);
-    assert!(!taps.give(frame(Slot::Pages, "cg")));
+    taps.give(frame(Slot::Pages, "cg"));
+    assert_eq!(taps.lost(), 2);
 }
