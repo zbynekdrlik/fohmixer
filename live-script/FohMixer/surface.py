@@ -11,8 +11,9 @@ subscriptions, makes the heartbeat when one is due (``Heartbeats``), and
 writes the sockets (``poll_out``); a step that fails is logged and the
 others still run. A connection that ends makes the DRY writes its hub
 registered first (``SafeWrites``, #140 PR 3a), then drops its subscriptions.
-With ``Config.FIRST_START`` the set gets one silent start once it is loaded
-(``FirstStart``, #304); its ticks do nothing else, so the hub sees Live busy
+With ``Config.FIRST_START`` the set gets one silent start once it is loaded,
+and again after a stall, when the hub asks (``FirstStart``, #304, #373); its
+ticks do nothing else, so the hub sees Live busy
 for them and reads what changed when everything is back.
 """
 

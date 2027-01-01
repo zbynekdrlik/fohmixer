@@ -56,7 +56,8 @@ TOLERANCE = 0.1
 # A stall this long may have thrown the preparation away. Measured: 1.7 s did
 # not, 4.8 s did (31.12.2026).
 LOST_S = 2.0
-# How long Live must be calm before a start it is asked for: no load any more.
+# How long Live must be calm before a start it is asked for, once one has
+# played since the load; before it, the load can still go on (``CALM_S``).
 CALM_AGAIN_S = 5.0
 
 
@@ -81,8 +82,10 @@ class FirstStart:
         self._owed = None
         self._due = False
         self._title = "first start after the load"
-        # Whether the last one played through, and the stall since, if any.
+        # Whether the last one played through, whether any did since the load,
+        # and the stall since, if any.
         self._played = False
+        self._loaded = False
         self._lost = None
         self._saved = None
         self._silent = None
@@ -113,7 +116,7 @@ class FirstStart:
                 self._owed = self._lost
         if self._owed is None:
             self._due = False
-        elif now - self._calm >= CALM_AGAIN_S:
+        elif self._is_calm():
             self._due = True
         own = self._saved is not None and not self.done
         if self._phase is not None:
@@ -135,7 +138,7 @@ class FirstStart:
             raise OpError("not now", "Live plays")
         if song.record_mode:
             raise OpError("not now", "arrangement record is on")
-        if self._now - self._calm < CALM_AGAIN_S:
+        if not self._is_calm():
             raise OpError("not now", "Live is not calm yet")
         self._title = f"silent start again ({self._owed})"
         self._saved = None
@@ -154,6 +157,7 @@ class FirstStart:
             song = self._song()
             if self._phase == self._play and song.is_playing:
                 stopping = True
+                self._chosen(song)
                 song.stop_playing()
         except Exception as e:  # noqa: BLE001 - logged; the script must unload
             what = f"failed: {e}"
@@ -201,17 +205,14 @@ class FirstStart:
             self._next(self._play, now)
 
     def _play(self, song, now):
-        if not self._behind(song):
+        if self._chosen(song):
             self._what = CHOSE
-            if self._marked(song):
-                # Theirs from now on. Read up to a tick late, so from its beat.
-                self._saved = (float(math.floor(song.current_song_time)), self._saved[1])
         elif song.record_mode:
             self._what = "arrangement record came on, stopped"
         elif now - self._since < PLAY_S:
             return
         elif song.is_playing:
-            self._played = True
+            self._played = self._loaded = True
         else:
             self._what = "Live did not play on for it"
         # Only a playing Live: a stop while it stands jumps to the set's start.
@@ -241,6 +242,20 @@ class FirstStart:
     def _next(self, phase, now):
         self._phase = phase
         self._since = now
+
+    def _is_calm(self):
+        """Whether Live is calm enough for a start it is asked for."""
+        return self._now - self._calm >= (CALM_AGAIN_S if self._loaded else CALM_S)
+
+    def _chosen(self, song):
+        """Whether somebody chose another place while the own start plays; the
+        start marker then goes there, unless they moved that too."""
+        if self._behind(song):
+            return False
+        if self._marked(song):
+            # Read up to a tick late, so from its beat.
+            self._saved = (float(math.floor(song.current_song_time)), self._saved[1])
+        return True
 
     # --- the ends ---
 

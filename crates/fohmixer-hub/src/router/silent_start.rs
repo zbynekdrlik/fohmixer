@@ -91,7 +91,7 @@ impl Router {
             held: held(self.lock.as_ref()),
             voice: self.voice.is_some_and(|now| now.phase != VoicePhase::Off),
             plays: self.transport_now(&instance),
-            sounds: self.happening_band_sounds(now),
+            sounds: self.happening_live_sounds(now),
             takes: takes.as_ref().map(|(on, _)| *on),
         };
         match self.silent_start.step(seen, now) {
@@ -103,8 +103,13 @@ impl Router {
                 let track = takes.map(|(_, track)| track);
                 self.silent_start_record(&instance, "takes_on", &Value::Null);
                 if let (Some(live), Some(track)) = (self.live.get(&instance), track) {
-                    // The switch as heard says whether it worked.
-                    tokio::spawn(live.call(vec![unmute(&track)]));
+                    // The switch as heard says whether it has to be again.
+                    let answer = live.call(vec![unmute(&track)]);
+                    tokio::spawn(async move {
+                        if let Err(why) = answer_of(answer.await) {
+                            tracing::warn!(%why, "silent start: the takes were not switched on");
+                        }
+                    });
                 }
             }
             Some(Step::Ask) => {

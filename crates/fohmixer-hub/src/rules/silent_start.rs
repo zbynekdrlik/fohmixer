@@ -18,8 +18,11 @@ pub const AGAIN_MS: u64 = 30_000;
 /// How often that doubles.
 const DOUBLES: u32 = 3;
 /// So long after it was asked for, a takes' switch that goes off is the
-/// start's doing: it takes about three seconds.
-pub const TAKES_MS: u64 = 5_000;
+/// start's doing. It takes about three seconds, and Live can stand still in
+/// it again: 4.85 s for each input somebody changes.
+pub const TAKES_MS: u64 = 30_000;
+/// The switch not on so long after it was written is written again.
+pub const SWITCH_MS: u64 = 2_000;
 
 /// What an owed start waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,8 +71,16 @@ pub struct Rule {
     asked: Option<u64>,
     /// How often it was asked for since one was made.
     asks: u32,
-    /// The takes were on as it was asked for; until when that counts.
-    takes: Option<u64>,
+    takes: Option<Takes>,
+}
+
+/// The takes were on as the start was asked for.
+#[derive(Debug, Clone, Copy)]
+struct Takes {
+    /// When that counts no more.
+    until: u64,
+    /// When they were switched on again.
+    written: Option<u64>,
 }
 
 impl Wait {
@@ -110,9 +121,27 @@ impl Rule {
         self.asked.is_some_and(|at| now - at < pause)
     }
 
+    /// Whether the takes, switched `on` or not at `now`, are off by the start.
+    /// Once they are on again, a person who switches them off means it.
+    fn takes_lost(&mut self, on: Option<bool>, now: u64) -> bool {
+        let Some(takes) = self.takes.filter(|takes| now < takes.until) else {
+            return false;
+        };
+        if on == Some(true) && takes.written.is_some() {
+            self.takes = None;
+        }
+        let under_way = takes.written.is_some_and(|at| now - at < SWITCH_MS);
+        let lost = on == Some(false) && !under_way;
+        if lost {
+            let written = Some(now);
+            self.takes = Some(Takes { written, ..takes });
+        }
+        lost
+    }
+
     /// One tick at `now` (ms).
     pub fn step(&mut self, seen: Seen, now: u64) -> Option<Step> {
-        if seen.takes == Some(false) && self.takes.take().is_some_and(|until| now < until) {
+        if self.takes_lost(seen.takes, now) {
             return Some(Step::TakesOn);
         }
         if !self.owed || self.rests(now) {
@@ -136,7 +165,10 @@ impl Rule {
             None => {
                 self.asked = Some(now);
                 self.asks += 1;
-                self.takes = (seen.takes == Some(true)).then_some(now + TAKES_MS);
+                self.takes = (seen.takes == Some(true)).then_some(Takes {
+                    until: now + TAKES_MS,
+                    written: None,
+                });
                 Some(Step::Ask)
             }
         }
@@ -226,13 +258,24 @@ mod tests {
         assert_eq!(rule.step(with(Some(true)), 2_000), None);
         rule.owes(false);
         assert_eq!(rule.step(with(None), 4_000), None);
+        // Live stood still in it once more: later than the three seconds.
+        assert_eq!(rule.step(with(Some(false)), 9_000), Some(Step::TakesOn));
+        // Not heard on yet: once more, and not at each tick.
+        let again = 9_000 + SWITCH_MS;
+        assert_eq!(rule.step(with(Some(false)), again - 1), None);
+        assert_eq!(rule.step(with(Some(false)), again), Some(Step::TakesOn));
+        assert_eq!(rule.step(with(None), again + SWITCH_MS), None, "not known");
+        // On: a person who switches them off now means it.
+        assert_eq!(rule.step(with(Some(true)), again + 100), None);
+        let off = again + 2 * SWITCH_MS;
+        assert_eq!(rule.step(with(Some(false)), off), None);
         let last = 1_000 + TAKES_MS - 1;
+        let mut rule = asked(Some(true));
         assert_eq!(rule.step(with(Some(false)), last), Some(Step::TakesOn));
-        // Once: a person who switches them off now means it.
-        assert_eq!(rule.step(with(Some(false)), last), None);
         // Later it was a person; before it they were off, or nobody knew.
-        let late = |takes| asked(takes).step(with(Some(false)), last + 1);
-        assert_eq!(late(Some(true)), None);
+        let mut rule = asked(Some(true));
+        rule.owes(false);
+        assert_eq!(rule.step(with(Some(false)), last + 1), None);
         for takes in [Some(false), None] {
             assert_eq!(asked(takes).step(with(Some(false)), last), None);
         }

@@ -39,6 +39,8 @@ pub(super) struct HappeningIo {
     from: Option<u64>,
     /// Whether the loudness of every music strip is known.
     read: bool,
+    /// When a strip of the songs' Live was heard last.
+    heard: Option<u64>,
     last: Happening,
 }
 
@@ -111,6 +113,31 @@ fn heard(spec: LufsSpec, shown: i16, fader: Option<&Fader>) -> Option<i16> {
     reading_of(LufsSpec { target: None }, shown, *fader?)
 }
 
+/// What the hall hears of `point`'s strip now.
+fn reading_at(
+    point: &LufsPoint,
+    items: &[LufsItem],
+    faders: &BTreeMap<(String, String), Fader>,
+) -> Option<i16> {
+    let fader = faders.get(&(point.instance.clone(), point.target.clone()));
+    let is = |i: &&LufsItem| i.instance == point.instance && i.target == point.target;
+    heard(point.spec, items.iter().find(is)?.tenths?, fader)
+}
+
+/// Whether the hall hears any strip of the Live `instance` now: a singer who
+/// speaks between the songs does so through the band's.
+fn live_sounds(
+    instance: &str,
+    points: &[LufsPoint],
+    items: &[LufsItem],
+    faders: &BTreeMap<(String, String), Fader>,
+) -> bool {
+    points
+        .iter()
+        .filter(|p| p.instance == instance)
+        .any(|p| sounds(reading_at(p, items, faders)))
+}
+
 /// The configured `strips` as they sound now.
 fn sources_of(
     strips: &[HappeningStripCfg],
@@ -121,10 +148,7 @@ fn sources_of(
     let source = |strip: &HappeningStripCfg| {
         let point = point_of(strip, points);
         let fader = point.and_then(|p| faders.get(&(p.instance.clone(), p.target.clone())));
-        let reading = point.and_then(|p| {
-            let is = |i: &&LufsItem| i.instance == p.instance && i.target == p.target;
-            heard(p.spec, items.iter().find(is)?.tenths?, fader)
-        });
+        let reading = point.and_then(|p| reading_at(p, items, faders));
         HappeningSource {
             instance: strip.instance.clone(),
             label: strip.label.clone(),
@@ -166,6 +190,7 @@ impl Router {
             rule: Rule::default(),
             from: None,
             read: false,
+            heard: None,
             last,
         });
         self
@@ -190,13 +215,15 @@ impl Router {
         self.happening.as_ref().map(|io| io.cfg.songs.as_str())
     }
 
-    /// Whether the band is heard in the hall at `now`, or was within a
-    /// pause's length; also as long as that is not known (#373): right after
-    /// the hub's start, and while a music strip has no loudness.
-    pub(super) fn happening_band_sounds(&self, now: u64) -> bool {
+    /// Whether the band, or a voice in its Live, is heard in the hall at
+    /// `now`, or was within a pause's length; also as long as that is not
+    /// known (#373): right after the hub's start, and while a music strip has
+    /// no loudness.
+    pub(super) fn happening_live_sounds(&self, now: u64) -> bool {
         self.happening.as_ref().is_none_or(|io| {
-            let judged = io.from.is_some_and(|from| now - from >= PAUSE_MS);
-            !judged || !io.read || io.rule.plays(now)
+            let past = |at: u64| now.saturating_sub(at) >= PAUSE_MS;
+            let quiet = io.from.is_some_and(past) && io.heard.is_none_or(past);
+            !quiet || !io.read || io.rule.plays(now)
         })
     }
 
@@ -231,6 +258,7 @@ impl Router {
         let speech = sources_of(&io.cfg.speech, points, &items, faders);
         let music = sources_of(&io.cfg.music, points, &items, faders);
         let read = are_read(&io.cfg.music, points, &items);
+        let voices = live_sounds(&io.cfg.songs, points, &items, faders);
         let band = self.happening_band(&io.cfg.songs);
         let scene = self.scenes.last.as_ref().map(|s| HappeningScene {
             name: s.name.clone(),
@@ -242,6 +270,9 @@ impl Router {
         let any = |list: &[HappeningSource]| list.iter().any(|s| s.sounds);
         io.from.get_or_insert(now);
         io.read = read;
+        if voices {
+            io.heard = Some(now);
+        }
         let kind = io.rule.step(any(&speech), any(&music), now);
         let was = (io.last.kind, io.last.since_ms);
         let state = Happening {
