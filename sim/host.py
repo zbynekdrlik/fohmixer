@@ -403,7 +403,7 @@ def dfbdev(song, index, amount, microphone):
         parameter = Live.DeviceParameter.DeviceParameter
         module = [
             parameter("Amount", amount, 0.0, 1.0),
-            parameter("Microphone", float(microphone), 0.0, 16.0),
+            parameter("Microphone", microphone / 16, 0.0, 1.0, "of_16"),
             parameter("Muted", 0.0, 0.0, 1.0),
         ]
         track._devices.append(Live.PluginDevice.PluginDevice("dfb", "dfb", module))

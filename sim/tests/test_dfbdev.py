@@ -32,8 +32,10 @@ class DfbdevTest(unittest.TestCase):
         self.assertEqual((self.devices(), self.devices(0)), (["dfb", "Gate"], []))
         module, gate = self.song.tracks[1].devices
         said = {p.name: p.value for p in module.parameters}
-        want = {"Device On": 1.0, "Amount": 0.0, "Microphone": 6.0, "Muted": 0.0}
+        want = {"Device On": 1.0, "Amount": 0.0, "Microphone": 0.375, "Muted": 0.0}
         self.assertEqual(said, want)
+        number = module.parameters[2]
+        self.assertEqual(number.str_for_value(number.value), "6")
         self.assertEqual([(p.name, p.value) for p in gate.parameters], [("Device On", 1.0)])
         self.assertEqual(gate.class_name, "Gate")
         self.assertEqual(self.line("dfbdev 1 remove"), "DFBDEV 0")

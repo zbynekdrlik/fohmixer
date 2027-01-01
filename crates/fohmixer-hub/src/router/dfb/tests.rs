@@ -94,8 +94,9 @@ impl Rig {
     }
 
     fn delivered(&mut self, target: &str, prop: &str, said: Result<Value, &str>) {
+        let with_text = target.ends_with("[name=Microphone]");
         self.router.dfb_delivery(vec![ValueItem {
-            sub: hub_key("master", target, prop, false),
+            sub: hub_key("master", target, prop, with_text),
             value: said.clone().ok(),
             display: None,
             error: said.err().map(str::to_string),
@@ -116,8 +117,20 @@ impl Rig {
         self.delivered(&param(track, "Muted"), "value", Ok(json!(value)));
     }
 
-    fn microphone(&mut self, track: &str, number: f64) {
-        self.delivered(&param(track, MICROPHONE), "value", Ok(json!(number)));
+    /// Live holds a plug-in's setting between 0 and 1, whatever it counts:
+    /// the number is in its text alone (read on the hall's computer,
+    /// 1.1.2027: number 1 of 16 is 0.0625 and "1").
+    fn microphone(&mut self, track: &str, number: u8) {
+        self.microphone_says(track, f64::from(number) / 16.0, &number.to_string());
+    }
+
+    fn microphone_says(&mut self, track: &str, value: f64, text: &str) {
+        self.router.dfb_delivery(vec![ValueItem {
+            sub: hub_key("master", &param(track, MICROPHONE), "value", true),
+            value: Some(json!(value)),
+            display: Some(text.to_string()),
+            error: None,
+        }]);
     }
 
     /// The connection drops and is there again.
@@ -251,7 +264,7 @@ async fn each_module_is_followed_by_its_names_while_its_set_is_there() {
             "master",
             &param(target, "Microphone"),
             "value",
-            false,
+            true,
         ));
         wanted.push(hub_key("master", &param(target, "Muted"), "value", false));
         wanted.push(hub_key("master", target, "mute", false));
@@ -518,9 +531,32 @@ async fn no_file_is_read_until_the_modules_number_is_known() {
 }
 
 #[tokio::test]
+async fn a_modules_number_is_the_text_of_its_setting() {
+    let mut rig = rig();
+    rig.file("now.json", "looks", 0.0);
+    rig.file("now-1.json", "waits", 0.0);
+    rig.file("now-16.json", "off", 0.0);
+    let hand = |does| vec![(HAND.to_string(), does)];
+    for (at, number, does) in [
+        (1000, 1, DfbDoes::Waits),
+        (2000, 16, DfbDoes::Off),
+        (3000, 0, DfbDoes::Looks),
+    ] {
+        rig.microphone(HAND, number);
+        rig.read(at).await;
+        assert_eq!(rig.told(), hand(does), "{number}");
+    }
+    // A text that is no number names no file: what it said stays.
+    rig.microphone(HAND, 1);
+    rig.microphone_says(HAND, 0.0625, "one");
+    rig.read(4000).await;
+    assert_eq!(rig.told(), hand(DfbDoes::Waits));
+}
+
+#[tokio::test]
 async fn a_module_that_is_on_and_stays_off_in_its_file_is_bypassed() {
     let mut rig = rig();
-    rig.microphone(HAND, 1.0);
+    rig.microphone(HAND, 1);
     rig.file("now-1.json", "off", 0.0);
     let hand = |does| vec![(HAND.to_string(), does)];
     for n in 1..=4 {
@@ -547,8 +583,8 @@ async fn the_pages_are_told_what_each_modules_own_file_says() {
     let mut rig = rig();
     let page = attach(&mut rig.router, 1);
     assert_eq!(page_told(&page), Vec::<Vec<DfbItem>>::new());
-    rig.microphone(SINGER, 5.0);
-    rig.microphone(HAND, 0.0);
+    rig.microphone(SINGER, 5);
+    rig.microphone(HAND, 0);
     rig.file("now.json", "waits", 0.0);
     rig.file("now-5.json", "knows", 3.2);
     rig.read(1000).await;
