@@ -349,7 +349,7 @@ class StreamTest(unittest.TestCase):
         device.started = 0.0
         self.assertEqual(device.owed(0.019), 0)
         self.assertEqual(device.owed(0.02), 1)
-        self.assertEqual(device.owed(10.0), listendev.MAX_FRAMES)
+        self.assertEqual(device.owed(3.0), listendev.MAX_FRAMES)
         device.sent = listendev.FRAME
         self.assertEqual(device.owed(0.05), 1)
         self.assertEqual(listendev.MAX_FRAMES, 50)
