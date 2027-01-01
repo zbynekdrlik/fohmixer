@@ -552,6 +552,18 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
         self.assertEqual([c.file_path for c in self.vocal.arrangement_clips], files[1:])
 
+    def test_the_events_take_goes_over_the_rehearsals_of_the_same_slot(self):
+        # The same slot, song and start: the log keeps the later one only.
+        key = ("Vox 1 REC take", 0, "001 One", 100.0)
+        self.record(0, 100.0, 16.5)
+        self.ends[key] = self.ends[key]._replace(ran=(TEN, TEN + 9_000))
+        self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+        self.record(0, 100.0, 12.5)
+        later = TEN + 3_600_000
+        self.ends[key] = self.ends[key]._replace(ran=(later, later + 9_000))
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual((self.spans(), self.filled()), ([(100.0, 112.5), (112.5, 116.5)], []))
+
     def test_a_take_of_two_open_vocal_tracks_stays_unless_nobody_sang(self):
         take = self.record(0, 100.0, 16.5)
         self.of(take, "Vox 1", "Vox 2")

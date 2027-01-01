@@ -180,6 +180,30 @@ fn a_take_whose_microphone_changed_says_so() {
     assert_eq!(moved(on("3", "9"), on("4", "4")), [yes.clone(), no.clone()]);
     // The helper track got another one.
     assert_eq!(moved(on("3", "3"), on("9", "4")), [no.clone(), yes.clone()]);
+    // The end came before the changed input was read.
+    let unread = |pair: usize, read: Option<Vec<Checked>>| {
+        let mut takes = on_mics("4", "3");
+        takes.transport(Some(true), 1000.0);
+        takes.input_changed(pair);
+        if let Some(read) = read {
+            takes.checked(Ok(read));
+        }
+        let acts = takes.transport(Some(false), 9000.0);
+        let ended = logged(&acts, "ended").unwrap().0["takes"].clone();
+        [ended[0]["moved"].clone(), ended[1]["moved"].clone()]
+    };
+    // A pair's input is its vocal track's or its helper's: each singer is on
+    // the other's helper here, so both takes may be of two microphones.
+    assert_eq!(unread(0, None), [yes.clone(), yes.clone()]);
+    let same = vec![on("3", "4"), on("4", "3")];
+    assert_eq!(unread(0, Some(same)), [no.clone(), no.clone()]);
+    let mut takes = on_mics("3", "4");
+    takes.transport(Some(true), 1000.0);
+    takes.input_changed(1);
+    let acts = takes.transport(Some(false), 9000.0);
+    let ended = logged(&acts, "ended").unwrap().0["takes"].clone();
+    assert_eq!(ended[0]["moved"], no);
+    assert_eq!(ended[1]["moved"], yes);
     // It was changed and changed back: what was sung meanwhile is not its own.
     let mut takes = on_mics("3", "4");
     takes.transport(Some(true), 1000.0);
