@@ -107,6 +107,28 @@ fn a_source_is_open_and_sounds_as_its_own_strip_does() {
 }
 
 #[test]
+fn any_strip_of_a_live_makes_it_heard() {
+    // No configured one among them: a singer who speaks.
+    let points = [
+        point("band", "A", 1),
+        point("band", "B", 2),
+        point("mbc", "C", 1),
+    ];
+    let quiet = Some(-451);
+    let heard = |b: Option<i16>, c: Option<i16>| {
+        let items = [
+            item("band", 1, quiet),
+            item("band", 2, b),
+            item("mbc", 1, c),
+        ];
+        live_sounds("band", &points, &items, &BTreeMap::new())
+    };
+    assert!(heard(Some(-450), quiet));
+    assert!(!heard(quiet, Some(-200)), "another Live's");
+    assert!(!heard(None, None));
+}
+
+#[test]
 fn a_strip_is_read_when_its_device_says_how_loud_it_is() {
     let points = [point("band", "A", 1), point("mbc", "B", 1)];
     let read = |labels: &[(&str, &str)], items: &[LufsItem]| {

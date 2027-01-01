@@ -404,6 +404,20 @@ class FirstStartTest(FirstStartCase):
         self.assertIn("somebody pressed play meanwhile", self.handler.lines[0])
         self.assertEqual([call[0] for call in self.song.calls], ["start", "stop", "start"])
 
+    def test_a_press_of_play_after_a_stop_live_showed_late_is_somebodys(self):
+        self.play()
+        stops = []
+        self.song.stop_playing = lambda: stops.append(self.now)
+        self.until(lambda: stops)
+        self.tick()
+        self.song.is_playing = False
+        self.tick()
+        self.song.start_playing()
+        self.tick()
+        self.assertTrue(self.song.is_playing)
+        self.assertEqual(self.song.place(), (self.saved[0], self.saved[0]))
+        self.assertIn("somebody pressed play", self.handler.lines[0])
+
     def test_a_song_started_elsewhere_right_after_the_stop_is_left_alone(self):
         self.play()
         self.until(lambda: not self.song.is_playing)
@@ -448,7 +462,7 @@ class FirstStartTest(FirstStartCase):
         self.song.current_song_time = 80865.0
         self.first.cancel()
         self.assertFalse(self.song.is_playing)
-        self.assertEqual(self.song.current_song_time, 80865.0)
+        self.assertEqual(self.song.place(), (80865.0, 80865.0))
 
     def test_a_failing_stop_does_not_hold_the_script_from_going(self):
         self.play()
@@ -557,6 +571,11 @@ class OwedStartTest(FirstStartCase):
         self.calm(3 * TICK)
         self.assertEqual(self.first.owed, "Live stood still for 4.8 s")
         self.first.ask()
+        # The next one no sooner.
+        self.finish()
+        self.tick()
+        self.tick(4.84)
+        self.assertIsNone(self.first.owed)
 
     def test_after_a_long_stall_it_is_made_again_when_asked(self):
         self.tick(4.84)
@@ -661,6 +680,15 @@ class OwedStartTest(FirstStartCase):
         self.assertEqual(self.first.owed, "Live stood still for 4.8 s")
         self.assertIn("played 2 s at beat 94203.6, lost again", self.handler.lines[0])
 
+    def test_a_stall_as_the_place_goes_back_loses_it_again(self):
+        self.asked()
+        self.until(lambda: self.handler.lines)
+        self.assertFalse(self.first.done)
+        self.tick(4.84)
+        self.assertTrue(self.first.done)
+        self.calm(CALM_AGAIN_S + TICK)
+        self.assertEqual(self.first.owed, "Live stood still for 4.8 s")
+
     def test_the_script_going_after_the_ask_starts_nothing(self):
         self.tick(4.84)
         self.calm()
@@ -677,8 +705,16 @@ class NoStartAtTheLoadTest(FirstStartCase):
         self.assertIsNone(self.first.owed, "the load's own may still come")
         self.tick()
         self.assertIsNone(self.first.owed, "told once Live is calm")
-        self.until(lambda: self.first.owed is not None)
+        # As calm as for the load's own: the load can still go on.
+        waited = self.until(lambda: self.first.owed is not None)
+        self.assertAlmostEqual(waited, CALM_S, delta=3 * TICK)
         self.assertEqual(self.first.owed, "the one before: none, Live plays already")
+        self.song.is_playing = False
+        self.tick(MAX_GAP_S * 1.5)
+        self.until(lambda began=self.now: self.now - began > CALM_S / 2)
+        with self.assertRaises(OpError) as caught:
+            self.first.ask()
+        self.assertEqual(caught.exception.detail, "Live is not calm yet")
 
 
 class SurfaceFirstStartTest(unittest.TestCase):

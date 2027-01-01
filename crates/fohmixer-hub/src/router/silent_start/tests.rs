@@ -2,7 +2,9 @@ use std::collections::BTreeMap as Map;
 
 use fohmixer_proto::client::{ValueItem, hub_key};
 use fohmixer_proto::happening::Happening;
+use fohmixer_proto::layout::{Anchor, LufsPoint, LufsSpec};
 use fohmixer_proto::lock::SetLock;
+use fohmixer_proto::lufs::wire::{DeviceKind, Reading};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::super::RouterIo;
@@ -14,6 +16,7 @@ use crate::live::ConnectInfo;
 use crate::live::client::{LiveEvent, Script, scripted};
 use crate::rules::HubState;
 use crate::rules::happening::PAUSE_MS;
+use crate::rules::lufs::{Act, Answer, Fader, LufsStrip};
 
 /// When the hall was judged first.
 const FROM: u64 = 1_000;
@@ -118,6 +121,57 @@ impl Rig {
         }]);
         // What the takes read then is not looked at here.
         while self.band.try_call().is_some() {}
+    }
+
+    /// The one strip of `instance`, no music strip, says `tenths` at `now`,
+    /// and the hall is judged.
+    fn strip_says(&mut self, instance: &str, tenths: i16, now: u64) {
+        let target = "live_set tracks 7".to_string();
+        let spec = LufsSpec { target: None };
+        let lufs = &mut self.router.lufs;
+        lufs.points = vec![LufsPoint {
+            instance: instance.into(),
+            anchor: Anchor::TrackAt { index: 7 },
+            target: target.clone(),
+            spec,
+            label: "Vox 1".into(),
+            mic: false,
+        }];
+        let strip = LufsStrip {
+            instance: instance.into(),
+            target,
+            track: Some("Vox 1".into()),
+            spec,
+            label: "Vox 1".into(),
+            mic: false,
+        };
+        let reading = Reading {
+            kind: DeviceKind::Lufs,
+            device: 1,
+            version: String::new(),
+            parents: ["Vox 1", "Set", "-", "-"].map(str::to_string),
+            first: tenths,
+            second: tenths,
+            port: None,
+        };
+        lufs.rule.connected(instance, now);
+        lufs.rule.named(instance, "Set", now);
+        lufs.rule.set_strips(vec![strip], true, now);
+        let fader = Fader {
+            volume: Some(0.85),
+            mute: Some(false),
+            pan: None,
+            arm: None,
+        };
+        lufs.rule.fader(instance, "live_set tracks 7", fader, now);
+        let asks = lufs.rule.reading(&reading, now);
+        let Some(Act::Confirm { key, ask, .. }) = asks.last() else {
+            panic!("{asks:?}");
+        };
+        lufs.rule.answered(key, instance, *ask, Answer::Ours, now);
+        lufs.rule.reading(&reading, now);
+        assert_eq!(lufs.rule.items()[0].tenths, Some(tenths));
+        self.router.happening_tick(now, 0);
     }
 
     /// The commands of the next call to Live, if there is one.
@@ -310,6 +364,26 @@ async fn a_band_whose_loudness_nobody_knows_counts_as_heard() {
         rig.steps(),
         [step("owed", Value::Null), step("waits", json!("sounds"))]
     );
+}
+
+#[tokio::test]
+async fn a_singer_who_speaks_through_that_live_holds_it_back() {
+    let mut rig = Rig::new();
+    rig.strip_says("band", -300, QUIET);
+    rig.live(LiveEvent::StartOwed(true));
+    rig.router.silent_start_tick(QUIET + PAUSE_MS - 1);
+    assert_eq!(
+        rig.steps(),
+        [step("owed", Value::Null), step("waits", json!("sounds"))]
+    );
+    rig.router.silent_start_tick(QUIET + PAUSE_MS);
+    assert!(rig.answered(json!({"ok": true, "data": "why"})).await);
+    // Through another Live they do not.
+    let mut rig = Rig::new();
+    rig.strip_says("mbc", -300, QUIET);
+    rig.live(LiveEvent::StartOwed(true));
+    rig.router.silent_start_tick(QUIET);
+    assert!(rig.answered(json!({"ok": true, "data": "why"})).await);
 }
 
 #[tokio::test]
