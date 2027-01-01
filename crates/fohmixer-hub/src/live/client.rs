@@ -324,7 +324,8 @@ impl LiveHandle {
         let (tx, rx) = mpsc::unbounded_channel();
         let shared = Shared {
             snapshot: Arc::new(Mutex::new(Snapshot::default())),
-            smixer: Arc::new(AtomicBool::new(false)),
+            // While it is away a page says to start smixer, not Live.
+            smixer: Arc::new(AtomicBool::new(true)),
         };
         let handle = Self {
             name: name.to_string(),
@@ -420,6 +421,7 @@ impl LiveHandle {
 pub(crate) fn scripted(name: &str) -> (LiveHandle, Script) {
     let (mut handle, rx, _) = LiveHandle::without_script(name);
     (handle.linked, handle.mixer) = (false, false);
+    handle.set_smixer(false);
     (handle, Script { rx })
 }
 

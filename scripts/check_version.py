@@ -20,7 +20,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CRATES = ["fohmixer-proto", "fohmixer-hub", "fohmixer-ui", "fohmixer-tray"]
+CRATES = ["fohmixer-proto", "fohmixer-hub", "fohmixer-ui", "fohmixer-tray", "fohmixer-desk"]
 SCRIPT_VERSION = Path("live-script") / "FohMixer" / "version.py"
 # The FohMixer devices' versions (#151, spec §4.2; Listen #210, Claps #220, Pilot
 # #289): one line each, the workspace version.

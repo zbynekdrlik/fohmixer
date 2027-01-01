@@ -9,15 +9,13 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
-use axum::serve::ListenerExt;
+use fohmixer_desk::{Mixer, output, strip};
 use fohmixer_hub::automation::{AutomationToken, MIXER, store};
 use fohmixer_hub::config::InstanceCfg;
 use fohmixer_proto::client::{LufsItem, ServerMsg};
 use fohmixer_proto::volume::{value2db, volume_at};
 use serde_json::{Value, json};
-use tokio::runtime::Runtime;
-use wstack_mixer::serve::{Desk, Job, Keys};
-use wstack_mixer::{Can, Kind, Level, Loudness, Muting, Range, Strip, Value as Known};
+use wstack_mixer::Level;
 
 use crate::support::{Client, TestHub, runtime, serial};
 
@@ -26,106 +24,21 @@ const KEY: &str = "the-key-of-the-mixer-of-this-test";
 const VOX: &str = "live_set strips[name=strip:vox]";
 const DRUMS: &str = "live_set strips[name=strip:drums]";
 
-fn strip(id: &str, name: &str) -> Strip {
-    Strip {
-        id: id.into(),
-        name: name.into(),
-        channels: 2,
-        can: Can {
-            fader: Some(Range::new(-60.0, 6.0)),
-            mute: Some(Muting {}),
-            trim: None,
-            pan: None,
-        },
-        loudness: vec!["before".into()],
-        ..Strip::default()
-    }
-}
-
-/// Two strips, or the same two the other way round, and the sound as sent.
-fn strips(swapped: bool) -> Vec<Strip> {
-    let mut two = vec![strip("strip:vox", "Vox"), strip("strip:drums", "Drums")];
+/// The mixer with two strips, or the same two the other way round, and the
+/// sound as sent.
+fn a_mixer(at: &str, swapped: bool) -> Mixer {
+    let mut strips = vec![strip("strip:vox", "Vox"), strip("strip:drums", "Drums")];
     if swapped {
-        two.reverse();
+        strips.reverse();
     }
-    two.push(Strip {
-        kind: Kind::Output,
-        can: Can::default(),
-        ..strip("stream", "Stream")
-    });
-    two
+    strips.push(output("stream", "Stream"));
+    let levels = [("strip:vox", -10.0), ("strip:drums", -20.0)];
+    Mixer::start(at, KEY, strips, &levels)
 }
 
-/// A mixer that does what it is asked for, in a runtime of its own: with it
-/// its connections end too, as with a program that ends.
-struct Mixer {
-    desk: Desk,
-    address: SocketAddr,
-    runs: Runtime,
-}
-
-impl Mixer {
-    fn start(at: &str, swapped: bool) -> Self {
-        let (desk, mut jobs) = Desk::new("Test mixer", "1.2.3");
-        desk.list("evening", strips(swapped)).unwrap();
-        for (id, db) in [("strip:vox", -10.0), ("strip:drums", -20.0)] {
-            desk.now(id, |now| {
-                now.fader = Some(Known::is(Level::Db(db)));
-                now.mute = Some(Known::is(false));
-            });
-        }
-        desk.ready(Ok(()));
-        let runs = Runtime::new().unwrap();
-        runs.spawn(async move {
-            while let Some(job) = jobs.recv().await {
-                if let Job::Step(step) = job {
-                    step.done();
-                }
-            }
-        });
-        let keys = Keys::new(KEY.into(), None).unwrap();
-        let router = desk.router(keys, &["example.org"], axum::Router::new());
-        let listener = std::net::TcpListener::bind(at).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let address = listener.local_addr().unwrap();
-        runs.spawn(async move {
-            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            let listener = listener.tap_io(|stream| stream.set_nodelay(true).unwrap());
-            let service = router.into_make_service_with_connect_info::<SocketAddr>();
-            axum::serve(listener, service).await.unwrap();
-        });
-        Self {
-            desk,
-            address,
-            runs,
-        }
-    }
-
-    fn stop(self) {
-        self.runs.shutdown_background();
-    }
-
-    fn fader(&self, id: &str) -> Level {
-        let state = self.desk.state();
-        *state.at[id].fader.as_ref().unwrap().get().unwrap()
-    }
-
-    /// Gives the loudness of its three places until `done`.
-    async fn loud_until<T>(&self, done: impl Future<Output = T>) -> T {
-        let places = [-20.0, -30.0, -14.0].map(|short| Loudness {
-            short,
-            voice: -19.0,
-        });
-        let mut done = std::pin::pin!(done);
-        loop {
-            let list = self.desk.state().mixer.set_up.version;
-            self.desk.loudness(list, &places[..]);
-            tokio::select! {
-                done = &mut done => return done,
-                () = tokio::time::sleep(Duration::from_millis(50)) => {}
-            }
-        }
-    }
+fn fader(mixer: &Mixer, id: &str) -> Level {
+    let state = mixer.desk.state();
+    *state.at[id].fader.as_ref().unwrap().get().unwrap()
 }
 
 /// A page, and the loudness of the mixer's stream in the column.
@@ -229,7 +142,7 @@ fn a_page_has_a_mixers_strips_moves_them_and_hears_them() {
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
         files(dir.path(), Some(KEY));
-        let mixer = Mixer::start("127.0.0.1:0", false);
+        let mixer = a_mixer("127.0.0.1:0", false);
         let hub = hub(dir.path(), mixer.address).await;
         let mut page = hub.client().await;
         page.instance_state("mbc", true, None, LIMIT).await;
@@ -237,14 +150,14 @@ fn a_page_has_a_mixers_strips_moves_them_and_hears_them() {
         assert_eq!(level(&mut page, VOX).await, -100);
         assert_eq!(level(&mut page, DRUMS).await, -200);
 
-        let fader = format!("{VOX} mixer_device volume");
-        let key = format!("mbc|{fader}|value");
+        let volume = format!("{VOX} mixer_device volume");
+        let key = format!("mbc|{volume}|value");
         let to = json!(volume_at(-3.0));
-        page.write("mbc", &fader, "value", to, 1, true).await;
+        page.write("mbc", &volume, "value", to, 1, true).await;
         let ack = page.ack_of(&key, 1, LIMIT).await;
         assert_eq!(ack.error, None);
-        assert_eq!(mixer.fader("strip:vox"), Level::Db(-3.0));
-        assert_eq!(mixer.fader("strip:drums"), Level::Db(-20.0));
+        assert_eq!(fader(&mixer, "strip:vox"), Level::Db(-3.0));
+        assert_eq!(fader(&mixer, "strip:drums"), Level::Db(-20.0));
         page.set("mbc", DRUMS, "mute", json!(true)).await;
         let mute = mixer.desk.state().at["strip:drums"].mute.clone();
         assert_eq!(mute.unwrap().get(), Some(&true));
@@ -253,7 +166,8 @@ fn a_page_has_a_mixers_strips_moves_them_and_hears_them() {
         let stream = "live_set strips[name=stream]";
         page.clear();
         let told = [(VOX, Some(-230)), (stream, Some(-140))];
-        mixer.loud_until(loudness(&mut page, &told)).await;
+        let each = [-20.0, -30.0, -14.0];
+        mixer.loud_until(&each, loudness(&mut page, &told)).await;
         // And nothing once the mixer measures no more.
         loudness(&mut page, &[(VOX, None), (stream, None)]).await;
         hub.stop().await;
@@ -267,7 +181,7 @@ fn a_mixer_that_was_away_comes_back_by_itself_and_its_strips_keep_their_own() {
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
         files(dir.path(), Some(KEY));
-        let mixer = Mixer::start("127.0.0.1:0", false);
+        let mixer = a_mixer("127.0.0.1:0", false);
         let hub = hub(dir.path(), mixer.address).await;
         let mut page = hub.client().await;
         page.instance_state("mbc", true, None, LIMIT).await;
@@ -279,10 +193,11 @@ fn a_mixer_that_was_away_comes_back_by_itself_and_its_strips_keep_their_own() {
         mixer.stop();
         page.instance_state("mbc", false, None, LIMIT).await;
         let status = hub.status().await;
-        assert!(!status.instances[0].online, "{status:?}");
+        let mbc = &status.instances[0];
+        assert!(!mbc.online && mbc.smixer, "{status:?}");
 
         // Its strips stand the other way round now; each keeps its level.
-        let mixer = Mixer::start(&at, true);
+        let mixer = a_mixer(&at, true);
         page.clear();
         page.instance_state("mbc", true, None, LIMIT).await;
         assert_eq!(level(&mut page, VOX).await, -100);
@@ -299,7 +214,7 @@ fn without_its_key_it_stays_offline_and_says_why() {
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
         files(dir.path(), None);
-        let mixer = Mixer::start("127.0.0.1:0", false);
+        let mixer = a_mixer("127.0.0.1:0", false);
         let hub = hub(dir.path(), mixer.address).await;
         let status = hub
             .status_until(LIMIT, |s| s.instances[0].last_error.is_some())

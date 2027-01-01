@@ -4,10 +4,10 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use axum::serve::ListenerExt;
+use fohmixer_desk::serve::{Desk, Job, No};
+use fohmixer_desk::{attend, output, strip};
 use tokio::sync::mpsc::UnboundedReceiver;
-use wstack_mixer::serve::{Desk, Job, Keys, No};
-use wstack_mixer::{Can, Kind, Muting, Range, Reason, Strip, Value as Known, What};
+use wstack_mixer::{Reason, Strip, Value as Known, What};
 
 use super::*;
 use crate::live::LiveValue;
@@ -18,29 +18,8 @@ const VOX: &str = "live_set strips[name=strip:vox]";
 /// A level the test's mixer refuses.
 const TOO_MUCH: f64 = 5.0;
 
-fn strip(id: &str, name: &str) -> Strip {
-    Strip {
-        id: id.into(),
-        name: name.into(),
-        channels: 1,
-        can: Can {
-            fader: Some(Range::new(-60.0, 6.0)),
-            mute: Some(Muting {}),
-            trim: None,
-            pan: None,
-        },
-        loudness: vec!["before".into()],
-        ..Strip::default()
-    }
-}
-
 fn strips() -> Vec<Strip> {
-    let stream = Strip {
-        kind: Kind::Output,
-        can: Can::default(),
-        ..strip("stream", "Stream")
-    };
-    vec![strip("strip:vox", "Vox"), stream]
+    vec![strip("strip:vox", "Vox"), output("stream", "Stream")]
 }
 
 /// A mixer with these strips that does what it is asked for.
@@ -61,13 +40,9 @@ async fn desk() -> (Desk, SocketAddr) {
             step.answered(each);
         }
     });
-    let keys = Keys::new(KEY.into(), None).unwrap();
-    let router = desk.router(keys, &["example.org"], axum::Router::new());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let listener = listener.tap_io(|stream| stream.set_nodelay(true).unwrap());
-    let service = router.into_make_service_with_connect_info::<SocketAddr>();
-    tokio::spawn(axum::serve(listener, service).into_future());
+    tokio::spawn(attend(desk.clone(), KEY, axum::Router::new(), listener));
     (desk, address)
 }
 
@@ -172,7 +147,7 @@ async fn it_is_connected_once_it_is_ready_and_then_its_strips_are_told() {
     let snapshot = hub.live.snapshot();
     assert!(snapshot.online);
     assert_eq!((snapshot.info, snapshot.last_error), (info, None));
-    assert!(hub.live.linked());
+    assert!(hub.live.linked() && hub.live.is_mixer() && hub.live.smixer());
 }
 
 #[tokio::test]
@@ -299,12 +274,14 @@ async fn its_peaks_and_its_loudness_are_told() {
         },
     ];
     let (mut level, mut loud) = (false, false);
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
     while !(level && loud) {
-        desk.peaks(list, &[0.5, 0.0]);
-        desk.loudness(list, &places);
+        assert!(tokio::time::Instant::now() < end, "{level} {loud}");
+        assert!(desk.peaks(list, &[0.5, 0.0, 0.0, 0.0]));
+        assert!(desk.loudness(list, &places));
         match tokio::time::timeout(Duration::from_millis(50), hub.told.recv()).await {
             Ok(Some(LiveEvent::Values(values))) => {
-                level = values.iter().any(|v| v.value.as_f64() > Some(0.0));
+                level |= values.iter().any(|v| v.value.as_f64() > Some(0.0));
             }
             Ok(Some(LiveEvent::Loudness(heard))) => {
                 let vox = Heard {

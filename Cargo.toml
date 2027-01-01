@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/fohmixer-proto", "crates/fohmixer-hub", "crates/fohmixer-ui", "crates/fohmixer-tray"]
+members = ["crates/fohmixer-proto", "crates/fohmixer-hub", "crates/fohmixer-ui", "crates/fohmixer-tray", "crates/fohmixer-desk"]
 resolver = "2"
 
 [workspace.package]
