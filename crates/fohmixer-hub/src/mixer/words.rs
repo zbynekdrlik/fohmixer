@@ -18,6 +18,8 @@ pub enum Part {
     Left,
     Right,
     Loudest,
+    /// The plug-ins on it: what looks for one of them finds none here.
+    Devices,
 }
 
 /// What a path and a property name at a mixer.
@@ -61,6 +63,7 @@ impl Word {
             ([], "output_meter_left") => Part::Left,
             ([], "output_meter_right") => Part::Right,
             ([], "output_meter_level") => Part::Loudest,
+            ([], "devices") => Part::Devices,
             (["mixer_device", "volume"], "value") => Part::Fader,
             (["mixer_device", "panning"], "value") => Part::Pan,
             _ => return None,
@@ -89,6 +92,7 @@ impl Word {
                     Part::Left => ("strip", "output_meter_left"),
                     Part::Right => ("strip", "output_meter_right"),
                     Part::Loudest => ("strip", "output_meter_level"),
+                    Part::Devices => ("strip", "devices"),
                 };
                 format!("{object} {id}.{prop}")
             }

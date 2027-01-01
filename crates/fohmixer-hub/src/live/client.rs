@@ -220,6 +220,11 @@ pub(crate) struct Request {
 }
 
 impl Request {
+    /// Its caller waited for the answer and gave up: to them it is not done.
+    pub(crate) fn given_up(&self) -> bool {
+        self.reply.as_ref().is_some_and(Reply::is_closed)
+    }
+
     /// Gives its caller the result; the event to tell when nobody waits
     /// for it.
     pub(crate) fn answer(self, data: Vec<Value>) -> Option<LiveEvent> {

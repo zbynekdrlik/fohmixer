@@ -1905,16 +1905,18 @@ def main(argv=None):
     check_ports(args)
     harness = Harness(args)
     server = ThreadingHTTPServer(("127.0.0.1", args.control_port), handler_for(harness))
-    stop = threading.Event()
+    # Two signals at once would catch an Event in its own lock; a SimpleQueue
+    # is made for a signal's handler.
+    stop = queue.SimpleQueue()
 
     def request_stop(signum, frame):
-        stop.set()
+        stop.put(signum)
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"HARNESS READY {server.server_address[1]}", flush=True)
-    stop.wait()
+    stop.get()
     server.shutdown()
     harness.stop()
     return 0

@@ -688,13 +688,15 @@ impl Hub {
         };
         let has_mixer = config.instances.iter().any(|i| i.mixer.is_some());
         let mixer_key = has_mixer.then(|| read_token(automation::MIXER)).flatten();
-        let book = Arc::new(if has_mixer {
-            doc_store::DocStore::<mixer::book::Book>::open(&config.data_dir)
-                .doc()
-                .clone()
+        let (book, warning) = if has_mixer {
+            mixer::book::Book::read(&config.data_dir)
         } else {
-            mixer::book::Book::default()
-        });
+            Default::default()
+        };
+        if let Some(warning) = warning {
+            tracing::warn!("{warning}");
+        }
+        let book = Arc::new(book);
         let mut live = BTreeMap::new();
         for instance in &config.instances {
             if let Some(address) = &instance.mixer {

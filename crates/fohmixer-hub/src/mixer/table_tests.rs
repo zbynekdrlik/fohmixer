@@ -135,9 +135,22 @@ fn what_is_not_known_says_why() {
         why(vox(Part::Mute)),
         "its mute is not known: the card is gone"
     );
-    assert_eq!(why(of("stream", Part::Pan)), "it has no pan");
+    assert_eq!(why(of("stream", Part::Fader)), "it has no fader");
     assert_eq!(why(of("no", Part::Id)), r#"the mixer has no strip "no""#);
     assert_eq!(why(Word::At(3)), "the mixer has no strip at 3");
+}
+
+#[test]
+fn a_strip_without_a_pan_and_every_one_without_plug_ins_says_so() {
+    let mut t = table(now(0.0, false, 0.5));
+    let none = Told::plain(Json::Null);
+    assert_eq!(t.value(&of("stream", Part::Pan)).unwrap(), none);
+    assert_eq!(t.value(&vox(Part::Pan)).unwrap().value, json!(0.5));
+    assert_eq!(t.value(&vox(Part::Devices)).unwrap().value, json!([]));
+    assert!(t.value(&of("no", Part::Devices)).is_err());
+    // One that can, and is not known yet, is no strip without one.
+    t.see(Arc::new(state(Now::default())));
+    assert_eq!(t.value(&vox(Part::Pan)).unwrap_err(), "it has no pan");
 }
 
 #[test]

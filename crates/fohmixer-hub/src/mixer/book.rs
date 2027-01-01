@@ -1,21 +1,25 @@
 //! Where a mixer's strips stand on the surface (#379). A Live's tracks say
 //! it in their Tuners' names; a mixer that is no Live knows only its strips,
 //! so the hub keeps the same tags by the strip's id, which stays when the
-//! strip is renamed or moved.
+//! strip is moved.
 //!
 //! The file `mixer-strips.json` in the data folder has for each instance its
-//! strips' tags: `{"mbc": {"strip:vox": "+G:VOX:1 +PIN"}}`. The strip's own
-//! name is its label; tags that begin with a label (`"Lead" +G:VOX:1`) have
-//! their own. A strip that is not in the file and has a fader stands in a
-//! group named as the instance, so a new strip is seen at once.
+//! strips' tags: `{"mbc": {"strip:vox": "\"Vox 1\" +G:VOX:1 +PIN"}}`. They
+//! begin with the strip's label, as a Tuner's do: what the surface keeps of a
+//! strip (its layouts, colour, mute alarm, scenes) goes by the label, so with
+//! one of its own it stays when the strip is renamed at the mixer. Without
+//! one its name there is its label. A strip that is not in the file and has a
+//! fader stands in a group named as the instance, so a new strip is seen at
+//! once.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use fohmixer_proto::markers::{Found, TrackKind};
 use serde::{Deserialize, Serialize};
 use wstack_mixer::{State, Strip};
 
-use crate::doc_store::Document;
+use crate::doc_store::{DocStore, Document};
 
 /// The tags of every mixer's strips, by instance and id.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +40,20 @@ impl Document for Book {
 }
 
 impl Book {
+    /// The book of `data_dir` as its file says now, and a warning when there
+    /// is one that cannot be read: every strip stands in the default group
+    /// then.
+    pub fn read(data_dir: &Path) -> (Self, Option<String>) {
+        let store = DocStore::<Self>::open(data_dir);
+        let warning = store.error().map(|why| {
+            format!(
+                "{} cannot be read, the mixers' strips have no tags: {why}",
+                Self::FILE
+            )
+        });
+        (store.doc().clone(), warning)
+    }
+
     /// The marker of a strip; none for one that stands nowhere.
     fn marker(&self, instance: &str, strip: &Strip) -> Option<String> {
         let tags = self
@@ -131,12 +149,56 @@ mod tests {
     }
 
     #[test]
+    fn a_label_of_its_own_stays_when_the_mixer_renames_the_strip() {
+        let book: Book =
+            crate::doc_store::parse(br#"{"mbc": {"a": "\"Vox 1\" +G:VOX", "b": "+G:VOX"}}"#)
+                .unwrap();
+        let names = |a: &str, b: &str| -> Vec<String> {
+            let strips = vec![strip("a", a, true), strip("b", b, true)];
+            let state = State {
+                strips,
+                ..State::default()
+            };
+            let found = book.found("mbc", &state);
+            found.into_iter().map(|f| f.name).collect()
+        };
+        assert_eq!(
+            names("Vox 1", "Vox 2"),
+            [r#""Vox 1" +G:VOX"#, r#""Vox 2" +G:VOX"#]
+        );
+        assert_eq!(
+            names("Lead", "Alto"),
+            [r#""Vox 1" +G:VOX"#, r#""Alto" +G:VOX"#]
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(Book::FILE);
+        std::fs::write(&file, r#"{"mbc": {"a": "+G:VOX"}}"#).unwrap();
+        let (book, warning) = Book::read(dir.path());
+        assert_eq!(warning, None);
+        assert_ne!(book, Book::empty());
+        // A comma is missing.
+        std::fs::write(&file, r#"{"mbc": {"a": "+G:VOX" "b": "+G:VOX"}}"#).unwrap();
+        let (book, warning) = Book::read(dir.path());
+        assert_eq!(book, Book::empty());
+        let warning = warning.unwrap();
+        assert!(
+            warning.starts_with("mixer-strips.json cannot be read"),
+            "{warning}"
+        );
+        assert!(warning.contains("line 1 column"), "{warning}");
+    }
+
+    #[test]
     fn without_a_file_every_strip_with_a_fader_is_seen() {
         let dir = tempfile::tempdir().unwrap();
-        let store = crate::doc_store::DocStore::<Book>::open(dir.path());
-        assert!(store.missing());
+        let (book, warning) = Book::read(dir.path());
+        assert_eq!(warning, None);
         let strips = vec![strip("a", "A", true), strip("b", "B", false)];
-        let found = store.doc().found(
+        let found = book.found(
             "two",
             &State {
                 strips,

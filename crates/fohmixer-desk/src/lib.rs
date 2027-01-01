@@ -19,7 +19,7 @@ use wstack_mixer::serve::{Desk, Job, Keys};
 /// How often it gives its loudness.
 const LOUDNESS: Duration = Duration::from_millis(50);
 
-/// A strip with a fader and a mute, whose loudness is that before its fader.
+/// A strip with a fader, a mute and a pan, whose loudness is that before its fader.
 #[must_use]
 pub fn strip(id: &str, name: &str) -> Strip {
     Strip {
@@ -30,7 +30,7 @@ pub fn strip(id: &str, name: &str) -> Strip {
             fader: Some(Range::new(-60.0, 6.0)),
             mute: Some(Muting {}),
             trim: None,
-            pan: None,
+            pan: Some(Range::new(-1.0, 1.0)),
         },
         loudness: vec!["before".into()],
         ..Strip::default()
@@ -76,7 +76,8 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    /// At `at`, with these strips, each with a fader at its level and open.
+    /// At `at`, with these strips, each with a fader at its level, open and in
+    /// the middle.
     ///
     /// # Panics
     ///
@@ -89,6 +90,7 @@ impl Mixer {
             desk.now(id, |now| {
                 now.fader = Some(Value::is(Level::Db(*db)));
                 now.mute = Some(Value::is(false));
+                now.pan = Some(Value::is(0.0));
             });
         }
         desk.ready(Ok(()));

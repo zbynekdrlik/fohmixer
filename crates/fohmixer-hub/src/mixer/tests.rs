@@ -17,6 +17,8 @@ const KEY: &str = "a-key-of-the-tests-of-the-hub";
 const VOX: &str = "live_set strips[name=strip:vox]";
 /// A level the test's mixer refuses.
 const TOO_MUCH: f64 = 5.0;
+/// A level it never says a word about.
+const NO_WORD: f64 = 4.0;
 
 fn strips() -> Vec<Strip> {
     vec![strip("strip:vox", "Vox"), output("stream", "Stream")]
@@ -27,8 +29,15 @@ async fn desk() -> (Desk, SocketAddr) {
     let (desk, mut jobs) = Desk::new("Test mixer", "1.2.3");
     desk.list("evening", strips()).unwrap();
     tokio::spawn(async move {
+        let mut held = Vec::new();
         while let Some(job) = jobs.recv().await {
             let Job::Step(step) = job else { continue };
+            let no_word =
+                |write: &Write| matches!(write.what, What::Fader(Level::Db(db)) if db == NO_WORD);
+            if step.writes.iter().any(no_word) {
+                held.push(step);
+                continue;
+            }
             let each = step.writes.iter().map(|write| match write.what {
                 What::Fader(Level::Db(db)) if db == TOO_MUCH => Err(No {
                     code: Reason::Failed,
@@ -81,6 +90,13 @@ impl Hub {
         }
     }
 
+    /// A mixer that did not answer ends the connection, and it comes again.
+    async fn back(&mut self) {
+        assert!(matches!(self.next().await, LiveEvent::Closed { .. }));
+        assert_eq!(self.next().await, LiveEvent::Disconnected);
+        self.there().await;
+    }
+
     async fn ask(&self, commands: Vec<Value>) -> Result<Vec<Value>, LiveError> {
         self.live.call(commands).await
     }
@@ -90,6 +106,15 @@ impl Hub {
             LiveEvent::Values(values) => values,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Nothing else was told until now: what the task is asked for next, and
+    /// nobody waits for, is the next it tells.
+    async fn nothing_but_an_answer(&mut self) {
+        self.live.send("last".into(), Vec::new());
+        let uuid = "last".to_string();
+        let data = Vec::new();
+        assert_eq!(self.next().await, LiveEvent::Result { uuid, data });
     }
 
     async fn why(&self) -> String {
@@ -235,7 +260,73 @@ async fn a_mixer_that_goes_says_why_and_forgets_its_listeners() {
     desk.ready(Ok(()));
     assert_eq!(hub.there().await.len(), 1);
     hub.ask(vec![set(VOX, "mute", true)]).await.unwrap();
-    assert!(hub.told.try_recv().is_err());
+    hub.nothing_but_an_answer().await;
+}
+
+#[tokio::test]
+async fn a_write_without_an_answer_is_not_done_and_the_next_one_goes_on() {
+    let (desk, address) = desk().await;
+    desk.ready(Ok(()));
+    let mut hub = hub(address);
+    hub.there().await;
+    let asked = vec![
+        command("get_prop", VOX, "name"),
+        set(&fader(), "value", volume(NO_WORD)),
+        set(VOX, "mute", true),
+    ];
+    let got = hub.ask(asked).await.unwrap();
+    assert_eq!(got[0], done(json!("strip:vox")));
+    for slot in &got[1..] {
+        assert_eq!(slot["ok"], false);
+        assert!(!slot["error"].as_str().unwrap().is_empty());
+    }
+    hub.back().await;
+    let next = hub.ask(vec![set(&fader(), "value", volume(-6.0))]).await;
+    assert_eq!(next, Ok(vec![done(Value::Null)]));
+}
+
+#[tokio::test]
+async fn a_write_made_for_another_list_of_strips_is_not_done() {
+    let (desk, address) = desk().await;
+    desk.now("strip:vox", |now| now.mute = Some(Known::is(false)));
+    desk.ready(Ok(()));
+    let mut hub = hub(address);
+    hub.there().await;
+    // The first holds the second back until the strips are others.
+    let (_, second, ()) = tokio::join!(
+        hub.ask(vec![set(&fader(), "value", volume(NO_WORD))]),
+        hub.ask(vec![set(VOX, "mute", true)]),
+        async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            desk.list("evening", vec![strip("strip:vox", "Lead")])
+                .unwrap();
+        }
+    );
+    assert_eq!(second.unwrap()[0]["ok"], false);
+    let now = desk.state().at["strip:vox"].clone();
+    assert_eq!(now.mute.unwrap().get(), Some(&false));
+}
+
+#[tokio::test]
+async fn a_write_whose_caller_gave_up_is_not_sent() {
+    let (desk, address) = desk().await;
+    desk.now("strip:vox", |now| now.mute = Some(Known::is(false)));
+    desk.ready(Ok(()));
+    let mut hub = hub(address);
+    hub.there().await;
+    let first = hub.ask(vec![set(&fader(), "value", volume(NO_WORD))]);
+    let gave_up = async {
+        let muted = hub.ask(vec![set(VOX, "mute", true)]);
+        let waited = tokio::time::timeout(Duration::from_millis(100), muted).await;
+        assert!(waited.is_err(), "the first holds it back");
+    };
+    let (_, ()) = tokio::join!(first, gave_up);
+    hub.back().await;
+    hub.ask(vec![set(&fader(), "value", volume(-6.0))])
+        .await
+        .unwrap();
+    let now = desk.state().at["strip:vox"].clone();
+    assert_eq!(now.mute.unwrap().get(), Some(&false));
 }
 
 #[tokio::test]
@@ -297,6 +388,103 @@ async fn its_peaks_and_its_loudness_are_told() {
             Err(_) => {}
         }
     }
+}
+
+/// The task fed by hand: what the crate saw, and what only counts while it
+/// is new.
+fn fed() -> (Hub, watch::Sender<Seen>, mpsc::Sender<Live>) {
+    let (tx, told) = mpsc::unbounded_channel();
+    let (live, requests, shared) = LiveHandle::without_script("mbc");
+    let (going, _) = mpsc::unbounded_channel();
+    let follower = Follower {
+        name: "mbc".into(),
+        events: Arc::new(move |_: &str, event| {
+            let _ = tx.send(event);
+        }),
+        shared,
+        book: Arc::new(Book::default()),
+        table: Table::default(),
+        found: None,
+        peaks_until: None,
+        going,
+    };
+    let mut state = State {
+        strips: strips(),
+        ..State::default()
+    };
+    state.mixer.ready = true;
+    state.mixer.set_up.version = 7;
+    let (see, seen) = watch::channel(Seen {
+        state: Some(Arc::new(state)),
+        away: None,
+    });
+    let (frames, heard) = mpsc::channel(8);
+    let task = tokio::spawn(follower.run(seen, heard, requests));
+    (Hub { live, told, task }, see, frames)
+}
+
+fn peaks(db: f32) -> Live {
+    Live::Frame(Frame::Peaks {
+        set_up: 7,
+        peaks: vec![db, db, db, db],
+    })
+}
+
+/// Its meter on the left, told next.
+async fn level(hub: &mut Hub) -> f64 {
+    let values = hub.values().await;
+    assert_eq!(values.len(), 1);
+    values[0].value.as_f64().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn its_meters_fall_when_no_peaks_come_or_their_connection_is_gone() {
+    let (mut hub, _see, frames) = fed();
+    hub.there().await;
+    hub.ask(vec![command("add_listener", VOX, "output_meter_left")])
+        .await
+        .unwrap();
+    frames.send(peaks(-6.0)).await.unwrap();
+    assert!(level(&mut hub).await > 0.0);
+    let heard = Instant::now();
+    // The same again is no news, and it counts from then on.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    frames.send(peaks(-6.0)).await.unwrap();
+    assert_eq!(level(&mut hub).await, 0.0);
+    assert_eq!(heard.elapsed().as_millis() / 10, 160);
+
+    frames.send(peaks(-6.0)).await.unwrap();
+    assert!(level(&mut hub).await > 0.0);
+    let heard = Instant::now();
+    frames.send(Live::Lost).await.unwrap();
+    assert_eq!(level(&mut hub).await, 0.0);
+    assert!(heard.elapsed() < QUIET);
+}
+
+#[tokio::test]
+async fn a_loudness_of_another_list_of_strips_is_not_told() {
+    let (mut hub, _see, frames) = fed();
+    hub.there().await;
+    let of = |set_up| {
+        let short = -20.0;
+        let places = vec![
+            Loudness {
+                short,
+                voice: short
+            };
+            2
+        ];
+        Live::Frame(Frame::Loudness { set_up, places })
+    };
+    frames.send(of(6)).await.unwrap();
+    frames.send(peaks(-6.0)).await.unwrap();
+    hub.ask(Vec::new()).await.unwrap();
+    frames.send(of(7)).await.unwrap();
+    let LiveEvent::Loudness(heard) = hub.next().await else {
+        panic!("the loudness of this list");
+    };
+    assert_eq!(heard.len(), 2);
+    hub.nothing_but_an_answer().await;
 }
 
 #[tokio::test]

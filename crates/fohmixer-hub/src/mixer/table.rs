@@ -143,7 +143,7 @@ impl Table {
             }
             Word::Of(id, part) => (id, *part),
         };
-        self.strip(id)?;
+        let can = &self.strip(id)?.can;
         let now = self.state.at.get(id);
         let meter =
             |peak: Option<&f32>| Told::plain(peak.map_or(0.0, |db| live_value((*db).into())));
@@ -162,6 +162,8 @@ impl Table {
                 }
             }
             Part::Mute => Told::plain(known(now.and_then(|now| now.mute.as_ref()), "mute")?),
+            // Every track of a Live has one, so a page asks for it.
+            Part::Pan if can.pan.is_none() => Told::plain(Json::Null),
             Part::Pan => {
                 let pan = known(now.and_then(|now| now.pan.as_ref()), "pan")?;
                 Told {
@@ -173,6 +175,7 @@ impl Table {
             // One channel is heard on both sides.
             Part::Right => meter(peaks.get(1).or(peaks.first())),
             Part::Loudest => meter(peaks.iter().max_by(|a, b| a.total_cmp(b))),
+            Part::Devices => Told::plain(json!([])),
         })
     }
 

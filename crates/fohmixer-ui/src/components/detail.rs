@@ -42,6 +42,7 @@ use crate::behave::colour::colour_style;
 use crate::behave::fader::home_volume;
 use crate::behave::hold::guard_left;
 use crate::behave::label::shown_label;
+use crate::behave::pan::has_none;
 use crate::behave::reverb::held_low;
 use crate::behave::scale::unity_style;
 use crate::binding::channels::Picked;
@@ -373,6 +374,11 @@ pub fn DetailView(strip: Strip, group: Option<String>) -> impl IntoView {
         })
         .unwrap_or_default()
     };
+    // A group of strips of a mixer that is no Live has no pan (#379).
+    let no_pan = move || {
+        pan.and_then(|s| s.try_with(|slot| has_none(slot.value())))
+            .unwrap_or(false)
+    };
     let centre = pan
         .zip(subs.pan.clone())
         .map(|(slot, spec)| view! { <CentreView state=slot spec=spec /> });
@@ -423,16 +429,18 @@ pub fn DetailView(strip: Strip, group: Option<String>) -> impl IntoView {
                 </DetailMiddleBox>
                 <section class="detail-box detail-right" data-testid="detail-right">
                     {module.map(|module| view! { <DetailDfb module=module /> })}
-                    <h2 class="detail-title">"PAN"</h2>
-                    {pan_view}
-                    <div class="detail-pan-row">
-                        <span>"L 50"</span>
-                        <span class="detail-pan-value" data-testid="pan-display">
-                            {pan_text}
-                        </span>
-                        <span>"R 50"</span>
+                    <div class="detail-pan" hidden=no_pan>
+                        <h2 class="detail-title">"PAN"</h2>
+                        {pan_view}
+                        <div class="detail-pan-row">
+                            <span>"L 50"</span>
+                            <span class="detail-pan-value" data-testid="pan-display">
+                                {pan_text}
+                            </span>
+                            <span>"R 50"</span>
+                        </div>
+                        {centre}
                     </div>
-                    {centre}
                     {link_box}
                     <DetailLayouts strip=layouts_strip />
                     <DetailScenes strip=scenes_strip volume=volume />

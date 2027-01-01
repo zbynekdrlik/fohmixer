@@ -5,6 +5,7 @@ import {
   harness,
   hubStatus,
   login,
+  openDetail,
   openSurface,
   resetSectors,
   setSectors,
@@ -120,6 +121,22 @@ test.describe("A mixer that is no Live (#379)", () => {
     await expect(strip(page, "Hand 1").getByTestId("lufs")).toHaveText("−30.0", { timeout: UP });
     await expect(page.getByTestId("stream-lufs")).toHaveText("−14.3", { timeout: UP });
     await expect(page.getByTestId("stream-lufs")).toHaveAttribute("data-l", "in");
+  });
+
+  test("a strip's own page shows what the mixer has: a pan where there is one, and no plug-in", async ({ page }) => {
+    const first = await openDetail(page, "strip:hand-1", "mbc");
+    await expect(first.getByTestId("pan")).toHaveAttribute("data-binding", "ready", { timeout: UP });
+    await expect(first.getByTestId("pan-display")).toHaveText("C");
+    await expect(first.getByTestId("eq-note")).toHaveText("No Pro-Q 4 on this track.", { timeout: UP });
+    await expect(first.locator('[data-binding="unresolved"]')).toHaveCount(0);
+    await first.getByTestId("detail-exit").click();
+
+    // The second has none, as a group of strips.
+    const second = await openDetail(page, "strip:hand-2", "mbc");
+    await expect(second.getByTestId("fader")).toHaveAttribute("data-binding", "ready", { timeout: UP });
+    await expect(second.getByTestId("pan")).toBeHidden({ timeout: UP });
+    await expect(second.locator('[data-binding="unresolved"]')).toHaveCount(0);
+    await second.getByTestId("detail-exit").click();
   });
 
   test("gone, its strips alone say so, and they come back by themselves", async ({ page }) => {

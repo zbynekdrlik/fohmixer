@@ -14,6 +14,9 @@
 //! - **A write** goes out after the one before it was answered, so a fader
 //!   ends where the last one put it. One that the mixer may have taken and
 //!   did not answer fails with that reason; the state says what came of it.
+//! - **Its peaks count for a second** ([`QUIET`]): with none after them, or
+//!   with their connection gone, its meters fall, and never stand still as
+//!   if that were the sound now.
 
 pub mod book;
 pub mod table;
@@ -27,6 +30,7 @@ use fohmixer_proto::markers::Found;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use tokio::time::{Duration, Instant};
 use tracing::{info, warn};
 use wstack_mixer::follow::{BadAddress, Live, Seen, Surface};
 use wstack_mixer::{Frame, Level, Loudness, Now, Rule, State, Wishes, Write};
@@ -40,6 +44,9 @@ use words::Word;
 
 /// What the mixer's log calls the hub.
 const WHO: &str = "fohmixer";
+
+/// How long its peaks count; it gives about 30 in a second.
+const QUIET: Duration = Duration::from_secs(1);
 
 /// A strip's loudness, in tenths of a LUFS.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +249,7 @@ pub fn spawn(
         book,
         table: Table::default(),
         found: None,
+        peaks_until: None,
         going,
     };
     let task = tokio::spawn(follower.run(surface.seen(), live, requests));
@@ -279,6 +287,9 @@ async fn write(surface: Surface, mut writes: mpsc::UnboundedReceiver<Going>) {
             answers,
             list,
         } = going;
+        if request.given_up() {
+            continue;
+        }
         let all = answers.writes.clone();
         let slots = match surface.set(list, WHO, Rule::Each, all).await {
             Ok(left) => {
@@ -300,7 +311,17 @@ struct Follower {
     table: Table,
     /// The strips' markers as told last; none while it is not online.
     found: Option<Vec<Found>>,
+    /// Until when the peaks heard last count; none: none do.
+    peaks_until: Option<Instant>,
     going: mpsc::UnboundedSender<Going>,
+}
+
+/// Waits until `at`, without one for ever.
+async fn until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
 }
 
 impl Follower {
@@ -322,9 +343,11 @@ impl Follower {
                 }
                 frame = live.recv() => match frame {
                     Some(Live::Frame(frame)) => self.hear(frame),
-                    Some(Live::Given(_) | Live::Lost) => {}
+                    Some(Live::Given(_)) => {}
+                    Some(Live::Lost) => self.quiet(),
                     None => return,
                 },
+                () = until(self.peaks_until) => self.quiet(),
                 request = requests.recv() => match request {
                     Some(request) => self.ask(request),
                     None => return,
@@ -388,12 +411,20 @@ impl Follower {
         }
     }
 
+    /// Nothing is known of its peaks now.
+    fn quiet(&mut self) {
+        self.peaks_until = None;
+        self.table.hear(0, Vec::new());
+        self.news();
+    }
+
     fn hear(&mut self, frame: Frame) {
         if self.found.is_none() {
             return;
         }
         match frame {
             Frame::Peaks { set_up, peaks } => {
+                self.peaks_until = Some(Instant::now() + QUIET);
                 self.table.hear(set_up, peaks);
                 self.news();
             }

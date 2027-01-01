@@ -3,6 +3,7 @@
 //! glide it to the centre (#63: at iemmixer's 0.4 positions a second; the
 //! TouchOSC script jumped), grey when centred and cyan otherwise.
 
+use serde_json::Value;
 use wstack_look::finger::{Down, End, Glide, Lost, Motion, Pointer, Start, Taken, touch_end};
 
 /// The colour of a centred pan and of an off-centre one.
@@ -38,6 +39,12 @@ pub fn is_centered(p: f64) -> bool {
 /// Whether an offset from the centre still counts as centred.
 fn near_centre(offset: f64) -> bool {
     offset.abs() <= CENTER_TOLERANCE
+}
+
+/// Whether a strip has no pan: its mixer says so with no value (#379). One
+/// that is not heard yet is no such strip.
+pub fn has_none(value: Option<&Value>) -> bool {
+    value.is_some_and(Value::is_null)
 }
 
 /// The pan's colour at position `p`.
@@ -288,6 +295,13 @@ impl PanCtl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_strip_has_no_pan_only_when_its_mixer_says_so() {
+        assert!(has_none(Some(&Value::Null)));
+        assert!(!has_none(Some(&serde_json::json!(0.0))));
+        assert!(!has_none(None));
+    }
 
     #[test]
     fn the_position_maps_to_minus_one_to_one() {
