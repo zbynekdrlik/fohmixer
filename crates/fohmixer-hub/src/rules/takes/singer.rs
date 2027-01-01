@@ -20,6 +20,8 @@ pub(super) struct Singer {
     pub(super) mic: Mic,
     /// Whether one of them was read with another input since.
     pub(super) moved: bool,
+    /// Whether one of them got another input that is not read yet.
+    pub(super) unread: bool,
 }
 
 impl Run {
@@ -32,6 +34,7 @@ impl Run {
     /// The tracks of the pairs were read, in their order.
     pub(super) fn inputs_read(&mut self, read: &[Checked]) {
         for singer in &mut self.singers {
+            singer.unread = false;
             let vocal = read.get(singer.pair).map(|r| &r.vocal);
             let helper = read.get(singer.helper).map(|r| &r.mic);
             for mic in [vocal, helper].into_iter().flatten() {
@@ -41,9 +44,11 @@ impl Run {
     }
 
     /// Whether a helper's running take holds another microphone than at its
-    /// beginning, or one of its singers went to another.
+    /// beginning, or one of its singers went to another. A change that the
+    /// end of the takes came before counts: a song ends as the next begins.
     pub(super) fn moved_on(&self, helper: usize) -> bool {
-        self.singers.iter().any(|s| s.helper == helper && s.moved)
+        let mut on = self.singers.iter().filter(|s| s.helper == helper);
+        on.any(|s| s.moved || s.unread)
     }
 }
 
@@ -53,6 +58,9 @@ impl Takes {
     pub fn input_changed(&mut self, pair: usize) -> Vec<Act> {
         if let Some(helper) = self.helpers.get_mut(pair) {
             helper.vocal_mic = None;
+        }
+        for singer in self.run.iter_mut().flat_map(|run| &mut run.singers) {
+            singer.unread |= singer.pair == pair || singer.helper == pair;
         }
         vec![Act::Check { after_ms: 0 }]
     }
@@ -124,6 +132,7 @@ impl Takes {
                     open: !self.helpers[pair].muted,
                     mic: self.helpers[pair].vocal_mic.clone()?.ok()?,
                     moved: false,
+                    unread: false,
                 })
             })
             .collect()

@@ -306,7 +306,11 @@ def decide(takes, laid, ends, replace=False, unheard=False):
             for j, (s, e, _) in spans.items()
             if j != i and _meets(start, end, s, e) and not ordered(began[j], began[i])
         ]
-        made = [(c, laid_of(c, ends)) for c in clips]
+        # Of two takes with one slot, song and start (a rehearsal's and the
+        # event's) the log keeps the later: a clip it gives this take's own
+        # time is the one before it, as old as its file.
+        ages = [(c, laid_of(c, ends)) for c in clips]
+        made = [(c, c.made if at == began[i] else at) for c, at in ages]
         unknown = [c for c, at in made if not ordered(at, began[i])]
         later = [c for c, at in made if ordered(at, began[i]) and at > began[i]]
         if clips and not replace:

@@ -43,10 +43,10 @@ were recorded):
 arrangement record does: a clip inside it goes, one that reaches in keeps its
 part outside. Of several takes of one place (a rehearsal, then the event) the
 later one replaces the earlier in the same way, and an earlier one never goes
-over a later one that lies there. The hub's log says when a take was recorded;
-a clip that lies there, also one laid by hand, goes by the time of its audio
-file (Live makes a track's files in the order it records them), and one whose
-file is missing is not replaced. Every other reason to leave a take stays one. The plan names each
+over a later one that lies there. The hub's log says when a take was recorded,
+also one that lies there already; any other clip there, also one laid by hand,
+goes by the time of its audio file (Live makes a track's files in the order it
+records them), and one whose file is missing is not replaced. Every other reason to leave a take stays one. The plan names each
 clip that is replaced, with its range before and after; a take that would
 replace something else than that when its turn comes is left (its real length
 is known only once its loop is off: start again, the plan is right then).
