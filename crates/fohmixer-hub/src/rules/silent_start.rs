@@ -21,6 +21,9 @@ const DOUBLES: u32 = 3;
 /// start's doing. It takes about three seconds, and Live can stand still in
 /// it again: 4.85 s for each input somebody changes.
 pub const TAKES_MS: u64 = 30_000;
+/// So long once it was made: the place goes back then, and two inputs more
+/// can hold Live.
+pub const MADE_MS: u64 = 12_000;
 /// The switch not on so long after it was written is written again.
 pub const SWITCH_MS: u64 = 2_000;
 
@@ -71,6 +74,8 @@ pub struct Rule {
     asked: Option<u64>,
     /// How often it was asked for since one was made.
     asks: u32,
+    /// It was made since the last tick.
+    made: bool,
     takes: Option<Takes>,
 }
 
@@ -111,8 +116,17 @@ impl Rule {
             self.owed = owed;
             self.waits = None;
             self.asks = 0;
+            self.made = !owed;
         }
         new
+    }
+
+    /// The script said no to the last one asked for: nothing was played, so
+    /// the pause grows no longer, and a takes' switch that goes off is
+    /// somebody's.
+    pub fn refused(&mut self) {
+        self.asks = self.asks.saturating_sub(1);
+        self.takes = None;
     }
 
     /// Whether it was asked for so lately that it is not again at `now`.
@@ -124,6 +138,11 @@ impl Rule {
     /// Whether the takes, switched `on` or not at `now`, are off by the start.
     /// Once they are on again, a person who switches them off means it.
     fn takes_lost(&mut self, on: Option<bool>, now: u64) -> bool {
+        if std::mem::take(&mut self.made)
+            && let Some(takes) = &mut self.takes
+        {
+            takes.until = takes.until.min(now + MADE_MS);
+        }
         let Some(takes) = self.takes.filter(|takes| now < takes.until) else {
             return false;
         };
@@ -279,6 +298,42 @@ mod tests {
         for takes in [Some(false), None] {
             assert_eq!(asked(takes).step(with(Some(false)), last), None);
         }
+        // Once it was made, sooner; never later than without that.
+        let made = |at: u64, off: u64| {
+            let mut rule = asked(Some(true));
+            rule.owes(false);
+            assert_eq!(rule.step(with(Some(true)), at), None);
+            rule.step(with(Some(false)), off)
+        };
+        assert_eq!(made(4_000, 4_000 + MADE_MS - 1), Some(Step::TakesOn));
+        assert_eq!(made(4_000, 4_000 + MADE_MS), None);
+        assert_eq!(made(25_000, last), Some(Step::TakesOn));
+        assert_eq!(made(25_000, last + 1), None);
+    }
+
+    #[test]
+    fn a_refused_one_costs_no_longer_pause_and_switched_nothing_off() {
+        let on = Seen {
+            takes: Some(true),
+            ..CLEAR
+        };
+        let off = Seen {
+            takes: Some(false),
+            ..CLEAR
+        };
+        let mut rule = owing();
+        let mut now = 1_000;
+        for _ in 0..4 {
+            assert_eq!(rule.step(on, now), Some(Step::Ask));
+            rule.refused();
+            assert_eq!(rule.step(off, now + 1_000), None, "a person did that");
+            assert_eq!(rule.step(on, now + AGAIN_MS - 1), None);
+            now += AGAIN_MS;
+        }
+        // The next that is made and lost counts as the first.
+        assert_eq!(rule.step(on, now), Some(Step::Ask));
+        assert_eq!(rule.step(on, now + AGAIN_MS), Some(Step::Ask));
+        assert_eq!(rule.step(on, now + 3 * AGAIN_MS - 1), None);
     }
 
     #[test]

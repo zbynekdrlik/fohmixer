@@ -126,15 +126,22 @@ impl Router {
         }
     }
 
-    /// The script's answer to the command.
+    /// The script's answer to the command. Without one (Live stands still)
+    /// it can still make the start.
     pub(super) fn silent_start_answer(
-        &self,
+        &mut self,
         instance: &str,
         answer: Result<Vec<Value>, LiveError>,
     ) {
+        let spoke = answer.is_ok();
         match answer_of(answer) {
             Ok(why) => self.silent_start_record(instance, "asked", &why),
-            Err(why) => self.silent_start_record(instance, "refused", &why),
+            Err(why) => {
+                if spoke {
+                    self.silent_start.refused();
+                }
+                self.silent_start_record(instance, "refused", &why);
+            }
         }
     }
 }
