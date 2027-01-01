@@ -215,8 +215,13 @@ impl Rig {
         let streaming = tokio::spawn({
             let (listen, devices) = (Arc::clone(&listen), Arc::clone(&devices));
             async move {
+                // As a sound card: what a busy machine kept back comes after.
+                let (from, mut sent) = (std::time::Instant::now(), 0);
                 loop {
                     let now = std::time::Instant::now();
+                    let due = now.duration_since(from).as_millis() / 10;
+                    let blocks = sent..due;
+                    sent = due;
                     for (mic, device) in MICS.into_iter().zip(devices.iter()) {
                         listen.heard(announced(mic), now);
                         let is = |flag: &AtomicBool| flag.load(Ordering::Relaxed);
@@ -225,7 +230,9 @@ impl Rig {
                             && is(&device.sound)
                         {
                             let rate = device.rate.load(Ordering::Relaxed);
-                            raw(now, rate, vec![0.25; rate as usize / 100]);
+                            for _ in blocks.clone() {
+                                raw(now, rate, vec![0.25; rate as usize / 100]);
+                            }
                         }
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
