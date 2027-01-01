@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use super::FOLLOWS;
 use super::take::Take;
 
 /// The index of the one track of `names` that is called `name`.
@@ -49,6 +50,18 @@ pub enum Input {
     Failed(String),
 }
 
+/// What a follow's answer says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Followed {
+    /// The vocal track's input changed again meanwhile.
+    Old,
+    Same,
+    /// Refused or not answered: Live may have done it all the same, so the
+    /// track is read again.
+    Again,
+    Refused,
+}
+
 /// What a read of one helper track gave.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
@@ -86,6 +99,10 @@ pub(super) struct Helper {
     /// Its input against the vocal track's; none until read, and while it
     /// follows.
     pub(super) input: Option<Input>,
+    /// Whether the answer of a follow still counts: not after another change
+    /// of the vocal track's input. And how often in a row it was refused.
+    pub(super) following: bool,
+    pub(super) refused: u32,
     /// Its empty slots; none until read.
     pub(super) empty: Option<BTreeSet<u32>>,
     /// Whether the next check reads its slots.
@@ -131,8 +148,28 @@ impl Helper {
         let due = other && self.take.is_none() && self.stops == 0;
         if due {
             self.input = None;
+            self.following = true;
         }
         due
+    }
+
+    /// The answer of its follow.
+    pub(super) fn followed(&mut self, answer: &Result<(), String>) -> Followed {
+        if !std::mem::take(&mut self.following) {
+            return Followed::Old;
+        }
+        let Err(why) = answer else {
+            self.refused = 0;
+            self.input = Some(Input::Same);
+            return Followed::Same;
+        };
+        self.refused += 1;
+        if self.refused < FOLLOWS {
+            return Followed::Again;
+        }
+        self.refused = 0;
+        self.input = Some(Input::Failed(why.clone()));
+        Followed::Refused
     }
 
     /// The arm Live is still to be asked for so that it is `on`; none when

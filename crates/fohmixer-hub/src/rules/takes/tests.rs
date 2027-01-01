@@ -399,7 +399,8 @@ fn another_microphone_follows_and_the_song_waits_for_it() {
     assert_eq!(
         logged(&acts, "followed").unwrap(),
         (
-            json!({"step": "followed", "tracks": ["Vox 2 REC take"], "refused": []}),
+            json!({"step": "followed", "tracks": ["Vox 2 REC take"], "refused": [],
+                "again": false}),
             false
         )
     );
@@ -467,7 +468,7 @@ fn a_microphone_changed_in_a_song_counts_for_the_next_one_without_a_stop() {
         1,
         &takes.looks(1),
         Some(true),
-        &[Ok(true), Ok(true)],
+        &[Ok(false), Ok(false)],
         9,
         1100.0,
     );

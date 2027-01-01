@@ -116,6 +116,10 @@ class FileAge(unittest.TestCase):
         old = types.SimpleNamespace(st_mtime=7.0)
         with mock.patch("takes_live.os.stat", return_value=old):
             self.assertEqual(file_made("take.wav"), 7.0, "no time of birth is told")
+        old = types.SimpleNamespace(st_mtime=7.0, st_ctime=3.0)
+        with mock.patch("takes_live.os") as fake:
+            fake.stat.return_value, fake.name = old, "nt"
+            self.assertEqual(file_made("take.wav"), 3.0, "Windows before Python 3.12")
         self.assertIsNone(file_made(None))
         self.assertIsNone(file_made("no such file.wav"))
 

@@ -68,7 +68,7 @@ pub use track::{Checked, Input, Shot, find_track, same_input};
 
 use song::Line;
 use take::measure;
-use track::{Helper, Ready};
+use track::{Followed, Helper, Ready};
 
 /// Looks at a fired slot that hold no clip before it counts as not started.
 pub const MISSES: u32 = 5;
@@ -85,6 +85,8 @@ pub const FIRES: u32 = 3;
 /// How often in a row a helper's arm is asked for, and the wait between.
 pub const ARMS: u32 = 3;
 pub const ARM_MS: u64 = 1000;
+/// How often in a row a helper's input is made the vocal track's.
+pub const FOLLOWS: u32 = 2;
 /// How long after a halt ([`Act::Halt`]) Live still plays by the fire's own
 /// start (a stop heard ends it at once), and how long a start after a stop
 /// waits for the answer of the fire before it: Live's longest answer.
@@ -188,6 +190,8 @@ impl Takes {
                     asked: None,
                     fails: 0,
                     input: None,
+                    following: false,
+                    refused: 0,
                     empty: None,
                     due: true,
                     take: None,
@@ -396,12 +400,12 @@ impl Takes {
     }
 
     /// A vocal track's input was heard: another one is compared before the
-    /// next take begins.
+    /// next take begins, also one that begins without a stop.
     pub fn vocal_input(&mut self, helper: usize) -> Vec<Act> {
-        if let Some(helper) = self.helpers.get_mut(helper)
-            && helper.take.is_none()
-        {
+        if let Some(helper) = self.helpers.get_mut(helper) {
             helper.input = None;
+            helper.following = false;
+            helper.refused = 0;
         }
         vec![Act::Check { after_ms: 0 }]
     }
@@ -420,25 +424,32 @@ impl Takes {
         }
         let mut done = Vec::new();
         let mut refused = Vec::new();
+        let mut again = false;
         for (i, answer) in helpers.iter().zip(answers) {
             let Some(helper) = self.helpers.get_mut(*i) else {
                 continue;
             };
-            helper.input = Some(match answer {
-                Ok(()) => {
-                    done.push(helper.name.clone());
-                    Input::Same
-                }
-                Err(why) => {
-                    refused.push(json!({"track": helper.name, "why": why}));
-                    Input::Failed(why.clone())
-                }
-            });
+            match helper.followed(answer) {
+                Followed::Old => continue,
+                Followed::Same => done.push(helper.name.clone()),
+                Followed::Again => again = true,
+                Followed::Refused => {}
+            }
+            if let Err(why) = answer {
+                refused.push(json!({"track": helper.name, "why": why}));
+            }
+        }
+        if done.is_empty() && refused.is_empty() {
+            return Vec::new();
         }
         let mut acts = vec![Act::Log {
             warn: !refused.is_empty(),
-            fields: json!({"step": "followed", "tracks": done, "refused": refused}),
+            fields: json!({"step": "followed", "tracks": done, "refused": refused,
+                "again": again}),
         }];
+        if again {
+            acts.push(Act::Check { after_ms: CHECK_MS });
+        }
         acts.extend(self.judge());
         acts
     }
@@ -555,9 +566,8 @@ impl Takes {
         vec![log(json!({"step": "doubt", "pos": pos, "off": off}))]
     }
 
-    /// The song to record at `pos`, or why none (none known yet: the words
-    /// say what is waited for).
-    fn wanted(&self, pos: f64) -> Result<Song, String> {
+    /// The song whose takes are due at `pos`, or why none.
+    fn song_due(&self, pos: f64) -> Result<&Song, String> {
         match &self.switch {
             None => return Err("the switch track's mute is not known yet".into()),
             Some(Err(why)) => return Err(format!("the switch track: {why}")),
@@ -573,7 +583,13 @@ impl Takes {
             .songs
             .as_ref()
             .ok_or("the song map is not read yet".to_string())?;
-        let song = song_at(songs, pos).ok_or("no song at the playhead".to_string())?;
+        song_at(songs, pos).ok_or("no song at the playhead".to_string())
+    }
+
+    /// The song to record at `pos`, or why none (none known yet: the words
+    /// say what is waited for).
+    fn wanted(&self, pos: f64) -> Result<Song, String> {
+        let song = self.song_due(pos)?;
         let ready: Vec<Ready> = self.helpers.iter().map(|h| h.ready(true)).collect();
         if ready.contains(&Ready::Unknown) {
             return Err("the helper tracks are not read yet".into());
@@ -612,10 +628,24 @@ impl Takes {
         self.asked = self.asked.filter(|(no, _)| *no != run);
     }
 
+    /// Whether a helper's input may be changed now: while Live stands, or
+    /// for a song whose takes wait for it. A change costs Live work, and with
+    /// takes running it would gain nothing before the next song.
+    fn may_follow(&self) -> bool {
+        match (self.playing, self.heard) {
+            (Some(false), _) => true,
+            (Some(true), Some((pos, _))) => self.run.is_none() && self.song_due(pos).is_ok(),
+            _ => false,
+        }
+    }
+
     /// What the state asks for now: the takes ([`Takes::decide`]), and the
     /// input of a helper that is not the vocal track's.
     fn judge(&mut self) -> Vec<Act> {
         let mut acts = self.decide();
+        if !self.may_follow() {
+            return acts;
+        }
         let due = |(i, helper): (usize, &mut Helper)| helper.follows().then_some(i);
         let helpers: Vec<usize> = self
             .helpers

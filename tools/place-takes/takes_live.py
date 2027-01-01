@@ -193,12 +193,13 @@ def file_made(path):
     """When the file ``path`` was made; None without a file: the earlier of
     its two times. A recording's last write stands at its beginning or at its
     end, as Windows wrote it (both were seen); a copy is made later than it
-    was written."""
+    was written. Before Python 3.12 Windows tells the making as `st_ctime`."""
     try:
         stat = os.stat(path) if path else None
     except OSError:
         return None
-    return stat and min(stat.st_mtime, getattr(stat, "st_birthtime", stat.st_mtime))
+    old = "st_ctime" if os.name == "nt" else "st_mtime"
+    return stat and min(stat.st_mtime, getattr(stat, "st_birthtime", getattr(stat, old)))
 
 
 def _value(slot):

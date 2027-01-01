@@ -609,11 +609,13 @@ async fn a_missing_track_is_recorded_and_a_list_of_an_offline_live_waits() {
 async fn a_check_is_tried_again_while_live_does_not_answer_and_another_input_follows() {
     let dir = tempfile::tempdir().unwrap();
     let mut rig = rig(dir.path());
+    rig.router.takes_transport("band", Some(false));
     rig.list(&["TAKES #", "Vox 1", "Vox 1 REC take"]);
     rig.heard(&track_target(2), "arm", Some(json!(true)), None);
     rig.turn().await;
     // No answer: asked again.
     let _unanswered = rig.asked().await;
+    rig.turn().await; // the check after the stop: void
     rig.turn().await;
     assert!(rig.steps("checked").is_empty(), "not the rule's yet");
     rig.turn().await;
@@ -624,17 +626,28 @@ async fn a_check_is_tried_again_while_live_does_not_answer_and_another_input_fol
         told[0]["tracks"][0]["why"],
         "its input Ext. In 4 is not the vocal track's Ext. In 3"
     );
-    let follow = rig.script.try_call().expect("the follow");
-    assert_eq!(follow.commands, follow_commands(&[(2, 1)]));
     let problem = |rig: &Rig| rig.router.takes_status().unwrap().tracks[0].problem.clone();
     let mut kept = vec![ok(Value::Null), ok(Value::Null)];
     kept.extend(checked_slots("4", 0)[..4].to_vec());
+    let follow = rig.script.try_call().expect("the follow");
+    assert_eq!(follow.commands, follow_commands(&[(2, 1)]));
+    follow.answer(kept.clone());
+    rig.turn().await;
+    // Refused once: read and asked again.
+    assert_eq!(problem(&rig), None);
+    rig.turn().await;
+    rig.asked()
+        .await
+        .answer(checked_slots("4", 0)[..5].to_vec());
+    rig.turn().await;
+    let follow = rig.script.try_call().expect("the second follow");
     follow.answer(kept);
     rig.turn().await;
     assert_eq!(
         problem(&rig).as_deref(),
         Some("its input Ext. In 4 is not the vocal track's Ext. In 3")
     );
+    assert_eq!(rig.steps("checked").len(), 1, "the second one");
     // A check a newer one replaced is void.
     let old = rig.io().checks;
     rig.router.takes_check_later(0);
@@ -655,6 +668,7 @@ async fn a_vocal_tracks_input_is_followed_and_a_follow_without_an_answer_is_said
     let dir = tempfile::tempdir().unwrap();
     let mut rig = rig(dir.path());
     rig.ready().await;
+    rig.router.takes_transport("band", Some(false));
     for box_ in INPUT {
         let key = hub_key("band", &track_target(1), box_, false);
         assert!(rig.keys().contains(&key), "{key}");
