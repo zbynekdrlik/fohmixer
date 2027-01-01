@@ -9,9 +9,9 @@
 //!   service's level less the trim it was sung with is the mic itself, so
 //!   a trim changed since does not spoil the older services
 //!   (`trim_then` rewinds the kept changes where a day did not know it);
-//! - the table of all mics (`all_mics`), and the strip's `advice`: the
-//!   table's own suggestion (#369), from kept days that a page reads when
-//!   `days_due` says so;
+//! - the table of all mics (`all_mics`), and the strip's `advice`: by how
+//!   much to turn the trim (#378) to the table's own suggestion (#369), from
+//!   kept days that a page reads when `days_due` says so;
 //! - when a trim may be turned ([`when`]: on a Thursday before the
 //!   rehearsal) and what the warning says (`warning`).
 //!
@@ -33,6 +33,9 @@ pub use warn::*;
 
 /// The services a suggestion is made from and `ALL MICS` shows.
 pub const LAST: usize = 3;
+/// The services a suggestion takes at least (#378): one evening, a sound
+/// check among them, can lie dB beside the others.
+const LEAST: usize = 2;
 /// The minutes sung after which the kept days are read again.
 const READ_AGAIN_MIN: u32 = 10;
 /// The services `INPUT` shows a chip of; the rest behind `ALL ›`.
@@ -349,8 +352,8 @@ fn of_input(line: &MicLine, input: &Option<String>) -> Option<MicLine> {
 }
 
 /// The trim the last [`LAST`] services sung into the track's microphone ask
-/// for, set at the mic's last trim device; none without a service or while a
-/// trim, now's or a service's, is unknown.
+/// for, set at the mic's last trim device; none under [`LEAST`] services or
+/// while a trim, now's or a service's, is unknown.
 pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
     let now = item.sum()?;
     let last = item.trims.last()?.tenths?;
@@ -365,7 +368,9 @@ pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
             Some(i32::from(then) + goal - i32::from(l.level?))
         })
         .collect::<Option<_>>()?;
-    let count = i32::try_from(wanted.len()).ok().filter(|n| *n > 0)?;
+    let count = i32::try_from(wanted.len())
+        .ok()
+        .filter(|_| wanted.len() >= LEAST)?;
     let missing = f64::from(wanted.iter().sum::<i32>()) / f64::from(count) - f64::from(now);
     let tenths = whole(f64::from(last) + missing);
     Some(Suggested {
@@ -389,13 +394,14 @@ pub fn whole(tenths: f64) -> i16 {
     db.clamp(MIN_TENTHS, MAX_TENTHS)
 }
 
-/// The strip's advice: the value to set at the mic's last trim, while the
-/// last services ask for a turn; `ALL MICS` says the same, with a decimal
-/// that a narrow strip has no room for (a suggestion is whole dB).
+/// The strip's advice: by how much to turn the mic's last trim, whole dB,
+/// while the last services ask for a turn. Never the value to set (#378):
+/// beside `TRIM` a signed number is read as a change, and `+13` at a trim of
+/// +8 was. `ALL MICS` has the value, beside the trim as it stands.
 pub fn advice(item: &TrimItem, days: &TrimDays) -> Option<String> {
-    suggested(item, days)
-        .filter(|s| s.turn)
-        .map(|s| signed(s.tenths / STEP_TENTHS))
+    let to = suggested(item, days).filter(|s| s.turn)?.tenths;
+    let by = to - item.trims.last()?.tenths?;
+    Some(signed((f64::from(by) / 10.0).round() as i16))
 }
 
 /// A mic's suggestion in `ALL MICS`: `→ 0.0`, `OK`, a dash.
