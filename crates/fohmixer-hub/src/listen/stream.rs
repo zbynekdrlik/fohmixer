@@ -347,7 +347,7 @@ fn on_matrix(conn: &mut Conn, m: &Matrix, listen: &Listen, at: Instant) {
     let Some(hello) = &conn.hello else { return };
     let (raw, packets) = listen.wants(hello.device, at);
     if let (Some(to), Ok(rate)) = (raw, u32::try_from(hello.sample_rate)) {
-        to(at, rate, first_channel(m.planes, &m.samples));
+        to(at, rate, 0, first_channel(m.planes, &m.samples));
     }
     if !packets {
         // As for a device no longer selected.

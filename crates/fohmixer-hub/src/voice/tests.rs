@@ -232,7 +232,7 @@ impl Rig {
                         {
                             let rate = device.rate.load(Ordering::Relaxed);
                             for _ in blocks.clone() {
-                                raw(now, rate, vec![0.25; rate as usize / 100]);
+                                raw(now, rate, 0, vec![0.25; rate as usize / 100]);
                             }
                         }
                     }

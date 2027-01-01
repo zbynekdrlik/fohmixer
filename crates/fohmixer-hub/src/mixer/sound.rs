@@ -96,6 +96,7 @@ impl Sounds {
             tapped: tapped.clone(),
             at,
             rate: sound.rate,
+            first: sound.first,
             channels: usize::from(sound.channels),
             samples: sound.samples.clone(),
         })

@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use fohmixer_proto::listen::resample::decimation;
 use tokio::sync::{mpsc, watch};
@@ -37,6 +37,8 @@ pub struct Came {
     pub tapped: Tapped,
     pub at: Instant,
     pub rate: u32,
+    /// The mixer's number of its first moment.
+    pub first: u64,
     pub channels: usize,
     /// The channels of a moment beside each other.
     pub samples: Vec<f32>,
@@ -106,9 +108,42 @@ pub(super) async fn run(listen: Arc<Listen>, mut sound: mpsc::Receiver<Came>) {
     }
 }
 
-/// The stream of each slot that wants it encoded, and the turn it is of.
+/// A hole this much longer than the time it took is none: the mixer was
+/// started again, and counts from its own beginning.
+const SLACK: Duration = Duration::from_secs(1);
+/// The longest hole that is known as one.
+const HOLE: Duration = Duration::from_secs(60);
+
+/// Where a microphone's sound has come to.
+struct End {
+    turn: i32,
+    /// The mixer's number of the moment that comes next.
+    next: u64,
+    at: Instant,
+}
+
+impl End {
+    /// How many samples are missing between it and `came`. What the numbers
+    /// do not say the clock does (`voice/writer.rs`).
+    fn hole(&self, came: &Came) -> usize {
+        let missing = came.first.saturating_sub(self.next);
+        let time = came.at.saturating_duration_since(self.at) + SLACK;
+        let most = time.min(HOLE).as_millis() * u128::from(came.rate) / 1000;
+        let is_one = u128::from(missing) <= most;
+        usize::try_from(missing)
+            .ok()
+            .filter(|_| is_one)
+            .unwrap_or(0)
+    }
+}
+
+/// The stream of each slot that wants it encoded, with the turn it is of, and
+/// how far each microphone's sound is.
 #[derive(Default)]
-struct Ears(BTreeMap<Slot, (i32, Packer)>);
+struct Ears {
+    encoded: BTreeMap<Slot, (i32, Packer)>,
+    mics: BTreeMap<usize, End>,
+}
 
 impl Ears {
     fn hear(&mut self, listen: &Listen, came: Came) {
@@ -119,11 +154,16 @@ impl Ears {
         };
         if let Slot::Voice(mic) = slot {
             if let Some(to) = listen.voice_to(mic) {
-                to(
-                    came.at,
-                    came.rate,
-                    first_channel(came.channels, &came.samples),
-                );
+                let samples = first_channel(came.channels, &came.samples);
+                let before = self.mics.get(&mic).filter(|end| end.turn == turn);
+                let hole = before.map_or(0, |end| end.hole(&came));
+                let end = End {
+                    turn,
+                    next: came.first + samples.len() as u64,
+                    at: came.at,
+                };
+                self.mics.insert(mic, end);
+                to(came.at, came.rate, hole, samples);
             }
             return;
         }
@@ -134,13 +174,15 @@ impl Ears {
             listen.counters.refuse("sample_rate");
             return;
         };
-        let (of, packer) = self.0.entry(slot).or_default();
+        let (of, packer) = self.encoded.entry(slot).or_default();
         if *of != turn {
             *of = turn;
             packer.afresh();
         }
         let packets = packer.pack(rate, came.channels, &came.samples, &listen.counters);
-        listen.hand_out(packets, came.at, |other| other == slot);
+        listen.hand_out(packets, came.at, |state, other| {
+            other == slot && state.held(slot).turn == turn
+        });
     }
 }
 

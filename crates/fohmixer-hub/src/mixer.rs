@@ -145,6 +145,9 @@ pub struct Answers {
     /// The writes, and the slot each one's answer stands in.
     pub writes: Vec<Write>,
     at: Vec<usize>,
+    /// What is read behind a write, and its slot: a Live does one after the
+    /// other, so it is what the write has made of it.
+    behind: Vec<(usize, Word)>,
 }
 
 fn done(data: Value) -> Value {
@@ -155,6 +158,13 @@ fn refused(why: &str) -> Value {
     json!({"ok": false, "error": why})
 }
 
+fn read(table: &Table, word: &Word) -> Value {
+    match table.read(word) {
+        Ok(told) => done(told.value),
+        Err(why) => refused(&why),
+    }
+}
+
 impl Answers {
     /// What `table` says to a request's commands.
     pub fn of(table: &mut Table, commands: &[Value]) -> Self {
@@ -162,10 +172,16 @@ impl Answers {
             slots: Vec::new(),
             writes: Vec::new(),
             at: Vec::new(),
+            behind: Vec::new(),
         };
         for command in commands {
             let slot = match answer(table, command) {
                 Ok(Said::Data(data)) => done(data),
+                Ok(Said::Read(word)) if out.writes.is_empty() => read(table, &word),
+                Ok(Said::Read(word)) => {
+                    out.behind.push((out.slots.len(), word));
+                    Value::Null
+                }
                 Ok(Said::Write(write)) => {
                     out.at.push(out.slots.len());
                     out.writes.push(write);
@@ -178,25 +194,31 @@ impl Answers {
         out
     }
 
-    /// The writes `refused` were left out, by their place among the writes.
-    pub fn left_out(mut self, refused_writes: &[(usize, String)]) -> Vec<Value> {
-        for (write, why) in refused_writes {
-            if let Some(slot) = self.at.get(*write).and_then(|at| self.slots.get_mut(*at)) {
-                *slot = refused(why);
+    /// All of them, once the mixer said what came of the writes: those it
+    /// left out by their place among the writes, or why none was done.
+    /// `table` has what it says from then on; none: it is away.
+    fn ended(
+        mut self,
+        came: Result<Vec<(usize, String)>, String>,
+        table: Option<&Table>,
+    ) -> Vec<Value> {
+        let none = |why: String| (0..self.at.len()).map(|w| (w, why.clone())).collect();
+        for (write, why) in came.unwrap_or_else(none) {
+            if let Some(slot) = self.at.get(write).and_then(|at| self.slots.get_mut(*at)) {
+                *slot = refused(&why);
             }
         }
+        let away = || refused("the mixer is not connected any more");
+        for (slot, word) in &self.behind {
+            self.slots[*slot] = table.map_or_else(away, |table| read(table, word));
+        }
         self.slots
-    }
-
-    /// None of the writes was done, for this reason.
-    pub fn none_done(self, why: &str) -> Vec<Value> {
-        let all: Vec<_> = (0..self.at.len()).map(|w| (w, why.to_string())).collect();
-        self.left_out(&all)
     }
 }
 
 enum Said {
     Data(Value),
+    Read(Word),
     Write(Write),
 }
 
@@ -214,7 +236,7 @@ fn answer(table: &mut Table, command: &Value) -> Result<Said, String> {
     let word = Word::parse(target, prop).ok_or_else(not_here)?;
     match name {
         "add_listener" => table.listen(word).map(Said::Data),
-        "get_prop" => table.value(&word).map(|told| Said::Data(told.value)),
+        "get_prop" => Ok(Said::Read(word)),
         "set_prop" => table
             .write(&word, &command["args"]["value"])
             .map(Said::Write),
@@ -228,6 +250,14 @@ struct Going {
     answers: Answers,
     /// The version of the list they were made for.
     list: u64,
+}
+
+/// What the mixer said to a request's writes.
+struct Written {
+    request: Request,
+    answers: Answers,
+    /// What it left out, or why it did none.
+    came: Result<Vec<(usize, String)>, String>,
 }
 
 /// Starts to follow the mixer at `address`, as the instance `name`. The task
@@ -246,7 +276,8 @@ pub fn spawn(
     let (surface, live) = Surface::open(address, key, WHO)?;
     let (handle, requests, shared) = LiveHandle::without_script(name);
     let (going, writes) = mpsc::unbounded_channel();
-    tokio::spawn(write(surface.clone(), writes));
+    let (to, written) = mpsc::unbounded_channel();
+    tokio::spawn(write(surface.clone(), writes, to));
     let seen = surface.seen();
     let wish = Box::new(move |sound| {
         surface.wish(Wishes {
@@ -271,7 +302,7 @@ pub fn spawn(
         peaks_until: None,
         going,
     };
-    let task = tokio::spawn(follower.run(seen, live, requests));
+    let task = tokio::spawn(follower.run(seen, live, requests, written));
     Ok((handle, task))
 }
 
@@ -304,8 +335,13 @@ pub fn start(
     (handle, None)
 }
 
-/// Gives the writes to the mixer, one request after the other.
-async fn write(surface: Surface, mut writes: mpsc::UnboundedReceiver<Going>) {
+/// Gives the writes to the mixer, one request after the other, and back what
+/// came of them.
+async fn write(
+    surface: Surface,
+    mut writes: mpsc::UnboundedReceiver<Going>,
+    to: mpsc::UnboundedSender<Written>,
+) {
     while let Some(going) = writes.recv().await {
         let Going {
             request,
@@ -316,14 +352,15 @@ async fn write(surface: Surface, mut writes: mpsc::UnboundedReceiver<Going>) {
             continue;
         }
         let all = answers.writes.clone();
-        let slots = match surface.set(list, WHO, Rule::Each, all).await {
-            Ok(left) => {
-                let left: Vec<_> = left.into_iter().map(|r| (r.write, r.message)).collect();
-                answers.left_out(&left)
-            }
-            Err(why) => answers.none_done(&why.to_string()),
+        let came = match surface.set(list, WHO, Rule::Each, all).await {
+            Ok(left) => Ok(left.into_iter().map(|r| (r.write, r.message)).collect()),
+            Err(why) => Err(why.to_string()),
         };
-        request.answer(slots);
+        let _ = to.send(Written {
+            request,
+            answers,
+            came,
+        });
     }
 }
 
@@ -365,6 +402,7 @@ impl Follower {
         mut seen: watch::Receiver<Seen>,
         mut live: mpsc::Receiver<Live>,
         mut requests: mpsc::UnboundedReceiver<Request>,
+        mut written: mpsc::UnboundedReceiver<Written>,
     ) {
         seen.mark_changed();
         let mut wanted = self.taps.wanted();
@@ -397,6 +435,15 @@ impl Follower {
                     None => return,
                 },
                 () = until(self.peaks_until) => self.quiet(),
+                // The crate shows the state a write made before it answers
+                // the write: whoever hears the answer finds it here.
+                Some(written) = written.recv() => {
+                    if seen.has_changed().unwrap_or(false) {
+                        let now = seen.borrow_and_update().clone();
+                        self.see(now);
+                    }
+                    self.written(written);
+                }
                 request = requests.recv() => match request {
                     Some(request) => self.ask(request),
                     None => return,
@@ -533,6 +580,17 @@ impl Follower {
                 list,
             });
         }
+    }
+
+    /// Answers a request whose writes came to an end.
+    fn written(&self, written: Written) {
+        let Written {
+            request,
+            answers,
+            came,
+        } = written;
+        let table = self.found.is_some().then_some(&self.table);
+        self.reply(request, answers.ended(came, table));
     }
 
     fn reply(&self, request: Request, slots: Vec<Value>) {

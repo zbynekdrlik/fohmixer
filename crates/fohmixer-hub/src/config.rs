@@ -823,12 +823,17 @@ impl VoiceCfg {
         })
     }
 
+    /// Whether a mixer stands in the place of its instance's Live.
+    fn has_mixer(&self, instances: &[InstanceCfg]) -> bool {
+        instances
+            .iter()
+            .any(|i| i.name == self.instance && i.mixer.is_some())
+    }
+
     /// The mutes of what stands in its instance's place (#385): a mixer's
     /// strips, or a Live's tracks.
     fn silence_at(&self, instances: &[InstanceCfg]) -> Vec<SilenceCfg> {
-        let mixer = instances
-            .iter()
-            .any(|i| i.name == self.instance && i.mixer.is_some());
+        let mixer = self.has_mixer(instances);
         let fits = |of: &&SilenceCfg| matches!(of.anchor, Anchor::Strip { .. }) == mixer;
         self.silence.iter().filter(fits).cloned().collect()
     }
@@ -861,10 +866,19 @@ impl VoiceCfg {
             bail!("[voice] events {:?}: an https URL", self.events);
         }
         crate::voice::mutes::mutes_of(&self.silence).context("[voice] silence")?;
-        if self.silence_at(instances).is_empty() {
+        let (here, all) = (self.silence_at(instances).len(), self.silence.len());
+        if here == 0 {
             bail!(
                 "[voice] silence: at least one mute of {:?} is needed",
                 self.instance
+            );
+        }
+        // A way of the hall that only the Live's half names would stay open.
+        if self.has_mixer(instances) && here < all - here {
+            bail!(
+                "[voice] silence: {here} mute of the mixer {:?}, {} of the Live",
+                self.instance,
+                all - here
             );
         }
         if listen.port == 0 {

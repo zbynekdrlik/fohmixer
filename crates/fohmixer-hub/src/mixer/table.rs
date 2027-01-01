@@ -179,6 +179,19 @@ impl Table {
         })
     }
 
+    /// What who asks once gets: as [`Table::value`], but of a strip whose
+    /// peaks are not heard nobody can say that it is silent. A page's meter
+    /// falls then.
+    pub fn read(&self, word: &Word) -> Result<Told, String> {
+        if let Word::Of(id, Part::Left | Part::Right | Part::Loudest) = word
+            && self.strip(id).is_ok()
+            && self.peaks(id).is_empty()
+        {
+            return Err("its meters are not heard now".to_string());
+        }
+        self.value(word)
+    }
+
     /// Listens to a word: the answer of an `add_listener`.
     pub fn listen(&mut self, word: Word) -> Result<Json, String> {
         let told = match self.value(&word) {

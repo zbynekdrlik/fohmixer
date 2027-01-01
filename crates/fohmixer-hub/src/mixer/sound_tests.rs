@@ -100,7 +100,7 @@ fn a_sound_is_of_those_whose_wish_has_its_number() {
         number,
         rate: 96_000,
         channels: 2,
-        first: 0,
+        first: 7,
         samples: vec![0.1, 0.2],
     };
     let at = Instant::now();
@@ -124,6 +124,7 @@ fn a_sound_is_of_those_whose_wish_has_its_number() {
             tapped: tapped.clone(),
             at,
             rate: 96_000,
+            first: 7,
             channels: 2,
             samples: vec![0.1, 0.2],
         };

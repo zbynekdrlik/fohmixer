@@ -242,14 +242,28 @@ pub fn read_only_apart(
     }
 }
 
+/// The mixers whose keys are stored, an instance each (#385).
+fn mixers(secrets_dir: &Path) -> Vec<Kind> {
+    let stem = mixer_key("").stem;
+    let instance = |file: std::fs::DirEntry| {
+        let name = file.file_name().into_string().ok()?;
+        let name = name.strip_suffix(SEALED_EXT)?.strip_suffix('.')?;
+        Some(name.strip_prefix(&*stem)?.to_string())
+    };
+    // No folder yet: nothing is stored.
+    let files = std::fs::read_dir(secrets_dir).into_iter().flatten();
+    let instances = files.flatten().filter_map(instance);
+    instances.map(|instance| mixer_key(&instance)).collect()
+}
+
 /// The whole `fohmixer-hub <kind's command>`: a token equal to the other
 /// kind's stored one is refused (exit 2), nothing stored.
 pub fn run(kind: &Kind, data_dir: &Path, input: impl BufRead) -> Result<(), ProvisionError> {
     let token = read_token(kind, input)?;
     let secrets_dir = data_dir.join(SECRETS_DIR);
-    for other in &KINDS {
-        let stored = load(other, &secrets_dir).ok().flatten();
-        if let Some(problem) = same_as_other(kind, other, stored.as_ref(), &token) {
+    for other in KINDS.into_iter().chain(mixers(&secrets_dir)) {
+        let stored = load(&other, &secrets_dir).ok().flatten();
+        if let Some(problem) = same_as_other(kind, &other, stored.as_ref(), &token) {
             return Err(ProvisionError::Invalid(problem));
         }
     }

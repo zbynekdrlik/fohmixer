@@ -391,14 +391,17 @@ impl Listen {
 
     /// Queues `switches` in their order (under the state's lock, so the
     /// queue holds them in the leases' order); with `wait`, the first one's
-    /// outcome comes to the receiver. A mixer has no racks.
+    /// outcome comes to the receiver. A mixer has no racks: whoever goes on
+    /// to a strip of one waits for none.
     fn switch(
         &self,
         mut switches: Vec<rack::Switch>,
         wait: bool,
     ) -> Option<oneshot::Receiver<rack::Outcome>> {
         let racks = self.racks.as_ref()?;
-        switches.retain(|switch| !self.taps.has(&switch.instance));
+        let has_rack = |switch: &rack::Switch| !self.taps.has(&switch.instance);
+        let wait = wait && switches.first().is_some_and(has_rack);
+        switches.retain(has_rack);
         let mut first = None;
         for (i, switch) in switches.into_iter().enumerate() {
             let done = (wait && i == 0).then(|| {
@@ -683,27 +686,22 @@ impl Listen {
     /// chose it: to every listening socket with the turn they are sent in,
     /// and to the recording together.
     pub fn send_packets(&self, device: i32, packets: Vec<Packet>, now: Instant) {
-        let (pages, review) = {
-            let state = self.state();
-            let chose = |slot| state.device_of(slot, now) == Some(device);
-            (chose(Slot::Pages), chose(Slot::Review))
-        };
-        self.hand_out(packets, now, |slot| match slot {
-            Slot::Pages => pages,
-            Slot::Review => review,
-            Slot::Voice(_) => false,
+        self.hand_out(packets, now, |state, slot| {
+            state.device_of(slot, now) == Some(device)
         });
     }
 
-    /// The packets of sound that came at `now`, to the slots that are `to`.
-    fn hand_out(&self, packets: Vec<Packet>, now: Instant, to: impl Fn(Slot) -> bool) {
+    /// The packets of sound that came at `now`, to the pages and the
+    /// recording where the slot is `to`. That and the turn are of one moment:
+    /// what was taken meanwhile gets nothing of the track before.
+    fn hand_out(&self, packets: Vec<Packet>, now: Instant, to: impl Fn(&State, Slot) -> bool) {
         let count = u64::try_from(packets.len()).unwrap_or(u64::MAX);
         self.counters.packets.fetch_add(count, Ordering::Relaxed);
         let (turn, review) = {
             let state = self.state();
             (
-                to(Slot::Pages).then_some(state.pages.turn),
-                state.review_to.clone().filter(|_| to(Slot::Review)),
+                to(&state, Slot::Pages).then_some(state.pages.turn),
+                state.review_to.clone().filter(|_| to(&state, Slot::Review)),
             )
         };
         if let Some(turn) = turn {

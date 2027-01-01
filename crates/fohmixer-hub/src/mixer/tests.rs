@@ -496,7 +496,8 @@ fn fed_for(taps: Arc<Taps>) -> Fed {
         away: None,
     });
     let (frames, heard) = mpsc::channel(8);
-    let task = tokio::spawn(follower.run(seen, heard, requests));
+    let (_, written) = mpsc::unbounded_channel();
+    let task = tokio::spawn(follower.run(seen, heard, requests, written));
     (Hub { live, told, task }, see, frames, wished)
 }
 

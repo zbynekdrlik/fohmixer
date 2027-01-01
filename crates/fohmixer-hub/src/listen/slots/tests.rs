@@ -241,13 +241,13 @@ fn the_voice_gets_the_samples_of_its_own_track_and_no_packets() {
     assert_eq!(has(5), (false, false));
     let heard = Arc::new(Mutex::new(Vec::new()));
     let to = Arc::clone(&heard);
-    let raw: Raw = Arc::new(move |_, rate, samples| to.lock().unwrap().push((rate, samples)));
+    let raw: Raw = Arc::new(move |_, rate, _, samples| to.lock().unwrap().push((rate, samples)));
     let voice = listen.start_voice(1, "band", "FOH Band", "Vox 1", raw);
     assert_eq!(queued(&mut jobs), vec![job("Vox 1", true, true)]);
     assert!(listen.accepts(5, now), "its device streams");
     assert_eq!((has(5), has(6)), ((true, false), (false, false)));
     let (raw, _) = listen.wants(5, now);
-    raw.unwrap()(now, 96_000, vec![0.5]);
+    raw.unwrap()(now, 96_000, 0, vec![0.5]);
     assert_eq!(*heard.lock().unwrap(), [(96_000, vec![0.5])]);
 
     // A page and the band's recording on their own tracks, then on its own.

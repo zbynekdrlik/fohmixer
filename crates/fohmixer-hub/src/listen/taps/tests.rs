@@ -29,6 +29,7 @@ fn frame(slot: Slot, strip: &str) -> Came {
         tapped: tapped(slot, strip),
         at: Instant::now(),
         rate: 48_000,
+        first: 0,
         channels: 2,
         samples: vec![0.25; FRAME * CHANNELS],
     }
@@ -41,7 +42,7 @@ fn a_strip_of_a_mixer_is_told_to_it_and_a_track_is_not() {
     let now = || wanted.borrow().clone();
     let page = listen.start(MIXER, "evening", "cg", 1, "a page");
     assert_eq!(now(), [tapped(Slot::Pages, "cg")]);
-    let raw: crate::listen::Raw = Arc::new(|_, _, _| {});
+    let raw: crate::listen::Raw = Arc::new(|_, _, _, _| {});
     let mic = listen.start_voice(2, MIXER, "evening", "vox", raw);
     assert_eq!(
         now(),
@@ -146,7 +147,7 @@ fn a_recording_gets_its_packets_and_a_microphone_its_first_channel() {
         MIXER,
         "evening",
         "vox",
-        Arc::new(move |at, rate, samples| to.lock().unwrap().push((at, rate, samples))),
+        Arc::new(move |at, rate, _, samples| to.lock().unwrap().push((at, rate, samples))),
     );
     ears.hear(&listen, frame(Slot::Review, "band"));
     let packets = std::mem::take(&mut *got.lock().unwrap());
@@ -163,6 +164,50 @@ fn a_recording_gets_its_packets_and_a_microphone_its_first_channel() {
     assert_eq!(*raw.lock().unwrap(), [(at, 44_100, vec![0.1, 0.2])]);
     assert!(got.lock().unwrap().is_empty());
     drop((band, mic));
+}
+
+#[test]
+fn a_hole_in_a_microphones_sound_is_known_by_its_numbers() {
+    let (listen, _, _jobs) = listen();
+    let mut ears = Ears::default();
+    let holes = Arc::new(Mutex::new(Vec::new()));
+    let listens = || {
+        let to = Arc::clone(&holes);
+        let raw: crate::listen::Raw = Arc::new(move |_, _, hole, _| to.lock().unwrap().push(hole));
+        listen.start_voice(1, MIXER, "evening", "vox", raw)
+    };
+    let from = Instant::now();
+    let after = |ms, first| Came {
+        at: from + Duration::from_millis(ms),
+        rate: 1_000,
+        first,
+        samples: vec![0.5; 20],
+        ..frame(Slot::Voice(1), "vox")
+    };
+    let mut hear = |ms, first| {
+        ears.hear(&listen, after(ms, first));
+        holes.lock().unwrap().pop().unwrap()
+    };
+    let mic = listens();
+    // It begins where it begins, ten moments a piece.
+    assert_eq!(hear(0, 5_000), 0);
+    assert_eq!(hear(10, 5_010), 0);
+    assert_eq!(hear(50, 5_050), 30);
+    assert_eq!(hear(60, 5_060), 0);
+    // Pieces that were held back come together, later than they sounded.
+    assert_eq!(hear(60, 6_070), 1_000);
+    // More than there was time for: it is another count.
+    assert_eq!(hear(70, 7_091), 0);
+    assert_eq!(hear(80, 3), 0);
+    assert_eq!(hear(90, 13), 0);
+    // A minute is the most.
+    assert_eq!(hear(60_090, 60_023), 60_000);
+    assert_eq!(hear(130_090, 120_034), 0);
+    drop(mic);
+    // Another recording is another beginning.
+    let mic = listens();
+    assert_eq!(hear(130_100, 120_144), 0);
+    drop(mic);
 }
 
 #[tokio::test]

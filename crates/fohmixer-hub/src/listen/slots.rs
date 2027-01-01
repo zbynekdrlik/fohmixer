@@ -94,9 +94,9 @@ impl Packet {
 /// their matrix came.
 pub type Packets = Arc<dyn Fn(Instant, Vec<Packet>) + Send + Sync>;
 
-/// Where a microphone's sound goes: when a matrix came, its device's rate and
-/// its first channel.
-pub type Raw = Arc<dyn Fn(Instant, u32, Vec<f32>) + Send + Sync>;
+/// Where a microphone's sound goes: when a matrix came, its device's rate,
+/// how many samples are known to be missing before it, and its first channel.
+pub type Raw = Arc<dyn Fn(Instant, u32, usize, Vec<f32>) + Send + Sync>;
 
 /// A slot's target and its turn.
 #[derive(Debug, Default)]
