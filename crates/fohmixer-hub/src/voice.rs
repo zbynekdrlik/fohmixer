@@ -671,7 +671,7 @@ impl Keeper {
             })?;
             let set = (self.rig.sets)(&cfg.instance).unwrap_or_default();
             let listen = &self.rig.listen;
-            let lease = listen.start_voice(at, &cfg.instance, &set, &cfg.track, raw);
+            let lease = listen.start_voice(at, &cfg.instance, &set, cfg.heard(), raw);
             mics.push(Mic {
                 number,
                 lease,

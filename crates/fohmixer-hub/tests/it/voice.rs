@@ -51,6 +51,7 @@ async fn hub_over(dir: &Path, lives: [&mut Host; 2], locks: &Locks, port: u16) -
             .map(|(instance, track)| MicCfg {
                 instance: instance.into(),
                 track: track.into(),
+                strip: None,
             })
             .into(),
         folder: dir.join("voice"),

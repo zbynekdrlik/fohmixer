@@ -102,6 +102,7 @@ async fn hub_over(dir: &Path, band: &Host, master: &Host, lufs: u16) -> TestHub 
     let way = |track: &str| ReviewWayCfg {
         instance: "master".into(),
         track: track.into(),
+        strip: None,
     };
     config.review = Some(ReviewCfg {
         instance: "master".into(),

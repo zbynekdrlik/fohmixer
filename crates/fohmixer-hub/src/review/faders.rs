@@ -192,6 +192,7 @@ mod tests {
         let way = |instance: &str, track: &str| ReviewWayCfg {
             instance: instance.into(),
             track: track.into(),
+            strip: None,
         };
         let mut faders = Faders::new(&[way("band", "To Hall"), way("master", "Band In")]);
         faders.renew(vec![strip("Vox 1"), strip("Vox 2")]);

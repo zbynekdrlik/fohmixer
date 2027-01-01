@@ -168,6 +168,7 @@ fn cfg(dir: &std::path::Path) -> VoiceCfg {
             .map(|(instance, _, track, _)| MicCfg {
                 instance: instance.into(),
                 track: track.into(),
+                strip: None,
             })
             .into(),
         folder: dir.join("voice"),

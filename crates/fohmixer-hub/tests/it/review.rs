@@ -193,6 +193,7 @@ async fn hub_over(dir: &Path, band: &Host, master: &mut Host, port: u16) -> Test
     let way = |instance: &str, track: &str| ReviewWayCfg {
         instance: instance.into(),
         track: track.into(),
+        strip: None,
     };
     config.review = Some(ReviewCfg {
         instance: "master".into(),

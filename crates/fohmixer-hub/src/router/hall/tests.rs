@@ -32,6 +32,7 @@ fn cfg(folder: &Path, hall: Option<&str>) -> ReviewCfg {
     let way = |instance: &str, track: &str| ReviewWayCfg {
         instance: instance.into(),
         track: track.into(),
+        strip: None,
     };
     ReviewCfg {
         instance: "master".into(),

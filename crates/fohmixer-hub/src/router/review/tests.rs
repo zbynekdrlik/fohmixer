@@ -18,6 +18,7 @@ fn way(track: &str) -> ReviewWayCfg {
     ReviewWayCfg {
         instance: "band".into(),
         track: track.into(),
+        strip: None,
     }
 }
 
@@ -181,6 +182,33 @@ async fn ready(dir: &std::path::Path) -> (Router, UnboundedReceiver<Heard>) {
     assert_eq!((tempo, first.mark.playing), (120.0, true));
     assert_eq!(first.marks.len(), 1, "the set's first place");
     (router, heard)
+}
+
+#[tokio::test]
+async fn a_mixers_strip_on_the_way_is_followed_by_its_id_without_a_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (router, _rx, _records) = offline_router(dir.path());
+    let (tx, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let mut cfg = cfg();
+    cfg.path[1].strip = Some("strip:band".into());
+    let mut router = router.with_review(cfg, tx);
+    router.subs.connected("band");
+    answer(&mut router, set);
+    router.flush();
+    let of = |at| {
+        [
+            change(at, ReviewPart::Volume, json!(0.5), "live"),
+            change(at, ReviewPart::Mute, json!(false), "live"),
+        ]
+    };
+    // #385: a mixer has no lists of tracks.
+    assert_eq!(tick(&mut router, &mut heard).changes, of(Path(1)));
+    // A Live's lists say nothing of it: it stays that strip.
+    lists(&mut router, &["Drums", "Band In"]);
+    answer(&mut router, set);
+    router.flush();
+    let both = [of(Path(0)), of(Path(1))].concat();
+    assert_eq!(tick(&mut router, &mut heard).changes, both);
 }
 
 #[test]
