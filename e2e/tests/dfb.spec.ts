@@ -170,6 +170,18 @@ test.describe("dfb's module on a microphone", () => {
     await live!.set("band", track(1), "mute", false);
     await until(() => live!.get("band", muted(1), "value"), (v) => v === 0, "the module told it is heard");
     await expect(one).toHaveCSS("opacity", "1");
+
+    // Another module put in its place, asleep as the one it was copied from:
+    // it is woken, and its switch moves the Gate again.
+    expect(await hostLine("band", "dfbdev 1 remove")).toBe("DFBDEV 0");
+    await expect(one).toHaveAttribute("data-state", "fails");
+    expect(await hostLine("band", "dfbdev 1 add 0 5")).toBe("DFBDEV 1");
+    await expect(one).toHaveAttribute("data-state", "off");
+    await live!.set("band", muted(1), "value", 1);
+    await until(() => live!.get("band", muted(1), "value"), (v) => v === 0, "the new module woken");
+    await live!.set("band", amount(1), "value", 1);
+    await expect(one).toHaveAttribute("data-state", "knows");
+    await until(() => live!.get("band", gate(1), "value"), (v) => v === 0, "the Gate beside the new module off");
   });
 
   test("the channel's page says it in words, with the same switch", async ({ page }) => {
@@ -195,6 +207,11 @@ test.describe("dfb's module on a microphone", () => {
     await say(null);
     await expect(part.getByTestId("dfb-now")).toHaveText("NOT RUNNING");
     await expect(part.getByTestId("dfb-note")).toHaveText("ON, but the module does not answer.");
+    await expect.poll(() => crowded(part, "h2, .col-now, .dfb-note, .col-key")).toEqual([]);
+    // On in Live and off in its file for longer than a switch takes.
+    await say({ state: "off" });
+    await expect(part.getByTestId("dfb-now")).toHaveText("BYPASSED", { timeout: 10_000 });
+    await expect(part.getByTestId("dfb-note")).toHaveText("ON, but Bypass is on in its window in Live.");
     await expect.poll(() => crowded(part, "h2, .col-now, .dfb-note, .col-key")).toEqual([]);
     await dispatchPointer(page.getByTestId("detail-exit"), [{ type: "pointerdown" }, { wait: 30 }, { type: "pointerup" }]);
     await open("Keys");
