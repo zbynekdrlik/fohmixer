@@ -477,7 +477,6 @@ fn fed_for(taps: Arc<Taps>) -> Fed {
         taps,
         tapped: Vec::new(),
         sounds: Sounds::default(),
-        lost: 0,
         name: "mbc".into(),
         events: Arc::new(move |_: &str, event| {
             let _ = tx.send(event);

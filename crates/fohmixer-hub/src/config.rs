@@ -3123,6 +3123,10 @@ silence = [
         // One way of the hall would stay open.
         let half = format!("{lives}    {},\n", strip("strip:pa"));
         assert_eq!(at(&half, live).unwrap(), tracks);
+        // One of each is a whole hall too.
+        let first = lives.split_inclusive("},\n").next().unwrap();
+        let single = format!("{first}    {},\n", strip("strip:pa"));
+        assert_eq!(at(&single, mixer).unwrap(), named[..1]);
         let at_least = "at least one mute of \"master\"";
         let fewer = "1 mute of the mixer \"master\", 2 of the Live";
         for (mutes, instance, says) in [

@@ -10,10 +10,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use fohmixer_proto::listen::resample::decimation;
 use tokio::sync::{mpsc, watch};
+use tracing::warn;
 
 use super::stream::{Packer, first_channel};
 use super::{Listen, Slot};
@@ -50,6 +52,8 @@ pub struct Taps {
     instances: BTreeSet<String>,
     wanted: watch::Sender<Vec<Tapped>>,
     sound: mpsc::Sender<Came>,
+    /// The sounds the listening did not follow.
+    lost: AtomicU64,
 }
 
 impl Taps {
@@ -60,6 +64,7 @@ impl Taps {
             instances: instances.into_iter().collect(),
             wanted: watch::Sender::default(),
             sound,
+            lost: AtomicU64::new(0),
         };
         (Arc::new(taps), came)
     }
@@ -93,10 +98,21 @@ impl Taps {
         self.wanted.subscribe()
     }
 
-    /// A mixer's sound; false: the listening does not follow, and this piece
-    /// is lost.
-    pub fn give(&self, came: Came) -> bool {
-        self.sound.try_send(came).is_ok()
+    /// A mixer's sound; it is lost when the listening does not follow.
+    pub fn give(&self, came: Came) {
+        if let Err(error) = self.sound.try_send(came) {
+            self.lost.fetch_add(1, Relaxed);
+            let lost = self.lost();
+            if lost.is_power_of_two() {
+                let instance = error.into_inner().tapped.instance;
+                warn!(%instance, lost, "the listening does not follow the mixer's sound");
+            }
+        }
+    }
+
+    /// How many were lost.
+    fn lost(&self) -> u64 {
+        self.lost.load(Relaxed)
     }
 }
 

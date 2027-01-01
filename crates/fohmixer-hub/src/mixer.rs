@@ -337,7 +337,6 @@ pub fn spawn(
         taps,
         tapped: Vec::new(),
         sounds: Sounds::default(),
-        lost: 0,
         name: name.to_string(),
         events,
         shared,
@@ -413,8 +412,6 @@ struct Follower {
     /// Who listens to its strips now.
     tapped: Vec<Tapped>,
     sounds: Sounds,
-    /// The sounds the listening did not follow.
-    lost: u64,
     name: String,
     events: Events,
     shared: Shared,
@@ -594,12 +591,7 @@ impl Follower {
             Frame::Sound(sound) => {
                 let now = std::time::Instant::now();
                 for came in self.sounds.came(&sound, now) {
-                    if !self.taps.give(came) {
-                        self.lost += 1;
-                        if self.lost.is_power_of_two() {
-                            warn!(instance = %self.name, lost = self.lost, "the listening does not follow the mixer's sound");
-                        }
-                    }
+                    self.taps.give(came);
                 }
             }
         }
