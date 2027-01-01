@@ -254,6 +254,39 @@ fn a_value_that_gets_known_has_the_strips_asked_for_again() {
 }
 
 #[test]
+fn the_strips_asked_for_again_come_beside_what_else_changed_and_once() {
+    let mut early = state(now(0.0, false, 0.0));
+    early.at.get_mut(VOX).unwrap().fader = Some(Value::Unknown);
+    let early = Arc::new(early);
+    let mut t = Table::default();
+    t.see(Arc::clone(&early));
+    t.listen(Word::Strips).unwrap();
+    t.listen(of("one", Part::Mute)).unwrap();
+    t.listen(vox(Part::Fader)).unwrap_err();
+    // Known now, and the other strip was muted at the same moment.
+    let mut muted = state(now(0.0, false, 0.0));
+    muted.at.get_mut("one").unwrap().mute = Some(Value::is(true));
+    t.see(Arc::new(muted));
+    let list = json!(["one", VOX, "stream"]);
+    assert_eq!(
+        said(&mut t),
+        [
+            ("strip one.mute".into(), json!(true), None, None),
+            ("set.strips".into(), list, None, None),
+        ]
+    );
+    // Known with another list of strips: that list, one time.
+    t.see(early);
+    t.listen(vox(Part::Fader)).unwrap_err();
+    said(&mut t);
+    let mut less = state(now(0.0, false, 0.0));
+    less.strips.pop();
+    t.see(Arc::new(less));
+    let list = json!(["one", VOX]);
+    assert_eq!(said(&mut t), [("set.strips".into(), list, None, None)]);
+}
+
+#[test]
 fn a_volume_asks_for_a_level_the_fader_has() {
     let range = Range::new(-60.0, 3.0);
     for (volume, level) in [
