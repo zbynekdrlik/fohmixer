@@ -8,22 +8,35 @@ counter in the band's Live, 1.1.2027). So the device keeps the sound itself:
 
 - `plugin~` is written into a `buffer~` of `HELD` frames by two `poke~`, at a
   place a signal counts (`+=~` of ones, `%~` the memory's length);
+- the place a poll reads is counted over `TURNS` of the memory, so a count
+  that jumps is told from sound that waits: an audio engine that starts again
+  sets it back, and a stand can last longer than the memory. More than the
+  memory surely holds (`split`) begins the stream at now, and no old sound
+  goes out (but for a jump that lands within a memory of a whole number of
+  turns: one in `TURNS`);
 - a frame poll reads the place (`snapshot~ 0`, its own clock off) and sends
   the whole frames written since the poll before (`jit.buffer~`, `outputlast`
   and `outputfirst` before `output`): never over the memory's end, never more
   than the hub takes in one matrix (`jitnet::MAX_DATA`); the rest goes with
   the next poll;
-- the place a poll sees is the one written `LATE` samples before (`delay~`):
-  it never reads what the audio thread has not written yet;
+- a poll reads up to `LATE` samples before the place it sees: never what the
+  audio thread has not written yet (no `delay~` for it: one that is emptied
+  says 0);
 - a stream's start (`obj-run`) puts the reading place at now.
 
-Every box is pinned, and every line that touches one of them.
+Every box is pinned, and every line that touches one of them. What they do
+together is walked by `test_listen_ring.py`.
 """
 
 from __future__ import annotations
 
 # The memory's length in the hub's frames: 2 s at Live's 96 kHz.
 HELD = 200
+# The turns of the memory the place is counted over: 160 s, and every number
+# of it is exact in a 32-bit float too.
+TURNS = 80
+# The oldest frames of a full memory, about to be written over: not read.
+SPARE = 2
 # How far behind the written place a poll reads, samples: some vectors of
 # Max's 64.
 LATE = 512
@@ -37,15 +50,20 @@ NET = "obj-net"
 LINES = (
     (("obj-ring-one", 0), ("obj-ring-count", 0)),
     (("obj-ring-count", 0), ("obj-ring-place", 0)),
+    (("obj-ring-place", 0), ("obj-ring-spot", 0)),
     ((PLUGIN, 0), ("obj-ring-left", 0)),
     ((PLUGIN, 1), ("obj-ring-right", 0)),
-    (("obj-ring-place", 0), ("obj-ring-left", 1)),
-    (("obj-ring-place", 0), ("obj-ring-right", 1)),
-    (("obj-ring-place", 0), ("obj-ring-late", 0)),
-    # A frame poll: how many samples go, none below a whole frame.
-    (("obj-ring-late", 0), ("obj-ring-read", 0)),
+    (("obj-ring-spot", 0), ("obj-ring-left", 1)),
+    (("obj-ring-spot", 0), ("obj-ring-right", 1)),
+    # A frame poll: how many samples wait; more than the memory holds begins
+    # anew.
+    (("obj-ring-place", 0), ("obj-ring-read", 0)),
     ((FRAME_GATE, 0), ("obj-ring-read", 0)),
-    (("obj-ring-read", 0), ("obj-ring-many", 0)),
+    (("obj-ring-read", 0), ("obj-ring-behind", 0)),
+    (("obj-ring-behind", 0), ("obj-ring-held", 0)),
+    (("obj-ring-held", 1), ("obj-ring-start", 0)),
+    # How many of them go, none below a whole frame.
+    (("obj-ring-held", 0), ("obj-ring-many", 0)),
     (("obj-ring-many", 0), ("obj-ring-some", 0)),
     (("obj-ring-some", 1), ("obj-ring-pair", 0)),
     (("obj-ring-pair", 0), ("obj-ring-steps", 0)),
@@ -53,9 +71,11 @@ LINES = (
     (("obj-ring-steps", 3), ("obj-ring-last", 0)),
     (("obj-ring-last", 0), ("obj-ring-set-last", 0)),
     (("obj-ring-set-last", 0), ("obj-ring-out", 0)),
-    (("obj-ring-steps", 2), ("obj-ring-set-first", 0)),
+    (("obj-ring-steps", 2), ("obj-ring-first", 0)),
+    (("obj-ring-first", 0), ("obj-ring-set-first", 0)),
     (("obj-ring-set-first", 0), ("obj-ring-out", 0)),
     (("obj-ring-steps", 1), ("obj-ring-next", 0)),
+    (("obj-ring-next", 0), ("obj-ring-behind", 1)),
     (("obj-ring-next", 0), ("obj-ring-many", 1)),
     (("obj-ring-next", 0), ("obj-ring-pair", 1)),
     (("obj-ring-steps", 0), ("obj-ring-go", 0)),
@@ -63,9 +83,10 @@ LINES = (
     (("obj-ring-out", 0), (NET, 0)),
     # A stream's start.
     ((RUN, 0), ("obj-ring-start", 0)),
-    (("obj-ring-late", 0), ("obj-ring-begin", 0)),
+    (("obj-ring-place", 0), ("obj-ring-begin", 0)),
     (("obj-ring-start", 0), ("obj-ring-begin", 0)),
     (("obj-ring-begin", 0), ("obj-ring-now", 0)),
+    (("obj-ring-now", 0), ("obj-ring-behind", 1)),
     (("obj-ring-now", 0), ("obj-ring-many", 1)),
     (("obj-ring-now", 0), ("obj-ring-pair", 1)),
 )
@@ -75,36 +96,39 @@ def ring_boxes(frame: int, most: int) -> dict[str, str]:
     """The memory's boxes (id: text) for the hub's `frame` and the `most`
     samples of one matrix."""
     held = HELD * frame
+    turn = TURNS * held
     return {
         "obj-ring": f"buffer~ {NAME} @samps {held} 2",
         "obj-ring-one": "sig~ 1.",
         "obj-ring-count": "+=~",
-        "obj-ring-place": f"%~ {held}.",
+        "obj-ring-place": f"%~ {turn}.",
+        "obj-ring-spot": f"%~ {held}.",
         "obj-ring-left": f"poke~ {NAME} 1",
         "obj-ring-right": f"poke~ {NAME} 2",
-        "obj-ring-late": f"delay~ {LATE} {LATE}",
         "obj-ring-read": "snapshot~ 0",
+        "obj-ring-behind": f"expr (int($f1) - {LATE - 1} - $i2 + {2 * turn}) % {turn}",
+        "obj-ring-held": f"split 0 {held - SPARE * frame}",
         "obj-ring-many": (
-            f"expr min(min((int($f1) + 1 - $i2 + {held}) % {held} / {frame} * {frame}\\, "
-            f"{held} - $i2)\\, {most})"
+            f"expr min(min($i1 / {frame} * {frame}\\, {held} - $i2 % {held})\\, {most})"
         ),
         "obj-ring-some": "sel 0",
         "obj-ring-pair": "pack 0 0",
         "obj-ring-steps": "t b l l l",
-        "obj-ring-last": "expr $i1 + $i2 - 1",
+        "obj-ring-last": f"expr $i1 + $i2 % {held} - 1",
         "obj-ring-set-last": "prepend outputlast",
-        "obj-ring-set-first": "outputfirst $2",
-        "obj-ring-next": f"expr ($i1 + $i2) % {held}",
+        "obj-ring-first": f"expr $i2 % {held}",
+        "obj-ring-set-first": "prepend outputfirst",
+        "obj-ring-next": f"expr ($i1 + $i2) % {turn}",
         "obj-ring-go": "output",
         "obj-ring-out": f"jit.buffer~ {NAME} @vizmode 0",
         "obj-ring-start": "t b",
         "obj-ring-begin": "snapshot~ 0",
-        "obj-ring-now": f"expr (int($f1) + 1) / {frame} * {frame} % {held}",
+        "obj-ring-now": f"expr (int($f1) - {LATE - 1} + {turn}) % {turn} / {frame} * {frame}",
     }
 
 
-# The message boxes among them: the rest are objects.
-MESSAGES = ("obj-ring-set-first", "obj-ring-go")
+# The message box among them: the rest are objects.
+MESSAGE = "obj-ring-go"
 
 
 def ring_errors(where: str, patcher: dict, every: list[dict], frame: int, most: int) -> list[str]:
@@ -115,7 +139,7 @@ def ring_errors(where: str, patcher: dict, every: list[dict], frame: int, most: 
     errors = []
     for box, text in wanted.items():
         found = ids.get(box, {})
-        kind = "message" if box in MESSAGES else "newobj"
+        kind = "message" if box == MESSAGE else "newobj"
         if (found.get("text"), found.get("maxclass")) != (text, kind):
             errors.append(
                 f"{where}: {box} must be '{text}' ({kind}), has "

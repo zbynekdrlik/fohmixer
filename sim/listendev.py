@@ -46,9 +46,8 @@ Max's main thread stands.
 
 ``listenstall`` only holds it up (#360): Live's main thread stands at a play
 start, and the sound waits in the device's memory of 2 s (`HELD` frames): it
-comes with the next polls, `MAX_FRAMES` at most in each. What is older than
-the memory is lost, a whole memory of it at a time (the patch counts its
-place in a ring).
+comes with the next polls, `MAX_FRAMES` at most in each. After a stand longer
+than the memory the stream begins at now.
 """
 
 import itertools
@@ -92,6 +91,8 @@ TICK_MS = 5.0
 MAX_FRAMES = 50
 # The frames the device's memory holds (#360): 2 s at 96 kHz.
 HELD = 200
+# The oldest of them, about to be written over: not read.
+SPARE = 2
 # The rates a device may be added at (#210: the master Live runs at 96 kHz;
 # any other is for the hub's refusal).
 MIN_RATE = 8000
@@ -240,13 +241,15 @@ class ListenDevice:
         return self.rack is None or self.rack.parameters[0].value >= 0.5
 
     def owed(self, now):
-        """The whole frames it sends at ``now``: what its memory holds since
-        the last ones. Each full memory that passed since is lost."""
+        """The whole frames it sends at ``now``: what waits in its memory
+        since the last ones. More than that holds is lost: the stream begins
+        at now."""
         due = int((now - self.started) * self.rate + 1e-6) // FRAME
         behind = max(0, due - self.sent // FRAME)
-        lost, held = divmod(behind, HELD)
-        self.started += lost * HELD * FRAME / self.rate
-        return min(held, MAX_FRAMES)
+        if behind > HELD - SPARE:
+            self.started += behind * FRAME / self.rate
+            return 0
+        return min(behind, MAX_FRAMES)
 
     def pause(self, now, seconds):
         """Its stream stands for ``seconds``, the sound of them lost."""

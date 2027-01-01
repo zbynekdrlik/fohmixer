@@ -189,9 +189,11 @@ class ListenDeviceTests(unittest.TestCase):
             self.assertIn(wanted, found)
 
     def test_the_memory_is_written_late_enough_to_be_read(self) -> None:
-        # The place a poll sees lies 512 samples behind the one written.
-        found = errors(edited(lambda p: box(p, "obj-ring-late").update(text="delay~ 512 0")))
-        self.assertTrue(any("obj-ring-late must be 'delay~ 512 512'" in e for e in found), found)
+        # A poll reads up to 512 samples behind the place it sees.
+        early = "expr (int($f1) + 1 - $i2 + 30720000) % 15360000"
+        found = errors(edited(lambda p: box(p, "obj-ring-behind").update(text=early)))
+        wanted = "obj-ring-behind must be 'expr (int($f1) - 511 - $i2 + 30720000) % 15360000'"
+        self.assertTrue(any(wanted in e for e in found), found)
 
     def test_the_frame_gate_is_opened_by_the_select_and_fed_by_the_frame_poll(self) -> None:
         found = errors(edited(line("obj-thisdevice", 0, "obj-frame-gate", 0)))

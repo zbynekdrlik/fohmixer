@@ -50,7 +50,10 @@ message arrives through `udpreceive @defer 1`, in Max's main thread.
   the poll before (2 planes of float32, 960 × k cells), which
   `jit.net.send` writes to the hub's TCP `127.0.0.1:39111`. A late or
   bunched poll only puts more frames in one matrix (at most 50, what the hub
-  takes; the rest goes with the next poll). Live's main thread stands 110 to
+  takes; the rest goes with the next poll). The place is counted over 80
+  turns of the memory: when more waits than it holds, because Live stood
+  longer or its audio engine started again and the count jumped, the stream
+  begins at now, never with old sound. Live's main thread stands 110 to
   160 ms at each play start and jump: `jit.catch~`, which did this before,
   holds 100 ms and then dropped them all, and its `bufsize` changes nothing.
 

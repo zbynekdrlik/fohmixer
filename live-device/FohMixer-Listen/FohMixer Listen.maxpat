@@ -144,7 +144,7 @@
 				"box": {
 					"id": "obj-ring-place",
 					"maxclass": "newobj",
-					"text": "%~ 192000.",
+					"text": "%~ 15360000.",
 					"numinlets": 2,
 					"numoutlets": 1,
 					"outlettype": [
@@ -190,24 +190,6 @@
 			},
 			{
 				"box": {
-					"id": "obj-ring-late",
-					"maxclass": "newobj",
-					"text": "delay~ 512 512",
-					"numinlets": 2,
-					"numoutlets": 1,
-					"outlettype": [
-						"signal"
-					],
-					"patching_rect": [
-						2000.0,
-						310.0,
-						128.0,
-						22.0
-					]
-				}
-			},
-			{
-				"box": {
 					"id": "obj-ring-read",
 					"maxclass": "newobj",
 					"text": "snapshot~ 0",
@@ -228,7 +210,7 @@
 				"box": {
 					"id": "obj-ring-many",
 					"maxclass": "newobj",
-					"text": "expr min(min((int($f1) + 1 - $i2 + 192000) % 192000 / 960 * 960\\, 192000 - $i2)\\, 48000)",
+					"text": "expr min(min($i1 / 960 * 960\\, 192000 - $i2 % 192000)\\, 48000)",
 					"numinlets": 2,
 					"numoutlets": 1,
 					"outlettype": [
@@ -304,7 +286,7 @@
 				"box": {
 					"id": "obj-ring-last",
 					"maxclass": "newobj",
-					"text": "expr $i1 + $i2 - 1",
+					"text": "expr $i1 + $i2 % 192000 - 1",
 					"numinlets": 2,
 					"numoutlets": 1,
 					"outlettype": [
@@ -313,7 +295,7 @@
 					"patching_rect": [
 						2330.0,
 						710.0,
-						160.0,
+						200.0,
 						22.0
 					]
 				}
@@ -339,17 +321,17 @@
 			{
 				"box": {
 					"id": "obj-ring-set-first",
-					"maxclass": "message",
-					"text": "outputfirst $2",
-					"numinlets": 2,
+					"maxclass": "newobj",
+					"text": "prepend outputfirst",
+					"numinlets": 1,
 					"numoutlets": 1,
 					"outlettype": [
 						""
 					],
 					"patching_rect": [
-						2330.0,
-						790.0,
-						128.0,
+						2560.0,
+						750.0,
+						160.0,
 						22.0
 					]
 				}
@@ -358,7 +340,7 @@
 				"box": {
 					"id": "obj-ring-next",
 					"maxclass": "newobj",
-					"text": "expr ($i1 + $i2) % 192000",
+					"text": "expr ($i1 + $i2) % 15360000",
 					"numinlets": 2,
 					"numoutlets": 1,
 					"outlettype": [
@@ -450,7 +432,7 @@
 				"box": {
 					"id": "obj-ring-now",
 					"maxclass": "newobj",
-					"text": "expr (int($f1) + 1) / 960 * 960 % 192000",
+					"text": "expr (int($f1) - 511 + 15360000) % 15360000 / 960 * 960",
 					"numinlets": 1,
 					"numoutlets": 1,
 					"outlettype": [
@@ -2588,6 +2570,79 @@
 						22.0
 					]
 				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-spot",
+					"maxclass": "newobj",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						"signal"
+					],
+					"patching_rect": [
+						2000.0,
+						190.0,
+						96.0,
+						22.0
+					],
+					"text": "%~ 192000."
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-behind",
+					"maxclass": "newobj",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2000.0,
+						430.0,
+						320.0,
+						22.0
+					],
+					"text": "expr (int($f1) - 511 - $i2 + 30720000) % 15360000"
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-held",
+					"maxclass": "newobj",
+					"numinlets": 3,
+					"numoutlets": 2,
+					"outlettype": [
+						"int",
+						"int"
+					],
+					"patching_rect": [
+						2000.0,
+						470.0,
+						110.0,
+						22.0
+					],
+					"text": "split 0 190080"
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-first",
+					"maxclass": "newobj",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2560.0,
+						710.0,
+						130.0,
+						22.0
+					],
+					"text": "expr $i2 % 192000"
+				}
 			}
 		],
 		"lines": [
@@ -4646,71 +4701,11 @@
 			{
 				"patchline": {
 					"destination": [
-						"obj-ring-left",
-						1
-					],
-					"source": [
-						"obj-ring-place",
-						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"destination": [
-						"obj-ring-right",
-						1
-					],
-					"source": [
-						"obj-ring-place",
-						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"destination": [
-						"obj-ring-late",
-						0
-					],
-					"source": [
-						"obj-ring-place",
-						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"destination": [
-						"obj-ring-read",
-						0
-					],
-					"source": [
-						"obj-ring-late",
-						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"destination": [
 						"obj-ring-read",
 						0
 					],
 					"source": [
 						"obj-frame-gate",
-						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"destination": [
-						"obj-ring-many",
-						0
-					],
-					"source": [
-						"obj-ring-read",
 						0
 					]
 				}
@@ -4784,18 +4779,6 @@
 					"source": [
 						"obj-ring-set-last",
 						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"destination": [
-						"obj-ring-set-first",
-						0
-					],
-					"source": [
-						"obj-ring-steps",
-						2
 					]
 				}
 			},
@@ -4902,18 +4885,6 @@
 						0
 					],
 					"source": [
-						"obj-ring-late",
-						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"destination": [
-						"obj-ring-begin",
-						0
-					],
-					"source": [
 						"obj-ring-start",
 						0
 					]
@@ -4947,6 +4918,162 @@
 				"patchline": {
 					"destination": [
 						"obj-ring-pair",
+						1
+					],
+					"source": [
+						"obj-ring-now",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-spot",
+						0
+					],
+					"source": [
+						"obj-ring-place",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-left",
+						1
+					],
+					"source": [
+						"obj-ring-spot",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-right",
+						1
+					],
+					"source": [
+						"obj-ring-spot",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-read",
+						0
+					],
+					"source": [
+						"obj-ring-place",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-begin",
+						0
+					],
+					"source": [
+						"obj-ring-place",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-behind",
+						0
+					],
+					"source": [
+						"obj-ring-read",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-held",
+						0
+					],
+					"source": [
+						"obj-ring-behind",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-many",
+						0
+					],
+					"source": [
+						"obj-ring-held",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-start",
+						0
+					],
+					"source": [
+						"obj-ring-held",
+						1
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-first",
+						0
+					],
+					"source": [
+						"obj-ring-steps",
+						2
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-set-first",
+						0
+					],
+					"source": [
+						"obj-ring-first",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-behind",
+						1
+					],
+					"source": [
+						"obj-ring-next",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-behind",
 						1
 					],
 					"source": [
