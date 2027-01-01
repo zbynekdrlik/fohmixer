@@ -877,6 +877,8 @@ fn every_step_has_its_words() {
         "gone",
         "plays_back",
         "left",
+        "input",
+        "followed",
         "failed",
     ];
     let words: BTreeSet<&str> = steps
