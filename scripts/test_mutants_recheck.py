@@ -322,6 +322,13 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"::error::recheck: tested a mutant it did not select: {C}", text)
 
+    def test_a_deleted_field_that_cargo_mutants_tests_unasked_decides_nothing(self) -> None:
+        field = "crates/a.rs:5:1: delete field why from struct Now expression in Keeper::tell"
+        write_out(self.out, [(A, "CaughtMutant", log(TIMEOUT))])
+        code, text = self.main(self.fake_cargo([(A, "CaughtMutant", log(FAIL)), (field, "MissedMutant", log(PASS))], code=2))
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"recheck: tested beside the selected ones (cargo-mutants filters no such name): {field}", text)
+
     def test_cargo_mutants_failing_to_run_is_an_error(self) -> None:
         write_out(self.out, [(A, "CaughtMutant", log(TIMEOUT))])
         code, text = self.main(self.fake_cargo([], code=1))

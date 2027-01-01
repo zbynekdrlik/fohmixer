@@ -67,10 +67,13 @@ fn rig() -> Rig {
 }
 
 impl Rig {
-    /// The next message of the modules' own, handed to the router.
+    /// The next message of the modules' own, handed to the router. One that
+    /// never comes ends the test instead of holding it.
     async fn turn(&mut self) {
         loop {
-            if let RouterMsg::Dfb(msg) = self.own.recv().await.expect("a message") {
+            let next = tokio::time::timeout(Duration::from_secs(20), self.own.recv());
+            let msg = next.await.expect("a message in time").expect("a message");
+            if let RouterMsg::Dfb(msg) = msg {
                 return self.router.dfb_msg(msg);
             }
         }
@@ -357,7 +360,24 @@ async fn gates_still_owed_when_the_connection_drops_are_switched_after_it() {
     }
     assert!(rig.call().await.is_none());
     rig.drops();
-    assert_eq!(writes(&rig.gates_found(HAND).await)[0].1, 0.0);
+    let switching = rig.gates_found(HAND).await;
+    assert_eq!(writes(&switching)[0].1, 0.0);
+    // A change meanwhile waits for it.
+    rig.amount(HAND, 0.0);
+    assert!(rig.call().await.is_none());
+}
+
+#[tokio::test]
+async fn what_the_module_said_before_the_connection_dropped_counts_no_more() {
+    let mut rig = rig();
+    rig.sleeps(HAND, false);
+    rig.mute(HAND, false);
+    rig.drops();
+    // The mute comes first: whether the module sleeps is not known yet.
+    rig.mute(HAND, true);
+    assert!(rig.call().await.is_none());
+    rig.sleeps(HAND, true);
+    assert!(rig.call().await.is_none());
 }
 
 #[tokio::test]

@@ -486,6 +486,33 @@ fn the_trims_are_the_hubs_last_list_and_a_close_forgets_them() {
 }
 
 #[test]
+fn the_modules_are_the_hubs_last_list_and_a_close_forgets_them() {
+    use super::HubDfb;
+    use fohmixer_proto::dfb::{DfbDoes, DfbItem};
+    let item = |instance: &str, target: &str, does: DfbDoes| DfbItem {
+        instance: instance.into(),
+        target: target.into(),
+        does,
+    };
+    let mut dfb = HubDfb::default();
+    assert_eq!(dfb.module("master", "a"), None);
+    dfb.put(vec![
+        item("master", "a", DfbDoes::Waits),
+        item("band", "a", DfbDoes::Off),
+        item("master", "b", DfbDoes::Knows { tenths: 42 }),
+    ]);
+    assert_eq!(dfb.module("master", "a"), Some(DfbDoes::Waits));
+    assert_eq!(dfb.module("band", "a"), Some(DfbDoes::Off));
+    let b = Some(DfbDoes::Knows { tenths: 42 });
+    assert_eq!(dfb.module("master", "b"), b);
+    assert_eq!(dfb.module("band", "b"), None);
+    dfb.put(vec![item("band", "b", DfbDoes::Fails)]);
+    assert_eq!(dfb.module("master", "a"), None, "the list, not a change");
+    dfb.closed();
+    assert_eq!(dfb, HubDfb::default());
+}
+
+#[test]
 fn lufs_points_take_each_item_and_a_close_forgets_them() {
     use fohmixer_proto::client::LufsItem;
     use fohmixer_proto::lufs::LufsProblem;

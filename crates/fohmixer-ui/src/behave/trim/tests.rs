@@ -286,6 +286,17 @@ fn one_service_alone_is_no_advice() {
 }
 
 #[test]
+fn a_trim_between_two_db_that_fits_is_left_alone() {
+    let mut days = three();
+    days.lines = vec![
+        sung(TODAY - 1, -250, Some(5)),
+        sung(TODAY - 5, -250, Some(5)),
+    ];
+    let s = suggested(&mic(5), &days).unwrap();
+    assert_eq!((s.tenths, s.turn, s.by), (10, false, None));
+}
+
+#[test]
 fn only_services_sung_into_the_same_microphone_count() {
     // 31.12.: the singer got another microphone; the three before it were
     // sung into the old one.
