@@ -1,6 +1,7 @@
 """SimLive's Listen devices (#210; #264: polled by the hub): the announce,
 the hub's polls, the stream."""
 
+import errno
 import socket
 import struct
 import time
@@ -96,6 +97,27 @@ class EncodeTest(unittest.TestCase):
         self.assertEqual(data[-5:], b"l" + struct.pack(">i", 9))
 
 
+def _hub_ports():
+    """The hub's listening TCP socket and its UDP one on the same number. A
+    TCP number the system gives is not always free for UDP, so a taken one is
+    given back and the next asked for, as the hub does (`bind_with`)."""
+    for _ in range(16):
+        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        tcp.bind(("127.0.0.1", 0))
+        try:
+            udp.bind(tcp.getsockname())
+        except OSError as err:
+            tcp.close()
+            udp.close()
+            if err.errno != errno.EADDRINUSE:
+                raise
+            continue
+        tcp.listen(4)
+        return tcp, udp
+    raise OSError(errno.EADDRINUSE, "no number free for both TCP and UDP in 16 picks")
+
+
 class StreamTest(unittest.TestCase):
     """Devices on the real sockets, ticked by hand on a fake clock; the test
     is the hub (its UDP announce port and TCP audio port, and a poll
@@ -103,13 +125,9 @@ class StreamTest(unittest.TestCase):
 
     def setUp(self):
         self.song = _site()
-        self.hub_tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.hub_tcp.bind(("127.0.0.1", 0))
-        self.hub_tcp.listen(4)
-        port = self.hub_tcp.getsockname()[1]
-        self.hub_udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.hub_udp.bind(("127.0.0.1", port))
+        self.hub_tcp, self.hub_udp = _hub_ports()
         self.hub_udp.settimeout(5.0)
+        port = self.hub_tcp.getsockname()[1]
         self.poller = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.clock = _Clock()
         self.devs = listendev.ListenDevices(self.song, port, self.clock)
