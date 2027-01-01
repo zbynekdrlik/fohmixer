@@ -1063,12 +1063,12 @@ class Hub:
         stop_process(self.proc, "the hub")
 
 
-# The tags of the mixer's strips (#379): the first two of the MBC set, and the
-# sound as sent for STREAM LUFS.
+# The tags of the mixer's strips (#379): the first two of the MBC set, the
+# second with dfb's module (#385), and the sound as sent for STREAM LUFS.
 MIXER_STRIPS = {
     "mbc": {
         "strip:hand-1": '"Hand 1" +G:MBC:1 +LUFS',
-        "strip:hand-2": '"Hand 2" +G:MBC:2',
+        "strip:hand-2": '"Hand 2" +G:MBC:2 +DFB:7',
         "stream": "+CTRL:stream",
     }
 }

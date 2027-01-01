@@ -12,10 +12,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use fohmixer_proto::dfb::{DEVICE, GATE};
 use fohmixer_proto::meter::live_value;
 use fohmixer_proto::volume::{value2db, volume_at};
 use serde_json::{Value as Json, json};
-use wstack_mixer::{Level, Range, State, Strip, Value, What, Write};
+use wstack_mixer::{Level, Now, Range, State, Strip, Value, What, Write};
 
 use super::words::{Part, Word};
 use crate::live::LiveValue;
@@ -72,6 +73,30 @@ fn known<T: Copy>(value: Option<&Value<T>>, what: &str) -> Result<T, String> {
         Some(Value::Failed(why)) => Err(format!("its {what} is not known: {why}")),
         None => Err(format!("it has no {what}")),
     }
+}
+
+/// The ids of a strip's devices with this name.
+fn named<'a>(strip: &'a Strip, name: &'a str) -> impl Iterator<Item = &'a str> {
+    let devices = strip
+        .devices
+        .iter()
+        .filter(move |device| device.name == name);
+    devices.map(|device| &*device.id)
+}
+
+fn no_device(strip: &Strip, name: &str) -> String {
+    format!("the strip {:?} has no device {name:?}", strip.id)
+}
+
+/// Whether all devices of this name are on, as Live says a switch.
+fn switched(strip: &Strip, now: Option<&Now>, name: &str) -> Result<f64, String> {
+    let mut on = None;
+    for id in named(strip, name) {
+        let device = now.and_then(|now| now.devices.get(id));
+        on = Some(known(device.map(|device| &device.on), name)? && on.unwrap_or(true));
+    }
+    on.map(|on| f64::from(u8::from(on)))
+        .ok_or_else(|| no_device(strip, name))
 }
 
 /// The state of a mixer, its peaks, and what the hub listens to.
@@ -143,7 +168,7 @@ impl Table {
             }
             Word::Of(id, part) => (id, *part),
         };
-        let can = &self.strip(id)?.can;
+        let strip = self.strip(id)?;
         let now = self.state.at.get(id);
         let meter =
             |peak: Option<&f32>| Told::plain(peak.map_or(0.0, |db| live_value((*db).into())));
@@ -163,7 +188,7 @@ impl Table {
             }
             Part::Mute => Told::plain(known(now.and_then(|now| now.mute.as_ref()), "mute")?),
             // Every track of a Live has one, so a page asks for it.
-            Part::Pan if can.pan.is_none() => Told::plain(Json::Null),
+            Part::Pan if strip.can.pan.is_none() => Told::plain(Json::Null),
             Part::Pan => {
                 let pan = known(now.and_then(|now| now.pan.as_ref()), "pan")?;
                 Told {
@@ -175,7 +200,12 @@ impl Table {
             // One channel is heard on both sides.
             Part::Right => meter(peaks.get(1).or(peaks.first())),
             Part::Loudest => meter(peaks.iter().max_by(|a, b| a.total_cmp(b))),
-            Part::Devices => Told::plain(json!([])),
+            Part::Devices => {
+                let names = strip.devices.iter().map(|d| json!({"name": d.name}));
+                Told::plain(names.collect::<Vec<_>>())
+            }
+            Part::Dfb => Told::plain(switched(strip, now, DEVICE)?),
+            Part::Gates => Told::plain(switched(strip, now, GATE)?),
         })
     }
 
@@ -270,20 +300,41 @@ impl Table {
         said
     }
 
-    /// The write a `set_prop` asks for; why not, for a value that no surface
-    /// can write here.
-    pub fn write(&self, word: &Word, value: &Json) -> Result<Write, String> {
+    /// The writes a `set_prop` asks for, of a strip without a Gate none; why
+    /// not, for a value that no surface can write here.
+    pub fn write(&self, word: &Word, value: &Json) -> Result<Vec<Write>, String> {
         let Word::Of(id, part) = word else {
             return Err("that cannot be written at a mixer".to_string());
         };
-        let can = &self.strip(id)?.can;
+        let strip = self.strip(id)?;
+        let can = &strip.can;
         let number = || {
             value
                 .as_f64()
                 .ok_or_else(|| format!("{value} is no number"))
         };
         let none = |what: &str| format!("the strip {id:?} has no {what}");
+        let all = |name: &str| -> Result<Vec<Write>, String> {
+            let on = number()? > 0.0;
+            let switch = |device: &str| Write {
+                strip: id.clone(),
+                what: What::Device {
+                    device: device.to_string(),
+                    on,
+                },
+            };
+            Ok(named(strip, name).map(switch).collect())
+        };
         let what = match part {
+            Part::Gates => return all(GATE),
+            Part::Dfb => {
+                let writes = all(DEVICE)?;
+                return if writes.is_empty() {
+                    Err(no_device(strip, DEVICE))
+                } else {
+                    Ok(writes)
+                };
+            }
             Part::Fader => {
                 let range = can.fader.ok_or_else(|| none("fader"))?;
                 What::Fader(level_of(number()?, range))
@@ -299,10 +350,10 @@ impl Table {
             }
             _ => return Err("that cannot be written at a mixer".to_string()),
         };
-        Ok(Write {
+        Ok(vec![Write {
             strip: id.clone(),
             what,
-        })
+        }])
     }
 }
 

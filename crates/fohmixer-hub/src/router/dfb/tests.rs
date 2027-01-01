@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
+use fohmixer_proto::layout::strip_path;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::super::RouterIo;
@@ -26,6 +27,15 @@ fn track(target: &str) -> DfbTrack {
     DfbTrack {
         instance: "master".into(),
         target: target.into(),
+        number: None,
+    }
+}
+
+/// A module on a strip of a mixer, its number by its tag.
+fn at_mixer(id: &str, number: Option<u32>) -> DfbTrack {
+    DfbTrack {
+        number,
+        ..track(&strip_path(id))
     }
 }
 
@@ -704,7 +714,7 @@ async fn a_fourth_module_is_not_switched_on_in_one_live() {
     let mut tracks: Vec<DfbTrack> = all.iter().map(|target| track(target)).collect();
     tracks.push(DfbTrack {
         instance: "band".into(),
-        target: HAND.into(),
+        ..track(HAND)
     });
     rig.router.dfb_layout(tracks);
     let page = attach(&mut rig.router, 1);
@@ -751,4 +761,92 @@ async fn a_fourth_module_is_not_switched_on_in_one_live() {
     assert_eq!(full(&rig), [false; 4]);
     rig.gates_switched(&all[0]).await;
     assert_eq!(page_sets(&mut rig, &page, 5, (&all[3], 1.0)).await, Ok(()));
+}
+
+#[tokio::test]
+async fn at_a_mixer_the_number_is_the_tags_and_the_module_is_not_told_its_mute() {
+    let mut rig = rig();
+    let strip = at_mixer("strip:hand-4", Some(4));
+    let other = at_mixer("strip:hand-3", None);
+    rig.router.dfb_layout(vec![strip.clone(), other.clone()]);
+    let keys: Vec<_> = rig.router.dfb.subs.keys().cloned().collect();
+    let amount = |track: &DfbTrack| param(&track.target, AMOUNT);
+    let asks = [
+        hub_key("master", &amount(&other), "value", false),
+        hub_key("master", &param(&other.target, MICROPHONE), "value", true),
+        hub_key("master", &amount(&strip), "value", false),
+    ];
+    assert_eq!(keys, asks);
+    // Its file goes on saying what it would do while it is off.
+    rig.file("now-4.json", "knows", 3.2);
+    let said = |does| vec![(strip.target.clone(), does)];
+    rig.read(1000).await;
+    assert_eq!(rig.told(), said(DfbDoes::Knows { tenths: 32 }));
+    rig.amount(&strip.target, 0.0);
+    rig.read(2000).await;
+    assert_eq!(rig.told(), said(DfbDoes::Off));
+    // One that does not run says so, on or off.
+    write(rig.dir.path(), "now-4.json", "knows", 3.2, 4000);
+    rig.read(3000).await;
+    assert_eq!(rig.told(), said(DfbDoes::Fails));
+    // The number is the tag's in the next set-up too.
+    rig.router.dfb_set_closed("master");
+    rig.file("now-4.json", "looks", 0.0);
+    rig.read(4000).await;
+    assert_eq!(rig.told(), said(DfbDoes::Looks));
+    // Another number in the tag is another file.
+    rig.file("now-7.json", "waits", 0.0);
+    rig.router
+        .dfb_layout(vec![at_mixer("strip:hand-4", Some(7))]);
+    rig.read(5000).await;
+    assert_eq!(rig.told(), said(DfbDoes::Waits));
+}
+
+#[tokio::test]
+async fn at_a_mixer_all_gates_of_a_strip_are_switched_by_one_word() {
+    let mut rig = rig();
+    let strip = at_mixer("strip:hand-4", Some(4));
+    rig.router.dfb_layout(vec![strip.clone()]);
+    rig.amount(&strip.target, 0.0);
+    rig.amount(&strip.target, 1.0);
+    let asked = rig.asked().await;
+    let gates = format!(
+        "{} devices[name=Gate] parameters[name=Device On]",
+        strip.target
+    );
+    assert_eq!(
+        asked.commands,
+        vec![
+            json!({"target": strip.target, "name": "get_prop", "args": {"prop": "devices"}}),
+            json!({"target": gates, "name": "set_prop", "args": {"prop": "value", "value": 0.0}}),
+        ]
+    );
+    let devices = json!([{"name": "dfb"}, {"name": "Gate"}, {"name": "Gate"}, {"name": "EQ"}]);
+    asked.answer(vec![ok(devices), ok(Value::Null)]);
+    rig.turn().await;
+    let record = records(&rig.records).pop().unwrap();
+    let told = (&record["what"], &record["on"], &record["devices"]);
+    assert_eq!(told, (&json!("gates"), &json!(false), &json!(2)));
+    // One that the mixer refuses is told, and not tried again.
+    rig.amount(&strip.target, 0.0);
+    let why = "the card is gone";
+    let asked = rig.asked().await;
+    asked.answer(vec![ok(json!([{"name": "Gate"}])), refusal(why)]);
+    rig.turn().await;
+    assert_eq!(records(&rig.records).pop().unwrap()["error"], json!(why));
+    assert!(rig.call().await.is_none());
+}
+
+#[tokio::test]
+async fn at_a_mixer_any_number_of_modules_may_be_on() {
+    let mut rig = rig();
+    let strips: Vec<DfbTrack> = (1..=4)
+        .map(|n| at_mixer(&format!("strip:hand-{n}"), Some(n)))
+        .collect();
+    rig.router.dfb_layout(strips.clone());
+    for (n, strip) in strips.iter().enumerate() {
+        rig.amount(&strip.target, f64::from(u8::from(n < 3)));
+    }
+    let last = param(&strips[3].target, AMOUNT);
+    assert_eq!(rig.router.dfb_refuses("master", &last, &json!(1.0)), None);
 }

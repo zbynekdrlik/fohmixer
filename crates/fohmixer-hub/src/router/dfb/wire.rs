@@ -1,15 +1,14 @@
 //! What the rule of dfb's modules (#364) asks of a Live set through its
 //! script: the track's Gates found and switched, the module told its mute.
+//! A mixer that is no Live (#385) switches the Gates of a strip by one word.
 
-use fohmixer_proto::dfb::{MUTED, param_path};
+use fohmixer_proto::dfb::{DEVICE_ON, GATE, MUTED, param_path};
+use fohmixer_proto::layout::is_strip_path;
 use serde_json::{Value, json};
 
 use super::super::autotune::PARAMETER_CLASS;
-use crate::eq::walk::{Found, GATES, Step, Walk, answered, items, refused};
+use crate::eq::walk::{DEVICES, Found, GATES, Step, Walk, answered, get, items, refused};
 use crate::live::client::LiveHandle;
-
-/// Live's own switch of a device.
-const DEVICE_ON: &str = "Device On";
 
 async fn call(live: &LiveHandle, commands: Vec<Value>) -> Result<Vec<Value>, String> {
     live.call(commands).await.map_err(|e| e.to_string())
@@ -47,12 +46,27 @@ pub(super) fn all_done(slots: &[Value], asked: usize) -> Result<(), String> {
         .map_or(Ok(()), Err)
 }
 
+/// The same at a mixer that is no Live: its strips' devices have names, and
+/// all Gates of one are switched together.
+async fn switch_at_mixer(live: LiveHandle, target: &str, on: bool) -> Result<usize, String> {
+    let gates = format!("{target} devices[name={GATE}] parameters[name={DEVICE_ON}]");
+    let asks = vec![get(target, DEVICES), set(json!(gates), on)];
+    let slots = call(&live, asks).await?;
+    all_done(&slots, 2)?;
+    let devices = slots[0]["data"].as_array();
+    let gate = |device: &&Value| device["name"] == GATE;
+    Ok(devices.map_or(0, |all| all.iter().filter(gate).count()))
+}
+
 /// Switches every Gate of the track at `target`; how many there are.
 pub(super) async fn switch_gates(
     live: LiveHandle,
     target: String,
     on: bool,
 ) -> Result<usize, String> {
+    if is_strip_path(&target) {
+        return switch_at_mixer(live, &target, on).await;
+    }
     let (mut walk, mut ask) = Walk::seeking(GATES, &target);
     let gates = loop {
         match walk.answer(&call(&live, ask).await?) {
@@ -67,10 +81,7 @@ pub(super) async fn switch_gates(
     let switches = switches_in(&call(&live, switch_reads(&gates)).await?, gates.len())?;
     let writes = switches
         .iter()
-        .map(|id| {
-            json!({"target": {"$ref": id, "class": PARAMETER_CLASS}, "name": "set_prop",
-                "args": {"prop": "value", "value": number(on)}})
-        })
+        .map(|id| set(json!({"$ref": id, "class": PARAMETER_CLASS}), on))
         .collect();
     all_done(&call(&live, writes).await?, switches.len())?;
     Ok(switches.len())
@@ -82,11 +93,12 @@ pub(super) async fn tell_muted(
     target: String,
     muted: bool,
 ) -> Result<usize, String> {
-    let write = json!({"target": format!("{target} {}", param_path(MUTED)), "name": "set_prop",
-        "args": {"prop": "value", "value": number(muted)}});
+    let write = set(json!(format!("{target} {}", param_path(MUTED))), muted);
     all_done(&call(&live, vec![write]).await?, 1).map(|()| 1)
 }
 
-fn number(on: bool) -> f64 {
-    f64::from(u8::from(on))
+/// A parameter switched.
+fn set(target: Value, on: bool) -> Value {
+    let value = f64::from(u8::from(on));
+    json!({"target": target, "name": "set_prop", "args": {"prop": "value", "value": value}})
 }

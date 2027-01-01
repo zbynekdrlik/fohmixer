@@ -1,9 +1,11 @@
 //! What the hub asks of a Live, read as a question to a mixer (#379): a
 //! strip is `live_set strips[name=<id>]`, and its fader, mute, pan and
 //! meters have the paths and properties a Live track's have, so the pages,
-//! the subscription table and the setter need no second language. Anything
-//! else a mixer that is no Live does not have.
+//! the subscription table and the setter need no second language. So have
+//! dfb's module on it (#385), whose `Amount` is the device's own switch
+//! here, and its Gates. Anything else a mixer that is no Live does not have.
 
+use fohmixer_proto::dfb::{AMOUNT, DEVICE, DEVICE_ON, GATE};
 use fohmixer_proto::path::LomPath;
 
 /// A value of a strip.
@@ -18,8 +20,13 @@ pub enum Part {
     Left,
     Right,
     Loudest,
-    /// The plug-ins on it: what looks for one of them finds none here.
+    /// The names of its devices. They have no path: what looks for one to
+    /// open it finds none here.
     Devices,
+    /// The switch of dfb's module.
+    Dfb,
+    /// The switch of all its Gates.
+    Gates,
 }
 
 /// What a path and a property name at a mixer.
@@ -53,9 +60,9 @@ impl Word {
         if strip.attr != "strips" {
             return None;
         }
-        let rest: Vec<&str> = rest
+        let rest: Vec<(&str, Option<&str>)> = rest
             .iter()
-            .map(|step| (step.index.is_none() && step.name.is_none()).then_some(&*step.attr))
+            .map(|step| (step.index.is_none()).then_some((&*step.attr, step.name.as_deref())))
             .collect::<Option<_>>()?;
         let part = match (rest.as_slice(), prop) {
             ([], "name") => Part::Id,
@@ -64,8 +71,15 @@ impl Word {
             ([], "output_meter_right") => Part::Right,
             ([], "output_meter_level") => Part::Loudest,
             ([], "devices") => Part::Devices,
-            (["mixer_device", "volume"], "value") => Part::Fader,
-            (["mixer_device", "panning"], "value") => Part::Pan,
+            ([("mixer_device", None), ("volume", None)], "value") => Part::Fader,
+            ([("mixer_device", None), ("panning", None)], "value") => Part::Pan,
+            ([("devices", Some(device)), ("parameters", Some(parameter))], "value") => {
+                match (*device, *parameter) {
+                    (DEVICE, AMOUNT) => Part::Dfb,
+                    (GATE, DEVICE_ON) => Part::Gates,
+                    _ => return None,
+                }
+            }
             _ => return None,
         };
         match (&strip.name, strip.index, part) {
@@ -93,6 +107,8 @@ impl Word {
                     Part::Right => ("strip", "output_meter_right"),
                     Part::Loudest => ("strip", "output_meter_level"),
                     Part::Devices => ("strip", "devices"),
+                    Part::Dfb => ("dfb", "value"),
+                    Part::Gates => ("gates", "value"),
                 };
                 format!("{object} {id}.{prop}")
             }

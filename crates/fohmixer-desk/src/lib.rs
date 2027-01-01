@@ -5,13 +5,16 @@
 
 mod page;
 
+use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener};
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
 use axum::serve::ListenerExt;
 use tokio::runtime::Runtime;
-use wstack_mixer::{Can, Kind, Level, Loudness, Muting, Place, Range, Strip, Value};
+use wstack_mixer::{
+    Can, Device, DeviceNow, DeviceState, Kind, Level, Loudness, Muting, Place, Range, Strip, Value,
+};
 
 pub use wstack_mixer::serve;
 use wstack_mixer::serve::{Block, Desk, Job, Keys};
@@ -54,6 +57,21 @@ pub fn sings(strip: Strip) -> Strip {
     };
     Strip {
         sound: PLACES.map(place).into(),
+        ..strip
+    }
+}
+
+/// The same with these devices, one behind the other, all on. Their ids are
+/// their places: `d1`, `d2`.
+#[must_use]
+pub fn carries(strip: Strip, names: &[&str]) -> Strip {
+    let device = |(at, name): (usize, &&str)| Device {
+        id: format!("d{}", at + 1),
+        name: (*name).into(),
+        ..Device::default()
+    };
+    Strip {
+        devices: names.iter().enumerate().map(device).collect(),
         ..strip
     }
 }
@@ -106,7 +124,22 @@ impl Mixer {
     #[must_use]
     pub fn start(at: &str, key: &str, strips: Vec<Strip>, levels: &[(&str, f64)]) -> Self {
         let (desk, mut jobs) = Desk::new("Test mixer", "1.2.3");
+        let on = |device: &Device| {
+            let now = DeviceNow {
+                on: Value::is(true),
+                state: DeviceState::Runs,
+                ..DeviceNow::default()
+            };
+            (device.id.clone(), now)
+        };
+        let devices: Vec<(String, BTreeMap<String, DeviceNow>)> = strips
+            .iter()
+            .map(|strip| (strip.id.clone(), strip.devices.iter().map(on).collect()))
+            .collect();
         desk.list("evening", strips).expect("a good list");
+        for (id, devices) in devices {
+            desk.now(&id, |now| now.devices = devices);
+        }
         for (id, db) in levels {
             desk.now(id, |now| {
                 now.fader = Some(Value::is(Level::Db(*db)));

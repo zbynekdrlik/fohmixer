@@ -18,6 +18,9 @@ pub const DEVICE: &str = "dfb";
 pub const AMOUNT: &str = "Amount";
 /// Which file it writes.
 pub const MICROPHONE: &str = "Microphone";
+/// The device the hub switches the other way, and Live's own switch of one.
+pub const GATE: &str = "Gate";
+pub const DEVICE_ON: &str = "Device On";
 /// Nothing of its channel is heard: it may sleep.
 pub const MUTED: &str = "Muted";
 /// How many modules may be on in one Live: each costs 5 to 9 % of it while a
@@ -66,6 +69,8 @@ pub struct DfbItem {
 pub struct DfbTrack {
     pub instance: String,
     pub target: String,
+    /// The number of its file, when its tag says it: nobody asks the module.
+    pub number: Option<u32>,
 }
 
 /// The module's file, as it writes it.
@@ -146,6 +151,7 @@ impl Layout {
             let track = DfbTrack {
                 instance: strip.binding.instance.clone(),
                 target: canonical_target(&target),
+                number: strip.dfb_number,
             };
             if !tracks.contains(&track) {
                 tracks.push(track);

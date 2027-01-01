@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
-use fohmixer_desk::{Mixer, output, strip};
+use fohmixer_desk::{Mixer, carries, output, strip};
 use fohmixer_hub::automation::{AutomationToken, mixer_key, store};
 use fohmixer_hub::config::InstanceCfg;
 use fohmixer_proto::client::{LufsItem, ServerMsg};
@@ -218,6 +218,48 @@ fn a_scene_moves_a_mixers_strip_by_its_label() {
         while !there() {
             assert!(tokio::time::Instant::now() < end, "the scene is not done");
             tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        hub.stop().await;
+        mixer.stop();
+    });
+}
+
+#[test]
+fn dfbs_module_is_switched_at_a_mixer_and_the_gates_the_other_way() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        files(dir.path(), Some(KEY));
+        let strips = dir.path().join("mixer-strips.json");
+        let book = json!({"mbc": {"strip:vox": "\"Hand1\" +G:MBC:1 +DFB:4"}});
+        std::fs::write(strips, book.to_string()).unwrap();
+        let devices = ["Gate", "dfb", "Compressor", "Gate"];
+        let vox = carries(strip("strip:vox", "Vox"), &devices);
+        let mixer = Mixer::start("127.0.0.1:0", KEY, vec![vox], &[("strip:vox", 0.0)]);
+        let hub = hub(dir.path(), mixer.address).await;
+        let mut page = hub.client().await;
+        page.instance_state("mbc", true, None, LIMIT).await;
+        let amount = format!("{VOX} devices[name=dfb] parameters[name=Amount]");
+        assert_eq!(shown(&mut page, &amount, "value").await, json!(1.0));
+        let gate = format!("{VOX} devices[name=Gate] parameters[name=Device On]");
+        assert_eq!(shown(&mut page, &gate, "value").await, json!(1.0));
+        let on = || {
+            let state = mixer.desk.state();
+            let now = &state.at["strip:vox"].devices;
+            ["d1", "d2", "d3", "d4"].map(|id| *now[id].on.get().unwrap())
+        };
+        // The Gates follow the module, and nothing else on the strip does.
+        for (to, wanted) in [
+            (0.0, [true, false, true, true]),
+            (1.0, [false, true, true, false]),
+            (0.0, [true, false, true, true]),
+        ] {
+            page.set("mbc", &amount, "value", json!(to)).await;
+            let end = tokio::time::Instant::now() + LIMIT;
+            while on() != wanted {
+                assert!(tokio::time::Instant::now() < end, "{to}: {:?}", on());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
         }
         hub.stop().await;
         mixer.stop();

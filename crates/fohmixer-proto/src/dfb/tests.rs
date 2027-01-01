@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::layout::Anchor;
-use crate::markers::parse;
+use crate::markers::{TagProblem, parse};
 
 const NOW: i64 = 1_798_711_200_100;
 
@@ -110,6 +110,26 @@ fn the_tag_marks_the_track_of_a_module() {
     assert!(parse("+MUTE:VOX1").problems.is_empty());
 }
 
+#[test]
+fn the_tag_may_say_the_number_of_the_modules_file() {
+    for (tag, number) in [("+DFB", None), ("+DFB:1", Some(1)), ("+DFB:16", Some(16))] {
+        let marker = parse(&format!(r#""Hand 1" +G:HANDS {tag}"#));
+        assert!(marker.dfb && marker.problems.is_empty(), "{tag}");
+        assert_eq!(marker.dfb_number, number, "{tag}");
+    }
+    for tag in ["+DFB:", "+DFB:0", "+DFB:17", "+DFB:x"] {
+        let marker = parse(&format!(r#""Hand 1" +G:HANDS {tag}"#));
+        let problem = TagProblem::UnknownTag { tag: tag.into() };
+        assert_eq!(marker.problems, vec![problem], "{tag}");
+        assert!(!marker.dfb && marker.dfb_number.is_none(), "{tag}");
+    }
+    let mut layout = serde_json::to_value(layout()).unwrap();
+    let strip = &mut layout["pages"][0]["rows"][0]["sections"][0]["controls"][0];
+    strip["dfb_number"] = json!(4);
+    let layout: Layout = serde_json::from_value(layout).unwrap();
+    assert_eq!(layout.dfb_tracks()[0].number, Some(4));
+}
+
 fn layout() -> Layout {
     let strip = |anchor: serde_json::Value, dfb: bool| {
         json!({"kind": "strip", "strip_kind": "standard", "dfb": dfb,
@@ -135,6 +155,7 @@ fn each_track_with_a_module_is_there_once() {
     let track = |target: &str| DfbTrack {
         instance: "master".into(),
         target: target.into(),
+        number: None,
     };
     assert_eq!(
         layout().dfb_tracks(),

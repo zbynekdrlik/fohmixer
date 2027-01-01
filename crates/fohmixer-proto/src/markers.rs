@@ -117,6 +117,9 @@ pub struct Marker {
     /// `+DFB` (#364): dfb's module stands on the track; its key is on the
     /// strip.
     pub dfb: bool,
+    /// `+DFB:<n>` (#385): the number of the module's file, where the module
+    /// cannot be asked for it.
+    pub dfb_number: Option<u32>,
     pub problems: Vec<TagProblem>,
 }
 
@@ -351,6 +354,9 @@ pub fn parse(name: &str) -> Marker {
                     lufs_tag(&mut marker, token, lufs_arg(arg));
                 } else if let Some(arg) = tag.strip_prefix("CTRL:") {
                     ctrl_tag(&mut marker, token, arg);
+                } else if let Some(number) = tag.strip_prefix("DFB:").and_then(dfb_arg) {
+                    marker.dfb = true;
+                    marker.dfb_number = Some(number);
                 } else if let Some(arg) = tag.strip_prefix("HOME:") {
                     home_tag(&mut marker, token, home_arg(arg));
                 } else {
@@ -403,6 +409,11 @@ fn id_tag(marker: &mut Marker, token: &str, arg: &str) {
     } else {
         marker.id = Some(arg.to_string());
     }
+}
+
+/// A `+DFB:<arg>` tag's argument (#385): the module counts 16 microphones.
+fn dfb_arg(arg: &str) -> Option<u32> {
+    arg.parse().ok().filter(|number| (1..=16).contains(number))
 }
 
 /// A `+AUTOTUNE:<arg>` tag's argument (#104): `0` only.
@@ -911,6 +922,7 @@ impl Entry<'_> {
             lufs: self.marker.lufs,
             home_db: self.marker.home.map(home_db),
             dfb: self.marker.dfb,
+            dfb_number: self.marker.dfb_number,
         }
     }
 }

@@ -8,7 +8,7 @@
 //!   What failed is asked again after [`RETRY_MS`] (`tries.rs`) and stays
 //!   followed after the last try: a module put in later heals the follow by
 //!   itself (`live::subs`). An older module has no `Microphone`, and its
-//!   file is `now.json`.
+//!   file is `now.json`; a number in its tag (`+DFB:4`) wins over both.
 //! - A CHANGE of `Amount`, whoever made it, switches every Gate of the
 //!   track the other way: dfb must hear the microphone without one. The
 //!   first value of a set is no change: how somebody left the Gates stays.
@@ -22,6 +22,9 @@
 //!   every change. A module nobody read yet is not told.
 //! - `off` in the file of a module whose `Amount` is on is its own Bypass,
 //!   once it lasts ([`OFF_READS`]): nothing holds the ringing then.
+//! - At a mixer that is no Live (#385) a module works on while the mixer lets
+//!   the sound past it: it is off whatever its file says, it is never told
+//!   its mute, and [`AT_ONCE`] says nothing of the load there.
 //! - [`AT_ONCE`] modules may be on in one Live: a page's write that would
 //!   switch on one more is refused, and the pages are told which module that
 //!   is. What is switched on in Live itself stays on.
@@ -36,6 +39,7 @@ use fohmixer_proto::client::{ServerMsg, ValueItem, hub_key};
 use fohmixer_proto::dfb::{
     AMOUNT, AT_ONCE, DfbDoes, DfbItem, DfbTrack, MICROPHONE, MUTED, file_name, param_path, read,
 };
+use fohmixer_proto::layout::is_strip_path;
 use fohmixer_proto::path::canonical_target;
 use serde_json::{Value, json};
 
@@ -111,6 +115,15 @@ enum Part {
 impl Part {
     const ALL: [Part; 4] = [Part::Amount, Part::Microphone, Part::Sleeps, Part::Mute];
 
+    /// Whether it is followed for the module on `track`.
+    fn is_of(self, track: &DfbTrack) -> bool {
+        match self {
+            Part::Amount => true,
+            Part::Microphone => track.number.is_none(),
+            Part::Sleeps | Part::Mute => !is_strip_path(&track.target),
+        }
+    }
+
     /// Where it is for the module on the track at `track`.
     fn place(self, track: &str) -> (String, &'static str) {
         let param = |name| (format!("{track} {}", param_path(name)), "value");
@@ -156,11 +169,11 @@ struct Module {
 impl Module {
     fn of(track: DfbTrack) -> Self {
         Self {
-            track,
             on: None,
             muted: None,
             sleeps: None,
-            number: None,
+            number: track.number,
+            track,
             gates: Owed::default(),
             sleep: Owed::default(),
             does: None,
@@ -226,7 +239,7 @@ impl Module {
     fn forget(&mut self) {
         self.lost();
         self.on = None;
-        self.number = None;
+        self.number = self.track.number;
         self.gates.forget();
         self.does = None;
         self.off_reads = 0;
@@ -234,6 +247,11 @@ impl Module {
 
     /// What a read of its file means, with what Live says of it.
     fn says(&mut self, does: DfbDoes) -> DfbDoes {
+        let does = match does {
+            DfbDoes::Fails => DfbDoes::Fails,
+            _ if self.on == Some(false) => DfbDoes::Off,
+            does => does,
+        };
         let odd = self.on == Some(true) && does == DfbDoes::Off;
         self.off_reads = if odd {
             self.off_reads.saturating_add(1)
@@ -281,7 +299,9 @@ impl DfbIo {
     /// Whether `module` is off and has to stay so.
     fn is_full(&self, module: &Module) -> bool {
         let on = |m: &&Module| m.on == Some(true) && m.track.instance == module.track.instance;
-        module.on != Some(true) && self.modules.iter().filter(on).count() >= AT_ONCE
+        module.on != Some(true)
+            && !is_strip_path(&module.track.target)
+            && self.modules.iter().filter(on).count() >= AT_ONCE
     }
 
     fn items(&self) -> Vec<DfbItem> {
@@ -369,7 +389,7 @@ impl Router {
             if !self.dfb_online(&track.instance) {
                 continue;
             }
-            for part in Part::ALL {
+            for part in Part::ALL.into_iter().filter(|part| part.is_of(track)) {
                 let (target, prop) = part.place(&track.target);
                 let key = hub_key(&track.instance, &target, prop, part.with_text());
                 wanted.insert(key, (track.clone(), part));

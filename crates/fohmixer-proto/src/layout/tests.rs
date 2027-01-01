@@ -1706,6 +1706,8 @@ fn an_unfilled_readout_is_no_point_yet() {
 #[test]
 fn a_mixers_strip_has_one_path() {
     assert_eq!(strip_path("strip:vox"), "live_set strips[name=strip:vox]");
+    assert!(is_strip_path(&strip_path("strip:vox")));
+    assert!(!is_strip_path("live_set tracks[name=strips]"));
     for id in ["strip:vox", "a]b", "a\\b", "with a space", "+1"] {
         let path = strip_path(id);
         assert_eq!(crate::path::canonical_target(&path), path, "{id}");

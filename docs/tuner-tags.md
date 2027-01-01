@@ -23,6 +23,7 @@ Example: `"Vox 1" +G:VOCALS:2 +G:TALKSHOW:1 +PIN +MG`
 | `+CTRL:stage` | this track is the one the STAGE button drives; the same for `+CTRL:alert` (TECHALERT) and `+CTRL:talkback` (TALKBACK). No strip of its own, so a Tuner of only this tag needs no name or group. One track per id in a Live set; with none, or two, the button stays red |
 | `+LUFS:-25` | loudness of a mic after its Trim IN, judged against the target (here −25 LUFS): `LUFS IN` (below) |
 | `+LUFS` | loudness of an output (the PA return, a bus), plain: `LUFS OUT` (below) |
+| `+DFB` | dfb's module stands on this microphone's track: its strip gets the key `DFB` above SEL (#372) |
 | `+HOME:-6` | home level of the fader: its unity mark and a double tap go to −6 dB instead of 0 dB (below) |
 
 Write tags in capital letters (as in AbleSet). A Tuner without quotes and without a `+` tag is an ordinary Tuner and fohmixer ignores it.

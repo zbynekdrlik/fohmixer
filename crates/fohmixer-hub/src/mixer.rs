@@ -182,9 +182,9 @@ impl Answers {
                     out.behind.push((out.slots.len(), word));
                     Value::Null
                 }
-                Ok(Said::Write(write)) => {
-                    out.at.push(out.slots.len());
-                    out.writes.push(write);
+                Ok(Said::Write(writes)) => {
+                    out.at.extend(writes.iter().map(|_| out.slots.len()));
+                    out.writes.extend(writes);
                     done(Value::Null)
                 }
                 Err(why) => refused(&why),
@@ -219,7 +219,8 @@ impl Answers {
 enum Said {
     Data(Value),
     Read(Word),
-    Write(Write),
+    /// One command may need several, or none.
+    Write(Vec<Write>),
 }
 
 /// What a command of the hub gets at a mixer.
