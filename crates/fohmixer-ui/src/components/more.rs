@@ -4,7 +4,7 @@
 //! closes them. Every key is in the page once and all the time, only drawn or
 //! not, so a press that goes on when MORE closes is never cut off and
 //! TECHALERT's wash is there with its button. A key that is on, or whose track is not
-//! in the set, stands in the column by itself, under LOCK
+//! in the set, stands in the column by itself, under HALL
 //! (`behave::column::stands`).
 
 use fohmixer_proto::layout::Control;
@@ -60,7 +60,8 @@ pub fn MoreKey(
 }
 
 /// MORE's keys, in three groups: the `pages`, the column's `controls` that
-/// are off most of the time with REC VOICE (#360) after them, and the `tools`.
+/// are off most of the time with REC VOICE (#360) after them, and the `tools`
+/// (LOCK, #383, and ARRANGE).
 #[component]
 pub fn MoreKeys(pages: AnyView, controls: Vec<Control>, tools: AnyView) -> impl IntoView {
     let controls = controls

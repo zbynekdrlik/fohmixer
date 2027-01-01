@@ -460,6 +460,7 @@ impl Router {
         self.trim_tick(crate::events::now_ms());
         self.happening_tick(now, crate::events::now_ms());
         self.silent_start_tick(now);
+        self.dfb_tick(now);
     }
 
     /// A Live set's second for the history (#255): its transport as last

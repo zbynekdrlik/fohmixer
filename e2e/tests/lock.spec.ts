@@ -1,12 +1,14 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import type { PointerStep } from "./support/live";
-import { railKeysWhole } from "./support/column";
+import { columnShows, columnTakesTouches, drawnBehindMore, more, openMore, railKeysWhole } from "./support/column";
 import { clipped, dispatchPointer, dispatchSnapped, harness, openSurface } from "./support/live";
 
 // The key LOCK (#346, the owner's approved docs/mockups/lock-v1.html): who
 // works in the two Ableton sets, as a server that speaks the locks' contract
 // says it, and the sound engineer's hold that takes them and gives them back.
+// It lies behind MORE (#383): it is for the rare hour in which our programs
+// must stop. While a person holds the sets it stands in the column.
 
 const HOLD: PointerStep[] = [{ type: "pointerdown" }, { wait: 1200 }, { type: "pointerup" }];
 const TAP: PointerStep[] = [{ type: "pointerdown" }, { wait: 150 }, { type: "pointerup" }];
@@ -51,8 +53,36 @@ test.describe("The key LOCK", () => {
   test.describe("on the tablet", () => {
     test.use({ viewport: { width: 1194, height: 834 } });
 
+    test("it lies behind MORE, and stands in the column only while a person holds the sets", async ({ page }) => {
+      await openSurface(page);
+      const key = lockKey(page);
+      await expect(who(page)).toHaveText("Ableton free");
+      await expect(key).toBeHidden();
+      // A program at work in the sets, or an event, brings it nowhere.
+      await ask("take", { locks: ["band-live"], who: "band/dasio", reason: "a driver", minutes: 30 });
+      await expect(key).toHaveAttribute("data-state", "other", TOLD);
+      await expect(key).toBeHidden();
+      await harness("/lock", { event: [NOW, NOW + 7200], down: false });
+      await expect(key).toHaveAttribute("data-state", "event", TOLD);
+      await expect(key).toBeHidden();
+
+      await openMore(page);
+      await expect(key).toBeVisible();
+      await dispatchPointer(key, HOLD);
+      await expect(key).toHaveAttribute("data-state", "mine");
+      await more(page).click();
+      await columnShows(page, "nothing");
+      expect(await drawnBehindMore(page)).toContain("lock-key");
+      expect(await clipped(key)).toEqual([]);
+      await columnTakesTouches(page);
+      await dispatchPointer(key, HOLD);
+      await expect(key).toHaveAttribute("data-state", "event");
+      await expect(key).toBeHidden();
+    });
+
     test("a hold takes both sets for the engineer and gives them back, on every page", async ({ page, context }) => {
       await openSurface(page);
+      await openMore(page);
       const key = lockKey(page);
       await expect(who(page)).toHaveText("Ableton free");
       await expect(key).toHaveAttribute("data-state", "free");
@@ -60,6 +90,7 @@ test.describe("The key LOCK", () => {
       expect(await clipped(key)).toEqual([]);
       const other = await context.newPage();
       await openSurface(other);
+      await openMore(other);
       await expect(who(other)).toHaveText("Ableton free");
 
       await dispatchPointer(key, TAP);
@@ -93,6 +124,7 @@ test.describe("The key LOCK", () => {
 
     test("it says which program or event has them, and a hold is stronger", async ({ page }) => {
       await openSurface(page);
+      await openMore(page);
       await ask("take", { locks: ["band-live"], who: "band/dasio", reason: "a driver", minutes: 30 });
       await expect(who(page)).toHaveText(`dasio · to ${await clock(page, NOW + 1800)}`, TOLD);
       await expect(lockKey(page)).toHaveAttribute("data-state", "other");
@@ -125,6 +157,7 @@ test.describe("The key LOCK", () => {
 
     test("without an answer it says so and takes no hold", async ({ page }) => {
       await openSurface(page);
+      await openMore(page);
       await expect(who(page)).toHaveText("Ableton free");
       await harness("/lock", { event: null, down: true });
       await expect(who(page)).toHaveText("not known", TOLD);
@@ -150,6 +183,7 @@ test.describe("The key LOCK", () => {
 
       test("flashes the key and changes nothing", async ({ page }) => {
         await openSurface(page);
+        await openMore(page);
         await expect(who(page)).toHaveText("Ableton free");
         const refuse = { status: 502, json: { code: "LOCK_REFUSED", message: "it is another hold by now" } };
         await page.route("**/api/lock", (route) => route.fulfill(refuse));
@@ -168,9 +202,11 @@ test.describe("The key LOCK", () => {
       await page.getByTestId("thin-burger").dispatchEvent("pointerdown");
       await expect(page.getByTestId("column")).toBeVisible();
       const key = lockKey(page);
-      await expect(key).toHaveText(/^LOCK/);
-      await expect(who(page)).toBeHidden();
       expect(await railKeysWhole(page)).toEqual([]);
+      await openMore(page);
+      await expect(key).toHaveText(/^LOCK/);
+      await expect(key).toBeVisible();
+      await expect(who(page)).toBeHidden();
       await dispatchPointer(key, HOLD);
       await expect(key).toHaveCSS("border-top-color", LIT);
       expect(await lockStates()).toEqual(["person", "person"]);
@@ -184,5 +220,6 @@ test("a hub that keeps no locks has no such key", async ({ page }) => {
   await openSurface(page);
   await expect(page.getByTestId("rail")).toBeVisible();
   await expect(page.getByTestId("rec-key")).toBeVisible();
+  await openMore(page);
   await expect(lockKey(page)).toHaveCount(0);
 });

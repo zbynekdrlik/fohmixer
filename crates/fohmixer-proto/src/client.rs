@@ -724,6 +724,9 @@ pub enum ServerMsg {
     /// and at every change; sent only by a hub with `[voice]` (a page
     /// without it has no key `REC VOICE`).
     Voice(crate::voice::VoiceState),
+    /// What dfb's modules do (#364), all of them, at attach and at every
+    /// change; a hub without one on a track tells none.
+    Dfb { items: Vec<crate::dfb::DfbItem> },
     /// A message of a newer hub that this page does not know (#90 B3): any
     /// other `type` reads as this, and the page ignores it, so a new
     /// message never breaks an older page.

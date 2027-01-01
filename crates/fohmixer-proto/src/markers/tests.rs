@@ -682,6 +682,7 @@ fn a_marker_without_a_label_shows_its_tracks_number_and_is_known_by_it() {
         mute_links: Vec::new(),
         reverb: false,
         claps: false,
+        dfb: false,
         fader_link: None,
         fader_follows: Vec::new(),
         lufs: None,

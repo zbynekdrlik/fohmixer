@@ -532,19 +532,17 @@ exclude_re = [
   # components/params.rs: targets_of (a toggle's slots, as ParamToggleView
   # had them inline). pages/column.rs: close_column (the phone's ✕ and shade).
   # pages/column/tabs.rs: presenter_away (the hub's word on Presenter through
-  # the tested tab_dot). pages/surface.rs: Nav::open_manual.
+  # the tested tab_dot).
   # column-use.spec.ts drives them all: the rules open by a tap and close
   # after 5 s, by a tap elsewhere and never under a held finger, MORE after
   # 15 s, by its key, by a page and by the phone's ✕; TALKBACK and TECHALERT
-  # that are on stand in the column, and one that leaves it guards the other; MORE's dot while Presenter is away;
-  # markers.spec.ts opens the manual.
+  # that are on stand in the column, and one that leaves it guards the other; MORE's dot while Presenter is away.
   "fohmixer-ui/src/components/fold\\.rs.*(replace|in) ColumnFold::(start|opened|guarded|open_rules|tap_more|key_moved|close|heard|change|show|held|clear_timer)( |$)",
   "fohmixer-ui/src/components/more\\.rs.*(replace|in) control_stands( |$)",
   "fohmixer-ui/src/components/rule_marks\\.rs.*(replace|in) RuleFeeds::(new|add)( |$)",
   "fohmixer-ui/src/components/params\\.rs.*(replace|in) targets_of( |$)",
   "fohmixer-ui/src/pages/column\\.rs.*(replace|in) close_column( |$)",
   "fohmixer-ui/src/pages/column/tabs\\.rs.*(replace|in) presenter_away( |$)",
-  "fohmixer-ui/src/pages/surface\\.rs.*(replace|in) Nav::open_manual( |$)",
   # The fader sectors' glue (#148), one function at a time. pages/surface.rs:
   # Nav::pick (a sector's layout tab: the picks' signal, written only on a
   # change, and localStorage under binding::sectors::PICKS_KEY),
@@ -678,6 +676,11 @@ exclude_re = [
   "fohmixer-ui/src/store/live/trims\\.rs.*(replace|in) LiveStore::(read_trim_days|set_trim)( |$)",
   "fohmixer-ui/src/components/detail_trim\\.rs.*(replace|in) (watch_days|Mic::new)( |$)",
   "fohmixer-ui/src/components/trim_change\\.rs.*(replace|in) strong_words( |$)",
+  # components/dfb.rs (#364): dfb's module on a microphone, its glue: the
+  # store's slot and the hub's word handed to the tested behave::dfb (look,
+  # is_on, amount). dfb.spec.ts reads the key in every state, holds it and
+  # reads Live's Amount, and taps the channel page's two keys.
+  "fohmixer-ui/src/components/dfb\\.rs.*(replace|in) Module::(of|keys|on|on_now|switch)( |$)",
   # pages/ableset.rs (#90): take_return (location.hash read through the
   # tested behave::ableset::returns_to_tab, then history.replaceState
   # without it); ableset.spec.ts's sign-in comes back to #ableset and finds

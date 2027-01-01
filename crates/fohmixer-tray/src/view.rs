@@ -24,8 +24,6 @@ pub enum HubState {
 pub enum Do {
     /// The hub's page: the app window, or its local URL in the browser.
     Open,
-    /// The tag manual (#68): the hub's `/znacky.html` in the browser.
-    Manual,
     /// This public URL to the clipboard.
     Copy(String),
     /// Ends the tray only; the hub keeps running.
@@ -40,15 +38,14 @@ pub enum Item {
     Does(String, Do),
 }
 
-/// The menu: the hub's version, Open, the tag manual, Copy URL while there is
-/// a public one (remote access set up), Quit.
+/// The menu: the hub's version, Open, Copy URL while there is a public one
+/// (remote access set up), Quit.
 pub fn menu(state: &HubState, links: &Links) -> Vec<Item> {
     let does = |text: &str, what| Item::Does(text.to_string(), what);
     let mut menu = vec![
         Item::Text(version_line(state)),
         Item::Gap,
         does(open_label(links.mbc_only), Do::Open),
-        does("Tag manual", Do::Manual),
     ];
     if let Some(url) = &links.public {
         menu.push(does(&format!("Copy URL ({url})"), Do::Copy(url.clone())));
@@ -281,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_has_the_version_open_the_manual_and_quit() {
+    fn the_menu_has_the_version_open_and_quit() {
         let state = up("2.4.0", "abc1234");
         assert_eq!(
             menu(&state, &links()),
@@ -289,7 +286,6 @@ mod tests {
                 Item::Text("Hub v2.4.0 (abc1234)".into()),
                 Item::Gap,
                 Item::Does("Open fohmixer".into(), Do::Open),
-                Item::Does("Tag manual".into(), Do::Manual),
                 Item::Gap,
                 Item::Does("Quit tray (hub keeps running)".into(), Do::End),
             ]
@@ -305,7 +301,7 @@ mod tests {
         let menu = |links| menu(&HubState::Unknown, links);
         let url = "https://foh.example.org/";
         let mut without = menu(&public);
-        let copy = without.remove(4);
+        let copy = without.remove(3);
         let text = format!("Copy URL ({url})");
         assert_eq!(copy, Item::Does(text, Do::Copy(url.into())));
         assert_eq!(without, menu(&links()));

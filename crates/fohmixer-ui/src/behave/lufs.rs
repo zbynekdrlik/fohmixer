@@ -262,6 +262,7 @@ mod tests {
             mute_links: Vec::new(),
             reverb: false,
             claps: false,
+            dfb: false,
             fader_link: None,
             fader_follows: Vec::new(),
             lufs,

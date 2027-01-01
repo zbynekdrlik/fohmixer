@@ -44,7 +44,7 @@ import { DOC, band, master, openSectors, sectorsPage } from "./support/sectors";
 // The control column by use (#348, the owner's approved
 // docs/mockups/column-use-v1.html): FOH, ABLESET, DECK and MORE two by two,
 // the layouts 40 px high, the three rules as rows whose tap opens their
-// buttons, LOCK, and the rest behind MORE. No fader stands elsewhere, or
+// buttons, and the rest behind MORE, LOCK with it (#383). No fader stands elsewhere, or
 // longer or shorter, than on the page before it (2.10.0).
 
 /** One mixer page, as the site has, and its rail: STAGE, REVERB and AUTOTUNE, then TALKBACK. */
@@ -258,7 +258,7 @@ test.describe("The site's column", () => {
       expect(await drawnBehindMore(page)).toEqual([]);
       await expect(page.getByTestId("rules").locator(".btn:visible")).toHaveCount(0);
 
-      // Both of MORE's controls on: they stand under LOCK, whole. On a phone
+      // Both of MORE's controls on: they stand under HALL, whole. On a phone
       // on its side the layouts give them the height of a row.
       for (const name of LOUD) await live.set("band", track(name), "mute", false);
       await expect.poll(() => drawnBehindMore(page)).toEqual(["TALKBACK", "alert-toggle"]);
@@ -277,15 +277,15 @@ test.describe("The site's column", () => {
 
       await openMore(page);
       expect((await drawnBehindMore(page)).sort()).toEqual(
-        ["iem-tab", "presenter-tab", "review-tab", "TALKBACK", "alert-toggle", "arrange", "manual-open"].sort(),
+        ["iem-tab", "presenter-tab", "review-tab", "TALKBACK", "alert-toggle", "lock-key", "arrange"].sort(),
       );
       await expect(page.getByTestId("sector-layouts")).toBeHidden();
-      await expect(page.getByTestId("lock-key")).toBeHidden();
+      await expect(page.getByTestId("hall-key")).toBeHidden();
       expect(await wholeKeys(page, least)).toEqual([]);
       expect(await fadersMoved(page, size)).toEqual([]);
       if (!phone) {
         // The rows stand in the design's order, under two lines.
-        expect(await drawnBehindMore(page)).toEqual(["iem-tab", "presenter-tab", "review-tab", "TALKBACK", "alert-toggle", "arrange", "manual-open"]);
+        expect(await drawnBehindMore(page)).toEqual(["iem-tab", "presenter-tab", "review-tab", "TALKBACK", "alert-toggle", "lock-key", "arrange"]);
         await expect(page.getByTestId("more-keys").locator("hr:visible")).toHaveCount(2);
         // The middle alone: the head and the foot stay.
         await expect(headKeys(page).first()).toBeVisible();
@@ -482,11 +482,11 @@ test.describe("The site's column", () => {
       // Whole and a finger's size, over what the mode dims.
       const box = (await key.boundingBox())!;
       const layouts = (await page.getByTestId("sector-layouts").boundingBox())!;
-      const lock = (await page.getByTestId("lock-key").boundingBox())!;
+      const under = (await page.getByTestId("hall-key").boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(40);
       expect(box.y).toBeGreaterThanOrEqual(layouts.y + layouts.height);
-      expect(box.y + box.height).toBeLessThanOrEqual(lock.y);
-      await expect(page.getByTestId("lock-key")).toHaveCSS("pointer-events", "none");
+      expect(box.y + box.height).toBeLessThanOrEqual(under.y);
+      await expect(page.getByTestId("hall-key")).toHaveCSS("pointer-events", "none");
       await key.click();
       await expect(sectorsPage(page)).toHaveAttribute("data-arrange", "false");
       expect(await drawnBehindMore(page)).toEqual([]);
@@ -539,12 +539,6 @@ test.describe("MORE", () => {
     await selectPage(page, "foh");
     await columnShows(page, "nothing");
 
-    // TAGS opens the manual, and MORE is closed behind it.
-    await pickFromMore(page, "manual-open");
-    await expect(page.getByTestId("manual")).toBeVisible();
-    await page.getByTestId("manual-close").click();
-    await columnShows(page, "nothing");
-
     // 15 s after the last touch.
     await openMore(page);
     await page.waitForTimeout(13_000);
@@ -585,7 +579,7 @@ test.describe("MORE", () => {
       await selectPage(page, "cue");
       await expect(marks(page)).toHaveCount(0);
       await openMore(page);
-      await expect.poll(() => drawnBehindMore(page)).toEqual(["iem-tab", "presenter-tab", "manual-open"]);
+      await expect.poll(() => drawnBehindMore(page)).toEqual(["iem-tab", "presenter-tab"]);
       await expect(page.getByTestId("more-keys").locator("hr:visible")).toHaveCount(1);
       expect(await wholeKeys(page, 40)).toEqual([]);
       // The FOH page of the same layout has its rail's.
@@ -617,7 +611,7 @@ test.describe("TALKBACK and TECHALERT", () => {
     await expect(talkback(page)).toHaveAttribute("data-state", "off");
     expect(await drawnBehindMore(page)).toEqual([]);
 
-    // On by its double tap behind MORE; MORE closed, it stands under LOCK.
+    // On by its double tap behind MORE; MORE closed, it stands under HALL.
     await openMore(page);
     await toggleDoubleTap(page, talkback(page));
     await expect(talkback(page)).toHaveAttribute("data-state", "on");

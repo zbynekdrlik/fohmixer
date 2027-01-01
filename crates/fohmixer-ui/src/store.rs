@@ -35,6 +35,7 @@ pub mod places;
 use std::collections::BTreeMap;
 
 use fohmixer_proto::client::{AutotuneState, LufsItem, RecState, ReverbState};
+use fohmixer_proto::dfb::{DfbDoes, DfbItem};
 use fohmixer_proto::lufs::LufsProblem;
 use fohmixer_proto::sectors::SectorsDoc;
 use fohmixer_proto::trim::TrimItem;
@@ -547,6 +548,32 @@ impl HubTrims {
         self.items
             .iter()
             .find(|i| i.instance == instance && i.target == target)
+    }
+}
+
+/// What dfb's modules do (#364).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HubDfb {
+    items: Vec<DfbItem>,
+}
+
+impl HubDfb {
+    /// The hub's `dfb` message replaces the list.
+    pub fn put(&mut self, items: Vec<DfbItem>) {
+        self.items = items;
+    }
+
+    /// The socket closed: nothing is known until the next attach.
+    pub fn closed(&mut self) {
+        self.items.clear();
+    }
+
+    /// The module of a strip's track.
+    pub fn module(&self, instance: &str, target: &str) -> Option<DfbDoes> {
+        self.items
+            .iter()
+            .find(|i| i.instance == instance && i.target == target)
+            .map(|i| i.does)
     }
 }
 

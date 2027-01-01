@@ -244,10 +244,10 @@ test.describe("STREAM LUFS (#184 PR C)", () => {
     for (const id of ["more", "stream-lufs-cap", "stream-lufs-goal", "login-line", "logout"]) {
       expect(await clipped(column.getByTestId(id)), id).toEqual([]);
     }
-    // No rules here, so no marks; behind MORE only its two tools.
+    // No rules here, so no marks; behind MORE only ARRANGE.
     await expect(page.getByTestId("rule-marks")).toHaveCount(0);
     await openMore(page);
-    expect(await drawnBehindMore(page)).toEqual(["arrange", "manual-open"]);
+    expect(await drawnBehindMore(page)).toEqual(["arrange"]);
     expect(await wholeKeys(page, 40)).toEqual([]);
   });
 });

@@ -161,6 +161,34 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(self.post("/hub/restart")[0], 404, "no hub in this test")
         self.assertEqual(self.post("/nothing")[0], 404)
 
+    def test_dfbs_modules_keep_saying_the_word_they_were_given(self):
+        # #364: the hub takes a file older than 3 s for a module that stands.
+        folder = os.path.join(self.data, "dfb")
+        with open(os.path.join(self.data, "fohmixer-hub.toml"), encoding="utf-8") as f:
+            self.assertIn(f"[dfb]\nfolder = {json.dumps(folder)}\n", f.read())
+        knows = {"state": "knows", "takes_db": 3.2}
+        files = {"now-1.json": knows, "now-2.json": {"state": "waits"}}
+        self.assertEqual(self.post("/dfb", {"files": files}), (200, {"ok": True}))
+
+        def said(name):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                return json.load(f)
+
+        first = said("now-1.json")
+        self.assertEqual({**first, "at": 0}, {**knows, "at": 0})
+        self.assertAlmostEqual(first["at"], time.time(), delta=2)
+        ends = time.monotonic() + 10
+        while said("now-1.json")["at"] == first["at"]:
+            self.assertLess(time.monotonic(), ends, "it says it again by itself")
+            time.sleep(0.05)
+        self.post("/dfb", {"files": {"now-2.json": {"state": "off"}}})
+        self.assertEqual(os.listdir(folder), ["now-2.json"])
+        self.assertEqual(said("now-2.json")["state"], "off")
+        with self.assertRaises(harness.BadRequest):
+            self.post("/dfb", {"files": {"../layout.json": {}}})
+        self.post("/dfb", {"files": {}})
+        self.assertEqual(os.listdir(folder), [])
+
     def test_the_kept_trims_are_replaced_while_the_hub_is_stopped(self):
         # #319: the hub reads the folder at its start and writes it at its stop.
         folder = os.path.join(self.data, "trim")

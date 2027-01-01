@@ -11,6 +11,8 @@ use fohmixer_proto::lock::{LockPress, LockState, LockView, SeenHold, SetLock};
 /// The key's name.
 pub const LABEL: &str = "LOCK";
 
+/// The `data-state` while a person holds the sets.
+pub const HELD: &str = "mine";
 /// The second line while no program or person works in the sets.
 const FREE: &str = "Ableton free";
 /// The second line while nobody knows: never "free".
@@ -34,7 +36,7 @@ pub fn look(
         LockState::Person => {
             let who = person(set.who.as_deref().unwrap_or_default());
             let since = set.since.map(|since| format!(" · {}", clock(since)));
-            ("mine", format!("{who}{}", since.unwrap_or_default()))
+            (HELD, format!("{who}{}", since.unwrap_or_default()))
         }
         LockState::Program => {
             let who = set.who.as_deref().unwrap_or("program");

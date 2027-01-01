@@ -286,6 +286,17 @@ fn one_service_alone_is_no_advice() {
 }
 
 #[test]
+fn a_trim_between_two_db_that_fits_is_left_alone() {
+    let mut days = three();
+    days.lines = vec![
+        sung(TODAY - 1, -250, Some(5)),
+        sung(TODAY - 5, -250, Some(5)),
+    ];
+    let s = suggested(&mic(5), &days).unwrap();
+    assert_eq!((s.tenths, s.turn, s.by), (10, false, None));
+}
+
+#[test]
 fn only_services_sung_into_the_same_microphone_count() {
     // 31.12.: the singer got another microphone; the three before it were
     // sung into the old one.
@@ -502,6 +513,7 @@ fn beside_another_trim_the_suggestion_only_names_its_own() {
     let hint = Some(Suggested {
         tenths: 40,
         turn: true,
+        by: None,
         services: 3,
         skipped: false,
     });
@@ -558,6 +570,12 @@ fn the_strip_says_by_how_much_while_a_turn_is_worth_it() {
     // rounds the way to it: +8.4 → +3.0, 5.4 dB less.
     assert_eq!(two(84, -198).as_deref(), Some("\u{2212}5"));
     assert_eq!(suggested_text(suggested(&mic(-40), &days)), "\u{2192} 0.0");
+    // At the end of what may be set there is nothing left to turn, and a
+    // trim beyond it is never told the wrong way.
+    assert_eq!(two(230, -294).as_deref(), Some("+1"));
+    assert_eq!(two(240, -294), None);
+    assert_eq!(two(300, -294), None);
+    assert_eq!(two(300, -190).as_deref(), Some("\u{2212}6"));
     // Turned to −2: 2.2 dB are missing, that is no turn.
     assert_eq!(advice(&mic(-20), &days), None);
     assert_eq!(advice(&mic(-40), &TrimDays::default()), None);
@@ -792,6 +810,7 @@ fn the_warning_opens_on_the_old_value_the_suggestion_or_the_trim() {
         Some(Suggested {
             tenths,
             turn,
+            by: None,
             services: 3,
             skipped: false,
         })
@@ -902,6 +921,7 @@ fn the_suggestions_source_is_named() {
         source_text(Some(Suggested {
             tenths: 0,
             turn,
+            by: None,
             services,
             skipped,
         }))
@@ -914,6 +934,7 @@ fn the_suggestions_source_is_named() {
         suggestion_text(Some(Suggested {
             tenths: 0,
             turn,
+            by: None,
             services: 3,
             skipped: false,
         }))

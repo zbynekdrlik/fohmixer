@@ -15,7 +15,8 @@
 //!
 //! Its helpers (`get`, `answered`, `refused`, `items`) also serve the
 //! AUTOTUNE rule's find of a track's `Latencies` rack (#104,
-//! `rules/autotune/find.rs`).
+//! `rules/autotune/find.rs`). The same walk finds a track's Gates for dfb's
+//! module (#364, [`GATES`]).
 
 use fohmixer_proto::eq::{PRODUCT, place};
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ pub const MAX_RACKS: usize = 3;
 /// the chains, then their devices; then the last level's plug-ins' names.
 pub const MAX_READS: usize = 2 * MAX_RACKS + 2;
 
-/// One Pro-Q 4 found: its path (index form), where it sits, its name and
+/// One device found: its path (index form), where it sits, its name and
 /// its `$ref` (the device: another one at the same path has another).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -54,7 +55,7 @@ enum Ask {
         path: String,
         within: Vec<(String, String)>,
     },
-    /// A plug-in's product name.
+    /// What a device of the sought class is.
     Name {
         path: String,
         name: String,
@@ -74,7 +75,7 @@ enum Ask {
 pub enum Step {
     /// These commands, their answer to [`Walk::answer`].
     Read(Vec<Value>),
-    /// The Pro-Q 4 instances, track level first.
+    /// The devices found, track level first.
     Done(Vec<Found>),
     /// The track could not be read: the script's error.
     Failed(String),
@@ -134,9 +135,32 @@ pub(crate) fn items(data: &Value) -> Vec<Item<'_>> {
         .collect()
 }
 
+/// Which devices a walk finds: of this class of the script, whose property
+/// says this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sought {
+    class: &'static str,
+    prop: &'static str,
+    says: &'static str,
+}
+
+/// The Pro-Q 4 instances.
+pub const PRO_QS: Sought = Sought {
+    class: PLUGIN,
+    prop: DISPLAY_NAME,
+    says: PRODUCT,
+};
+/// Live's own Gates (#364).
+pub const GATES: Sought = Sought {
+    class: "Device",
+    prop: "class_name",
+    says: "Gate",
+};
+
 /// A walk of one track's devices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Walk {
+    sought: Sought,
     asks: Vec<Ask>,
     found: Vec<Found>,
     /// The next answer is the track's own read.
@@ -144,10 +168,16 @@ pub struct Walk {
 }
 
 impl Walk {
-    /// A walk of the track at `target` (its strip's LOM target) and its
-    /// first read.
+    /// A walk of the track at `target` (its strip's LOM target) to its
+    /// Pro-Q 4 instances and its first read.
     pub fn start(target: &str) -> (Self, Vec<Value>) {
+        Self::seeking(PRO_QS, target)
+    }
+
+    /// The same to the devices `sought`.
+    pub fn seeking(sought: Sought, target: &str) -> (Self, Vec<Value>) {
         let walk = Self {
+            sought,
             asks: vec![Ask::Devices {
                 path: target.to_string(),
                 within: Vec::new(),
@@ -165,7 +195,7 @@ impl Walk {
             .iter()
             .map(|ask| match ask {
                 Ask::Devices { path, .. } => get(path, DEVICES),
-                Ask::Name { path, .. } => get(path, DISPLAY_NAME),
+                Ask::Name { path, .. } => get(path, self.sought.prop),
                 Ask::Chains { path, .. } => get(path, CHAINS),
             })
             .collect()
@@ -188,7 +218,7 @@ impl Walk {
             match ask {
                 Ask::Devices { within, .. } => {
                     for item in items(data) {
-                        if item.class == PLUGIN {
+                        if item.class == self.sought.class {
                             next.push(Ask::Name {
                                 path: item.path.to_string(),
                                 name: item.name.to_string(),
@@ -220,7 +250,7 @@ impl Walk {
                     id,
                     within,
                 } => {
-                    if data.as_str() == Some(PRODUCT) {
+                    if data.as_str() == Some(self.sought.says) {
                         self.found.push(Found {
                             path,
                             place: place(&within),

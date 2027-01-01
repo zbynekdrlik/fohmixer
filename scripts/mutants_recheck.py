@@ -56,6 +56,8 @@ COMPILER_ERROR = re.compile(r"^error(?:\[E\d+\])?: ")
 PLACE = re.compile(r"^\s*--> (?P<file>\S+?):\d+:\d+")
 # regex::escape's meta characters (`<` and `>` stay: `\<` is a word boundary there).
 REGEX_META = set("\\.+*?()|[]{}^$#&-~")
+# cargo-mutants 27.1.0 tests the deleted fields of the whole tree whatever `--re` names.
+UNFILTERED = re.compile(r": delete field \S+ from struct ")
 # Options that would make the recheck select other mutants or write over the main output.
 REFUSED = ("--in-diff", "--shard", "--output", "-o")
 
@@ -224,6 +226,9 @@ def main(argv: list[str] | None = None,
     rechecked = mutants(read_outcomes(output / "mutants.out") or {})
     errors = missed = timeouts = 0
     for name in [n for n in rechecked if n not in retest]:
+        if UNFILTERED.search(name):
+            print(f"recheck: tested beside the selected ones (cargo-mutants filters no such name): {name}")
+            continue
         print(f"::error::recheck: tested a mutant it did not select: {name}")
         errors += 1
     for name in retest:

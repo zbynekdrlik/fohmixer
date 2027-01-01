@@ -36,8 +36,9 @@ use super::eq::{EqListView, EqView};
 use super::intent::Intents;
 use super::places::{self, Places};
 use super::{
-    HubAutotune, HubColors, HubLufs, HubMuteAlarms, HubMuteGuards, HubRec, HubReverb, HubScenes,
-    HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot, next_range,
+    HubAutotune, HubColors, HubDfb, HubLufs, HubMuteAlarms, HubMuteGuards, HubRec, HubReverb,
+    HubScenes, HubSectors, HubTrims, HubValues, InstanceView, ResultFn, SceneNews, Slot,
+    next_range,
 };
 use crate::auth::Session;
 use crate::behave::ableset::AbleSetInfo;
@@ -253,6 +254,9 @@ pub struct LiveStore {
     /// The mics' trims and running verdicts (#319): forgotten at a close,
     /// the whole list sent again at the next attach.
     pub trims: RwSignal<HubTrims>,
+    /// What dfb's modules do (#364): forgotten at a close, all of them sent
+    /// again at the next attach.
+    pub dfb: RwSignal<HubDfb>,
     /// The kept services and trim changes (#319) as last read: the next
     /// card shows them at once.
     pub trim_days: RwSignal<TrimDays>,
@@ -322,6 +326,7 @@ impl LiveStore {
             scene_flashes: RwSignal::new(0),
             lufs: RwSignal::new(HubLufs::default()),
             trims: RwSignal::new(HubTrims::default()),
+            dfb: RwSignal::new(HubDfb::default()),
             trim_days: RwSignal::new(TrimDays::default()),
             connected: RwSignal::new(false),
             subscribed: RwSignal::new(0),
@@ -662,6 +667,7 @@ impl LiveStore {
         let _ = self.scenes.try_update(HubScenes::closed);
         let _ = self.lufs.try_update(HubLufs::closed);
         let _ = self.trims.try_update(HubTrims::closed);
+        let _ = self.dfb.try_update(HubDfb::closed);
         let _ = self.hall.try_set(None);
         let _ = self.instances.try_update(|all| {
             for view in all.values_mut() {
@@ -884,6 +890,10 @@ impl LiveStore {
                 if self.trims.try_update(|trims| trims.put(items)) == Some(true) {
                     self.read_trim_days();
                 }
+            }
+            // What dfb's modules do (#364): each strip reads its own.
+            ServerMsg::Dfb { items } => {
+                let _ = self.dfb.try_update(|dfb| dfb.put(items));
             }
             // Pro-Q 4's own undo (#71 PR P2a): the answer to the bar's
             // ↶ UNDO (PR P2b).

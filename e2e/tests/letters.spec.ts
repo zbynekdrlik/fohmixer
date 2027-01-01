@@ -146,7 +146,7 @@ const tone = (page: Page, name: string) => page.evaluate((n) => getComputedStyle
 test.describe("The letters and tones of every page", () => {
   test.use({ viewport: { width: 1194, height: 790 } });
 
-  test("the login, the mixer, the detail, DECK, AbleSet's page and the manual are drawn in them", async ({ page }) => {
+  test("the login, the mixer, the detail, DECK and AbleSet's page are drawn in them", async ({ page }) => {
     await page.goto("/");
     await expect(pinPage(page)).toBeVisible();
     expect(await strangeLetters(page), "the login").toEqual([]);
@@ -175,10 +175,6 @@ test.describe("The letters and tones of every page", () => {
     await page.getByTestId("ableset-tab").click();
     await expect(page.getByTestId("ableset")).toBeVisible();
     expect(await strangeLetters(page), "AbleSet's page").toEqual([]);
-    await openMore(page);
-    await page.getByTestId("manual-open").click();
-    await expect(page.getByTestId("manual").locator(".znacky")).toBeVisible();
-    expect(await strangeLetters(page), "the manual").toEqual([]);
   });
 
   test("the recordings are drawn in them", async ({ page }) => {

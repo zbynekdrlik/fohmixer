@@ -44,7 +44,7 @@ mod foot;
 mod tabs;
 
 use foot::ColumnFoot;
-use tabs::{PresenterTab, ReviewTab, TagsKey, presenter_away};
+use tabs::{PresenterTab, ReviewTab, presenter_away};
 
 /// The shade under a phone's open column (#63): a tap on it closes the
 /// column, and the faders under it take no touch meanwhile.
@@ -131,10 +131,8 @@ pub(crate) fn Column(
     // ARRANGE's key stands in the column while the mode is on.
     let arranging = Signal::derive(move || nav.arrange.try_with(Arrange::is_on).unwrap_or(false));
     let tools = view! {
+        <LockKey />
         {arrange.map(|key| view! { <MoreItem up=arranging>{key}</MoreItem> })}
-        <MoreItem>
-            <TagsKey />
-        </MoreItem>
     }
     .into_any();
     // It owns its touches (#43 PR G); it writes no key.
@@ -166,7 +164,6 @@ pub(crate) fn Column(
                             {rules}
                         </div>
                         {staying}
-                        <LockKey />
                         <HallKey />
                         <MoreKeys pages=pages controls=behind tools=tools />
                     </div>

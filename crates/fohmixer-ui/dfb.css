@@ -1,0 +1,200 @@
+/* fohmixer: dfb's module on a microphone (#364, #372; the owner's approved
+   mockups docs/mockups/dfb-key-v2.html, the key, and dfb-key-v1.html, the
+   channel's page; linked after trim.css). Teal while it is on, grey as SEL
+   while it is off; amber only for a module that is on and does not run, the
+   one state that asks for somebody. */
+
+/* --- the key: right above SEL, its size and its clearance of the cap --- */
+
+.strip-dfb {
+    position: absolute;
+    left: -4px;
+    bottom: 26px;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: min(36px, calc(100% - 24px - var(--cap-w) / 2));
+    height: 36px;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.strip-dfb-key {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    width: calc(100% - 4px);
+    height: calc(100% - 4px);
+    border-radius: 6px;
+    background: var(--hi);
+    box-shadow: inset 0 0 0 1px var(--line);
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+/* The fill under a finger, from the bottom, as long as the hold. */
+.strip-dfb-key::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+    background: var(--accent);
+    opacity: 0.55;
+    transform: scaleY(0);
+    transform-origin: bottom;
+}
+
+.strip-dfb[data-holding="true"] .strip-dfb-key::before {
+    transform: scaleY(1);
+    transition: transform 500ms linear;
+}
+
+/* Over the fill. */
+.strip-dfb b,
+.strip-dfb i {
+    position: relative;
+    font: 700 10px/1 var(--display);
+    letter-spacing: 0.02em;
+}
+
+.strip-dfb i {
+    font-size: 7.5px;
+    letter-spacing: 0;
+}
+
+.strip-dfb:is([data-state="knows"], [data-state="looks"], [data-state="waits"]) .strip-dfb-key {
+    background: #15262b;
+    box-shadow: inset 0 0 0 1px #2c6a66;
+}
+
+.strip-dfb:is([data-state="knows"], [data-state="looks"], [data-state="waits"]) b {
+    color: var(--text);
+}
+
+.strip-dfb:is([data-state="looks"], [data-state="waits"]) i {
+    color: #6fa9a5;
+}
+
+.strip-dfb[data-state="looks"] i {
+    font-size: 7px;
+    letter-spacing: -0.01em;
+}
+
+.strip-dfb[data-state="knows"] i {
+    color: #7fe0d8;
+    font-size: 9px;
+}
+
+.strip-dfb:is([data-state="off"], [data-state="unknown"]) i {
+    color: var(--faint);
+}
+
+.strip-dfb[data-state="fails"] .strip-dfb-key {
+    background: #2b2210;
+    box-shadow: inset 0 0 0 1px #a87f2c;
+    color: #f0b440;
+}
+
+/* A switch that was refused. */
+.strip-dfb.failed .strip-dfb-key {
+    box-shadow: inset 0 0 0 2px var(--mute);
+}
+
+.strip:has(.mute[data-muted="true"]) .strip-dfb {
+    opacity: 0.5;
+}
+
+/* SEL's word on a short tap is read whole. */
+.strip-sel[data-hint="true"] {
+    z-index: 3;
+}
+
+/* What stands above SEL elsewhere goes one key higher. */
+.strip[data-dfb="true"] .strip-arm {
+    bottom: 62px;
+}
+
+.strip[data-dfb="true"] .strip-side {
+    bottom: 86px;
+    overflow-y: clip;
+}
+
+.strip[data-dfb="true"] .trim-hint {
+    bottom: 98px;
+}
+
+.strip[data-dfb="true"][data-trim="true"] .strip-side {
+    bottom: 131px;
+}
+
+/* A narrow strip: SEL is 44 px high there and the key 13 px wide, so the
+   small word gives way and the colour says it. */
+:is([data-narrow="true"] .strip:not(.wide), [data-narrow-wide="true"] .strip.wide) .strip-dfb {
+    bottom: 34px;
+}
+
+:is([data-narrow="true"] .strip:not(.wide), [data-narrow-wide="true"] .strip.wide) .strip-dfb b {
+    font-size: clamp(5.5px, calc((var(--strip-w, 76px) - 38px - var(--cap-w) / 2) / 2.4), 9px);
+    letter-spacing: 0;
+}
+
+:is([data-narrow="true"] .strip:not(.wide), [data-narrow-wide="true"] .strip.wide) .strip-dfb i {
+    display: none;
+}
+
+:is([data-narrow="true"] .strip:not(.wide), [data-narrow-wide="true"] .strip.wide)[data-dfb="true"] .strip-arm {
+    bottom: 70px;
+}
+
+:is([data-narrow="true"] .strip:not(.wide), [data-narrow-wide="true"] .strip.wide)[data-dfb="true"] .strip-side {
+    bottom: 94px;
+}
+
+:is([data-narrow="true"] .strip:not(.wide), [data-narrow-wide="true"] .strip.wide)[data-dfb="true"] .trim-hint {
+    bottom: 106px;
+}
+
+:is([data-narrow="true"] .strip:not(.wide), [data-narrow-wide="true"] .strip.wide)[data-dfb="true"][data-trim="true"] .strip-side {
+    bottom: 139px;
+}
+
+/* --- the channel's page: the first part of its right box --- */
+
+.detail-right > .dfb-sec {
+    margin: 0 0 4px;
+    padding: 0 0 10px;
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+}
+
+.dfb-note {
+    min-height: 14px;
+    margin-top: 6px;
+}
+
+.dfb-sec .col-now {
+    text-transform: none;
+}
+
+.dfb-sec[data-state="knows"] .col-now {
+    color: var(--text);
+}
+
+.dfb-sec[data-state="fails"] :is(.col-now, .dfb-note) {
+    color: #f0b440;
+}
+
+.dfb-sec[data-state="fails"] .col-key[aria-pressed="true"] {
+    border-color: #f0b440;
+    box-shadow: inset 0 -2px 0 #f0b440;
+}

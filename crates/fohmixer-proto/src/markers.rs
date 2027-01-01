@@ -7,8 +7,8 @@
 //!   `+MUTE:<id>` (#127), the fader link's `+FADER:<id>` and the REVERB
 //!   rule's `+REVERB` (#130), the AUTOTUNE rule's `+AUTOTUNE` (#104), a
 //!   frame control's `+CTRL:<id>` (#104), the Claps track's `+CLAPS`
-//!   (#220), the strip's home level `+HOME:<dB>` (#225), and every
-//!   problem as a value
+//!   (#220), the strip's home level `+HOME:<dB>` (#225), dfb's module on
+//!   the track `+DFB` (#364), and every problem as a value
 //!   (never an error: a problem is shown on the strip, I9).
 //! - [`compose`] turns the frame (the layout file: pages, rows, the rail)
 //!   and the markers the hub found into the served layout: a frame group
@@ -114,6 +114,9 @@ pub struct Marker {
     /// `+HOME:<dB>` (#225): the strip's home level in tenths of a dB, where
     /// its unity mark sits and its double tap glides to.
     pub home: Option<i16>,
+    /// `+DFB` (#364): dfb's module stands on the track; its key is on the
+    /// strip.
+    pub dfb: bool,
     pub problems: Vec<TagProblem>,
 }
 
@@ -133,6 +136,7 @@ impl Marker {
             && !self.mute_guard
             && !self.reverb
             && !self.claps
+            && !self.dfb
             && self.lufs.is_none()
             && self.home.is_none()
             && self.problems.first() == Some(&TagProblem::NoLabel)
@@ -315,6 +319,7 @@ pub fn parse(name: &str) -> Marker {
             "MG" => marker.mute_guard = true,
             "REVERB" => marker.reverb = true,
             "CLAPS" => marker.claps = true,
+            "DFB" => marker.dfb = true,
             "AUTOTUNE" => autotune_tag(&mut marker, token, Some(AutotuneOn::Max)),
             "LUFS" => lufs_tag(&mut marker, token, Some(LufsSpec { target: None })),
             _ => {
@@ -902,6 +907,7 @@ impl Entry<'_> {
             fader_follows: self.follows.clone(),
             lufs: self.marker.lufs,
             home_db: self.marker.home.map(home_db),
+            dfb: self.marker.dfb,
         }
     }
 }

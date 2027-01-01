@@ -1,5 +1,5 @@
 //! MORE's keys that are no control of a Live (#348): PRESENTER (#90), REVIEW
-//! (#320) and the tag manual's TAGS (#68); IEM MIXER's is `pages::iem`'s and
+//! (#320); IEM MIXER's is `pages::iem`'s and
 //! ARRANGE's `pages::sectors`'s. A choice of one closes MORE.
 
 use leptos::prelude::*;
@@ -65,29 +65,6 @@ pub(super) fn ReviewTab() -> impl IntoView {
             on:pointerdown=move |_| turn.to(Place::Review)
         >
             "REVIEW"
-        </button>
-    }
-}
-
-/// The tag manual's key (#68): opens the manual over the screen.
-#[component]
-pub(super) fn TagsKey() -> impl IntoView {
-    let nav = expect_context::<Nav>();
-    // It owns its touches (#43 PR G); it writes no key.
-    let no_keys: Vec<String> = Vec::new();
-    view! {
-        <button
-            type="button"
-            class="tab"
-            use:owns_touches=no_keys
-            data-testid="manual-open"
-            on:pointerdown=move |ev| {
-                ev.prevent_default();
-                nav.fold.close();
-                nav.open_manual();
-            }
-        >
-            "TAGS"
         </button>
     }
 }

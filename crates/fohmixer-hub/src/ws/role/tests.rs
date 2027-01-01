@@ -127,6 +127,11 @@ fn trim_item(instance: &str) -> Value {
         "minutes": 0, "trims": [{"name": "Trim IN 1", "tenths": -40}]})
 }
 
+/// dfb's module on a mic of the Live set `instance`.
+fn dfb_item(instance: &str) -> Value {
+    json!({"instance": instance, "target": "live_set tracks 1", "state": "waits"})
+}
+
 /// One sample of every server message type.
 fn samples() -> Vec<ServerMsg> {
     [
@@ -157,6 +162,7 @@ fn samples() -> Vec<ServerMsg> {
         json!({"type": "lufs", "items": [{"instance": "band", "target": "live_set tracks 1",
             "tenths": -253}]}),
         json!({"type": "trims", "items": [trim_item("band")]}),
+        json!({"type": "dfb", "items": [dfb_item("band")]}),
         json!({"type": "happening", "kind": "speech", "since_ms": 1000}),
         json!({"type": "lock", "sets": []}),
         json!({"type": "hall", "phase": "playing", "file": "song-1", "at_ms": 5}),
@@ -195,6 +201,7 @@ fn mbc_gets_no_foh_message() {
                 | ServerMsg::Error { .. }
                 | ServerMsg::Unknown
                 | ServerMsg::Trims { .. }
+                | ServerMsg::Dfb { .. }
                 | ServerMsg::Sectors { .. }
                 | ServerMsg::Colors { .. }
                 | ServerMsg::MuteAlarms { .. }
@@ -270,6 +277,12 @@ fn mbc_gets_only_its_items_of_a_mixed_message() {
     );
     let band_trims = trims(vec![trim_item("band")]);
     assert_eq!(outbound(Role::Mbc, band_trims), Some(trims(Vec::new())));
+    // dfb's modules (#364) alike.
+    let modules = |items: Vec<Value>| server(json!({"type": "dfb", "items": items}));
+    assert_eq!(
+        outbound(Role::Mbc, modules(vec![dfb_item("band"), dfb_item("mbc")])),
+        Some(modules(vec![dfb_item("mbc")]))
+    );
     for wire in [
         json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "S"}),
         json!({"type": "link", "instance": "mbc", "tick_age_ms": 4.5, "busy": false}),

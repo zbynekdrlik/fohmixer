@@ -1,14 +1,15 @@
-//! Which reads and follows of the input trims (#319) wait for another try:
-//! pure. Each key has its own count, so one mic that cannot be read takes no
-//! try from another: a failed one waits [`super::super::retries::RETRY_MS`],
-//! up to [`CONNECT_RETRIES`] times in a row, then for the next connect or new
-//! layout. A read that went well begins anew.
-//! A definite refusal counts the same: 24 small reads, while a mic whose
-//! trim stayed unknown for one refused answer would say nothing all evening.
+//! Which reads and follows of the input trims (#319) and of dfb's modules
+//! (#364) wait for another try: pure. Each key has its own count, so one mic
+//! that cannot be read takes no try from another: a failed one waits
+//! [`super::retries::RETRY_MS`], up to [`CONNECT_RETRIES`] times in a row,
+//! then for the next connect or new layout. A read that went well begins
+//! anew. A definite refusal counts the same: 24 small reads, while a mic
+//! whose trim stayed unknown for one refused answer would say nothing all
+//! evening.
 
 use std::collections::BTreeMap;
 
-use super::super::retries::CONNECT_RETRIES;
+use super::retries::CONNECT_RETRIES;
 
 #[derive(Debug, Default)]
 struct Try {

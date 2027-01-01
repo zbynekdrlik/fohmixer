@@ -115,7 +115,6 @@ function controls(page: Page): [string, Locator][] {
     ["the rules' marks (#348)", page.getByTestId("rule-marks")],
     ["a rule's row", page.getByTestId("rule-mark").first()],
     ["MORE", page.getByTestId("more")],
-    ["TAGS", page.getByTestId("manual-open")],
     ["tab", page.getByTestId("tab").first()],
     ["SOLO clear", page.getByTestId("solo-clear")],
     ["dropout counter", page.getByTestId("dropouts")],

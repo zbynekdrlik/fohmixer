@@ -245,7 +245,6 @@ fn log_state(state: &HubState) {
 fn does(what: Do, links: &Links, started: &mut Option<Instant>) -> ControlFlow<()> {
     match what {
         Do::Open => open_app(links, started),
-        Do::Manual => open(&links.manual),
         Do::Copy(url) => copy(&url),
         Do::End => {
             tracing::info!("Quit chosen in the tray menu: the hub keeps running");

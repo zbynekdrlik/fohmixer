@@ -22,10 +22,12 @@ use super::buttons::{Corner, MuteView, Partner, anchor_name};
 use super::channel_select::ChannelSelect;
 use super::detail_alarm::{DetailMuteAlarm, strip_alarm};
 use super::detail_color::{DetailColor, strip_colour};
+use super::detail_dfb::DetailDfb;
 use super::detail_guard::{DetailMuteGuard, strip_guard, strip_guard_mark};
 use super::detail_layouts::DetailLayouts;
 use super::detail_lufs::DetailMiddleBox;
 use super::detail_scenes::DetailScenes;
+use super::dfb::Module;
 use super::eq::EqCards;
 use super::fader::{FaderView, Law, Target};
 use super::fader_link::{FaderFollowView, FaderLinkView, link_parts};
@@ -198,6 +200,8 @@ pub fn DetailView(strip: Strip, group: Option<String>) -> impl IntoView {
     // The fader sectors (#148): LAYOUTS (#208) and the bar's channel
     // selector (#205).
     let layouts_strip = strip.clone();
+    // dfb's module on a microphone (#364).
+    let module = Module::of(store, &strip);
     let select_strip = strip.clone();
     // Listen (#210): the 🎧 key beside the chip.
     let listen_strip = strip.clone();
@@ -418,6 +422,7 @@ pub fn DetailView(strip: Strip, group: Option<String>) -> impl IntoView {
                     <EqCards strip=cards_strip label=cards_label color=color />
                 </DetailMiddleBox>
                 <section class="detail-box detail-right" data-testid="detail-right">
+                    {module.map(|module| view! { <DetailDfb module=module /> })}
                     <h2 class="detail-title">"PAN"</h2>
                     {pan_view}
                     <div class="detail-pan-row">

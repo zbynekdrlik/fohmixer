@@ -8,8 +8,9 @@
 //! on the first strip of its run, #127, and the strip's Live set, #211:
 //! no instance pill), the fader with the stereo meter in its track,
 //! the dB scale on its right, and SEL at the bottom left, whose hold opens
-//! the channel detail, with the ARM key above it on an armable track (#172)
-//! and the Claps strip's TAP column there (#220).
+//! the channel detail, with the key of dfb's module above it on a microphone
+//! that has one (#364), the ARM key above that on an armable track (#172) and
+//! the Claps strip's TAP column there (#220).
 //! The pan left the strip for the channel detail (#71,
 //! D17: at the foot the iPad's home bar waits for a swipe, and pans are
 //! rarely used), so the strip neither draws nor subscribes it
@@ -26,6 +27,7 @@ use super::detail::DetailStrip;
 use super::detail_alarm::strip_alarm;
 use super::detail_color::strip_colour;
 use super::detail_guard::{strip_guard, strip_guard_mark};
+use super::dfb::{DfbKey, Module};
 use super::fader::{FaderView, Law, Target};
 use super::fader_link::link_parts;
 use super::meter::StatusView;
@@ -406,6 +408,9 @@ pub fn StripView(
     // The Claps strip's TAP column above SEL (#220).
     let claps_strip = strip.clone();
     let claps_attr = strip.claps.then_some("true");
+    // dfb's module on a microphone (#364): its key above SEL.
+    let module = (!read_only).then(|| Module::of(store, &strip)).flatten();
+    let dfb_attr = module.map(|_| "true");
     let subs = strip_subs(&strip, settings.meter_source);
     // The fader link (#130, D18): a leader's partners and switch, a
     // partner's leaders, the corner's mark.
@@ -633,6 +638,7 @@ pub fn StripView(
     let keys = (!read_only).then(|| {
         view! {
             {detail.map(|detail| view! { <DetailKey strip=key_strip detail=detail /> })}
+            {module.map(|module| view! { <DfbKey module=module /> })}
             <ArmKey strip=arm_strip />
             <ClapsColumn strip=claps_strip />
         }
@@ -657,6 +663,7 @@ pub fn StripView(
             data-mute-alarm=alarm_attr
             data-claps=claps_attr
             data-trim=trim_attr
+            data-dfb=dfb_attr
         >
             <div class="strip-head">
                 {mute_view}

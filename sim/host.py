@@ -41,6 +41,12 @@ WebSocket server is bound. Control lines on stdin (never over the WebSocket):
                                 Utility of the track gone; prints ``TRIMDEV
                                 <Utilities on the track>``, or ``TRIMDEV -1``
                                 for a bad line or no such track
+    dfbdev <index> add <amount> <microphone>
+    dfbdev <index> remove       dfb's module (#364) with its ``Amount`` (0 to 1)
+                                and its ``Microphone``, and a Gate that is on,
+                                at the end of the track's devices, or both
+                                gone; prints ``DFBDEV <modules on the track>``,
+                                or ``DFBDEV -1`` for a bad line or no such track
     delete-track <index>        delete the track at <index> as a user in Live
                                 would (its group's children too; the lists'
                                 listeners fire); prints ``DELETED <tracks
@@ -362,6 +368,48 @@ def trimdev(song, index, tenths, name):
         track._devices.append(Live.Device.Device(name, "StereoGain", [output], "Utility"))
         track._fire("devices")
     return sum(1 for d in track._devices if d.class_name == "StereoGain")
+
+
+def dfbdev_line(line):
+    """A ``dfbdev`` line's ``(index, amount, microphone)`` (``remove``: both
+    none), or None."""
+    words = line.split()
+    if len(words) < 3 or not words[1].isdigit():
+        return None
+    index = int(words[1])
+    if words[2:] == ["remove"]:
+        return index, None, None
+    if words[2] != "add" or len(words) != 5 or not words[4].isdigit():
+        return None
+    try:
+        amount = float(words[3])
+    except ValueError:
+        return None
+    return (index, amount, int(words[4])) if 0.0 <= amount <= 1.0 else None
+
+
+def dfbdev(song, index, amount, microphone):
+    """Add dfb's module and a Gate after it, or (no amount) remove both, on the
+    track at ``index`` (main thread); the modules it then holds, -1 when there
+    is no such track."""
+    if not 0 <= index < len(song.tracks):
+        return -1
+    track = song.tracks[index]
+    ours = ("dfb", "Gate")
+    if amount is None:
+        for device in [d for d in track._devices if d.name in ours]:
+            track.delete_device(track._devices.index(device))
+    else:
+        parameter = Live.DeviceParameter.DeviceParameter
+        module = [
+            parameter("Amount", amount, 0.0, 1.0),
+            parameter("Microphone", float(microphone), 0.0, 16.0),
+            parameter("Muted", 0.0, 0.0, 1.0),
+        ]
+        track._devices.append(Live.PluginDevice.PluginDevice("dfb", "dfb", module))
+        track._devices.append(Live.Device.Device("Gate", "Gate", []))
+        track._fire("devices")
+    return sum(1 for d in track._devices if d.name == "dfb")
 
 
 def delete_track(song, index):
@@ -717,6 +765,11 @@ def control(main_thread, song, line, held, maxdevs=None, listens=None, gate=None
         if parsed is None:
             return "TRIMDEV -1"
         return f"TRIMDEV {main_thread.call(lambda: trimdev(song, *parsed))}"
+    if words and words[0] == "dfbdev":
+        parsed = dfbdev_line(line)
+        if parsed is None:
+            return "DFBDEV -1"
+        return f"DFBDEV {main_thread.call(lambda: dfbdev(song, *parsed))}"
     if words and words[0] == "cue":
         parsed = cue_line(line)
         if parsed is None:

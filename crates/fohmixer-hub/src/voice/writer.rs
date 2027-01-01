@@ -169,9 +169,12 @@ fn opens(from: &Receiver<Sound>, begin: &Begin, first: &mut VecDeque<Sound>) -> 
     }
 }
 
-/// Waits until the `first` matrices [`SETTLE`], and cuts them ([`cut`]).
+/// Waits until the `first` matrices [`SETTLE`], counted from the one that
+/// opened the file (Live may have stood until it came), and cuts them
+/// ([`cut`]).
 fn settle(from: &Receiver<Sound>, begin: Instant, first: &mut VecDeque<Sound>) -> i64 {
-    let early = |sound: &Sound| sound.at.saturating_duration_since(begin) < SETTLE;
+    let opened = first.back().map_or(begin, |sound| sound.at);
+    let early = |sound: &Sound| sound.at.saturating_duration_since(opened) < SETTLE;
     while first.back().is_some_and(early) {
         let Ok(sound) = from.recv() else {
             break;
@@ -377,13 +380,39 @@ mod tests {
             samples: vec![0.25; 960],
         };
         let (to, from) = sync_channel(3);
-        for ms in [999, 1_000, 1_010] {
+        for ms in [1_009, 1_010, 1_020] {
             to.send(sound(ms)).unwrap();
         }
         let mut first = VecDeque::from([sound(10)]);
         settle(&from, begin, &mut first);
         assert_eq!(first.len(), 3);
-        assert_eq!(from.iter().next().unwrap().at, at(begin, 1_010));
+        assert_eq!(from.iter().next().unwrap().at, at(begin, 1_020));
+    }
+
+    #[test]
+    fn a_stand_of_more_than_a_second_at_the_beginning_is_waited_out() {
+        let begin = Instant::now();
+        let sound = |ms: u64, samples: usize| Sound {
+            at: at(begin, ms),
+            rate: 96_000,
+            samples: vec![0.25; samples],
+        };
+        // Live stood from 100 ms before the beginning to 1.2 s after it: its
+        // sound comes at once, half a second in the first matrix.
+        let (to, from) = sync_channel(4);
+        for (ms, samples) in [
+            (1_200, 48_000),
+            (1_201, 28_800),
+            (2_199, 95_808),
+            (2_200, 96),
+        ] {
+            to.send(sound(ms, samples)).unwrap();
+        }
+        drop(to);
+        let mut first = VecDeque::from([sound(1_200, 48_000)]);
+        assert_eq!(settle(&from, begin, &mut first), 0);
+        let has: usize = first.iter().map(|sound| sound.samples.len()).sum();
+        assert_eq!(has, 2_200 * 96);
     }
 
     #[tokio::test]

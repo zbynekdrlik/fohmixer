@@ -788,6 +788,7 @@ impl Hub {
             .with_layout(Arc::clone(&layout))
             .with_lufs_history(lufs_history.clone())
             .with_trims(trims.clone())
+            .with_dfb(config.dfb.folder.clone())
             .with_beat(beat)
             .with_engage_delay(config.autotune.engage_delay_ms)
             .with_scenes(automation.is_some())

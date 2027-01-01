@@ -106,6 +106,11 @@
 //!                        # slot; without it the review has no PA key; needs
 //!                        # [happening]
 //!
+//! # dfb's modules on the microphones (#364), optional: where they write what
+//! # they do; without the table the folder their installer gives them
+//! [dfb]
+//! folder = 'C:\ProgramData\dfb'
+//!
 //! # What goes on in the hall (#334), optional, written by hand: it tells
 //! # who mixes the stream whether somebody speaks or the band plays
 //! # (`GET /api/happening`). Strips by their label, each with a LUFS device.
@@ -902,6 +907,21 @@ impl ReviewCfg {
     }
 }
 
+/// `[dfb]` (#364): the folder dfb's modules write into what they do.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DfbCfg {
+    pub folder: PathBuf,
+}
+
+impl Default for DfbCfg {
+    fn default() -> Self {
+        Self {
+            folder: PathBuf::from(r"C:\ProgramData\dfb"),
+        }
+    }
+}
+
 /// `[claps]` (#220): the port on 127.0.0.1 where the `FohMixer Claps`
 /// device's hello comes (`port`), the one the device takes the hub's words
 /// on (`device_port`; both fixed in the device's patch: another means the
@@ -1210,6 +1230,10 @@ pub struct Config {
     /// Claps from the surface (#220); the defaults without the table.
     #[serde(default)]
     pub claps: ClapsCfg,
+    /// dfb's modules on the microphones (#364); where they are installed to
+    /// write without the table.
+    #[serde(default)]
+    pub dfb: DfbCfg,
     /// The vocal takes in Session slots (#299); none: no rule.
     #[serde(default)]
     pub takes: Option<TakesCfg>,
@@ -1261,6 +1285,7 @@ impl Config {
             lufs: LufsCfg::default(),
             listen: ListenCfg::default(),
             claps: ClapsCfg::default(),
+            dfb: DfbCfg::default(),
             takes: None,
             review: None,
             happening: None,
@@ -2500,6 +2525,18 @@ mod tests {
         // #264: the start sweep's range is no config key (the devices'
         // whole range, as the LUFS listener's; only a test narrows it).
         assert!(Config::parse("[listen]\nsweep = false\n", &data()).is_err());
+    }
+
+    #[test]
+    fn dfbs_folder_is_its_installers_unless_the_table_names_another() {
+        let installers = Path::new(r"C:\ProgramData\dfb");
+        assert_eq!(Config::defaults(&data()).dfb.folder, installers);
+        assert_eq!(Config::parse("", &data()).unwrap().dfb.folder, installers);
+        let other = Config::parse("[dfb]\nfolder = '/tmp/dfb'\n", &data()).unwrap();
+        assert_eq!(other.dfb.folder, Path::new("/tmp/dfb"));
+        for bad in ["[dfb]\n", "[dfb]\nfolder = 'a'\nport = 1\n"] {
+            assert!(Config::parse(bad, &data()).is_err(), "{bad}");
+        }
     }
 
     #[test]

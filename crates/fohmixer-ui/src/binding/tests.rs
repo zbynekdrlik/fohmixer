@@ -120,6 +120,7 @@ fn strip(name: &str) -> Strip {
         mute_links: Vec::new(),
         reverb: false,
         claps: false,
+        dfb: false,
         fader_link: None,
         fader_follows: Vec::new(),
         lufs: None,
@@ -218,6 +219,25 @@ fn a_linked_mute_subscribes_each_partners_mute_on_the_page_and_in_the_detail() {
     assert_eq!(
         strip_subs(&marker(3, "Vox 1"), MeterSource::Level).linked,
         vec![]
+    );
+}
+
+#[test]
+fn a_microphone_with_dfbs_module_subscribes_its_amount() {
+    // #364: on the page and in the detail, the same one.
+    let mut mic = marker(3, "Vox 1");
+    mic.dfb = true;
+    let amount =
+        "band|live_set tracks 3 devices[name=dfb] parameters[name=Amount]|value|false".to_string();
+    let subs = strip_subs(&mic, MeterSource::Level);
+    assert_eq!(subs.dfb.as_ref().map(SubSpec::key), Some(amount.clone()));
+    assert_eq!(keys(&subs.shown()).last(), Some(&amount));
+    assert_eq!(keys(&subs.all()).last(), Some(&amount));
+    let detail = detail_subs(&mic, MeterSource::Level);
+    assert_eq!(keys(&detail.all()).last(), Some(&amount));
+    assert_eq!(
+        strip_subs(&marker(3, "Vox 1"), MeterSource::Level).dfb,
+        None
     );
 }
 
@@ -763,6 +783,7 @@ fn marker(index: u32, label: &str) -> Strip {
         mute_links: Vec::new(),
         reverb: false,
         claps: false,
+        dfb: false,
         fader_link: None,
         fader_follows: Vec::new(),
         lufs: None,

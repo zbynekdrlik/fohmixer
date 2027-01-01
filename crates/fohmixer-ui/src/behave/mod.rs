@@ -29,6 +29,7 @@ pub mod colour;
 pub mod column;
 pub mod db_text;
 pub mod deck;
+pub mod dfb;
 pub mod eq;
 pub mod eq_view;
 pub mod fader;

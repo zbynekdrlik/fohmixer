@@ -77,6 +77,9 @@ pub struct StripSubs {
     /// writes them with its own by the same dB while its link is on; each
     /// with the display string (the partner strip's own key).
     pub fader_partners: Vec<SubSpec>,
+    /// The `Amount` of dfb's module on a microphone's track (#364): its key
+    /// shows by it whether the module is on, and writes it.
+    pub dfb: Option<SubSpec>,
 }
 
 impl StripSubs {
@@ -90,6 +93,7 @@ impl StripSubs {
         out.extend(self.meters.iter().cloned());
         out.extend(self.linked.iter().cloned());
         out.extend(self.fader_partners.iter().cloned());
+        out.extend(self.dfb.iter().cloned());
         out
     }
 
@@ -105,6 +109,7 @@ impl StripSubs {
         out.extend(self.meters.iter().cloned());
         out.extend(self.linked.iter().cloned());
         out.extend(self.fader_partners.iter().cloned());
+        out.extend(self.dfb.iter().cloned());
         out
     }
 }
@@ -138,6 +143,9 @@ pub fn strip_subs(strip: &Strip, source: MeterSource) -> StripSubs {
             .flat_map(|l| &l.partners)
             .filter_map(|p| spec(&p.binding, "mixer_device volume", "value", true))
             .collect(),
+        dfb: strip
+            .dfb_amount()
+            .and_then(|b| spec(&b, "", "value", false)),
     }
 }
 

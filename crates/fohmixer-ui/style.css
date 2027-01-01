@@ -82,7 +82,7 @@ body {
 }
 
 /* What names no weight is a label or a value: 600. A sentence (a note, a
-   question, the manual) says 400. */
+   question) says 400. */
 .surface,
 .rv {
     font-weight: 600;
