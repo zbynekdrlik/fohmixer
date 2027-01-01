@@ -281,7 +281,7 @@ def hub_log_mark(line):
 
 
 # The hub's text logs: a file for each day (#380), and a file for each start
-# before 2.20.1.
+# before 2.20.0.
 HUB_LOGS = ("fohmixer-hub.*.log", "hub.out*.log")
 
 
