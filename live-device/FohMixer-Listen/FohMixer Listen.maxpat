@@ -87,19 +87,379 @@
 			},
 			{
 				"box": {
-					"id": "obj-catch",
+					"id": "obj-ring",
 					"maxclass": "newobj",
-					"text": "jit.catch~ 2 @mode 1 @framesize 960",
+					"text": "buffer~ ---fohlisten @samps 192000 2",
+					"numinlets": 1,
+					"numoutlets": 2,
+					"outlettype": [
+						"float",
+						"bang"
+					],
+					"patching_rect": [
+						2000.0,
+						30.0,
+						304.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-one",
+					"maxclass": "newobj",
+					"text": "sig~ 1.",
+					"numinlets": 1,
+					"numoutlets": 1,
+					"outlettype": [
+						"signal"
+					],
+					"patching_rect": [
+						2000.0,
+						70.0,
+						72.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-count",
+					"maxclass": "newobj",
+					"text": "+=~",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						"signal"
+					],
+					"patching_rect": [
+						2000.0,
+						110.0,
+						60.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-place",
+					"maxclass": "newobj",
+					"text": "%~ 192000.",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						"signal"
+					],
+					"patching_rect": [
+						2000.0,
+						150.0,
+						96.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-left",
+					"maxclass": "newobj",
+					"text": "poke~ ---fohlisten 1",
+					"numinlets": 3,
+					"numoutlets": 0,
+					"patching_rect": [
+						2000.0,
+						230.0,
+						176.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-right",
+					"maxclass": "newobj",
+					"text": "poke~ ---fohlisten 2",
+					"numinlets": 3,
+					"numoutlets": 0,
+					"patching_rect": [
+						2330.0,
+						230.0,
+						176.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-late",
+					"maxclass": "newobj",
+					"text": "delay~ 512 512",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						"signal"
+					],
+					"patching_rect": [
+						2000.0,
+						310.0,
+						128.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-read",
+					"maxclass": "newobj",
+					"text": "snapshot~ 0",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						"float"
+					],
+					"patching_rect": [
+						2000.0,
+						390.0,
+						104.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-many",
+					"maxclass": "newobj",
+					"text": "expr min(min((int($f1) + 1 - $i2 + 192000) % 192000 / 960 * 960\\, 192000 - $i2)\\, 48000)",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2000.0,
+						510.0,
+						320.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-some",
+					"maxclass": "newobj",
+					"text": "sel 0",
 					"numinlets": 2,
 					"numoutlets": 2,
 					"outlettype": [
+						"bang",
+						""
+					],
+					"patching_rect": [
+						2000.0,
+						550.0,
+						60.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-pair",
+					"maxclass": "newobj",
+					"text": "pack 0 0",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2000.0,
+						590.0,
+						80.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-steps",
+					"maxclass": "newobj",
+					"text": "t b l l l",
+					"numinlets": 1,
+					"numoutlets": 4,
+					"outlettype": [
+						"bang",
+						"",
+						"",
+						""
+					],
+					"patching_rect": [
+						2000.0,
+						630.0,
+						88.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-last",
+					"maxclass": "newobj",
+					"text": "expr $i1 + $i2 - 1",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2330.0,
+						710.0,
+						160.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-set-last",
+					"maxclass": "newobj",
+					"text": "prepend outputlast",
+					"numinlets": 1,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2330.0,
+						750.0,
+						160.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-set-first",
+					"maxclass": "message",
+					"text": "outputfirst $2",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2330.0,
+						790.0,
+						128.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-next",
+					"maxclass": "newobj",
+					"text": "expr ($i1 + $i2) % 192000",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2330.0,
+						830.0,
+						216.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-go",
+					"maxclass": "message",
+					"text": "output",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2000.0,
+						870.0,
+						64.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-out",
+					"maxclass": "newobj",
+					"text": "jit.buffer~ ---fohlisten @vizmode 0",
+					"numinlets": 1,
+					"numoutlets": 3,
+					"outlettype": [
+						"jit_matrix",
 						"jit_matrix",
 						""
 					],
 					"patching_rect": [
-						200.0,
-						80.0,
-						220.0,
+						2000.0,
+						910.0,
+						296.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-start",
+					"maxclass": "newobj",
+					"text": "t b",
+					"numinlets": 1,
+					"numoutlets": 1,
+					"outlettype": [
+						"bang"
+					],
+					"patching_rect": [
+						2330.0,
+						350.0,
+						60.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-begin",
+					"maxclass": "newobj",
+					"text": "snapshot~ 0",
+					"numinlets": 2,
+					"numoutlets": 1,
+					"outlettype": [
+						"float"
+					],
+					"patching_rect": [
+						2330.0,
+						390.0,
+						104.0,
+						22.0
+					]
+				}
+			},
+			{
+				"box": {
+					"id": "obj-ring-now",
+					"maxclass": "newobj",
+					"text": "expr (int($f1) + 1) / 960 * 960 % 192000",
+					"numinlets": 1,
+					"numoutlets": 1,
+					"outlettype": [
+						""
+					],
+					"patching_rect": [
+						2330.0,
+						430.0,
+						320.0,
 						22.0
 					]
 				}
@@ -2258,42 +2618,6 @@
 			{
 				"patchline": {
 					"source": [
-						"obj-plugin",
-						0
-					],
-					"destination": [
-						"obj-catch",
-						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"source": [
-						"obj-plugin",
-						1
-					],
-					"destination": [
-						"obj-catch",
-						1
-					]
-				}
-			},
-			{
-				"patchline": {
-					"source": [
-						"obj-catch",
-						0
-					],
-					"destination": [
-						"obj-net",
-						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"source": [
 						"obj-hello",
 						0
 					],
@@ -4190,18 +4514,6 @@
 			{
 				"patchline": {
 					"source": [
-						"obj-frame-gate",
-						0
-					],
-					"destination": [
-						"obj-catch",
-						0
-					]
-				}
-			},
-			{
-				"patchline": {
-					"source": [
 						"obj-id-offset",
 						0
 					],
@@ -4280,6 +4592,366 @@
 					"destination": [
 						"obj-pull-gate",
 						1
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-count",
+						0
+					],
+					"source": [
+						"obj-ring-one",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-place",
+						0
+					],
+					"source": [
+						"obj-ring-count",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-left",
+						0
+					],
+					"source": [
+						"obj-plugin",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-right",
+						0
+					],
+					"source": [
+						"obj-plugin",
+						1
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-left",
+						1
+					],
+					"source": [
+						"obj-ring-place",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-right",
+						1
+					],
+					"source": [
+						"obj-ring-place",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-late",
+						0
+					],
+					"source": [
+						"obj-ring-place",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-read",
+						0
+					],
+					"source": [
+						"obj-ring-late",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-read",
+						0
+					],
+					"source": [
+						"obj-frame-gate",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-many",
+						0
+					],
+					"source": [
+						"obj-ring-read",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-some",
+						0
+					],
+					"source": [
+						"obj-ring-many",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-pair",
+						0
+					],
+					"source": [
+						"obj-ring-some",
+						1
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-steps",
+						0
+					],
+					"source": [
+						"obj-ring-pair",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-last",
+						0
+					],
+					"source": [
+						"obj-ring-steps",
+						3
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-set-last",
+						0
+					],
+					"source": [
+						"obj-ring-last",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-out",
+						0
+					],
+					"source": [
+						"obj-ring-set-last",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-set-first",
+						0
+					],
+					"source": [
+						"obj-ring-steps",
+						2
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-out",
+						0
+					],
+					"source": [
+						"obj-ring-set-first",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-next",
+						0
+					],
+					"source": [
+						"obj-ring-steps",
+						1
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-many",
+						1
+					],
+					"source": [
+						"obj-ring-next",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-pair",
+						1
+					],
+					"source": [
+						"obj-ring-next",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-go",
+						0
+					],
+					"source": [
+						"obj-ring-steps",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-out",
+						0
+					],
+					"source": [
+						"obj-ring-go",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-net",
+						0
+					],
+					"source": [
+						"obj-ring-out",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-start",
+						0
+					],
+					"source": [
+						"obj-run",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-begin",
+						0
+					],
+					"source": [
+						"obj-ring-late",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-begin",
+						0
+					],
+					"source": [
+						"obj-ring-start",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-now",
+						0
+					],
+					"source": [
+						"obj-ring-begin",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-many",
+						1
+					],
+					"source": [
+						"obj-ring-now",
+						0
+					]
+				}
+			},
+			{
+				"patchline": {
+					"destination": [
+						"obj-ring-pair",
+						1
+					],
+					"source": [
+						"obj-ring-now",
+						0
 					]
 				}
 			}

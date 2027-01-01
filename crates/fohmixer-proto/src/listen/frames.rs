@@ -1,5 +1,5 @@
 //! 20 ms frames from a device's matrices (#210): the samples of whatever
-//! sizes `jit.catch~` hands out, cut into [`FRAME`] stereo frames at
+//! sizes it sends, cut into [`FRAME`] stereo frames at
 //! [`super::SAMPLE_RATE`] for the Opus encoder. A mono device is doubled to
 //! both channels; a value that is no finite number (a NaN, an infinity)
 //! becomes silence and is counted; a device at 96 kHz is decimated 2:1

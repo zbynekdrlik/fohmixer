@@ -43,23 +43,26 @@ message arrives through `udpreceive @defer 1`, in Max's main thread.
   PC, `../FohMixer-LUFS/README.md`), read at load, on a change and on every
   40th poll (10 s), at a count drawn at load.
 - **The frame poll** (`/fohmixer/listen/frame`, every 20 ms from the hub to
-  the device selected): through the frame gate it bangs
-  `jit.catch~ 2 @mode 1 @framesize 960`, which hands out every whole 20 ms
-  frame caught since the bang before (2 planes of float32, 960 × k cells),
-  and `jit.net.send` writes the matrix to the hub's TCP `127.0.0.1:39111`.
-  A late or bunched poll only puts more frames in one matrix (the hub takes
-  up to 50). `jit.catch~` keeps copying the signal into its own buffer all
-  the while; nothing else is banged out of it.
+  the device selected): through the frame gate it reads the device's memory
+  (the `obj-ring…` boxes, #360): the sound is written all the while into a
+  `buffer~` of 192 000 samples (2 s at 96 kHz) at a place a signal counts,
+  and `jit.buffer~` hands out every whole frame of 960 samples written since
+  the poll before (2 planes of float32, 960 × k cells), which
+  `jit.net.send` writes to the hub's TCP `127.0.0.1:39111`. A late or
+  bunched poll only puts more frames in one matrix (at most 50, what the hub
+  takes; the rest goes with the next poll). Live's main thread stands 110 to
+  160 ms at each play start and jump: `jit.catch~`, which did this before,
+  holds 100 ms and then dropped them all, and its `bufsize` changes nothing.
 
 *History:* until #264 (1.60.4) the device asked the hub's HTTP route
 `GET /api/listen/select?device=<id>` with a `qmetro 250` → `maxurl`,
 stopped 1 s after its last `on` (`delay 1000` → `deferlow`), announced each
 second (`metro 1000` → `deferlow`), read its parents again on a `qmetro
-10000`, and a `qmetro 10` banged the catch while selected.
+10000`, and a `qmetro 10` banged a `jit.catch~` while selected.
 
 The wire, the hub's side and the PC probe: `.claude/rules/listen.md` and the
 design comments on #210 and #264. `scripts/check_listen_device.py` (CI, with
-`scripts/listen_pull_check.py`) holds the patch to it and fails on any clock.
+`scripts/listen_pull_check.py` and `scripts/listen_ring_check.py`) holds the patch to it and fails on any clock.
 Built like the other devices (never committed as `.amxd`):
 
     python3 live-device/FohMixer-LUFS/build_amxd.py --patch "live-device/FohMixer-Listen/FohMixer Listen.maxpat"

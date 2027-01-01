@@ -11,10 +11,10 @@
 //!   listened to); the device turns on or off and answers with its
 //!   announce (`udp.rs`), which keeps it heard;
 //! - every [`FRAME_POLL_MS`] each device selected ([`Listen::frame_ports`]:
-//!   the pages' and the recording's, #320) gets [`frame_datagram`], which bangs its `jit.catch~ @mode 1`: every
-//!   whole frame caught since the bang before goes out in one matrix, so a
-//!   late or bunched poll changes how many frames a matrix holds, never a
-//!   sample;
+//!   of every slot, #320, #360) gets [`frame_datagram`], which reads its
+//!   memory of 2 s: every whole frame written since the one before goes out
+//!   (at most 0.5 s in one matrix, the rest with the next poll), so a late
+//!   or bunched poll changes how many frames a matrix holds, never a sample;
 //! - at its start the hub sends every port of `sweep` (the devices' whole
 //!   range, the LUFS listener's, [`crate::config::ListenCfg::sweep`]) one
 //!   poll saying off ([`sweep`]): a device running from before the hub's

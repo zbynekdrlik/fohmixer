@@ -12,7 +12,8 @@ and Device On turning 1. Its own:
 
 - one `route` for both of the hub's datagrams: the poll (its `on` int)
   into the gate, the frame poll into the frame gate (`FRAME_GATE`, which
-  the select opens), whose bang alone drives `jit.catch~`, and the hub's
+  the select opens), whose bang alone reads the memory
+  (`listen_ring_check`), and the hub's
   move (#264) into `t b b`, the port draw then the gate, as the LUFS
   device's;
 - the pull is `t b b b i`: the int first into the select's `sel 1` (a bang,
@@ -72,6 +73,6 @@ def listen_shape(poll: Poll, poll_address: str, frame_address: str, move_address
             [2, ID_COUNT, 0],
             [3, SELECT, 0],
         ],
-        FRAME_GATE: [[0, "obj-catch", 0]],
+        FRAME_GATE: [[0, "obj-ring-read", 0]],
     }
     return Shape(boxes, wiring, outputs, "none (it reads no level)")

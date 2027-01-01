@@ -28,7 +28,7 @@ announce; on, it connects to the hub's TCP port and sends its hello as a
 Jitter message chunk; each of the hub's frame polls
 (``/fohmixer/listen/frame``) while on sends the whole 960-sample frames it
 owes as one float32 matrix of 2 planes and 960 x k cells, big-endian, as
-``jit.catch~ @mode 1`` and ``jit.net.send`` would. The hub's move
+the patch's memory (#360) and ``jit.net.send`` would. The hub's move
 (``/fohmixer/listen/move``, #264: its port is shared) binds another port
 and announces itself there, off (the patch bangs its load's path, whose
 int is 0). Another kind's poll is dropped (the patch's ``route``). The hub's latency answers are read and
@@ -43,6 +43,12 @@ records only a change).
 ``listenpause`` interrupts a stream (#320): for that long the device answers
 no frame poll and the sound of that time is lost, as when Live's audio or
 Max's main thread stands.
+
+``listenstall`` only holds it up (#360): Live's main thread stands at a play
+start, and the sound waits in the device's memory of 2 s (`HELD` frames): it
+comes with the next polls, `MAX_FRAMES` at most in each. What is older than
+the memory is lost, a whole memory of it at a time (the patch counts its
+place in a ring).
 """
 
 import itertools
@@ -81,9 +87,11 @@ RIGHT = 0.25
 # SimLive's main-thread tick (ms): how often the devices' sockets are read.
 TICK_MS = 5.0
 # At most 50 frames in one matrix (a stall never floods): the hub takes a
-# matrix of at most 50 frames (jitnet::MAX_DATA: 0.5 s at 96 kHz), as
-# jit.catch~ caught them.
+# matrix of at most 50 frames (jitnet::MAX_DATA: 0.5 s at 96 kHz), and the
+# patch sends the rest with the next poll.
 MAX_FRAMES = 50
+# The frames the device's memory holds (#360): 2 s at 96 kHz.
+HELD = 200
 # The rates a device may be added at (#210: the master Live runs at 96 kHz;
 # any other is for the hub's refusal).
 MIN_RATE = 8000
@@ -232,15 +240,23 @@ class ListenDevice:
         return self.rack is None or self.rack.parameters[0].value >= 0.5
 
     def owed(self, now):
-        """The whole frames it owes at ``now`` since its stream started."""
+        """The whole frames it sends at ``now``: what its memory holds since
+        the last ones. Each full memory that passed since is lost."""
         due = int((now - self.started) * self.rate + 1e-6) // FRAME
-        return max(0, min(due - self.sent // FRAME, MAX_FRAMES))
+        behind = max(0, due - self.sent // FRAME)
+        lost, held = divmod(behind, HELD)
+        self.started += lost * HELD * FRAME / self.rate
+        return min(held, MAX_FRAMES)
 
     def pause(self, now, seconds):
         """Its stream stands for ``seconds``, the sound of them lost."""
         self.paused_until = now + seconds
         if self.started is not None:
             self.started += seconds
+
+    def stall(self, now, seconds):
+        """Its stream stands for ``seconds``, the sound waits (#360)."""
+        self.paused_until = now + seconds
 
     def paused(self, now):
         return self.paused_until is not None and now < self.paused_until
@@ -343,6 +359,9 @@ class ListenDevices:
     def pause(self, device, seconds):
         device.pause(self._clock(), seconds)
 
+    def stall(self, device, seconds):
+        device.stall(self._clock(), seconds)
+
     def reload(self):
         """Every device Live runs announces itself once, as at its load
         (the ``listenload`` line: a test's hub starts after its host, and
@@ -398,8 +417,7 @@ class ListenDevices:
 
     def _set_on(self, device, on, now):
         """On: it connects and sends its hello, and its frames count from
-        now (``jit.catch~`` catches all the while; the first frame poll
-        takes what it caught since)."""
+        now (the patch's ``obj-run`` puts its reading place there)."""
         if on and not device.on:
             device.on = True
             device.started = now
@@ -493,9 +511,13 @@ def device_line(line):
     return words[1], int(words[2]), words[3] == "add", rack, rate, on
 
 
+# The lines that make a stream stand: its sound lost (#320) or kept (#360).
+STANDS = ("listenpause", "listenstall")
+
+
 def tone_line(line):
-    """A ``tone``, ``listenpause``, ``streamed`` or ``listenrack`` line's
-    ``(verb, where, index, hz or ms)``, or None."""
+    """A ``tone``, ``listenpause``, ``listenstall``, ``streamed`` or
+    ``listenrack`` line's ``(verb, where, index, hz or ms)``, or None."""
     words = line.split()
     if len(words) < 3 or words[1] not in ("track", "return", "master"):
         return None
@@ -510,8 +532,8 @@ def tone_line(line):
             return None
         if 0 <= hz < RATE / 2:
             return "tone", words[1], int(words[2]), hz
-    if words[0] == "listenpause" and len(words) == 4 and words[3].isdigit():
-        return "listenpause", words[1], int(words[2]), int(words[3])
+    if words[0] in STANDS and len(words) == 4 and words[3].isdigit():
+        return words[0], words[1], int(words[2]), int(words[3])
     return None
 
 
@@ -533,8 +555,9 @@ def tone_control(listens, song, parsed):
     """A ``tone`` line (the newest device's tone; answers it), a
     ``streamed`` line (the samples per channel it streamed since it was
     added), a ``listenrack`` line (its rack's ``Device On``, 0 or 1, #238) or
-    a ``listenpause`` line (its stream stands for that many ms, #320; answers
-    them), -1 for no such track, device or rack."""
+    a ``listenpause`` or ``listenstall`` line (its stream stands for that many
+    ms, its sound lost, #320, or kept, #360; answers them), -1 for no such
+    track, device or rack."""
     verb, where, index, hz = parsed
     track = track_of(song, where, index)
     placed = listens.on(track) if track is not None else []
@@ -545,8 +568,9 @@ def tone_control(listens, song, parsed):
     if verb == "listenrack":
         rack = placed[-1].rack
         return -1 if rack is None else int(rack.parameters[0].value >= 0.5)
-    if verb == "listenpause":
-        listens.pause(placed[-1], hz / 1000.0)
+    if verb in STANDS:
+        stand = listens.pause if verb == "listenpause" else listens.stall
+        stand(placed[-1], hz / 1000.0)
         return hz
     placed[-1].tone = hz
     return int(hz)

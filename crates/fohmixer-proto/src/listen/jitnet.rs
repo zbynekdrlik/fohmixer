@@ -20,8 +20,9 @@
 //! Which order Max really writes is probe P3 on #210 (`.claude/rules/listen.md`).
 //!
 //! The hub takes float32 matrices of 1 or 2 planes (the channels) in 1 or 2
-//! dimensions (`jit.catch~ @mode 1` gives `framesize` × k cells; a 0
-//! dimension with no data is an empty matrix), at most
+//! dimensions (the device's `jit.buffer~` gives one of 960 × k cells, its
+//! `jit.catch~` before #360 gave 960 × k in two; a 0 dimension with no
+//! data is an empty matrix), at most
 //! [`MAX_DATA`] bytes; anything else is a [`JitError`] and the connection
 //! ends (its framing can no longer be trusted).
 //!
@@ -31,12 +32,12 @@
 pub const CHUNK_HEADER: usize = 8;
 /// The matrix header (its own `id` and `size` included).
 pub const MATRIX_HEADER: usize = 288;
-/// The most matrix data one chunk may carry: 50 of `jit.catch~`'s
+/// The most matrix data one chunk may carry: 50 of the device's
 /// 960-sample frames of 2 float32 channels (50 × 960 × 2 × 4 = 384 000
 /// bytes, 0.5 s of sound at 96 kHz, the master Live's rate: #210's PC
-/// probe; 1 s at 48 kHz). Its `qmetro 10` takes one frame or two at a
-/// time; 50 covers Live's low-priority queue held up for half a second at
-/// 96 kHz. A matrix is at most 25 Opus frames of encoding on the hub's
+/// probe; 1 s at 48 kHz). After Live's main thread stood longer than that
+/// the device sends the rest with the next poll (#360; the check of its
+/// patch reads this number). A matrix is at most 25 Opus frames of encoding on the hub's
 /// async path at 96 kHz and 50 at 48 kHz (1 s of sound, about 10 to 20 ms
 /// of libopus at 128 kbit/s: a queue held up that long is no live sound
 /// anyway).
@@ -285,7 +286,7 @@ fn layout(h: &[u8]) -> Result<(Layout, f64), JitError> {
         return Err(JitError::DataSize);
     }
     if cols == 0 || rows == 0 {
-        // No cell: an empty matrix (`jit.catch~` with less than a frame
+        // No cell: an empty matrix (`jit.catch~`, before #360, with less than a frame
         // caught), consumed and answered; data behind it is inconsistent.
         if datasize != 0 {
             return Err(JitError::Strides);
