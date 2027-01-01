@@ -223,6 +223,25 @@ fn a_linked_mute_subscribes_each_partners_mute_on_the_page_and_in_the_detail() {
 }
 
 #[test]
+fn a_microphone_with_dfbs_module_subscribes_its_amount() {
+    // #364: on the page and in the detail, the same one.
+    let mut mic = marker(3, "Vox 1");
+    mic.dfb = true;
+    let amount =
+        "band|live_set tracks 3 devices[name=dfb] parameters[name=Amount]|value|false".to_string();
+    let subs = strip_subs(&mic, MeterSource::Level);
+    assert_eq!(subs.dfb.as_ref().map(SubSpec::key), Some(amount.clone()));
+    assert_eq!(keys(&subs.shown()).last(), Some(&amount));
+    assert_eq!(keys(&subs.all()).last(), Some(&amount));
+    let detail = detail_subs(&mic, MeterSource::Level);
+    assert_eq!(keys(&detail.all()).last(), Some(&amount));
+    assert_eq!(
+        strip_subs(&marker(3, "Vox 1"), MeterSource::Level).dfb,
+        None
+    );
+}
+
+#[test]
 fn a_channel_detail_subscribes_every_part_its_pan_with_lives_display() {
     let t = "live_set tracks[name=Hand2 #]";
     let subs = detail_subs(&strip("Hand2 #"), MeterSource::Level);
