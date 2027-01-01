@@ -17,6 +17,7 @@ use crate::live::client::{LiveEvent, Script, scripted};
 use crate::rules::HubState;
 use crate::rules::happening::PAUSE_MS;
 use crate::rules::lufs::{Act, Answer, Fader, LufsStrip};
+use crate::rules::silent_start::AGAIN_MS;
 
 /// When the hall was judged first.
 const FROM: u64 = 1_000;
@@ -185,6 +186,17 @@ impl Rig {
         Vec::new()
     }
 
+    /// Whether Live is asked for a start; its other calls are passed over.
+    async fn asked(&mut self) -> bool {
+        loop {
+            match self.commands().await.first() {
+                Some(command) if command["name"] == "silent_start" => return true,
+                Some(_) => {}
+                None => return false,
+            }
+        }
+    }
+
     /// What the log says of it since the last look.
     fn steps(&self) -> Vec<(String, Value)> {
         records(&self.records)
@@ -276,6 +288,18 @@ async fn a_refused_one_says_why() {
         rig.steps(),
         [step("owed", Value::Null), step("refused", json!(why))]
     );
+    // It costs no longer pause each time; no answer at all does.
+    let mut now = QUIET;
+    for (pauses, spoke) in [(1, true), (1, true), (1, false), (1, false), (2, false)] {
+        now += pauses * AGAIN_MS;
+        rig.router.silent_start_tick(now - 1);
+        assert!(!rig.asked().await, "{pauses} {spoke}");
+        rig.router.silent_start_tick(now);
+        assert!(rig.asked().await, "{pauses} {spoke}");
+        let refusal = vec![json!({"ok": false, "error": why})];
+        let answer = spoke.then_some(refusal).ok_or(LiveError::Offline);
+        rig.router.silent_start_answer("band", answer);
+    }
     assert_eq!(
         answer_of(Err(LiveError::Offline)),
         Err(json!("instance offline"))
