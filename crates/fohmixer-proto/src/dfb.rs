@@ -20,6 +20,10 @@ pub const AMOUNT: &str = "Amount";
 pub const MICROPHONE: &str = "Microphone";
 /// Nothing of its channel is heard: it may sleep.
 pub const MUTED: &str = "Muted";
+/// How many modules may be on in one Live: each costs 5 to 9 % of it while a
+/// voice goes through it. Two had peaks of 78 % of Live, three of 84 %, and
+/// four of 106 %, a gap in the sound (the hall's computer, 1.1.2027, #372).
+pub const AT_ONCE: usize = 3;
 /// A file older than this is of a module that does not run.
 pub const STALE_MS: i64 = 3000;
 /// The most it is told to take away, in tenths of a dB.
@@ -52,6 +56,9 @@ pub struct DfbItem {
     pub target: String,
     #[serde(flatten)]
     pub does: DfbDoes,
+    /// It is off and has to stay so: [`AT_ONCE`] others are on in its Live.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
 }
 
 /// A track with a module.

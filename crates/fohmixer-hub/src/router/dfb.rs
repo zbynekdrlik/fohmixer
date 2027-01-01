@@ -22,6 +22,9 @@
 //!   every change. A module nobody read yet is not told.
 //! - `off` in the file of a module whose `Amount` is on is its own Bypass,
 //!   once it lasts ([`OFF_READS`]): nothing holds the ringing then.
+//! - [`AT_ONCE`] modules may be on in one Live: a page's write that would
+//!   switch on one more is refused, and the pages are told which module that
+//!   is. What is switched on in Live itself stays on.
 //! - Every switch and every change of what a module does (not of how much
 //!   it takes away) is one `dfb` record.
 
@@ -31,8 +34,9 @@ use std::time::Duration;
 
 use fohmixer_proto::client::{ServerMsg, ValueItem, hub_key};
 use fohmixer_proto::dfb::{
-    AMOUNT, DfbDoes, DfbItem, DfbTrack, MICROPHONE, MUTED, file_name, param_path, read,
+    AMOUNT, AT_ONCE, DfbDoes, DfbItem, DfbTrack, MICROPHONE, MUTED, file_name, param_path, read,
 };
+use fohmixer_proto::path::canonical_target;
 use serde_json::{Value, json};
 
 use super::lufs::mute_of;
@@ -274,12 +278,19 @@ impl DfbIo {
         modules.filter(move |m| m.track.instance == instance)
     }
 
+    /// Whether `module` is off and has to stay so.
+    fn is_full(&self, module: &Module) -> bool {
+        let on = |m: &&Module| m.on == Some(true) && m.track.instance == module.track.instance;
+        module.on != Some(true) && self.modules.iter().filter(on).count() >= AT_ONCE
+    }
+
     fn items(&self) -> Vec<DfbItem> {
         let item = |m: &Module| {
             Some(DfbItem {
                 instance: m.track.instance.clone(),
                 target: m.track.target.clone(),
                 does: m.does?,
+                full: self.is_full(m),
             })
         };
         self.modules.iter().filter_map(item).collect()
@@ -427,6 +438,7 @@ impl Router {
                 if let Some(kind) = begins {
                     self.dfb_write(track, kind);
                 }
+                self.dfb_tell();
             }
             Err(error) => {
                 if let Some(module) = self.dfb.module(&track) {
@@ -443,6 +455,23 @@ impl Router {
                 }
             }
         }
+    }
+
+    /// Why a page's write goes no further: it would switch on one module
+    /// more than may be on in its Live.
+    pub(super) fn dfb_refuses(
+        &self,
+        instance: &str,
+        target: &str,
+        value: &Value,
+    ) -> Option<String> {
+        let track = target.strip_suffix(&param_path(AMOUNT))?.trim_end();
+        value.as_f64().filter(|amount| is_on(*amount))?;
+        let track = canonical_target(track);
+        let of = |m: &&Module| m.track.instance == instance && m.track.target == track;
+        let module = self.dfb.modules.iter().find(of)?;
+        let why = || format!("{AT_ONCE} modules are on already: switch another one off first");
+        self.dfb.is_full(module).then(why)
     }
 
     fn dfb_later(&self, msg: DfbMsg) {
@@ -541,6 +570,7 @@ impl Router {
                     instance: track.instance,
                     target: track.target,
                     does,
+                    full: false,
                 });
                 fields["what"] = json!("does");
                 tracing::info!(record = %fields, "dfb: what a module does");

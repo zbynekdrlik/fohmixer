@@ -494,21 +494,26 @@ fn the_modules_are_the_hubs_last_list_and_a_close_forgets_them() {
         instance: instance.into(),
         target: target.into(),
         does,
+        full: false,
+    };
+    let does = |dfb: &HubDfb, instance: &str, target: &str| {
+        let module = dfb.module(instance, target);
+        module.map(|i| i.does)
     };
     let mut dfb = HubDfb::default();
-    assert_eq!(dfb.module("master", "a"), None);
+    assert_eq!(does(&dfb, "master", "a"), None);
     dfb.put(vec![
         item("master", "a", DfbDoes::Waits),
         item("band", "a", DfbDoes::Off),
         item("master", "b", DfbDoes::Knows { tenths: 42 }),
     ]);
-    assert_eq!(dfb.module("master", "a"), Some(DfbDoes::Waits));
-    assert_eq!(dfb.module("band", "a"), Some(DfbDoes::Off));
+    assert_eq!(does(&dfb, "master", "a"), Some(DfbDoes::Waits));
+    assert_eq!(does(&dfb, "band", "a"), Some(DfbDoes::Off));
     let b = Some(DfbDoes::Knows { tenths: 42 });
-    assert_eq!(dfb.module("master", "b"), b);
-    assert_eq!(dfb.module("band", "b"), None);
+    assert_eq!(does(&dfb, "master", "b"), b);
+    assert_eq!(does(&dfb, "band", "b"), None);
     dfb.put(vec![item("band", "b", DfbDoes::Fails)]);
-    assert_eq!(dfb.module("master", "a"), None, "the list, not a change");
+    assert_eq!(does(&dfb, "master", "a"), None, "the list, not a change");
     dfb.closed();
     assert_eq!(dfb, HubDfb::default());
 }

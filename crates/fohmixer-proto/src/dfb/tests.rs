@@ -70,6 +70,7 @@ fn a_page_is_told_the_state_beside_the_track() {
         instance: "master".into(),
         target: "live_set tracks 3".into(),
         does,
+        full: false,
     };
     for (does, told) in [
         (
@@ -89,6 +90,14 @@ fn a_page_is_told_the_state_beside_the_track() {
             item(does)
         );
     }
+    let full = DfbItem {
+        full: true,
+        ..item(DfbDoes::Off)
+    };
+    assert_eq!(
+        serde_json::to_value(full).unwrap(),
+        json!({"instance": "master", "target": "live_set tracks 3", "state": "off", "full": true})
+    );
 }
 
 #[test]

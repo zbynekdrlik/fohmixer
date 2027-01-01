@@ -6,7 +6,7 @@ use std::sync::mpsc::Receiver;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::super::RouterIo;
-use super::super::tests::{attach, records};
+use super::super::tests::{attach, records, set_msg};
 use super::*;
 use crate::live::client::{Asked, LiveEvent, Script, scripted};
 use crate::rules::HubState;
@@ -198,6 +198,13 @@ impl Rig {
         };
         asked.answer(vec![parameters("first"), parameters("second")]);
         self.asked().await
+    }
+
+    /// The same, and both switched.
+    async fn gates_switched(&mut self, target: &str) {
+        let asked = self.gates_found(target).await;
+        asked.answer(vec![ok(Value::Null), ok(Value::Null)]);
+        self.turn().await;
     }
 
     fn file(&self, name: &str, state: &str, takes: f64) {
@@ -648,4 +655,100 @@ async fn one_read_runs_at_a_time_and_none_without_a_module() {
     rig.router.dfb_layout(Vec::new());
     rig.router.dfb_tick(9000);
     assert!(!rig.router.dfb.reading);
+}
+
+/// What came of a page's `seq`-th write: why it was refused, or that Live was
+/// asked.
+async fn page_sets(
+    rig: &mut Rig,
+    page: &Outbox,
+    seq: u64,
+    (target, value): (&str, f64),
+) -> Result<(), String> {
+    let mut msg = set_msg(1, "master", seq, value);
+    if let RouterMsg::Set { target: t, .. } = &mut msg {
+        *t = param(target, AMOUNT);
+    }
+    rig.router.handle(msg);
+    let acks = page.take().unwrap_or_default().into_iter();
+    let why = acks
+        .filter_map(|msg| match msg {
+            ServerMsg::Ack { items } => items.into_iter().find_map(|ack| ack.error),
+            _ => None,
+        })
+        .next();
+    if let Some(why) = why {
+        assert!(rig.call().await.is_none(), "nothing reaches Live");
+        return Err(why);
+    }
+    let asked = rig.asked().await;
+    assert_eq!(writes(&asked), vec![(json!(param(target, AMOUNT)), value)]);
+    asked.answer(vec![ok(Value::Null)]);
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(20), rig.own.recv());
+        let msg = next.await.expect("an answer in time").expect("one");
+        let applied = matches!(msg, RouterMsg::Applied { .. });
+        rig.router.handle(msg);
+        if applied {
+            break;
+        }
+    }
+    page.take();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fourth_module_is_not_switched_on_in_one_live() {
+    let mut rig = rig();
+    let all: Vec<String> = (0..4).map(|n| format!("live_set tracks {n}")).collect();
+    let mut tracks: Vec<DfbTrack> = all.iter().map(|target| track(target)).collect();
+    tracks.push(DfbTrack {
+        instance: "band".into(),
+        target: HAND.into(),
+    });
+    rig.router.dfb_layout(tracks);
+    let page = attach(&mut rig.router, 1);
+    for (n, target) in all.iter().enumerate() {
+        rig.microphone(target, n as u8);
+        rig.file(&file_name(n as u32), "waits", 0.0);
+        rig.amount(target, f64::from(u8::from(n < 2)));
+    }
+    rig.read(1000).await;
+    let full = |rig: &Rig| -> Vec<bool> { rig.router.dfb.told.iter().map(|i| i.full).collect() };
+    assert_eq!(full(&rig), [false; 4], "two are on");
+    page.take();
+    assert_eq!(page_sets(&mut rig, &page, 1, (&all[2], 1.0)).await, Ok(()));
+    // Three are on: the fourth's page is told at once, not at the next read.
+    rig.amount(&all[2], 1.0);
+    rig.gates_switched(&all[2]).await;
+    assert_eq!(full(&rig), [false, false, false, true]);
+    assert!(page_told(&page).pop().unwrap()[3].full);
+    let why = page_sets(&mut rig, &page, 2, (&all[3], 1.0))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        why,
+        "3 modules are on already: switch another one off first"
+    );
+    // What is on is still moved, the fourth can be told off, and another
+    // Live has its own three.
+    assert_eq!(page_sets(&mut rig, &page, 3, (&all[2], 0.5)).await, Ok(()));
+    assert_eq!(page_sets(&mut rig, &page, 4, (&all[3], 0.0)).await, Ok(()));
+    let amount = param(HAND, AMOUNT);
+    assert_eq!(rig.router.dfb_refuses("band", &amount, &json!(1.0)), None);
+    // A fader of that track is no switch of its module.
+    let fader = format!("{} mixer_device volume", all[3]);
+    assert_eq!(rig.router.dfb_refuses("master", &fader, &json!(1.0)), None);
+    // By another name of the same place too.
+    let odd = format!("live_set  tracks 3 {}", param_path(AMOUNT));
+    assert!(
+        rig.router
+            .dfb_refuses("master", &odd, &json!(1.0))
+            .is_some()
+    );
+    // One goes off: the fourth may come.
+    rig.amount(&all[0], 0.0);
+    assert_eq!(full(&rig), [false; 4]);
+    rig.gates_switched(&all[0]).await;
+    assert_eq!(page_sets(&mut rig, &page, 5, (&all[3], 1.0)).await, Ok(()));
 }

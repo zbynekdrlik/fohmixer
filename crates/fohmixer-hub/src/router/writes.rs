@@ -173,15 +173,17 @@ impl Router {
     /// Why a page's write goes no further (#329): its track number may be a
     /// neighbour's. With a layout an offline instance's goes no further
     /// either: the live client may be connected again already, a moment
-    /// before the router hears of it.
+    /// before the router hears of it. Nor does one that switches on one of
+    /// dfb's modules too many (#372).
     fn refused(&self, set: &SetMsg) -> Option<String> {
         let away = self.states.get(&set.instance).is_some_and(|s| !s.online);
         if away && self.layout_store.is_some() {
             return Some(LiveError::Offline.to_string());
         }
-        self.places
-            .refuses(set.client, &set.instance)
-            .then(|| held_message(&set.instance))
+        if self.places.refuses(set.client, &set.instance) {
+            return Some(held_message(&set.instance));
+        }
+        self.dfb_refuses(&set.instance, &set.target, &set.value)
     }
 
     /// A page's write that goes no further: recorded and acked failed,

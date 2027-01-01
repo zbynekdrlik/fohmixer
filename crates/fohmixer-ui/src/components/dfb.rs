@@ -9,10 +9,9 @@ use serde_json::json;
 
 use super::hold_key::{Flash, HoldKey};
 use super::key_of;
-use crate::behave::dfb::{DfbLook, amount, is_on, look};
+use crate::behave::dfb::{DfbLook, amount, is_on, look, wanted};
 use crate::behave::hold::HOLD_MS;
 use crate::behave::lufs::track_key;
-use crate::behave::rail::hold_value;
 use crate::binding::{SubSpec, strip_subs};
 use crate::store::{LiveStore, Slot};
 
@@ -33,13 +32,16 @@ impl Module {
         let slot = store.slot(&spec);
         let track = StoredValue::new(track_key(&strip.binding));
         let look = Memo::new(move |_| {
-            let does = track
+            let item = track
                 .try_with_value(|track| {
                     let (instance, target) = track.as_ref()?;
-                    store.dfb.try_with(|d| d.module(instance, target))?
+                    store
+                        .dfb
+                        .try_with(|d| d.module(instance, target).cloned())?
                 })
                 .flatten();
-            slot.try_with(|s| look(s, does)).unwrap_or(DfbLook::Unknown)
+            slot.try_with(|s| look(s, item.as_ref()))
+                .unwrap_or(DfbLook::Unknown)
         });
         Some(Self {
             store,
@@ -69,6 +71,12 @@ impl Module {
         untrack(move || self.on())
     }
 
+    /// What a hold would switch it to now.
+    fn wanted(self) -> Option<bool> {
+        let look = self.look.try_get().unwrap_or(DfbLook::Unknown);
+        wanted(self.on(), look)
+    }
+
     /// Switches it; `flash` hears a refusal.
     pub fn switch(self, on: bool, flash: Flash) {
         let _ = self.spec.try_with_value(|s| {
@@ -87,8 +95,8 @@ impl Module {
 /// The key above SEL: `DFB` and under it what the module does.
 #[component]
 pub fn DfbKey(module: Module) -> impl IntoView {
-    let can = Signal::derive(move || module.on().is_some());
-    let wanted = move || hold_value(module.on_now(), true);
+    let can = Signal::derive(move || module.wanted().is_some());
+    let wanted = move || untrack(move || module.wanted());
     let already = move |on: &bool| module.on_now() == Some(*on);
     let act = move |on: bool, flash: Flash| module.switch(on, flash);
     let shown = move || module.look.try_get().unwrap_or(DfbLook::Unknown);
