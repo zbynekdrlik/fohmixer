@@ -236,7 +236,7 @@ class Placing(unittest.TestCase):
         files = [s.clip.file_path for s in self.helper.clip_slots if s.has_clip]
         asked = {"replace": True, "loudness": loudness, "empty_silent": True}
         self.assertEqual(self.run_it(write=False, **asked), place_takes.DONE, self.said())
-        self.assertIn("NOBODY SANG: slot 2 '001 One @100.0'", self.said())
+        self.assertIn("NOBODY SANG: 'Vox 1 REC take' slot 2 '001 One @100.0'", self.said())
         self.assertEqual(self.conn.writes(), [])
         self.assertEqual(self.run_it(**asked), place_takes.DONE, self.said())
         self.assertIn(
@@ -296,7 +296,9 @@ class Placing(unittest.TestCase):
         self.record(0, 100.0, 16.5)
         self.assertEqual(self.run_it(write=False), place_takes.DONE)
         self.assertEqual(self.conn.writes(), [])
-        self.assertIn("PLACE: slot 1 '001 One @100.0': 100.000 to 116.500", self.said())
+        self.assertIn(
+            "PLACE: 'Vox 1 REC take' slot 1 '001 One @100.0': 100.000 to 116.500", self.said()
+        )
         self.assertIn("Nothing was changed", self.said())
         self.record(1, 300.0, 4.5, sure=False)
         self.assertEqual(self.run_it(write=False), place_takes.LEFT)
@@ -512,6 +514,60 @@ class Placing(unittest.TestCase):
         self.assertEqual(self.run_it(), place_takes.ENDED)
         self.assertEqual(self.filled(), [0])
         self.assertIn("another clip", self.said())
+
+    def of(self, clip, *singers):
+        """The hub's log says that the take ``clip`` is of ``singers``."""
+        key = next(k for k in self.ends if self.clip_of(k) is clip)
+        self.ends[key] = self.ends[key]._replace(singers=singers)
+
+    def clip_of(self, key):
+        return next(t for t in self.song.tracks if t.name == key[0]).clip_slots[key[1]].clip
+
+    def test_singers_that_changed_microphones_get_their_own_takes(self):
+        first = self.record(0, 100.0, 16.5)
+        second = self.record(0, 100.0, 16.25, self.helper_2)
+        third = self.record(1, 200.0, 8.5)
+        self.of(first, "Vox 2")
+        self.of(second, "Vox 1")
+        files = [clip.file_path for clip in (first, second, third)]
+        self.assertEqual(self.run_it(), place_takes.DONE, self.said())
+        self.assertEqual(self.spans(), [(100.0, 116.25), (200.0, 208.5)])
+        self.assertEqual(self.spans(self.vocal_2), [(100.0, 116.5)])
+        self.assertEqual([c.file_path for c in self.vocal.arrangement_clips], files[1:])
+        self.assertEqual(self.filled() + self.filled(self.helper_2), [])
+
+    def test_of_a_singers_takes_on_two_helpers_the_later_one_stays(self):
+        # The second helper's file was made before the first's and waited:
+        # nobody had its microphone in the sound check.
+        check = self.record(0, 100.0, 16.5)
+        event = self.record(0, 100.0, 16.5, self.helper_2)
+        self.of(event, "Vox 1")
+        os.utime(event.file_path, (1.0, 1.0))
+        for key, ran in zip(list(self.ends), (TEN, TEN + 3_600_000), strict=True):
+            self.ends[key] = self.ends[key]._replace(ran=(ran, ran + 9_000))
+        files = [check.file_path, event.file_path]
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertIn("it overlaps the take in 'Vox 2 REC take' slot 1", self.said())
+        self.assertEqual(self.run_it(replace=True), place_takes.DONE, self.said())
+        self.assertEqual([c.file_path for c in self.vocal.arrangement_clips], files[1:])
+
+    def test_a_take_of_two_open_vocal_tracks_stays_unless_nobody_sang(self):
+        take = self.record(0, 100.0, 16.5)
+        self.of(take, "Vox 1", "Vox 2")
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertIn("'Vox 1' and 'Vox 2' had its microphone and were open", self.said())
+        self.assertEqual((self.spans(), self.filled()), ([], [0]))
+        loudness = self.loop((-50, -50))
+        self.of(self.helper.clip_slots[0].clip, "Vox 1", "Vox 2")
+        asked = {"loudness": loudness, "empty_silent": True}
+        self.assertEqual(self.run_it(**asked), place_takes.DONE, self.said())
+        self.assertEqual((self.spans(), self.filled()), ([], []))
+
+    def test_a_take_of_a_vocal_track_that_is_in_no_pair_stays(self):
+        self.of(self.record(0, 100.0, 16.5), "Vox 7")
+        self.assertEqual(self.run_it(), place_takes.LEFT)
+        self.assertIn("it has no vocal track 'Vox 7'", self.said())
+        self.assertEqual((self.spans(), self.filled()), ([], [0]))
 
     def test_a_missing_track_is_named_and_the_other_pairs_go_on(self):
         self.record(0, 100.0, 16.5)
@@ -943,7 +999,7 @@ class Command(unittest.TestCase):
                 {"track": "Vox 1 REC take", "slot": 2, "beats": 15.0}]},
         ]  # fmt: skip
         with open(os.path.join(self.logs, "events-2026-12-24.jsonl"), "w", encoding="utf-8") as f:
-            f.writelines(json.dumps({"ev": "takes", "ts": 1, **r}) + "\n" for r in records)
+            f.writelines(json.dumps({"ev": "takes", "ts": 30_000, **r}) + "\n" for r in records)
 
     def serve(self, clips):
         """Live with ``clips`` on the vocal track and the take in its slot."""
@@ -1014,7 +1070,7 @@ class Command(unittest.TestCase):
     def test_dry_then_write_then_nothing_left(self):
         code, out = self.main()
         self.assertEqual(code, place_takes.DONE, out)
-        self.assertIn("PLACE: slot 3 '001 One @100.5': 100.500 to 116.750", out)
+        self.assertIn("PLACE: 'Vox 1 REC take' slot 3 '001 One @100.5': 100.500 to 116.750", out)
         self.assertEqual(self.clips(), 120)
         self.assertEqual(self.locks.asked, [], "a dry run only reads")
         code, out = self.main("--write")

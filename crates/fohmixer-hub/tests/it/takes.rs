@@ -278,57 +278,6 @@ fn the_switch_the_record_button_and_a_wrong_input_hold_it_back_aloud() {
     });
 }
 
-/// Gives `track` the input channel that track `from` has.
-async fn takes_input(c: &mut Client, track: u32, from: u32) {
-    let value = json!({"path": format!("live_set tracks {from} input_routing_channel")});
-    let track = format!("live_set tracks {track}");
-    c.set("band", &track, "input_routing_channel", value).await;
-}
-
-/// Waits until `track`'s input channel is `name`.
-async fn hears(c: &mut Client, track: u32, name: &str) {
-    let until = tokio::time::Instant::now() + SECS_5;
-    let target = format!("live_set tracks {track} input_routing_channel");
-    while c.get("band", &target, "display_name").await != json!(name) {
-        assert!(tokio::time::Instant::now() < until, "{target} {name}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-#[test]
-fn a_helper_track_takes_the_microphone_its_vocal_track_has() {
-    let _serial = serial();
-    runtime().block_on(async {
-        let dir = tempfile::tempdir().unwrap();
-        let host = Host::start_site("band", &site(), 0, 0.0);
-        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
-        let mut c = hub.client().await;
-        c.instance_state("band", true, Some(false), SECS_5).await;
-        ready(&hub).await;
-
-        // Singer 1 takes singer 2's microphone while Live stands.
-        takes_input(&mut c, VOX_1, VOX_2).await;
-        hears(&mut c, TAKE_1, "4").await;
-        live(&mut c, "live_set", "start_playing").await;
-        let fired = step(&hub, "fire", 1).await;
-        assert_eq!(fired[0]["refused"], json!([]));
-        takes_until(&hub, |s| s.tracks.iter().all(|t| t.recording)).await;
-
-        // And another one in the song: the running take keeps its own.
-        takes_input(&mut c, VOX_1, SWITCH).await;
-        let told = step(&hub, "input", 2).await;
-        assert_eq!(told[1]["tracks"][0]["track"], "Vox 1 REC take");
-        assert_eq!(told[1]["tracks"][0]["waits"], true);
-        assert_eq!(told[1]["tracks"].as_array().map(Vec::len), Some(1));
-        hears(&mut c, TAKE_1, "4").await;
-        live(&mut c, "live_set", "stop_playing").await;
-        hears(&mut c, TAKE_1, "").await;
-        hears(&mut c, TAKE_2, "4").await;
-        ready(&hub).await;
-        hub.stop().await;
-    });
-}
-
 #[test]
 fn takes_that_somebody_ends_in_the_song_are_said_with_the_cause() {
     let _serial = serial();
@@ -463,8 +412,49 @@ fn a_small_jump_right_before_the_stop_leaves_the_takes_unsure() {
     });
 }
 
-/// The placing tool (`tools/place-takes`) reads the takes' names and the
-/// `takes` records of the event log: both as the hub writes them.
+/// Runs the placing tool (`tools/place-takes`) on the hub's data folder:
+/// its exit code and what it said.
+async fn place_takes(dir: &Path, host: &Host) -> (Option<i32>, String) {
+    let port = host.port;
+    let locks = crate::support::Locks::start();
+    let lock = &locks.url;
+    std::fs::write(
+        dir.join("fohmixer-hub.toml"),
+        format!(
+            r#"
+[[instances]]
+name = "band"
+port = {port}
+[takes]
+instance = "band"
+switch = "TAKES #"
+pairs = [
+    {{ vocal = "Vox 1", helper = "Vox 1 REC take" }},
+    {{ vocal = "Vox 2", helper = "Vox 2 REC take" }},
+]
+[lock]
+url = "{lock}"
+who = "band/mixer"
+sets = [{{ instance = "band", id = "band-live" }}]
+"#
+        ),
+    )
+    .unwrap();
+    let python = std::env::var("FOHMIXER_PYTHON").unwrap_or_else(|_| "python3".to_string());
+    let out = tokio::process::Command::new(python)
+        .arg(crate::support::repo().join("tools/place-takes/place_takes.py"))
+        .arg("--config")
+        .arg(dir.join("fohmixer-hub.toml"))
+        .arg("--write")
+        .output()
+        .await
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    (out.status.code(), said)
+}
+
+/// The placing tool reads the takes' names and the `takes` records of the
+/// event log: both as the hub writes them.
 #[test]
 fn the_placing_tool_puts_the_hubs_takes_into_the_arrangement() {
     let _serial = serial();
@@ -486,45 +476,11 @@ fn the_placing_tool_puts_the_hubs_takes_into_the_arrangement() {
         assert_eq!(ended[1]["jump"], Value::Null);
         nothing_waits(&mut c).await;
 
-        let port = host.port;
-        let locks = crate::support::Locks::start();
-        let lock = &locks.url;
-        std::fs::write(
-            dir.path().join("fohmixer-hub.toml"),
-            format!(
-                r#"
-[[instances]]
-name = "band"
-port = {port}
-[takes]
-instance = "band"
-switch = "TAKES #"
-pairs = [
-    {{ vocal = "Vox 1", helper = "Vox 1 REC take" }},
-    {{ vocal = "Vox 2", helper = "Vox 2 REC take" }},
-]
-[lock]
-url = "{lock}"
-who = "band/mixer"
-sets = [{{ instance = "band", id = "band-live" }}]
-"#
-            ),
-        )
-        .unwrap();
-        let python = std::env::var("FOHMIXER_PYTHON").unwrap_or_else(|_| "python3".to_string());
-        let out = tokio::process::Command::new(python)
-            .arg(crate::support::repo().join("tools/place-takes/place_takes.py"))
-            .arg("--config")
-            .arg(dir.path().join("fohmixer-hub.toml"))
-            .arg("--write")
-            .output()
-            .await
-            .unwrap();
-        let said = String::from_utf8_lossy(&out.stdout);
+        let (code, said) = place_takes(dir.path(), &host).await;
         // 1: the old clip in the first slot is no take and stays.
-        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert_eq!(code, Some(1), "{said}");
         assert!(said.contains("placed 4, already there 0, left 1"), "{said}");
-        for (track, first, second) in [(VOX_1, 0, 2), (VOX_1 + 1, 1, 3)] {
+        for (track, first, second) in [(VOX_1, 0, 2), (VOX_2, 1, 3)] {
             let mut spans = Vec::new();
             for clip in 0..2 {
                 let clip = format!("live_set tracks {track} arrangement_clips {clip}");
@@ -539,6 +495,77 @@ sets = [{{ instance = "band", id = "band-live" }}]
         }
         let old = c.get("band", &slot(TAKE_1, 0), "has_clip").await;
         assert_eq!(old, json!(true));
+        hub.stop().await;
+    });
+}
+
+/// A person gives `track` the input channel `from` has.
+async fn takes_input(c: &mut Client, track: u32, from: u32) {
+    let value = json!({"path": format!("live_set tracks {from} input_routing_channel")});
+    let track = format!("live_set tracks {track}");
+    c.set("band", &track, "input_routing_channel", value).await;
+}
+
+#[test]
+fn singers_that_change_microphones_are_recorded_and_placed_as_themselves() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::start_site("band", &site(), 0, 0.0);
+        let hub = TestHub::start_config(config(dir.path(), &host, true)).await;
+        let mut c = hub.client().await;
+        c.instance_state("band", true, Some(false), SECS_5).await;
+        ready(&hub).await;
+        let helpers = |s: &TakesStatus| {
+            let of = s.tracks.iter().map(|t| t.helper.clone());
+            of.collect::<Vec<_>>()
+        };
+        let (own, changed) = (
+            ["Vox 1 REC take", "Vox 2 REC take"],
+            ["Vox 2 REC take", "Vox 1 REC take"],
+        );
+        assert_eq!(takes_until(&hub, |s| helpers(s) == own).await.why, None);
+        takes_input(&mut c, VOX_1, VOX_2).await;
+        takes_input(&mut c, VOX_2, TAKE_1).await;
+        takes_until(&hub, |s| helpers(s) == changed).await;
+        live(&mut c, "live_set", "start_playing").await;
+        takes_until(&hub, |s| s.tracks.iter().all(|t| t.recording)).await;
+        let measured = step(&hub, "measured", 2).await;
+        // Changed back in the song: the running takes stay whose they are.
+        takes_input(&mut c, VOX_1, TAKE_1).await;
+        takes_input(&mut c, VOX_2, TAKE_2).await;
+        live(&mut c, "live_set", "stop_playing").await;
+        let ended = step(&hub, "ended", 1).await;
+        let singers: Vec<&Value> = ended[0]["takes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| &t["singers"])
+            .collect();
+        assert_eq!(singers, [&json!(["Vox 2"]), &json!(["Vox 1"])]);
+        takes_until(&hub, |s| helpers(s) == own).await;
+        // The helper tracks' own inputs were only read.
+        for (track, channel) in [(TAKE_1, "3"), (TAKE_2, "4")] {
+            let target = format!("live_set tracks {track} input_routing_channel");
+            assert_eq!(c.get("band", &target, "display_name").await, json!(channel));
+        }
+        nothing_waits(&mut c).await;
+
+        let clip = |track: u32, slot_: u32| format!("{} clip", slot(track, slot_));
+        let files = [(TAKE_2, 0), (TAKE_1, 1)].map(|(track, at)| clip(track, at));
+        let mut want = Vec::new();
+        for file in files {
+            want.push(c.get("band", &file, "file_path").await);
+        }
+        let (_, said) = place_takes(dir.path(), &host).await;
+        assert!(said.contains("placed 2, already there 0, left 1"), "{said}");
+        // Each helper's take has its start, which tells them apart.
+        for (i, track) in [VOX_1, VOX_2].into_iter().enumerate() {
+            let clip = format!("live_set tracks {track} arrangement_clips 0");
+            assert_eq!(c.get("band", &clip, "file_path").await, want[i]);
+            let start = c.get("band", &clip, "start_time").await;
+            assert_eq!(start, measured[1 - i]["start"]);
+        }
         hub.stop().await;
     });
 }

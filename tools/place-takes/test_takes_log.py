@@ -103,6 +103,15 @@ class Ends(unittest.TestCase):
         early = takes("early_end", track=HELPER, slot=0, song=SONG, why="", beats=1.5, jump=11.5)
         self.assertEqual(ends(fire(), measured(), early), {KEY: End(11.5, 1.5, None, RAN)})
 
+    def test_a_closing_record_says_whose_take_it_is(self):
+        record = ended() | {"jump": None}
+        record["takes"][0]["singers"] = ["Vox 2"]
+        got = ends(fire(), measured(), record)
+        self.assertEqual(got, {KEY: End(None, 8.0, None, RAN, singers=("Vox 2",))})
+        fields = {"track": HELPER, "slot": 0, "song": SONG, "why": "", "beats": 1.5}
+        early = takes("early_end", **fields, singers=["Vox 1", "Vox 2"])
+        self.assertEqual(ends(fire(), measured(), early)[KEY].singers, ("Vox 1", "Vox 2"))
+
     def test_a_closing_record_that_heard_no_jump_is_enough_when_records_were_lost(self):
         lost = {"ev": "dropped", "ts": 1, "n": 3}
         got = ends(fire(), measured(), lost, ended() | {"jump": None})
