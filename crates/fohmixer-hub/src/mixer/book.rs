@@ -13,45 +13,41 @@
 //! once.
 
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use fohmixer_proto::markers::{Found, TrackKind};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use wstack_mixer::{State, Strip};
 
-use crate::doc_store::{DocStore, Document};
+use crate::doc_store::json_of;
 
 /// The tags of every mixer's strips, by instance and id.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(transparent)]
 pub struct Book(BTreeMap<String, BTreeMap<String, String>>);
 
-impl Document for Book {
-    const FILE: &'static str = "mixer-strips.json";
-
-    fn empty() -> Self {
-        Self::default()
-    }
-
-    /// A tag that is none is a problem of its strip, as in a Tuner's name.
-    fn problems(&self) -> Vec<String> {
-        Vec::new()
-    }
-}
+/// Its file in the data folder.
+pub const FILE: &str = "mixer-strips.json";
 
 impl Book {
     /// The book of `data_dir` as its file says now, and a warning when there
     /// is one that cannot be read: every strip stands in the default group
     /// then.
     pub fn read(data_dir: &Path) -> (Self, Option<String>) {
-        let store = DocStore::<Self>::open(data_dir);
-        let warning = store.error().map(|why| {
-            format!(
-                "{} cannot be read, the mixers' strips have no tags: {why}",
-                Self::FILE
-            )
-        });
-        (store.doc().clone(), warning)
+        let read = match std::fs::read(data_dir.join(FILE)) {
+            Ok(text) => json_of(&text),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.to_string()),
+        };
+        match read {
+            Ok(book) => (book, None),
+            Err(why) => {
+                let warning =
+                    format!("{FILE} cannot be read, the mixers' strips have no tags: {why}");
+                (Self::default(), Some(warning))
+            }
+        }
     }
 
     /// The marker of a strip; none for one that stands nowhere.
@@ -112,7 +108,7 @@ mod tests {
 
     #[test]
     fn a_strip_stands_where_the_file_says_under_its_own_name() {
-        let book: Book = crate::doc_store::parse(
+        let book: Book = json_of(
             br#"{"mbc": {"strip:vox": "+G:VOX:1 +PIN", "stream": "+CTRL:stream",
                          "strip:bass": " \"Low\" +G:BAND"},
                  "other": {"strip:new": "+G:ELSEWHERE"}}"#,
@@ -150,9 +146,7 @@ mod tests {
 
     #[test]
     fn a_label_of_its_own_stays_when_the_mixer_renames_the_strip() {
-        let book: Book =
-            crate::doc_store::parse(br#"{"mbc": {"a": "\"Vox 1\" +G:VOX", "b": "+G:VOX"}}"#)
-                .unwrap();
+        let book: Book = json_of(br#"{"mbc": {"a": "\"Vox 1\" +G:VOX", "b": "+G:VOX"}}"#).unwrap();
         let names = |a: &str, b: &str| -> Vec<String> {
             let strips = vec![strip("a", a, true), strip("b", b, true)];
             let state = State {
@@ -175,21 +169,27 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_says_why() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(Book::FILE);
+        let file = dir.path().join(FILE);
         std::fs::write(&file, r#"{"mbc": {"a": "+G:VOX"}}"#).unwrap();
         let (book, warning) = Book::read(dir.path());
         assert_eq!(warning, None);
-        assert_ne!(book, Book::empty());
+        assert_ne!(book, Book::default());
         // A comma is missing.
         std::fs::write(&file, r#"{"mbc": {"a": "+G:VOX" "b": "+G:VOX"}}"#).unwrap();
         let (book, warning) = Book::read(dir.path());
-        assert_eq!(book, Book::empty());
+        assert_eq!(book, Book::default());
         let warning = warning.unwrap();
         assert!(
             warning.starts_with("mixer-strips.json cannot be read"),
             "{warning}"
         );
         assert!(warning.contains("line 1 column"), "{warning}");
+        // No file at all, but a folder of its name.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let (book, warning) = Book::read(dir.path());
+        assert_eq!(book, Book::default());
+        assert!(warning.is_some());
     }
 
     #[test]

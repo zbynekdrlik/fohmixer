@@ -42,6 +42,12 @@ fn what_only_a_live_has_is_no_word() {
         ("live_set strips[name=a] mixer_device volume", "name"),
         ("live_set strips[name=a] mixer_device sends 1", "value"),
         ("live_set strips[name=a] mixer_device", "value"),
+        ("live_set strips[name=a] mixer_device 1 volume", "value"),
+        ("live_set strips[name=a] mixer_device volume 1", "value"),
+        (
+            "live_set strips[name=a] mixer_device[name=b] volume",
+            "value",
+        ),
         ("live_set strips[name=a] devices 1", "name"),
         ("live_set strips[name=a] devices 1", "mute"),
         ("live_set strips[name=", "mute"),

@@ -19,6 +19,8 @@ const VOX: &str = "live_set strips[name=strip:vox]";
 const TOO_MUCH: f64 = 5.0;
 /// A level it never says a word about.
 const NO_WORD: f64 = 4.0;
+/// A level it takes its time for.
+const SLOW: f64 = 3.0;
 
 fn strips() -> Vec<Strip> {
     vec![strip("strip:vox", "Vox"), output("stream", "Stream")]
@@ -32,11 +34,16 @@ async fn desk() -> (Desk, SocketAddr) {
         let mut held = Vec::new();
         while let Some(job) = jobs.recv().await {
             let Job::Step(step) = job else { continue };
-            let no_word =
-                |write: &Write| matches!(write.what, What::Fader(Level::Db(db)) if db == NO_WORD);
-            if step.writes.iter().any(no_word) {
+            let asks = |level: f64| {
+                let is = |w: &Write| matches!(w.what, What::Fader(Level::Db(db)) if db == level);
+                step.writes.iter().any(is)
+            };
+            if asks(NO_WORD) {
                 held.push(step);
                 continue;
+            }
+            if asks(SLOW) {
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
             let each = step.writes.iter().map(|write| match write.what {
                 What::Fader(Level::Db(db)) if db == TOO_MUCH => Err(No {
@@ -314,14 +321,14 @@ async fn a_write_whose_caller_gave_up_is_not_sent() {
     desk.ready(Ok(()));
     let mut hub = hub(address);
     hub.there().await;
-    let first = hub.ask(vec![set(&fader(), "value", volume(NO_WORD))]);
+    let first = hub.ask(vec![set(&fader(), "value", volume(SLOW))]);
     let gave_up = async {
         let muted = hub.ask(vec![set(VOX, "mute", true)]);
         let waited = tokio::time::timeout(Duration::from_millis(100), muted).await;
         assert!(waited.is_err(), "the first holds it back");
     };
-    let (_, ()) = tokio::join!(first, gave_up);
-    hub.back().await;
+    let (first, ()) = tokio::join!(first, gave_up);
+    first.unwrap();
     hub.ask(vec![set(&fader(), "value", volume(-6.0))])
         .await
         .unwrap();
