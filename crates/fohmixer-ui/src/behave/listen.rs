@@ -72,7 +72,8 @@ pub fn track_name(binding: &Binding) -> TrackName {
         Anchor::TrackAt { index } => TrackName::Read(format!("live_set tracks {index}")),
         Anchor::ReturnAt { index } => TrackName::Read(format!("live_set return_tracks {index}")),
         Anchor::Master => TrackName::Read("live_set master_track".to_string()),
-        Anchor::Song | Anchor::Ctrl { .. } => TrackName::None,
+        // A mixer's strip (#379) has no Listen device in its chain.
+        Anchor::Strip { .. } | Anchor::Song | Anchor::Ctrl { .. } => TrackName::None,
     }
 }
 

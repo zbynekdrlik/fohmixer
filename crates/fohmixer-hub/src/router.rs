@@ -3773,6 +3773,7 @@ mod tests {
                 index: 3,
                 name: name.into(),
                 tuners: 1,
+                strip: None,
             }]
         };
         router.markers_found(found(r#""Vox" +G:A"#));

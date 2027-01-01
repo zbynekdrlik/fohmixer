@@ -367,6 +367,7 @@ pub fn found_of(instance: &str, tuners: &BTreeMap<(TrackAt, u32), String>) -> Ve
                 index: *index,
                 name: name.clone(),
                 tuners: 0,
+                strip: None,
             });
         }
         if let Some(last) = found.last_mut() {

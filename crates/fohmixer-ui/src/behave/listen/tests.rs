@@ -95,6 +95,10 @@ fn a_track_by_name_is_known_and_one_by_place_is_read() {
         track_name(&binding(Anchor::Master)),
         TrackName::Read("live_set master_track".into())
     );
+    let mixers = Anchor::Strip {
+        id: "strip:12".into(),
+    };
+    assert_eq!(track_name(&binding(mixers)), TrackName::None);
     assert_eq!(track_name(&binding(Anchor::Song)), TrackName::None);
     assert_eq!(
         track_name(&binding(Anchor::Ctrl { id: CtrlId::Stage })),

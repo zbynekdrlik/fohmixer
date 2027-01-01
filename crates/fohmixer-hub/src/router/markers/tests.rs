@@ -83,6 +83,7 @@ fn found(index: u32, kind: TrackKind, name: &str, tuners: u32) -> Found {
         index,
         name: name.into(),
         tuners,
+        strip: None,
     }
 }
 

@@ -44,6 +44,8 @@ pub fn anchor_name(binding: &Binding) -> String {
         Anchor::Track { name } | Anchor::Return { name } => name.clone(),
         // A marker strip's track by index (#68): Live's track number.
         Anchor::TrackAt { index } | Anchor::ReturnAt { index } => format!("#{}", index + 1),
+        // A mixer's strip that no list names yet (#379).
+        Anchor::Strip { id } => id.clone(),
         Anchor::Master => "Master".to_string(),
         Anchor::Song => "Song".to_string(),
         // A control waiting for its Tuner's `+CTRL` (#104).
@@ -602,6 +604,12 @@ mod tests {
         );
         assert_eq!(anchor_name(&binding(Anchor::TrackAt { index: 0 })), "#1");
         assert_eq!(anchor_name(&binding(Anchor::ReturnAt { index: 11 })), "#12");
+        assert_eq!(
+            anchor_name(&binding(Anchor::Strip {
+                id: "strip:12".into()
+            })),
+            "strip:12"
+        );
         assert_eq!(anchor_name(&binding(Anchor::Master)), "Master");
         assert_eq!(anchor_name(&binding(Anchor::Song)), "Song");
         assert_eq!(

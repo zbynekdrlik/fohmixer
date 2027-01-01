@@ -530,6 +530,18 @@ fn binding_targets_follow_the_anchor() {
             .unwrap(),
         "live_set return_tracks 0 mixer_device volume"
     );
+    // A mixer's strip by its id, whatever stands in it (#379).
+    let strip = |id: &str| Anchor::Strip { id: id.into() };
+    for (id, target) in [
+        ("strip:12", "live_set strips[name=strip:12] mute"),
+        ("a]b", r"live_set strips[name=a\]b] mute"),
+    ] {
+        assert_eq!(b(strip(id), Some("mute")).target().unwrap(), target);
+    }
+    assert_eq!(
+        serde_json::to_value(b(strip("stream"), None)).unwrap(),
+        json!({"instance": "band", "anchor": {"kind": "strip", "id": "stream"}})
+    );
     assert_eq!(
         serde_json::to_value(b(Anchor::TrackAt { index: 3 }, None)).unwrap(),
         json!({"instance": "band", "anchor": {"kind": "track_at", "index": 3}})

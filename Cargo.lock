@@ -1038,6 +1038,7 @@ dependencies = [
  "wstack-https",
  "wstack-listen",
  "wstack-login",
+ "wstack-mixer",
  "wstack-page",
 ]
 
@@ -1428,6 +1429,16 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "gloo-timers"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -4850,11 +4861,10 @@ checksum = "9edde0db4769d2dc68579893f2306b26c6ecfbe0ef499b013d731b7b9247e0b9"
 
 [[package]]
 name = "wstack-https"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "axum",
- "axum-server",
  "bytes",
  "http-body-util",
  "hyper-rustls",
@@ -4865,15 +4875,28 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
+ "tower-service",
  "tracing",
  "windows 0.62.2",
+ "wstack-keep",
  "x509-parser",
 ]
 
 [[package]]
+name = "wstack-keep"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "wstack-listen"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "js-sys",
  "opus",
@@ -4884,12 +4907,13 @@ dependencies = [
 
 [[package]]
 name = "wstack-login"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "argon2",
  "axum",
  "gloo-net",
+ "gloo-timers",
  "hmac",
  "local-ip-address",
  "serde",
@@ -4898,12 +4922,14 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "web-sys",
+ "wstack-keep",
 ]
 
 [[package]]
 name = "wstack-look"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "js-sys",
  "leptos",
@@ -4912,17 +4938,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "wstack-mixer"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
+dependencies = [
+ "futures-util",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "wstack-state",
+]
+
+[[package]]
 name = "wstack-page"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "axum",
 ]
 
 [[package]]
+name = "wstack-state"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "wstack-tray"
-version = "0.23.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.23.0#aad5763848838c3a0702122596b71645ee13b6ff"
+version = "0.32.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.32.0#5e7e4409cb890726ef475af6b40466ab60bf6411"
 dependencies = [
  "arboard",
  "gtk",

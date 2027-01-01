@@ -31,6 +31,7 @@ async fn a_live_not_read_since_the_start_keeps_the_markers_the_store_remembered(
         index: 3,
         name: r#""Vox" +G:A"#.into(),
         tuners: 1,
+        strip: None,
     };
     std::fs::write(
         dir.path().join(crate::layout::MARKERS_FILE),
