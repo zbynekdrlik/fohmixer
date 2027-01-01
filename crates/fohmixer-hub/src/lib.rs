@@ -946,7 +946,11 @@ impl Hub {
                 events: events.clone(),
                 router: router_tx.clone(),
             };
-            voice = Some(voice::spawn(cfg.clone(), &config.data_dir, rig)?);
+            let cfg = config::VoiceCfg {
+                silence: cfg.silence_at(&config.instances),
+                ..cfg.clone()
+            };
+            voice = Some(voice::spawn(cfg, &config.data_dir, rig)?);
         }
         // The recording of the band's mix (#320): its thread, its task and the
         // router's tick for it.

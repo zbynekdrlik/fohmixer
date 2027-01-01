@@ -152,6 +152,10 @@
 //! silence = [
 //!     { anchor = { kind = "return", name = "PA" } },
 //!     { anchor = { kind = "track", name = "Ceiling" }, path = "devices[name=Utility] parameters[name=Mute]" },
+//!     # The same of a mixer that is no Live (#385), by its strips' ids: only
+//!     # those of what stands in the instance's place count, so the file may
+//!     # have both and a change there and back needs nothing here.
+//!     { anchor = { kind = "strip", id = "strip:pa" } },
 //! ]
 //! ```
 //!
@@ -752,8 +756,9 @@ pub struct MicCfg {
     pub track: String,
 }
 
-/// A mute of `[voice]` `silence`: that of a track or a return, or the
-/// parameter at `path` on it (1: muted, 0: open).
+/// A mute of `[voice]` `silence`: that of a track, a return or a strip of a
+/// mixer that is no Live, or the parameter at `path` on it (1: muted, 0:
+/// open).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SilenceCfg {
@@ -768,6 +773,16 @@ fn default_voice_free_gb() -> u32 {
 }
 
 impl VoiceCfg {
+    /// The mutes of what stands in its instance's place (#385): a mixer's
+    /// strips, or a Live's tracks.
+    pub fn silence_at(&self, instances: &[InstanceCfg]) -> Vec<SilenceCfg> {
+        let mixer = instances
+            .iter()
+            .any(|i| i.name == self.instance && i.mixer.is_some());
+        let fits = |of: &&SilenceCfg| matches!(of.anchor, Anchor::Strip { .. }) == mixer;
+        self.silence.iter().filter(fits).cloned().collect()
+    }
+
     fn validate(&self, instances: &[InstanceCfg], listen: &ListenCfg) -> anyhow::Result<()> {
         let live = self.mics.iter().map(|mic| &mic.instance);
         for name in live.chain([&self.instance]) {
@@ -795,10 +810,13 @@ impl VoiceCfg {
         if !url_allowed(&self.events) {
             bail!("[voice] events {:?}: an https URL", self.events);
         }
-        if self.silence.is_empty() {
-            bail!("[voice] silence: at least one mute is needed");
-        }
         crate::voice::mutes::mutes_of(&self.silence).context("[voice] silence")?;
+        if self.silence_at(instances).is_empty() {
+            bail!(
+                "[voice] silence: at least one mute of {:?} is needed",
+                self.instance
+            );
+        }
         if listen.port == 0 {
             bail!("[voice] needs Listen: [listen] port is 0");
         }
@@ -2945,7 +2963,7 @@ silence = [
             ),
             (
                 with(mutes, "silence = []\n"),
-                "[voice] silence: at least one mute",
+                "[voice] silence: at least one mute of \"master\"",
             ),
             (
                 with("devices[name=Utility]", "devices -1"),
@@ -2965,6 +2983,37 @@ silence = [
         ] {
             let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());
             assert!(error.contains(says), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_halls_mutes_are_those_of_what_stands_in_its_place() {
+        // #385: both in one file, so a change of the mixer needs none here.
+        let strip = "{ anchor = { kind = \"strip\", id = \"strip:pa\" } }";
+        let lives = &VOICE[VOICE.find("silence = [").unwrap() + 11..VOICE.len() - 2];
+        let text = |mutes: &str, instance: &str| {
+            let band = "[[instances]]\nname = \"band\"\nport = 39101\n";
+            let voice = VOICE.replace(lives, mutes);
+            format!("{band}[[instances]]\nname = \"master\"\n{instance}\n{voice}{LOCK}{HAPPENING}")
+        };
+        let both = format!("{lives}    {strip},\n");
+        let (live, mixer) = ("port = 39102", "mixer = \"http://127.0.0.1:8500\"");
+        let at = |mutes: &str, instance: &str| {
+            let config = Config::parse(&text(mutes, instance), &data())?;
+            let voice = config.voice.unwrap();
+            anyhow::Ok(voice.silence_at(&config.instances))
+        };
+        let tracks = at(&both, live).unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks, at(lives, live).unwrap());
+        let id = "strip:pa".to_string();
+        let anchor = Anchor::Strip { id };
+        let strips = [SilenceCfg { anchor, path: None }];
+        assert_eq!(at(&both, mixer).unwrap(), strips);
+        assert_eq!(at(strip, mixer).unwrap(), strips);
+        for (mutes, instance) in [(lives, mixer), (strip, live)] {
+            let error = at(mutes, instance).unwrap_err().to_string();
+            assert!(error.contains("at least one mute of \"master\""), "{error}");
         }
     }
 
