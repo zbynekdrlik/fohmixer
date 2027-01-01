@@ -1,11 +1,8 @@
-//! Where the tray logs: `%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.log.<date>`
-//! (a daily file, as iemmixer's `iem-tray.log.<date>`), in the band user's
-//! own profile: the tray runs in that user's session.
+//! Where the tray logs: `%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.<day>.log`
+//! (`wstack-log`, #380), in the band user's own profile: the tray runs in that
+//! user's session.
 
 use std::path::PathBuf;
-
-/// The daily log file's name before its `.<date>`.
-pub const LOG_FILE: &str = "fohmixer-tray.log";
 
 /// The log folder under the user's local application data folder (`local`,
 /// `dirs::data_local_dir()`); the working folder's `logs` without one.
@@ -31,10 +28,5 @@ mod tests {
     #[test]
     fn without_local_app_data_the_logs_stay_in_the_working_folder() {
         assert_eq!(log_dir(None), PathBuf::from("logs"));
-    }
-
-    #[test]
-    fn the_file_is_named_after_the_tray() {
-        assert_eq!(LOG_FILE, "fohmixer-tray.log");
     }
 }

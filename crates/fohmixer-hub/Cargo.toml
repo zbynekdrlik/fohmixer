@@ -44,6 +44,10 @@ wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0",
 # The page that Trunk built, to a browser: what each file is, how long it is
 # kept, and the loader (#361).
 wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+# The hub's text log: a file for each day, and a panic in it (#380)
+wstack-log = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+# A file that is replaced in one step (#380)
+wstack-keep = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
 # A mixer that is no Live (#379): what it has, what a page writes, and its
 # levels and loudness; the mixer's own side is only in the tests
 wstack-mixer = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0", features = ["follow"] }
@@ -61,7 +65,6 @@ mime_guess = "2"
 anyhow = "1.0"
 thiserror = "2.0"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Remote access (#17): the HTTPS listener (axum-server's rustls acceptor),
 # rustls on ring (no C toolchain for the PC build, as iemmixer), and the
@@ -127,6 +130,8 @@ windows = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# The log's lines in the tests of them
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # The page's own decisions, against the hub's rule (#344; tests/it/hall_page.rs)
 fohmixer-ui = { path = "../fohmixer-ui" }
 # A mixer that is no Live, for the tests of the task that follows one (#379)

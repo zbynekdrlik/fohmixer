@@ -34,9 +34,27 @@ struct Server {
 }
 
 impl Server {
-    /// Everything the hub logged (stdout and stderr).
+    /// Everything the hub said: on its output, and in its log.
     fn log(&self) -> String {
+        self.output() + &self.day_files()
+    }
+
+    /// Its stdout and stderr.
+    fn output(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("hub.log")).unwrap_or_default()
+    }
+
+    /// Its log, a file for each day (#380).
+    fn day_files(&self) -> String {
+        let files = std::fs::read_dir(self.dir.path().join("logs"));
+        let mut files: Vec<_> = files.into_iter().flatten().flatten().collect();
+        files.sort_by_key(std::fs::DirEntry::file_name);
+        let is_log = |name: &str| name.starts_with("fohmixer-hub.2") && name.ends_with(".log");
+        files
+            .into_iter()
+            .filter(|file| file.file_name().to_str().is_some_and(is_log))
+            .map(|file| std::fs::read_to_string(file.path()).unwrap_or_default())
+            .collect()
     }
 }
 
@@ -94,6 +112,11 @@ fn start_with(envs: &[(&str, &str)]) -> Server {
 /// [`start_with`] with `toml` as the hub's config file.
 fn start_toml(toml: &str, envs: &[(&str, &str)]) -> Server {
     let mut server = spawn_hub(toml, envs);
+    wait_until_it_serves(&mut server);
+    server
+}
+
+fn wait_until_it_serves(server: &mut Server) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if server.port == 0
@@ -102,7 +125,7 @@ fn start_toml(toml: &str, envs: &[(&str, &str)]) -> Server {
             server.port = port;
         }
         if server.port != 0 && version_status(server.port).as_deref() == Some("HTTP/1.1 200 OK") {
-            return server;
+            return;
         }
         if let Some(status) = server.child.try_wait().unwrap() {
             panic!("the hub ended at start ({status}): {}", server.log());
@@ -120,7 +143,11 @@ fn start_toml(toml: &str, envs: &[(&str, &str)]) -> Server {
 /// `toml` as its config file, no inherited `RUST_LOG` and the environment
 /// `envs` on top, its output in the server's log; not waited for.
 fn spawn_hub(toml: &str, envs: &[(&str, &str)]) -> Server {
-    let dir = tempfile::tempdir().unwrap();
+    spawn_in(tempfile::tempdir().unwrap(), toml, envs)
+}
+
+/// [`spawn_hub`] with the data folder `dir`.
+fn spawn_in(dir: tempfile::TempDir, toml: &str, envs: &[(&str, &str)]) -> Server {
     std::fs::write(dir.path().join("fohmixer-hub.toml"), toml).unwrap();
     let log = std::fs::File::create(dir.path().join("hub.log")).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_fohmixer-hub"));
@@ -211,7 +238,7 @@ fn sigterm_stops_the_hub_with_exit_0_and_frees_the_port() {
     let log = server.log();
     assert_eq!(status.code(), Some(0), "{log}");
     assert!(port_is_free(server.port));
-    assert!(log.contains("Starting fohmixer-hub v"), "{log}");
+    assert!(log.contains("fohmixer-hub starts"), "{log}");
     assert!(log.contains("SIGTERM: stopping"), "{log}");
     assert!(log.contains("HTTP server stopped"), "{log}");
     assert!(log.contains("fohmixer-hub stopped"), "{log}");
@@ -330,18 +357,40 @@ fn rust_log_raises_the_hub_s_own_level() {
 }
 
 #[test]
-fn a_bad_rust_log_exits_1_naming_it() {
+fn the_log_is_a_file_of_the_day_and_says_why_a_hub_ended() {
     let _serial = serial();
-    let mut server = spawn_hub("instances = []\n", &[("RUST_LOG", "fohmixer_hub=loud")]);
-    // It must end by itself; a hub still serving after 10 s fails the test
-    // (and is asked to stop by Server's drop).
-    let status = exit_within(&mut server, Instant::now(), Duration::from_secs(10));
-    let log = server.log();
-    assert_eq!(status.code(), Some(1), "{log}");
+    let mut server = start();
+    let sent = request_stop(&server, "TERM");
+    exit_within(&mut server, sent, Duration::from_secs(6));
+    assert_eq!(server.output(), "");
+    let log = server.day_files();
+    assert!(log.contains("HTTP server listening"), "{log}");
+    assert!(!log.contains('\u{1b}'), "no colours in a file: {log}");
+
+    let mut refused = spawn_hub("http_port = \"x\"\n", &[]);
+    let status = exit_within(&mut refused, Instant::now(), Duration::from_secs(10));
+    assert_eq!(status.code(), Some(1));
+    for said in [refused.output(), refused.day_files()] {
+        assert!(said.contains("fohmixer-hub.toml"), "{said}");
+    }
+}
+
+#[test]
+fn a_hub_that_cannot_write_its_log_runs_and_says_so_on_its_output() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("logs"), "no folder").unwrap();
+    let mut server = spawn_in(dir, "instances = []\n", &[]);
+    wait_until_it_serves(&mut server);
+    let sent = request_stop(&server, "TERM");
+    let status = exit_within(&mut server, sent, Duration::from_secs(6));
+    let said = server.output();
+    assert_eq!(status.code(), Some(0), "{said}");
     assert!(
-        log.contains("fohmixer-hub: RUST_LOG=fohmixer_hub=loud is not a valid log filter"),
-        "{log}"
+        said.contains("the log goes to the standard error"),
+        "{said}"
     );
+    assert!(said.contains("fohmixer-hub stopped"), "{said}");
 }
 
 /// The binary's stop removes the Stream Deck from Companion (#52): the

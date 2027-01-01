@@ -94,7 +94,7 @@ function Stop-FohTray {
     if ($left.Count -gt 0) {
         $still = ($left | ForEach-Object { $_.pid }) -join ', '
         throw ("the tray (pid $still) did not exit within $TimeoutSeconds s of --exit (see the band user's " +
-            '%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.log.<date>). It is not ended by force (spec I7): end it with ' +
+            '%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.<day>.log). It is not ended by force (spec I7): end it with ' +
             'Quit tray in its menu, then run the install again')
     }
     Wait-FohTaskIdle -Name $script:TrayTask -TaskPath $TaskPath
@@ -123,7 +123,7 @@ function Start-FohTray {
     $still = @(Get-FohTrayProcess -DataDir $DataDir | Where-Object { $_.pid -eq $mine[0].pid })
     if ($still.Count -eq 0) {
         throw ("the tray (pid $($mine[0].pid)) exited within $SettleSeconds s of its start (see the band user's " +
-            '%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.log.<date>)')
+            '%LOCALAPPDATA%\fohmixer\logs\fohmixer-tray.<day>.log)')
     }
     return $mine[0].pid
 }

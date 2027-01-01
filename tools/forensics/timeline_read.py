@@ -280,13 +280,20 @@ def hub_log_mark(line):
     return None
 
 
+# The hub's text logs: a file for each day (#380), and a file for each start
+# before 2.20.1.
+HUB_LOGS = ("fohmixer-hub.*.log", "hub.out*.log")
+
+
 def read_hub_logs(folder, start_ms, end_ms):
-    """The marks of every ``hub.out*.log`` in ``folder`` from ``start_ms`` to
+    """The marks of every one of ``HUB_LOGS`` in ``folder`` from ``start_ms`` to
     ``end_ms``. Returns (marks, files read, notes): a file that cannot be read
     is a note."""
     marks, read, notes = [], [], []
     try:
-        names = sorted(n for n in os.listdir(folder) if fnmatch.fnmatch(n, "hub.out*.log"))
+        names = sorted(
+            n for n in os.listdir(folder) if any(fnmatch.fnmatch(n, log) for log in HUB_LOGS)
+        )
     except OSError as e:
         raise TimelineError(f"cannot list the --events folder: {e.strerror or e}") from e
     for name in names:
@@ -304,7 +311,7 @@ def read_hub_logs(folder, start_ms, end_ms):
         read.append(name)
     if not names:
         notes.append(
-            "no hub.out*.log in the folder: busy episodes from the event log only, "
+            "no text log of the hub in the folder: busy episodes from the event log only, "
             "no late heartbeats"
         )
     return marks, read, notes

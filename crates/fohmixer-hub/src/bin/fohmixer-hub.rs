@@ -41,14 +41,14 @@
 //! (DPAPI) for that account.
 //! The data folder is `$FOHMIXER_DATA` (default: the working folder): the
 //! config `fohmixer-hub.toml`, `secrets/`, the layout, its backups and
-//! `hub-state.json`. Logging: `RUST_LOG` when set (e.g.
-//! `fohmixer_hub=debug`), else `fohmixer_hub::DEFAULT_LOG_FILTER`; an invalid
-//! `RUST_LOG` stops the start. SIGTERM or SIGINT (Windows: Ctrl-Break or Ctrl-C) stop
-//! it gracefully: open requests get up to 5 s, then it exits 0. Nothing is
+//! `hub-state.json`. The log is `logs/fohmixer-hub.<day>.log` in it (#380;
+//! the day is that of UTC, 30 are kept): `RUST_LOG` when set (e.g.
+//! `fohmixer_hub=debug`), else `fohmixer_hub::DEFAULT_LOG_FILTER`. SIGTERM or
+//! SIGINT (Windows: Ctrl-Break or Ctrl-C) stop it gracefully: open requests get up to 5 s, then it exits 0. Nothing is
 //! force-killed (spec I7).
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -76,7 +76,7 @@ fn main() -> ExitCode {
         [] => match run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                // stderr, not the logger: it may not be up yet (a bad RUST_LOG).
+                // stderr too: who starts it by hand does not look in the log.
                 eprintln!("fohmixer-hub: {e:#}");
                 ExitCode::FAILURE
             }
@@ -331,17 +331,14 @@ fn probe_command(args: &[&str]) -> ExitCode {
     };
     // #215: the backend's own lines (a capture's failed start, its
     // warnings) on stderr, so a probe on the PC shows them.
-    let rust_log = std::env::var("RUST_LOG").ok();
-    match fohmixer_hub::log_filter(rust_log.as_deref()) {
-        Ok(filter) => tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_writer(std::io::stderr)
-            .init(),
+    let version = fohmixer_proto::full_version();
+    let _log = match wstack_log::start("eq-probe", &version, None, "fohmixer_hub=info") {
+        Ok(log) => log,
         Err(why) => {
-            eprintln!("fohmixer-hub: eq-probe: {why:#}");
+            eprintln!("fohmixer-hub: eq-probe: {why}");
             return ExitCode::from(2);
         }
-    }
+    };
     // #215: a step that never returns (a WGC probe of Notepad on the PC ran
     // past 120 s) ends the probe, named, never a silent hang.
     let bound = probe::deadline(&parsed);
@@ -370,13 +367,18 @@ fn probe_command(args: &[&str]) -> ExitCode {
 }
 
 fn run() -> anyhow::Result<()> {
-    let rust_log = std::env::var("RUST_LOG").ok();
-    tracing_subscriber::fmt()
-        .with_env_filter(fohmixer_hub::log_filter(rust_log.as_deref())?)
-        .init();
-    tracing::info!("Starting fohmixer-hub v{}", fohmixer_proto::full_version());
     let data = data_dir();
-    let config = Config::load(&data)?;
+    let _log = fohmixer_hub::begin_log(&data).context("beginning the log")?;
+    let ended = serve(&data);
+    if let Err(why) = &ended {
+        tracing::error!("the hub ends: {why:#}");
+    }
+    ended
+}
+
+/// The hub, until it is asked to stop.
+fn serve(data: &Path) -> anyhow::Result<()> {
+    let config = Config::load(data)?;
     let port_env = std::env::var("PORT").ok();
     let port = fohmixer_hub::port_from(port_env.as_deref(), config.http_port)?;
     tracing::info!(port, from_env = port_env.is_some(), data = %data.display(), "HTTP port resolved");
