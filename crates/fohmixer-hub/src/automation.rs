@@ -453,6 +453,23 @@ mod tests {
     }
 
     #[test]
+    fn a_token_equal_to_a_mixers_key_is_refused_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = |token: &str| format!("{token}\n");
+        run(&mixer_key("mbc"), dir.path(), line(GOOD).as_bytes()).unwrap();
+        for kind in [AUTOMATION, HAPPENING, mixer_key("master")] {
+            let refused = run(&kind, dir.path(), line(GOOD).as_bytes());
+            assert!(
+                matches!(refused, Err(ProvisionError::Invalid(ref m))
+                    if m.ends_with(" equals the key of the mixer \"mbc\": set another")),
+                "{refused:?}"
+            );
+        }
+        run(&mixer_key("mbc"), dir.path(), line(GOOD).as_bytes()).unwrap();
+        run(&AUTOMATION, dir.path(), line(&"x".repeat(32)).as_bytes()).unwrap();
+    }
+
+    #[test]
     fn same_as_other_needs_another_kind_and_an_equal_stored_token() {
         let a = AutomationToken::of(GOOD).unwrap();
         let b = AutomationToken::of(&"y".repeat(32)).unwrap();

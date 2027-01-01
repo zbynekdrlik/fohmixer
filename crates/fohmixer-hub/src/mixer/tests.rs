@@ -6,12 +6,15 @@ use std::time::Duration;
 
 use fohmixer_desk::serve::{Desk, Job, No};
 use fohmixer_desk::{attend, output, strip};
+use fohmixer_proto::layout::Anchor;
 use tokio::sync::mpsc::UnboundedReceiver;
 use wstack_mixer::{Reason, Strip, Value as Known, What};
 
 use super::*;
+use crate::config::SilenceCfg;
 use crate::live::LiveValue;
 use crate::live::client::LiveError;
+use crate::voice::mutes::{Seen as Shut, is_set, look, mutes_of, seen, set as mute_all};
 
 const KEY: &str = "a-key-of-the-tests-of-the-hub";
 const VOX: &str = "live_set strips[name=strip:vox]";
@@ -217,6 +220,44 @@ async fn each_command_of_a_request_gets_its_answer() {
         panic!("{fader:?}");
     };
     assert!((db + 6.0).abs() < 0.01, "{db}");
+}
+
+/// The strip as the hall's way, which `REC VOICE` shuts (#360).
+fn hall() -> [SilenceCfg; 1] {
+    let id = "strip:vox".to_string();
+    let anchor = Anchor::Strip { id };
+    [SilenceCfg { anchor, path: None }]
+}
+
+#[tokio::test]
+async fn what_is_read_behind_a_write_is_what_the_write_did() {
+    let (desk, address) = desk().await;
+    desk.now("strip:vox", |now| now.mute = Some(Known::is(false)));
+    desk.ready(Ok(()));
+    let mut hub = hub(address);
+    hub.there().await;
+    let hall = mutes_of(&hall()).unwrap();
+    for muted in [true, false, true] {
+        let slots = hub.ask(mute_all(&hall, muted)).await.unwrap();
+        assert_eq!(is_set(&slots, 1, muted), [Ok(())]);
+        // And so it is for the next who asks.
+        let slots = hub.ask(vec![command("get_prop", VOX, "mute")]).await;
+        assert_eq!(slots, Ok(vec![done(json!(muted))]));
+    }
+    // Read before the write it is what it was.
+    let both = vec![command("get_prop", VOX, "mute"), set(VOX, "mute", false)];
+    let slots = hub.ask(both).await.unwrap();
+    assert_eq!(slots, [done(json!(true)), done(Value::Null)]);
+    // A mixer that went meanwhile says nothing of it.
+    let asked = vec![
+        set(&fader(), "value", volume(NO_WORD)),
+        command("get_prop", VOX, "mute"),
+    ];
+    let slots = hub.ask(asked).await.unwrap();
+    assert_eq!(
+        (&slots[0]["ok"], &slots[1]["ok"]),
+        (&json!(false), &json!(false))
+    );
 }
 
 #[tokio::test]
@@ -495,6 +536,44 @@ async fn its_meters_fall_when_no_peaks_come_or_their_connection_is_gone() {
     frames.send(Live::Lost).await.unwrap();
     assert_eq!(level(&mut hub).await, 0.0);
     assert!(heard.elapsed() < QUIET);
+}
+
+#[tokio::test]
+async fn nobody_can_say_that_a_strip_whose_peaks_are_not_heard_is_silent() {
+    let (mut hub, see, frames) = fed();
+    see.send_modify(|now| {
+        let mut state = State::clone(now.state.as_ref().unwrap());
+        let open = wstack_mixer::Now {
+            mute: Some(Known::is(false)),
+            ..Default::default()
+        };
+        state.at.insert("strip:vox".into(), open);
+        now.state = Some(Arc::new(state));
+    });
+    hub.there().await;
+    let hall = mutes_of(&hall()).unwrap();
+    let sounds = async |hub: &Hub| {
+        let slots = hub.ask(look(&hall)).await.unwrap();
+        seen(&slots, 1)[0].clone().unwrap()
+    };
+    let is = |sounds| Shut {
+        muted: false,
+        sounds,
+    };
+    assert_eq!(sounds(&hub).await, is(true));
+    hub.ask(vec![command("add_listener", VOX, "output_meter_level")])
+        .await
+        .unwrap();
+    frames.send(peaks(-90.0)).await.unwrap();
+    while sounds(&hub).await != is(false) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    frames.send(Live::Lost).await.unwrap();
+    while sounds(&hub).await != is(true) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // The page's meter is down all the same.
+    drop((see, frames));
 }
 
 #[tokio::test]

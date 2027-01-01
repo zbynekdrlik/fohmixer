@@ -687,6 +687,31 @@ async fn a_folder_that_is_not_there_stops_only_the_recording() {
 }
 
 #[tokio::test]
+async fn the_mutes_of_a_mixer_that_is_not_there_any_more_are_left() {
+    // #385: the Live is back in its place, and has no such strips.
+    let dir = tempfile::tempdir().unwrap();
+    let pa = SilenceCfg {
+        anchor: Anchor::Strip { id: "pa".into() },
+        path: None,
+    };
+    let kept = Kept {
+        at_ms: now_ms(),
+        open: mutes::mutes_of(&[pa]).unwrap(),
+    };
+    kept.write(&dir.path().join(KEPT)).unwrap();
+    let live = Arc::<Live>::default();
+    for track in [HALL, CEILING] {
+        live.set(track, "mute", json!(false));
+        live.set(track, "output_meter_level", json!(0.0));
+    }
+    let mut rig = Rig::over(dir, live, |_| {});
+    let told = tokio::time::timeout(LIMIT, rig.told_until(VoicePhase::Off)).await;
+    assert_eq!(told.unwrap().last(), Some(&(VoicePhase::Off, None)));
+    assert!(!rig.dir.path().join(KEPT).exists());
+    rig.start().await;
+}
+
+#[tokio::test]
 async fn a_recording_with_a_gap_says_so() {
     let mut rig = Rig::new();
     rig.start().await;

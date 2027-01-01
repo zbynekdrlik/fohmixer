@@ -58,6 +58,30 @@ fn a_strip_of_a_mixer_is_told_to_it_and_a_track_is_not() {
 }
 
 #[test]
+fn a_page_on_a_strip_waits_for_no_rack() {
+    let (listen, _, mut jobs) = listen();
+    let mut track = listen.start("band", "FOH", "vox", 1, "a page");
+    assert!(track.take_rack().is_some());
+    let mut strip = listen.start(MIXER, "evening", "cg", 2, "another page");
+    // The track's rack goes off, and that is nothing to the strip's page.
+    assert!(strip.take_rack().is_none());
+    let mut switched = Vec::new();
+    while let Ok(job) = jobs.try_recv() {
+        let rack::Job::Switch(switch, told) = job else {
+            continue;
+        };
+        switched.push((switch.track, switch.on, told.is_some()));
+    }
+    assert_eq!(
+        switched,
+        [("vox".into(), true, true), ("vox".into(), false, false)]
+    );
+    let mut again = listen.start("band", "FOH", "vox", 1, "a page");
+    assert!(again.take_rack().is_some());
+    drop((track, strip));
+}
+
+#[test]
 fn its_sound_reaches_the_pages_as_packets_of_their_turn() {
     let (listen, _, _jobs) = listen();
     let mut packets = listen.subscribe();

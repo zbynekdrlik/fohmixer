@@ -3074,7 +3074,8 @@ silence = [
     #[test]
     fn the_halls_mutes_are_those_of_what_stands_in_its_place() {
         // #385: both in one file, so a change of the mixer needs none here.
-        let strip = "{ anchor = { kind = \"strip\", id = \"strip:pa\" } }";
+        let strip = |id: &str| format!("{{ anchor = {{ kind = \"strip\", id = {id:?} }} }}");
+        let strips = format!("{}, {}", strip("strip:pa"), strip("strip:ceiling"));
         let lives = &VOICE[VOICE.find("silence = [").unwrap() + 11..VOICE.len() - 2];
         let text = |mutes: &str, instance: &str| {
             let band = "[[instances]]\nname = \"band\"\nport = 39101\n";
@@ -3084,7 +3085,7 @@ silence = [
                 .replace("track = \"Voice In\"", strip);
             format!("{band}[[instances]]\nname = \"master\"\n{instance}\n{voice}{LOCK}{HAPPENING}")
         };
-        let both = format!("{lives}    {strip},\n");
+        let both = format!("{lives}    {strips},\n");
         let (live, mixer) = ("port = 39102", "mixer = \"http://127.0.0.1:8500\"");
         let at = |mutes: &str, instance: &str| {
             let config = Config::parse(&text(mutes, instance), &data())?;
@@ -3093,14 +3094,25 @@ silence = [
         let tracks = at(&both, live).unwrap();
         assert_eq!(tracks.len(), 2);
         assert_eq!(tracks, at(lives, live).unwrap());
-        let id = "strip:pa".to_string();
-        let anchor = Anchor::Strip { id };
-        let strips = [SilenceCfg { anchor, path: None }];
-        assert_eq!(at(&both, mixer).unwrap(), strips);
-        assert_eq!(at(strip, mixer).unwrap(), strips);
-        for (mutes, instance) in [(lives, mixer), (strip, live)] {
+        let mute = |id: &str| SilenceCfg {
+            anchor: Anchor::Strip { id: id.into() },
+            path: None,
+        };
+        let named = [mute("strip:pa"), mute("strip:ceiling")];
+        assert_eq!(at(&both, mixer).unwrap(), named);
+        assert_eq!(at(&strips, mixer).unwrap(), named);
+        // One way of the hall would stay open.
+        let half = format!("{lives}    {},\n", strip("strip:pa"));
+        assert_eq!(at(&half, live).unwrap(), tracks);
+        let at_least = "at least one mute of \"master\"";
+        let fewer = "1 mute of the mixer \"master\", 2 of the Live";
+        for (mutes, instance, says) in [
+            (lives, mixer, at_least),
+            (&strips, live, at_least),
+            (&half, mixer, fewer),
+        ] {
             let error = at(mutes, instance).unwrap_err().to_string();
-            assert!(error.contains("at least one mute of \"master\""), "{error}");
+            assert!(error.contains(says), "{error}");
         }
     }
 
@@ -3134,7 +3146,8 @@ silence = [
         assert_eq!(off.hall.as_deref(), Some("Hall Play"));
         assert_eq!(off, at(&format!("{live}{review}")));
 
-        let mutes = "{ anchor = { kind = \"strip\", id = \"strip:pa\" } },\n]";
+        let mute = "{ anchor = { kind = \"strip\", id = \"strip:pa\" } },\n";
+        let mutes = format!("{mute}{mute}]");
         let voice = format!("{VOICE}{LOCK}{HAPPENING}").replace("\n]", &format!("\n{mutes}"));
         let both = strip(&voice, "Voice In", "strip:hand");
         let heard = |text: String| {
