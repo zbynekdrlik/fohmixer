@@ -67,6 +67,7 @@ async fn foh_hub(dir: &Path, band: &Host, link: SocketAddr, secret: &LinkSecret)
             name: "mbc".to_string(),
             port: 0,
             link: Some(format!("ws://{link}")),
+            mixer: None,
         },
     ];
     config.layout_poll_ms = 100;
@@ -232,6 +233,7 @@ fn a_link_secret_the_foh_hub_cannot_read_keeps_band_and_leaves_mbc_offline() {
                 name: "mbc".to_string(),
                 port: 0,
                 link: Some(format!("ws://{addr}")),
+                mixer: None,
             },
         ];
         config.layout_poll_ms = 100;

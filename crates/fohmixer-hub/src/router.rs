@@ -1283,21 +1283,7 @@ impl Router {
                 }
                 let first = !self.markers.has_read(&instance);
                 let actions = self.markers.read_done(&instance, seq, step, &outcome);
-                let reported = actions
-                    .iter()
-                    .any(|a| matches!(a, markers::Action::Found(_)));
-                self.markers_apply(actions);
-                self.markers_first_read(&instance, first, reported);
-                // A read that leaves every strip where it was ends REVERB's
-                // track-list window (#130 review W1, M1) and AUTOTUNE's
-                // hold (#104, PR #139 review I1).
-                if self.reverb_settled(&instance) {
-                    self.reverb_tracks_known(&instance);
-                    self.places_known(&instance);
-                }
-                self.autotune_release(&instance, "settled");
-                // The sectors' seed waits for every instance's read (#148).
-                self.sectors_seed_if_due();
+                self.markers_known(&instance, first, actions);
             }
             RouterMsg::MarkersRetry { instance } => self.markers_retried(instance),
             RouterMsg::MarkersSettle { generation } => self.markers_settled(generation),
@@ -1694,6 +1680,12 @@ impl Router {
                     };
                 }
                 self.subs.connected(instance);
+                // A mixer that is no Live has only its strips (#379).
+                if self.live.get(instance).is_some_and(LiveHandle::is_mixer) {
+                    self.places_connected(instance);
+                    self.broadcast_instance(instance);
+                    return;
+                }
                 self.names.start(instance);
                 // The script's object refs start over with each connection:
                 // the marker keeper reads the Tuners (and their refs) again,
@@ -1724,6 +1716,12 @@ impl Router {
             // The hub's event sink takes a link's LUFS datagrams
             // (`live_events`): none reaches the router.
             LiveEvent::Lufs { .. } => {}
+            LiveEvent::Strips(found) => {
+                let first = !self.markers.has_read(instance);
+                let actions = self.markers.given(instance, found);
+                self.markers_known(instance, first, actions);
+            }
+            LiveEvent::Loudness(heard) => self.lufs_told(instance, heard),
             LiveEvent::Smixer { on, port } => {
                 self.io
                     .events
@@ -2528,6 +2526,7 @@ mod tests {
                 name: "band".into(),
                 port,
                 link: None,
+                mixer: None,
             },
             Arc::new(|_: &str, _: LiveEvent| {}),
         );

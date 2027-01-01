@@ -1700,3 +1700,14 @@ fn an_unfilled_readout_is_no_point_yet() {
     assert_eq!(layout.lufs_points(), vec![]);
     assert_eq!(readouts(&layout).len(), 1);
 }
+
+/// The path of a mixer's strip (#379) is the one its value goes by on every
+/// way through the hub, whatever its id holds.
+#[test]
+fn a_mixers_strip_has_one_path() {
+    assert_eq!(strip_path("strip:vox"), "live_set strips[name=strip:vox]");
+    for id in ["strip:vox", "a]b", "a\\b", "with a space", "+1"] {
+        let path = strip_path(id);
+        assert_eq!(crate::path::canonical_target(&path), path, "{id}");
+    }
+}

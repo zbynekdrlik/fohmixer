@@ -121,7 +121,7 @@ pub async fn moved(target: &mut watch::Receiver<Target>) {
 pub fn switched(instances: &[InstanceCfg]) -> Option<&InstanceCfg> {
     instances
         .iter()
-        .find(|i| i.name == MBC_INSTANCE && i.link.is_none())
+        .find(|i| i.name == MBC_INSTANCE && i.is_local())
 }
 
 /// The running hub's side: the file and the target it moves.
@@ -270,6 +270,7 @@ mod tests {
             name: "mbc".into(),
             port: 39103,
             link: None,
+            mixer: None,
         }
     }
 

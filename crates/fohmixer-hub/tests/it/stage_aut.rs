@@ -34,6 +34,7 @@ fn instances(band: &Host) -> Vec<InstanceCfg> {
             name: "master".into(),
             port: 1,
             link: None,
+            mixer: None,
         },
     ]
 }

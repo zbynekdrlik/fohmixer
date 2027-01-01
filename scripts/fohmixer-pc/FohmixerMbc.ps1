@@ -146,21 +146,23 @@ function Get-FohMbcAppPlan {
 }
 
 function Get-FohLinkedToml {
-    # The FOH hub's [[instances]] table of the MBC Live, reached through the
-    # MBC hub's instance link (CRLF lines, '' without -Link): ws://<MBC LAN
-    # address>:<port>. The hub checks the address (config check:
-    # config::is_link_url); here only what could break the TOML line is
-    # refused.
+    # The FOH hub's [[instances]] table of the MBC's mixer (CRLF lines, ''
+    # without -Link): ws://<MBC LAN address>:<port> is the MBC hub's
+    # instance link to its Live, http://<MBC LAN address>:<port> a mixer
+    # that is no Live (#379). The hub checks the address (config check:
+    # config::is_link_url, is_mixer_url); here only what could break the
+    # TOML line is refused.
     param([AllowEmptyString()][string]$Link = '')
     if (-not $Link) { return '' }
-    if ($Link -cnotmatch '\Aws://[^\s"\\]+\z') { throw "MBC link refused: [$Link] (ws://<MBC LAN address>:<port>)" }
-    $lines = @('', '[[instances]]', ('name = "{0}"' -f $script:MbcInstance), ('link = "{0}"' -f $Link))
+    if ($Link -cnotmatch '\A(ws|http)://[^\s"\\]+\z') { throw "MBC link refused: [$Link] (ws:// or http://<MBC LAN address>:<port>)" }
+    $key = if ($Link.StartsWith('ws:')) { 'link' } else { 'mixer' }
+    $lines = @('', '[[instances]]', ('name = "{0}"' -f $script:MbcInstance), ('{0} = "{1}"' -f $key, $Link))
     return (($lines -join "`r`n") + "`r`n")
 }
 
 function Get-FohInstalledLinkedToml {
     # The linked instances' tables of an installed fohmixer-hub.toml's text
-    # (#184): each [[instances]] table with a `link` key, from the line end
+    # (#184): each [[instances]] table with a `link` or `mixer` key, from the line end
     # before it to the next table, exactly as Get-FohLinkedToml wrote it;
     # looked for only before [tls] (from there on the text is the remote
     # tables, kept or rewritten as a whole); '' without one.
@@ -170,7 +172,7 @@ function Get-FohInstalledLinkedToml {
     if ($tls.Success) { $head = $Text.Substring(0, $tls.Index) }
     $out = ''
     foreach ($m in [regex]::Matches($head, '(?s)\r?\n\[\[instances\]\]\r?\n.*?(?=\r?\n\[|\z)')) {
-        if ($m.Value -cmatch '(?m)^link[ \t]*=') { $out += $m.Value }
+        if ($m.Value -cmatch '(?m)^(link|mixer)[ \t]*=') { $out += $m.Value }
     }
     return $out
 }

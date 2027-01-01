@@ -118,6 +118,7 @@ fn offline(name: &str, link: Option<&str>) -> LiveHandle {
         name: name.into(),
         port: if link.is_some() { 0 } else { port },
         link: link.map(str::to_string),
+        mixer: None,
     };
     let events: crate::live::client::Events = Arc::new(|_, _| {});
     LiveHandle::spawn(&cfg, events).0
@@ -177,6 +178,7 @@ async fn smixer_in_lives_place_misses_no_script() {
         name: "mbc".into(),
         port: 1,
         link: None,
+        mixer: None,
     };
     let at = |smixer| crate::smixer::Target { port: 1, smixer };
     let (switch, target) = tokio::sync::watch::channel(at(true));

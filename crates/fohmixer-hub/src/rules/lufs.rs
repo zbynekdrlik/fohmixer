@@ -56,6 +56,8 @@ use fohmixer_proto::meter;
 use fohmixer_proto::volume::value2db;
 use serde_json::{Value, json};
 
+use crate::mixer::Heard;
+
 #[path = "lufs/bound.rs"]
 pub mod bound;
 #[path = "lufs/confirm.rs"]
@@ -127,6 +129,9 @@ pub struct LufsStrip {
     pub label: String,
     /// `LufsPoint::mic`.
     pub mic: bool,
+    /// A strip of a mixer that is no Live (#379): the mixer measures it
+    /// ([`Lufs::told`]), so no device of ours is missed there.
+    pub told: bool,
 }
 
 /// A point's track as the hub follows it: Live's volume value (0..1), its
@@ -510,6 +515,8 @@ pub struct Lufs {
     asks: u64,
     /// The meter devices' peaks of the period, for the event log.
     peaks: peaks::Peaks,
+    /// What each mixer that is no Live measured last, and when (#379).
+    told: BTreeMap<String, (u64, Vec<Heard>)>,
 }
 
 impl Lufs {
@@ -567,6 +574,7 @@ impl Lufs {
     /// nothing.
     pub fn offline(&mut self, instance: &str, now: u64) -> Vec<Act> {
         self.online.remove(instance);
+        self.told.remove(instance);
         let mut acts = Vec::new();
         let keys: Vec<Key> = self.devices.keys().cloned().collect();
         for key in keys {
@@ -867,6 +875,12 @@ impl Lufs {
         acts
     }
 
+    /// What a mixer that is no Live measured now, of all its strips (#379).
+    pub fn told(&mut self, instance: &str, heard: Vec<Heard>, now: u64) -> Vec<Act> {
+        self.told.insert(instance.to_string(), (now, heard));
+        self.refresh(now)
+    }
+
     /// The router's tick: stale keys lost, the grace's problems, the
     /// meter devices' peaks once their period is over.
     pub fn tick(&mut self, now: u64) -> Vec<Act> {
@@ -876,6 +890,8 @@ impl Lufs {
             .filter(|(key, device)| is_stale(key.kind, device.heard, now))
             .map(|(key, _)| key.clone())
             .collect();
+        self.told
+            .retain(|_, (at, _)| !is_stale(DeviceKind::Lufs, *at, now));
         let mut acts = Vec::new();
         for key in stale {
             if let Some(device) = self.devices.remove(&key) {
@@ -916,8 +932,30 @@ impl Lufs {
         (matched, two)
     }
 
+    /// What a point of a mixer that is no Live shows now (#379): an input
+    /// point its reading before the fader, as of a Live, an output point
+    /// the one after it.
+    fn told_point(&self, strip: &LufsStrip) -> PointNow {
+        let heard = self
+            .told
+            .get(&strip.instance)
+            .and_then(|(_, strips)| strips.iter().find(|h| h.target == strip.target));
+        PointNow {
+            tenths: heard.and_then(|h| match strip.spec.target {
+                Some(_) => Some(h.short),
+                None => h.after,
+            }),
+            voice: heard.and_then(|h| voice_of(strip.spec, h.voice)),
+            problem: None,
+            levels: None,
+        }
+    }
+
     /// What a point shows now.
     fn point(&self, strip: &LufsStrip, now: u64) -> PointNow {
+        if strip.told {
+            return self.told_point(strip);
+        }
         let (matched, two) = self.covering(strip, DeviceKind::Lufs);
         let grace = self
             .online

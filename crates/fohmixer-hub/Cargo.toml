@@ -129,6 +129,8 @@ windows = { version = "0.61", features = [
 [dev-dependencies]
 # The page's own decisions, against the hub's rule (#344; tests/it/hall_page.rs)
 fohmixer-ui = { path = "../fohmixer-ui" }
+# A mixer that is no Live, for the tests of the task that follows one (#379)
+wstack-mixer = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0", features = ["serve"] }
 # Test doubles of #17: a test CA signs certificates (rcgen); ring reads the
 # public half of the test RSA keys (made by `openssl genrsa`: the RSA crate
 # carries an unfixed advisory) that sign test Access JWTs

@@ -30,6 +30,7 @@ Two branches: `master` (production) and `dev`. Work on `dev`; open a PR `dev` �
 - The mics' input trims (#319: the verdict against the target, the change through a warning, the kept services, `trim-day` for past ones) → `.claude/rules/trim.md` (auto-loads on its files)
 - What goes on in the hall: speech, music or neither, told to other programs (#334: the rule by loudness, `[happening]`, `GET /api/happening` and its token) → `.claude/rules/happening.md` (auto-loads on its files)
 - smixer in the MBC Live's place (#314: the switch, its command, both hubs' versions) → `.claude/rules/smixer.md` (auto-loads on its files)
+- A mixer that is no Live, by the shared crate `wstack-mixer` (#379: the setting `mixer`, its key, its strips' places, the way back to the link) → `.claude/rules/mixer.md` (auto-loads on its files)
 - Who works in the Ableton sets (#346: dcontroller's locks, `[lock]`, the page's key LOCK, `tools/live-lock` that our tools and a session take them with) → `.claude/rules/live-lock.md` (auto-loads on its files)
 - The preacher's and the singers' voices recorded in a silent hall (#360: the key REC VOICE, `[voice]`, its microphones and the hall's mutes, what gives the hall back, the helper tracks) → `.claude/rules/voice.md` (auto-loads on its files)
 - The per-control UI usage log (#291: the generic capture by `data-testid`, automation's uses marked, `/api/ui-usage` and its summary, the day files) → `.claude/rules/ui-usage.md` (auto-loads on its files)

@@ -86,6 +86,8 @@ Presenter's stage tab (#90), only with -PresenterUrl: the toml gets [presenter]
 A run without -PresenterUrl keeps an installed [presenter] table as it is.
 The MBC Live through its link (#184), only with -MbcLink: the toml gets the
 linked instance mbc after band and master (ws://<MBC LAN address>:39201). A
+mixer there that is no Live (#379) takes http://<MBC LAN address>:<port>; its
+key: fohmixer-hub mixer set-key, as the band user. A
 run without -MbcLink keeps an installed linked instance as it is.
 -Site Mbc (#184) installs the MBC PC instead: the hub runs as -MbcUser; the
 toml has one instance mbc on -MbcPort (39103) and [link] on -LinkListen
@@ -131,7 +133,8 @@ param(
     [string]$BandUser = '',
     # FOH: the Windows account that runs the master Live (a local account, as -BandUser).
     [string]$MasterUser = '',
-    # FOH (#184): the MBC hub's instance link, ws://<MBC LAN address>:39201;
+    # FOH (#184): the MBC hub's instance link, ws://<MBC LAN address>:39201,
+    # or (#379) a mixer there that is no Live, http://<MBC LAN address>:<port>;
     # without it an installed linked instance is kept.
     [string]$MbcLink = '',
     # MBC (#184): the Windows account that runs the MBC Live (and the hub there).
