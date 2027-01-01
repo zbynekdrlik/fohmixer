@@ -357,6 +357,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_sound_from_before_the_beginning_opens_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = Instant::now();
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
+        // Its last sample sounded as the files began.
+        raw(from, 96_000, vec![0.25; 960]);
+        drop(raw);
+        assert_eq!(writing.file().await.unwrap(), None);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_first_second_is_waited_for_and_no_longer() {
+        let begin = Instant::now();
+        let sound = |ms: u64| Sound {
+            at: at(begin, ms),
+            rate: 96_000,
+            samples: vec![0.25; 960],
+        };
+        let (to, from) = sync_channel(3);
+        for ms in [999, 1_000, 1_010] {
+            to.send(sound(ms)).unwrap();
+        }
+        let mut first = VecDeque::from([sound(10)]);
+        settle(&from, begin, &mut first);
+        assert_eq!(first.len(), 3);
+        assert_eq!(from.iter().next().unwrap().at, at(begin, 1_010));
+    }
+
+    #[tokio::test]
     async fn the_files_of_two_microphones_begin_at_the_same_moment() {
         let dir = tempfile::tempdir().unwrap();
         let from = Instant::now();
@@ -447,6 +477,7 @@ mod tests {
         let (raw, writing) = spawn(dir.path().into(), "voice-2".into(), begun(from)).unwrap();
         raw(later, 96_000, vec![0.0]);
         raw(later, 48_000, vec![0.0]);
+        drop(raw);
         assert!(writing.file().await.is_err());
         let file = std::fs::read(dir.path().join("voice-2.wav")).unwrap();
         assert_eq!(file.len(), 44 + 3, "whole up to there");
