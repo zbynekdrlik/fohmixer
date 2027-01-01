@@ -4,17 +4,24 @@
 //! nothing runs.
 //!
 //! - Its own subscriber [`DFB_CLIENT`] (in the `Status` `own` lists) follows
-//!   the module's `Amount` and `Microphone` and the track's `mute`. What
-//!   failed is due again after [`RETRY_MS`] (`tries.rs`): an older module
-//!   has no `Microphone`, and its file is `now.json`.
+//!   the module's `Amount`, `Microphone` and `Muted` and the track's `mute`.
+//!   What failed is asked again after [`RETRY_MS`] (`tries.rs`) and stays
+//!   followed after the last try: a module put in later heals the follow by
+//!   itself (`live::subs`). An older module has no `Microphone`, and its
+//!   file is `now.json`.
 //! - A CHANGE of `Amount`, whoever made it, switches every Gate of the
 //!   track the other way: dfb must hear the microphone without one. The
 //!   first value of a set is no change: how somebody left the Gates stays.
-//! - The module's `Muted` follows the track's mute, from its first value on:
-//!   a module nobody hears may sleep.
+//!   A connection that only dropped is no new set: a change meanwhile, and
+//!   Gates still owed, are made up for.
+//! - The module's `Muted` is held at the track's mute, whoever changed
+//!   either: a module nobody hears may sleep, one that came from a muted
+//!   track wakes up. One whose strip is gone is woken.
 //! - Once a second the modules' files are read, off the router's thread, and
 //!   the pages are told all of them ([`ServerMsg::Dfb`]) at attach and at
 //!   every change. A module nobody read yet is not told.
+//! - `off` in the file of a module whose `Amount` is on is its own Bypass,
+//!   once it lasts ([`OFF_READS`]): nothing holds the ringing then.
 //! - Every switch and every change of what a module does (not of how much
 //!   it takes away) is one `dfb` record.
 
@@ -24,12 +31,12 @@ use std::time::Duration;
 
 use fohmixer_proto::client::{ServerMsg, ValueItem, hub_key};
 use fohmixer_proto::dfb::{
-    AMOUNT, DfbDoes, DfbItem, DfbTrack, MICROPHONE, file_name, param_path, read,
+    AMOUNT, DfbDoes, DfbItem, DfbTrack, MICROPHONE, MUTED, file_name, param_path, read,
 };
 use serde_json::{Value, json};
 
 use super::lufs::mute_of;
-use super::retries::RETRY_MS;
+use super::retries::{RETRY_MS, transient};
 use super::tries::Tries;
 use super::{Router, RouterMsg};
 use crate::live::subs::{Cached, ClientId};
@@ -46,12 +53,15 @@ use owed::{Next, Owed};
 pub const DFB_CLIENT: ClientId = ClientId::MAX - 12;
 /// How often their files are read.
 pub const READ_MS: u64 = 1000;
+/// How many reads in a row may say `off` of a module that is on: one just
+/// switched on is up to a second behind.
+const OFF_READS: u32 = 3;
 
 /// The modules' own messages.
 #[derive(Debug)]
 pub enum DfbMsg {
-    /// The follow `key` of `instance` failed and is due again.
-    Again { instance: String, key: String },
+    /// The follow of this key failed and is asked for again.
+    Again(String),
     /// What the modules' files say.
     Read(Vec<(DfbTrack, DfbDoes)>),
     /// A write to Live ended.
@@ -88,7 +98,25 @@ impl Kind {
 enum Part {
     Amount,
     Microphone,
+    /// The module's `Muted`.
+    Sleeps,
+    /// The track's mute.
     Mute,
+}
+
+impl Part {
+    const ALL: [Part; 4] = [Part::Amount, Part::Microphone, Part::Sleeps, Part::Mute];
+
+    /// Where it is for the module on the track at `track`.
+    fn place(self, track: &str) -> (String, &'static str) {
+        let param = |name| (format!("{track} {}", param_path(name)), "value");
+        match self {
+            Part::Amount => param(AMOUNT),
+            Part::Microphone => param(MICROPHONE),
+            Part::Sleeps => param(MUTED),
+            Part::Mute => (track.to_string(), "mute"),
+        }
+    }
 }
 
 /// One module.
@@ -97,12 +125,16 @@ struct Module {
     track: DfbTrack,
     /// Whether it is switched on; none until Live says.
     on: Option<bool>,
+    /// The track's mute, and the module's `Muted`.
     muted: Option<bool>,
-    /// Which file it writes.
-    number: u32,
+    sleeps: Option<bool>,
+    /// Which file it writes; none until Live says.
+    number: Option<u32>,
     gates: Owed,
     sleep: Owed,
     does: Option<DfbDoes>,
+    /// How many reads in a row said `off` while it is on.
+    off_reads: u32,
 }
 
 impl Module {
@@ -111,10 +143,12 @@ impl Module {
             track,
             on: None,
             muted: None,
-            number: 0,
+            sleeps: None,
+            number: None,
             gates: Owed::default(),
             sleep: Owed::default(),
             does: None,
+            off_reads: 0,
         }
     }
 
@@ -123,17 +157,6 @@ impl Module {
             Kind::Gates => &mut self.gates,
             Kind::Muted => &mut self.sleep,
         }
-    }
-
-    /// What is followed: target, property, part.
-    fn wanted(&self) -> [(String, &'static str, Part); 3] {
-        let track = &self.track.target;
-        let param = |name| format!("{track} {}", param_path(name));
-        [
-            (param(AMOUNT), "value", Part::Amount),
-            (param(MICROPHONE), "value", Part::Microphone),
-            (track.clone(), "mute", Part::Mute),
-        ]
     }
 
     /// Live said `value` of `part`; the write that begins by it.
@@ -145,30 +168,72 @@ impl Module {
                 (before != on && self.gates.want(!on)).then_some(Kind::Gates)
             }
             Part::Microphone => {
-                self.number = value.as_f64()?.round().max(0.0) as u32;
+                self.number = Some(value.as_f64()?.round().max(0.0) as u32);
                 None
             }
+            Part::Sleeps => {
+                self.sleeps = Some(is_on(value.as_f64()?));
+                self.sleep_due()
+            }
             Part::Mute => {
-                let muted = mute_of(value)?;
-                let before = self.muted.replace(muted);
-                (before != Some(muted) && self.sleep.want(muted)).then_some(Kind::Muted)
+                self.muted = Some(mute_of(value)?);
+                self.sleep_due()
             }
         }
     }
 
+    /// Its `Muted` is held at the track's mute, by what it will be once the
+    /// write on its way is there.
+    fn sleep_due(&mut self) -> Option<Kind> {
+        let (muted, sleeps) = (self.muted?, self.sleeps?);
+        let will = self.sleep.wanted().unwrap_or(sleeps);
+        (will != muted && self.sleep.want(muted)).then_some(Kind::Muted)
+    }
+
+    /// Live does not give `part`.
+    fn refused(&mut self, part: Part, error: &str) {
+        if part == Part::Microphone && !transient(error) {
+            self.number = Some(0);
+        }
+    }
+
+    /// The connection to its Live dropped: what may have changed meanwhile
+    /// is asked again. Whether it was on stays: the set may be the same.
+    fn lost(&mut self) {
+        self.muted = None;
+        self.sleeps = None;
+        self.sleep.forget();
+    }
+
     /// Its Live set went.
     fn forget(&mut self) {
+        self.lost();
         self.on = None;
-        self.muted = None;
-        self.number = 0;
+        self.number = None;
         self.gates.forget();
-        self.sleep.forget();
+        self.does = None;
+        self.off_reads = 0;
+    }
+
+    /// What a read of its file means, with what Live says of it.
+    fn says(&mut self, does: DfbDoes) -> DfbDoes {
+        let odd = self.on == Some(true) && does == DfbDoes::Off;
+        self.off_reads = if odd {
+            self.off_reads.saturating_add(1)
+        } else {
+            0
+        };
+        if self.off_reads > OFF_READS {
+            DfbDoes::Bypassed
+        } else {
+            does
+        }
     }
 }
 
-/// Whether an `Amount` is a module switched on.
-fn is_on(amount: f64) -> bool {
-    amount > 0.0
+/// Whether an `Amount` is a module switched on, and a `Muted` one asleep.
+fn is_on(value: f64) -> bool {
+    value > 0.0
 }
 
 /// The router's modules.
@@ -189,6 +254,11 @@ pub(super) struct DfbIo {
 impl DfbIo {
     fn module(&mut self, track: &DfbTrack) -> Option<&mut Module> {
         self.modules.iter_mut().find(|m| m.track == *track)
+    }
+
+    fn of(&mut self, instance: &str) -> impl Iterator<Item = &mut Module> {
+        let modules = self.modules.iter_mut();
+        modules.filter(move |m| m.track.instance == instance)
     }
 
     fn items(&self) -> Vec<DfbItem> {
@@ -230,6 +300,10 @@ impl Router {
             let module = at.map_or_else(|| Module::of(track), |at| before.swap_remove(at));
             self.dfb.modules.push(module);
         }
+        // Nobody would wake it any more.
+        for gone in before.into_iter().filter(|m| m.sleeps == Some(true)) {
+            self.dfb_send_write(gone.track, Kind::Muted, false);
+        }
         self.dfb.tries.anew(|_| true);
         self.dfb_follow();
         self.dfb_tell();
@@ -238,15 +312,28 @@ impl Router {
     pub(super) fn dfb_connected(&mut self, instance: &str) {
         let of = format!("{instance}|");
         self.dfb.tries.anew(|key| key.starts_with(&of));
+        let modules = self.dfb.modules.iter_mut();
+        let owed: Vec<DfbTrack> = modules
+            .filter_map(|m| {
+                let due = m.track.instance == instance && m.gates.resume();
+                due.then(|| m.track.clone())
+            })
+            .collect();
+        for track in owed {
+            self.dfb_write(track, Kind::Gates);
+        }
         self.dfb_follow();
     }
 
-    /// `instance` went: what it said is void.
+    /// The set of `instance` goes: the next one is another.
+    pub(super) fn dfb_set_closed(&mut self, instance: &str) {
+        self.dfb.of(instance).for_each(Module::forget);
+        self.dfb_tell();
+    }
+
+    /// The connection to `instance` ended.
     pub(super) fn dfb_offline(&mut self, instance: &str) {
-        let modules = self.dfb.modules.iter_mut();
-        modules
-            .filter(|m| m.track.instance == instance)
-            .for_each(Module::forget);
+        self.dfb.of(instance).for_each(Module::lost);
         self.dfb_follow();
     }
 
@@ -254,43 +341,49 @@ impl Router {
     fn dfb_follow(&mut self) {
         let mut wanted = BTreeMap::new();
         for module in &self.dfb.modules {
-            let instance = &module.track.instance;
-            if !self.states.get(instance).is_some_and(|s| s.online) {
+            let track = &module.track;
+            if !self.dfb_online(&track.instance) {
                 continue;
             }
-            for (target, prop, part) in module.wanted() {
-                let key = hub_key(instance, &target, prop, false);
-                wanted.insert(key, (module.track.clone(), part, target, prop));
+            for part in Part::ALL {
+                let (target, prop) = part.place(&track.target);
+                let key = hub_key(&track.instance, &target, prop, false);
+                wanted.insert(key, (track.clone(), part));
             }
         }
         let gone = |key: &&String| !wanted.contains_key(*key);
         let gone: Vec<String> = self.dfb.subs.keys().filter(gone).cloned().collect();
         for key in gone {
-            self.dfb_unfollow(&key);
+            self.dfb.subs.remove(&key);
+            self.subs.unsubscribe(DFB_CLIENT, &key);
         }
-        for (key, (track, part, target, prop)) in wanted {
-            if self.dfb.subs.contains_key(&key) || self.dfb.tries.waits(&key) {
-                continue;
-            }
-            let reply = self
-                .subs
-                .subscribe(DFB_CLIENT, &track.instance, &target, prop, false);
-            let (key, cached) = match reply {
-                Ok(reply) => (reply.key, reply.cached),
-                Err((key, error)) => (key, Some(Cached::Error(error))),
-            };
-            self.dfb.subs.insert(key.clone(), (track, part));
-            match cached {
-                Some(Cached::Value { value, .. }) => self.dfb_value(&key, Ok(value)),
-                Some(Cached::Error(error)) => self.dfb_value(&key, Err(error)),
-                None => {}
+        for (key, (track, part)) in wanted {
+            if !self.dfb.subs.contains_key(&key) {
+                self.dfb_subscribe(track, part);
             }
         }
     }
 
-    fn dfb_unfollow(&mut self, key: &str) {
-        self.dfb.subs.remove(key);
-        self.subs.unsubscribe(DFB_CLIENT, key);
+    fn dfb_online(&self, instance: &str) -> bool {
+        self.states.get(instance).is_some_and(|s| s.online)
+    }
+
+    /// Follows `part`; one followed in vain is asked for again by it.
+    fn dfb_subscribe(&mut self, track: DfbTrack, part: Part) {
+        let (target, prop) = part.place(&track.target);
+        let reply = self
+            .subs
+            .subscribe(DFB_CLIENT, &track.instance, &target, prop, false);
+        let (key, cached) = match reply {
+            Ok(reply) => (reply.key, reply.cached),
+            Err((key, error)) => (key, Some(Cached::Error(error))),
+        };
+        self.dfb.subs.insert(key.clone(), (track, part));
+        match cached {
+            Some(Cached::Value { value, .. }) => self.dfb_value(&key, Ok(value)),
+            Some(Cached::Error(error)) => self.dfb_value(&key, Err(error)),
+            None => {}
+        }
     }
 
     /// The deliveries of one flush of the modules' subscriptions.
@@ -317,14 +410,17 @@ impl Router {
                 }
             }
             Err(error) => {
-                self.dfb_unfollow(key);
+                if let Some(module) = self.dfb.module(&track) {
+                    module.refused(part, &error);
+                }
+                // One wait at a time, however often it is refused meanwhile.
+                if self.dfb.tries.waits(key) {
+                    return;
+                }
                 let again = self.dfb.tries.failed(key);
                 tracing::debug!(key = %key, error = %error, again, "dfb: cannot follow a value");
                 if again {
-                    self.dfb_later(DfbMsg::Again {
-                        instance: track.instance,
-                        key: key.to_string(),
-                    });
+                    self.dfb_later(DfbMsg::Again(key.to_string()));
                 }
             }
         }
@@ -340,13 +436,19 @@ impl Router {
 
     /// Writes what is wanted of `kind`.
     fn dfb_write(&mut self, track: DfbTrack, kind: Kind) {
-        let live = self.live.get(&track.instance).cloned();
-        let wanted = self.dfb.module(&track).map(|m| m.owed(kind));
-        let (Some(live), Some(owed)) = (live, wanted) else {
+        let Some(owed) = self.dfb.module(&track).map(|m| m.owed(kind)) else {
             return;
         };
-        let Some(value) = owed.wanted() else {
-            owed.ended(false, None);
+        match owed.wanted() {
+            Some(value) => self.dfb_send_write(track, kind, value),
+            None => {
+                owed.ended(false, None);
+            }
+        }
+    }
+
+    fn dfb_send_write(&self, track: DfbTrack, kind: Kind, value: bool) {
+        let Some(live) = self.live.get(&track.instance).cloned() else {
             return;
         };
         let tx = self.io.tx.clone();
@@ -390,11 +492,8 @@ impl Router {
         }
         dfb.read_ms = Some(now);
         dfb.reading = true;
-        let files: Vec<_> = dfb
-            .modules
-            .iter()
-            .map(|m| (m.track.clone(), dfb.folder.join(file_name(m.number))))
-            .collect();
+        let file = |m: &Module| Some((m.track.clone(), dfb.folder.join(file_name(m.number?))));
+        let files: Vec<_> = dfb.modules.iter().filter_map(file).collect();
         let tx = self.io.tx.clone();
         tokio::task::spawn_blocking(move || {
             let read = files
@@ -411,9 +510,12 @@ impl Router {
     fn dfb_read(&mut self, read: Vec<(DfbTrack, DfbDoes)>) {
         self.dfb.reading = false;
         for (track, does) in read {
-            let Some(module) = self.dfb.module(&track) else {
+            // Its set went while the file was read.
+            let known = |m: &&mut Module| m.number.is_some();
+            let Some(module) = self.dfb.module(&track).filter(known) else {
                 continue;
             };
+            let does = module.says(does);
             let told = module.does.replace(does);
             if is_else(told, does) {
                 let mut fields = json!(DfbItem {
@@ -456,10 +558,11 @@ impl Router {
     /// One of the modules' own messages.
     pub(super) fn dfb_msg(&mut self, msg: DfbMsg) {
         match msg {
-            DfbMsg::Again { instance, key } => {
+            DfbMsg::Again(key) => {
+                let waited = self.dfb.tries.waits(&key);
                 self.dfb.tries.due(&key);
-                if self.states.get(&instance).is_some_and(|s| s.online) {
-                    self.dfb_follow();
+                if let Some((track, part)) = self.dfb.subs.get(&key).filter(|_| waited).cloned() {
+                    self.dfb_subscribe(track, part);
                 }
             }
             DfbMsg::Read(read) => self.dfb_read(read),

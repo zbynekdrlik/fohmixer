@@ -1736,7 +1736,11 @@ impl Router {
                 self.io.events.record("link", closed_fields(instance, &why));
             }
             // A set opened after this one was opened anew (#319).
-            LiveEvent::SetClosed => self.trim_set_closed(instance),
+            LiveEvent::SetClosed => {
+                self.trim_set_closed(instance);
+                // Its modules' Gates stay as somebody left them (#364).
+                self.dfb_set_closed(instance);
+            }
             LiveEvent::StartOwed(owed) => self.silent_start_owed(instance, owed),
             LiveEvent::Disconnected => {
                 if let Some(state) = self.states.get_mut(instance) {

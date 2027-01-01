@@ -20,6 +20,8 @@ pub enum DfbLook {
     /// What it takes away now, in tenths of a dB.
     Knows(u16),
     Off,
+    /// On, and bypassed by its own switch in Live.
+    Bypassed,
     Fails,
 }
 
@@ -53,6 +55,7 @@ pub fn look(slot: &Slot, does: Option<DfbDoes>) -> DfbLook {
         (_, Some(DfbDoes::Waits | DfbDoes::Off)) => DfbLook::Waits,
         (_, Some(DfbDoes::Looks)) => DfbLook::Looks,
         (_, Some(DfbDoes::Knows { tenths })) => DfbLook::Knows(tenths),
+        (_, Some(DfbDoes::Bypassed)) => DfbLook::Bypassed,
         (_, Some(DfbDoes::Fails)) => DfbLook::Fails,
     }
 }
@@ -73,7 +76,7 @@ impl DfbLook {
             Self::Looks => "looks",
             Self::Knows(_) => "knows",
             Self::Off => "off",
-            Self::Fails => "fails",
+            Self::Bypassed | Self::Fails => "fails",
         }
     }
 
@@ -85,7 +88,7 @@ impl DfbLook {
             Self::Looks => "LEARN".into(),
             Self::Knows(tenths) => taken(tenths),
             Self::Off => "OFF".into(),
-            Self::Fails => "FAIL".into(),
+            Self::Bypassed | Self::Fails => "FAIL".into(),
         }
     }
 
@@ -97,6 +100,7 @@ impl DfbLook {
             Self::Looks => "LEARNING".into(),
             Self::Knows(tenths) => format!("WORKS · {} dB", taken(tenths)),
             Self::Off => "OFF".into(),
+            Self::Bypassed => "BYPASSED".into(),
             Self::Fails => "NOT RUNNING".into(),
         }
     }
@@ -109,6 +113,7 @@ impl DfbLook {
             Self::Looks => "The PA plays, the hall is not known yet.",
             Self::Knows(_) => "Holds the ringing of this microphone.",
             Self::Off => "Switched off.",
+            Self::Bypassed => "ON, but Bypass is on in its window in Live.",
             Self::Fails => "ON, but the module does not answer.",
         }
     }
@@ -159,6 +164,7 @@ mod tests {
         let knows = DfbDoes::Knows { tenths: 32 };
         assert_eq!(look(&on, Some(knows)), DfbLook::Knows(32));
         assert_eq!(look(&on, Some(DfbDoes::Fails)), DfbLook::Fails);
+        assert_eq!(look(&on, Some(DfbDoes::Bypassed)), DfbLook::Bypassed);
         // Just switched on, its file is a second behind.
         assert_eq!(look(&on, Some(DfbDoes::Off)), DfbLook::Waits);
         assert_eq!(look(&on, None), DfbLook::Unknown);
@@ -182,6 +188,7 @@ mod tests {
             (DfbLook::Looks, "looks", "LEARN", "LEARNING"),
             (DfbLook::Knows(32), "knows", "−3.2", "WORKS · −3.2 dB"),
             (DfbLook::Off, "off", "OFF", "OFF"),
+            (DfbLook::Bypassed, "fails", "FAIL", "BYPASSED"),
             (DfbLook::Fails, "fails", "FAIL", "NOT RUNNING"),
         ];
         for (look, name, short, long) in all {

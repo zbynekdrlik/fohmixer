@@ -8,7 +8,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use super::super::RouterIo;
 use super::super::tests::{attach, records};
 use super::*;
-use crate::live::client::{Asked, Script, scripted};
+use crate::live::client::{Asked, LiveEvent, Script, scripted};
 use crate::rules::HubState;
 
 const HAND: &str = "live_set tracks 0";
@@ -105,6 +105,36 @@ impl Rig {
 
     fn mute(&mut self, track: &str, on: bool) {
         self.delivered(track, "mute", Ok(json!(on)));
+    }
+
+    /// The module's own `Muted`, as Live says it.
+    fn sleeps(&mut self, track: &str, on: bool) {
+        let value = f64::from(u8::from(on));
+        self.delivered(&param(track, "Muted"), "value", Ok(json!(value)));
+    }
+
+    fn microphone(&mut self, track: &str, number: f64) {
+        self.delivered(&param(track, MICROPHONE), "value", Ok(json!(number)));
+    }
+
+    /// The connection drops and is there again.
+    fn drops(&mut self) {
+        self.router.states.get_mut("master").unwrap().online = false;
+        self.router.dfb_offline("master");
+        assert!(self.router.dfb.subs.is_empty());
+        self.router.states.get_mut("master").unwrap().online = true;
+        self.router.dfb_connected("master");
+    }
+
+    /// The write that is asked of the module's `Muted`, answered well.
+    async fn told_muted(&mut self, track: &str) -> f64 {
+        let asked = self.asked().await;
+        let said = writes(&asked);
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].0, json!(param(track, "Muted")));
+        asked.answer(vec![ok(Value::Null)]);
+        self.turn().await;
+        said[0].1
     }
 
     /// Answers the rounds that find a track's Gates: one on the track, one
@@ -220,19 +250,16 @@ async fn each_module_is_followed_by_its_names_while_its_set_is_there() {
             "value",
             false,
         ));
+        wanted.push(hub_key("master", &param(target, "Muted"), "value", false));
         wanted.push(hub_key("master", target, "mute", false));
     }
     wanted.sort();
     assert_eq!(keys(&rig), wanted);
     // A layout without the singer's.
     rig.router.dfb_layout(vec![track(HAND)]);
-    assert_eq!(keys(&rig).len(), 3);
-    rig.router.states.get_mut("master").unwrap().online = false;
-    rig.router.dfb_offline("master");
-    assert_eq!(keys(&rig), Vec::<String>::new());
-    rig.router.states.get_mut("master").unwrap().online = true;
-    rig.router.dfb_connected("master");
-    assert_eq!(keys(&rig).len(), 3);
+    assert_eq!(keys(&rig).len(), 4);
+    rig.drops();
+    assert_eq!(keys(&rig).len(), 4);
 }
 
 #[tokio::test]
@@ -292,12 +319,45 @@ async fn a_switch_back_while_the_first_runs_goes_out_after_it() {
 async fn a_set_opened_again_keeps_its_gates() {
     let mut rig = rig();
     rig.amount(HAND, 0.0);
-    rig.router.states.get_mut("master").unwrap().online = false;
-    rig.router.dfb_offline("master");
-    rig.router.states.get_mut("master").unwrap().online = true;
-    rig.router.dfb_connected("master");
+    rig.router.handle(RouterMsg::Live {
+        instance: "master".into(),
+        event: LiveEvent::SetClosed,
+    });
+    rig.drops();
     rig.amount(HAND, 1.0);
     assert!(rig.call().await.is_none());
+}
+
+#[tokio::test]
+async fn a_change_while_the_connection_was_down_is_made_up_for() {
+    let mut rig = rig();
+    rig.amount(HAND, 0.0);
+    rig.drops();
+    rig.amount(HAND, 0.0);
+    assert!(rig.call().await.is_none());
+    rig.drops();
+    rig.amount(HAND, 1.0);
+    assert_eq!(writes(&rig.gates_found(HAND).await)[0].1, 0.0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn gates_still_owed_when_the_connection_drops_are_switched_after_it() {
+    let mut rig = rig();
+    rig.amount(HAND, 0.0);
+    rig.amount(HAND, 1.0);
+    // Live does not answer, 24 times more.
+    for n in 0..=24 {
+        rig.asked()
+            .await
+            .answer(vec![refusal("no result within 3 s")]);
+        rig.turn().await;
+        if n < 24 {
+            rig.turn().await;
+        }
+    }
+    assert!(rig.call().await.is_none());
+    rig.drops();
+    assert_eq!(writes(&rig.gates_found(HAND).await)[0].1, 0.0);
 }
 
 #[tokio::test]
@@ -316,52 +376,150 @@ async fn a_track_without_a_gate_is_left_alone() {
 }
 
 #[tokio::test]
-async fn the_module_is_told_the_tracks_mute_from_its_first_value_on() {
+async fn the_modules_muted_is_held_at_the_tracks_mute() {
     let mut rig = rig();
+    // Not before both are known.
     rig.mute(SINGER, true);
-    let asked = rig.asked().await;
-    let muted = json!(param(SINGER, "Muted"));
-    assert_eq!(writes(&asked), vec![(muted.clone(), 1.0)]);
-    asked.answer(vec![ok(Value::Null)]);
-    rig.turn().await;
+    assert!(rig.call().await.is_none());
+    rig.sleeps(SINGER, false);
+    assert_eq!(rig.told_muted(SINGER).await, 1.0);
+    rig.sleeps(SINGER, true);
     rig.mute(SINGER, true);
     assert!(rig.call().await.is_none());
     rig.mute(SINGER, false);
-    assert_eq!(writes(&rig.asked().await), vec![(muted, 0.0)]);
+    assert_eq!(rig.told_muted(SINGER).await, 0.0);
+    rig.sleeps(SINGER, false);
+    assert!(rig.call().await.is_none());
+    // A module copied here from a muted track wakes up.
+    rig.sleeps(SINGER, true);
+    assert_eq!(rig.told_muted(SINGER).await, 0.0);
+}
+
+#[tokio::test]
+async fn a_mute_taken_back_while_the_module_is_told_is_told_after_it() {
+    let mut rig = rig();
+    rig.sleeps(HAND, false);
+    rig.mute(HAND, true);
+    let asked = rig.asked().await;
+    assert_eq!(writes(&asked)[0].1, 1.0);
+    // Its `Muted` is not heard yet: it will be 1, so 0 is owed.
+    rig.mute(HAND, false);
+    asked.answer(vec![ok(Value::Null)]);
+    rig.turn().await;
+    assert_eq!(rig.told_muted(HAND).await, 0.0);
+}
+
+#[tokio::test]
+async fn a_sleeping_module_whose_strip_goes_is_woken() {
+    let mut rig = rig();
+    for target in [HAND, SINGER] {
+        rig.mute(target, true);
+        rig.sleeps(target, true);
+    }
+    rig.router.dfb_layout(vec![track(HAND)]);
+    assert_eq!(rig.told_muted(SINGER).await, 0.0);
+    assert!(rig.call().await.is_none());
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_module_without_the_parameter_is_told_once_and_a_silent_live_again() {
+async fn a_module_that_cannot_be_told_is_told_again_when_live_was_silent() {
     let mut rig = rig();
+    rig.sleeps(HAND, false);
     rig.mute(HAND, true);
-    rig.asked()
-        .await
-        .answer(vec![refusal("not found: parameters[name=Muted]")]);
+    rig.asked().await.answer(vec![refusal("refused")]);
     rig.turn().await;
-    assert!(rig.call().await.is_none());
+    rig.sleeps(SINGER, false);
     rig.mute(SINGER, true);
     rig.asked()
         .await
         .answer(vec![refusal("no result within 3 s")]);
     rig.turn().await;
-    // Due again after the wait.
+    // Due after the wait.
     rig.turn().await;
-    let asked = rig.asked().await;
-    assert_eq!(writes(&asked)[0].0, json!(param(SINGER, "Muted")));
+    assert_eq!(rig.told_muted(SINGER).await, 1.0);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_value_that_cannot_be_followed_is_followed_again() {
+async fn a_value_that_cannot_be_followed_is_asked_again_and_stays_followed() {
     let mut rig = rig();
-    let microphone = param(HAND, "Microphone");
-    let key = hub_key("master", &microphone, "value", false);
-    rig.delivered(&microphone, "value", Err("not found"));
-    assert!(!rig.router.dfb.subs.contains_key(&key));
-    // Nothing else brings it back before its time.
-    rig.router.dfb_follow();
-    assert!(!rig.router.dfb.subs.contains_key(&key));
+    let amount = param(HAND, AMOUNT);
+    let key = hub_key("master", &amount, "value", false);
+    for n in 1..=24 {
+        // Refused twice in one wait, it is still one wait.
+        rig.delivered(&amount, "value", Err("not found"));
+        rig.delivered(&amount, "value", Err("not found"));
+        assert!(rig.router.dfb.tries.waits(&key), "{n}");
+        assert!(rig.router.dfb.subs.contains_key(&key));
+        rig.turn().await;
+        assert!(!rig.router.dfb.tries.waits(&key), "{n}");
+        assert!(rig.own.try_recv().is_err(), "{n}");
+    }
+    rig.delivered(&amount, "value", Err("not found"));
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(rig.own.try_recv().is_err());
+    // A module put in an hour later: its switch moves the Gates again.
+    rig.amount(HAND, 0.0);
+    rig.amount(HAND, 1.0);
+    assert_eq!(writes(&rig.gates_found(HAND).await)[0].1, 0.0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_of_a_follow_that_ended_asks_for_nothing() {
+    let mut rig = rig();
+    let amount = param(SINGER, AMOUNT);
+    rig.delivered(&amount, "value", Err("not found"));
+    rig.router.dfb_layout(vec![track(HAND)]);
     rig.turn().await;
-    assert!(rig.router.dfb.subs.contains_key(&key));
+    assert_eq!(rig.router.dfb.subs.len(), 4);
+}
+
+#[tokio::test]
+async fn no_file_is_read_until_the_modules_number_is_known() {
+    let mut rig = rig();
+    rig.file("now.json", "waits", 0.0);
+    // Live did not answer: nothing is known.
+    rig.delivered(
+        &param(HAND, MICROPHONE),
+        "value",
+        Err("no result within 3 s"),
+    );
+    rig.read(1000).await;
+    assert_eq!(rig.told(), Vec::new());
+    // An older module has none: its file is the one without a number.
+    rig.delivered(&param(SINGER, MICROPHONE), "value", Err("not found"));
+    rig.read(2000).await;
+    assert_eq!(rig.told(), vec![(SINGER.to_string(), DfbDoes::Waits)]);
+    // Its set closes while its file is read.
+    rig.router.dfb_tick(3000);
+    rig.router.dfb_set_closed("master");
+    assert_eq!(rig.told(), Vec::new());
+    rig.turn().await;
+    assert_eq!(rig.told(), Vec::new());
+}
+
+#[tokio::test]
+async fn a_module_that_is_on_and_stays_off_in_its_file_is_bypassed() {
+    let mut rig = rig();
+    rig.microphone(HAND, 1.0);
+    rig.file("now-1.json", "off", 0.0);
+    let hand = |does| vec![(HAND.to_string(), does)];
+    for n in 1..=4 {
+        rig.read(n * 1000).await;
+        assert_eq!(rig.told(), hand(DfbDoes::Off), "switched off, {n}");
+    }
+    rig.amount(HAND, 1.0);
+    for n in 5..=7 {
+        rig.read(n * 1000).await;
+        assert_eq!(rig.told(), hand(DfbDoes::Off), "just switched on, {n}");
+    }
+    rig.read(8000).await;
+    assert_eq!(rig.told(), hand(DfbDoes::Bypassed));
+    rig.file("now-1.json", "waits", 0.0);
+    rig.read(9000).await;
+    assert_eq!(rig.told(), hand(DfbDoes::Waits));
+    rig.file("now-1.json", "off", 0.0);
+    rig.read(10_000).await;
+    assert_eq!(rig.told(), hand(DfbDoes::Off), "counted anew");
 }
 
 #[tokio::test]
@@ -369,7 +527,8 @@ async fn the_pages_are_told_what_each_modules_own_file_says() {
     let mut rig = rig();
     let page = attach(&mut rig.router, 1);
     assert_eq!(page_told(&page), Vec::<Vec<DfbItem>>::new());
-    rig.delivered(&param(SINGER, "Microphone"), "value", Ok(json!(5.0)));
+    rig.microphone(SINGER, 5.0);
+    rig.microphone(HAND, 0.0);
     rig.file("now.json", "waits", 0.0);
     rig.file("now-5.json", "knows", 3.2);
     rig.read(1000).await;

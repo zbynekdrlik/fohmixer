@@ -37,6 +37,9 @@ pub enum DfbDoes {
     Knows { tenths: u16 },
     /// It is switched off.
     Off,
+    /// It is on, and its own Bypass in Live lets everything through: the
+    /// hub's word, by its `Amount` and a file that says `off`.
+    Bypassed,
     /// It says a fault, or nothing at all.
     Fails,
 }

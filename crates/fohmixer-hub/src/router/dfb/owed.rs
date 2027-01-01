@@ -36,31 +36,35 @@ impl Owed {
         self.wanted
     }
 
+    /// A new connection: what Live did not take before it is due again.
+    /// Whether a write begins now.
+    pub fn resume(&mut self) -> bool {
+        self.failures = 0;
+        self.wanted.is_some() && !std::mem::replace(&mut self.runs, true)
+    }
+
     /// The Live set went, and with it what was wanted there.
     pub fn forget(&mut self) {
         self.wanted = None;
     }
 
-    /// The write of `did` ended, with its error.
+    /// The write of `did` ended, with its error. What Live did not answer
+    /// stays wanted after the last try: the next connection takes it up.
     pub fn ended(&mut self, did: bool, error: Option<&str>) -> Next {
-        let next = match (self.wanted, error) {
-            (None, _) => Next::Rest,
-            (Some(wanted), _) if wanted != did => Next::Again,
-            (Some(_), Some(why)) if transient(why) => {
-                self.failures += 1;
-                if self.failures <= CONNECT_RETRIES {
-                    Next::Later
-                } else {
-                    Next::Rest
-                }
-            }
-            (Some(_), _) => Next::Rest,
-        };
-        if next == Next::Rest {
-            self.wanted = None;
-            self.runs = false;
+        let unheard = error.is_some_and(transient);
+        if self.wanted.is_some_and(|wanted| wanted != did) {
+            return Next::Again;
         }
-        next
+        if self.wanted.is_some() && unheard {
+            self.failures += 1;
+            if self.failures <= CONNECT_RETRIES {
+                return Next::Later;
+            }
+        } else {
+            self.wanted = None;
+        }
+        self.runs = false;
+        Next::Rest
     }
 }
 
@@ -92,10 +96,21 @@ mod tests {
             assert_eq!(owed.wanted(), Some(true));
         }
         assert_eq!(owed.ended(true, Some(LATE)), Next::Rest);
+        // It is still wanted: the next connection takes it up, once.
+        assert_eq!(owed.wanted(), Some(true));
+        assert!(owed.resume());
+        assert!(!owed.resume());
+        for n in 1..=24 {
+            assert_eq!(owed.ended(true, Some(LATE)), Next::Later, "{n}");
+        }
+        assert_eq!(owed.ended(true, Some(LATE)), Next::Rest);
         // A new wish counts anew.
         assert!(owed.want(true));
         assert_eq!(owed.ended(true, Some(LATE)), Next::Later);
         assert_eq!(owed.ended(true, Some("refused: no")), Next::Rest);
+        assert_eq!(owed.wanted(), None);
+        assert!(!owed.resume());
+        assert!(owed.want(true), "nothing runs");
     }
 
     #[test]

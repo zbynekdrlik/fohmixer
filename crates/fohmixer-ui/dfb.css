@@ -114,6 +114,11 @@
     opacity: 0.5;
 }
 
+/* SEL's word on a short tap is read whole. */
+.strip-sel[data-hint="true"] {
+    z-index: 3;
+}
+
 /* What stands above SEL elsewhere goes one key higher. */
 .strip[data-dfb="true"] .strip-arm {
     bottom: 62px;
