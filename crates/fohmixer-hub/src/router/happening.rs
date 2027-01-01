@@ -37,7 +37,16 @@ pub(super) struct HappeningIo {
     rule: Rule,
     /// When it was judged first (the ticks' clock).
     from: Option<u64>,
+    /// Whether the loudness of every music strip is known.
+    read: bool,
     last: Happening,
+}
+
+#[cfg(test)]
+impl HappeningIo {
+    pub(super) fn music_of(&mut self, strips: Vec<HappeningStripCfg>) {
+        self.cfg.music = strips;
+    }
 }
 
 /// The state of a hub that starts at `utc`: nothing was heard yet.
@@ -126,6 +135,18 @@ fn sources_of(
     strips.iter().map(source).collect()
 }
 
+/// Whether every strip's device says how loud it is, also how silent.
+fn are_read(strips: &[HappeningStripCfg], points: &[LufsPoint], items: &[LufsItem]) -> bool {
+    strips.iter().all(|strip| {
+        let point = point_of(strip, points);
+        let item = point.and_then(|p| {
+            let is = |i: &&LufsItem| i.instance == p.instance && i.target == p.target;
+            items.iter().find(is)
+        });
+        item.is_some_and(|item| item.tenths.is_some())
+    })
+}
+
 /// The song at `beat` of the arrangement and the place in it.
 fn place_in(map: &SongMap, beat: f64) -> Option<(u16, f64)> {
     let song = song_at(map, beat)?;
@@ -144,6 +165,7 @@ impl Router {
             to,
             rule: Rule::default(),
             from: None,
+            read: false,
             last,
         });
         self
@@ -169,11 +191,12 @@ impl Router {
     }
 
     /// Whether the band is heard in the hall at `now`, or was within a
-    /// pause's length; also as long as that is not known (#373).
+    /// pause's length; also as long as that is not known (#373): right after
+    /// the hub's start, and while a music strip has no loudness.
     pub(super) fn happening_band_sounds(&self, now: u64) -> bool {
         self.happening.as_ref().is_none_or(|io| {
             let judged = io.from.is_some_and(|from| now - from >= PAUSE_MS);
-            !judged || io.rule.plays(now)
+            !judged || !io.read || io.rule.plays(now)
         })
     }
 
@@ -207,6 +230,7 @@ impl Router {
         let (points, faders) = (&self.lufs.points, &self.lufs.faders);
         let speech = sources_of(&io.cfg.speech, points, &items, faders);
         let music = sources_of(&io.cfg.music, points, &items, faders);
+        let read = are_read(&io.cfg.music, points, &items);
         let band = self.happening_band(&io.cfg.songs);
         let scene = self.scenes.last.as_ref().map(|s| HappeningScene {
             name: s.name.clone(),
@@ -217,6 +241,7 @@ impl Router {
         };
         let any = |list: &[HappeningSource]| list.iter().any(|s| s.sounds);
         io.from.get_or_insert(now);
+        io.read = read;
         let kind = io.rule.step(any(&speech), any(&music), now);
         let was = (io.last.kind, io.last.since_ms);
         let state = Happening {

@@ -1847,8 +1847,8 @@ pub struct HubStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SilentStartStatus {
     pub instance: String,
-    /// What it waits for: `person`, `plays` or `sounds`; none when it was
-    /// just asked for.
+    /// What it waits for (`lock`, `person`, `program`, `voice`, `plays` or
+    /// `sounds`); none when it was just asked for.
     pub waits: Option<String>,
 }
 

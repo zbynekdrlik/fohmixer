@@ -7,16 +7,22 @@
 //! step is a `silent_start` record of the event log.
 
 use fohmixer_proto::client::SilentStartStatus;
-use fohmixer_proto::lock::LockState;
+use fohmixer_proto::lock::{LockState, LockView};
+use fohmixer_proto::voice::VoicePhase;
 use serde_json::{Value, json};
 
 use super::{Router, RouterMsg};
 use crate::live::client::LiveError;
-use crate::rules::silent_start::{Seen, Step};
+use crate::rules::silent_start::{Seen, Step, Wait};
 
 /// The command, and the slot's `data`: why the start is owed.
 fn command() -> Value {
     json!({"target": "live_set", "name": "silent_start", "args": {}})
+}
+
+/// The takes' switch on: its track not muted.
+fn unmute(track: &str) -> Value {
+    json!({"target": track, "name": "set_prop", "args": {"prop": "mute", "value": false}})
 }
 
 /// What the script said to the command: why the start is owed, or why it
@@ -26,6 +32,20 @@ fn answer_of(answer: Result<Vec<Value>, LiveError>) -> Result<Value, Value> {
     match slots.first() {
         Some(slot) if slot["ok"] == json!(true) => Ok(slot["data"].clone()),
         slot => Err(slot.map_or(Value::Null, |slot| slot["error"].clone())),
+    }
+}
+
+/// What the sets' lock says against a start; an event is nobody's work in
+/// them, and without `[lock]` there is none.
+fn held(lock: Option<&LockView>) -> Option<Wait> {
+    let sets = &lock?.sets;
+    let has = |state: LockState| sets.iter().any(|set| set.state == state);
+    if sets.is_empty() {
+        Some(Wait::Lock)
+    } else if has(LockState::Person) {
+        Some(Wait::Person)
+    } else {
+        has(LockState::Program).then_some(Wait::Program)
     }
 }
 
@@ -66,18 +86,26 @@ impl Router {
         let Some(instance) = self.happening_songs().map(str::to_string) else {
             return;
         };
-        let person = |view: &fohmixer_proto::lock::LockView| {
-            view.sets.iter().any(|set| set.state == LockState::Person)
-        };
+        let takes = self.takes_switch(&instance);
         let seen = Seen {
-            person: self.lock.as_ref().is_some_and(person),
+            held: held(self.lock.as_ref()),
+            voice: self.voice.is_some_and(|now| now.phase != VoicePhase::Off),
             plays: self.transport_now(&instance),
             sounds: self.happening_band_sounds(now),
+            takes: takes.as_ref().map(|(on, _)| *on),
         };
         match self.silent_start.step(seen, now) {
             None => {}
             Some(Step::Waits(wait)) => {
                 self.silent_start_record(&instance, "waits", &json!(wait.name()));
+            }
+            Some(Step::TakesOn) => {
+                let track = takes.map(|(_, track)| track);
+                self.silent_start_record(&instance, "takes_on", &Value::Null);
+                if let (Some(live), Some(track)) = (self.live.get(&instance), track) {
+                    // The switch as heard says whether it worked.
+                    tokio::spawn(live.call(vec![unmute(&track)]));
+                }
             }
             Some(Step::Ask) => {
                 let Some(live) = self.live.get(&instance) else {

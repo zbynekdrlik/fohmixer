@@ -5,17 +5,33 @@
 //! gets another input, and the next song begins with a hole. The script owes
 //! a start then. It costs missed blocks itself, and for about three seconds
 //! nobody is served, so it is asked for only while Live stands, nothing of it
-//! is heard in the hall, and no person works in the sets (#346).
+//! is heard in the hall, no voices are recorded (#360), and nobody, person or
+//! program, works in the sets (#346).
+//!
+//! The playhead goes back to where it stood. At the set's beginning lies the
+//! clip that switches the takes off (#355), so they are switched on again.
 
 /// A start that did not come about (somebody pressed play) is asked for again
-/// no sooner than this.
+/// no sooner than this; twice as long after each more, so that one Live never
+/// makes does not hold the faders again and again.
 pub const AGAIN_MS: u64 = 30_000;
+/// How often that doubles.
+const DOUBLES: u32 = 3;
+/// So long after it was asked for, a takes' switch that goes off is the
+/// start's doing: it takes about three seconds.
+pub const TAKES_MS: u64 = 5_000;
 
 /// What an owed start waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
-    /// A person holds the sets' lock.
+    /// Nobody knows who holds the sets' lock.
+    Lock,
+    /// A person holds it.
     Person,
+    /// A program does: it plays, measures or writes there.
+    Program,
+    /// The voices are recorded.
+    Voice,
     /// Live plays, or nobody knows whether it does.
     Plays,
     /// It is heard in the hall.
@@ -25,9 +41,13 @@ pub enum Wait {
 /// What goes on now.
 #[derive(Debug, Clone, Copy)]
 pub struct Seen {
-    pub person: bool,
+    /// What the sets' lock says against it.
+    pub held: Option<Wait>,
+    pub voice: bool,
     pub plays: Option<bool>,
     pub sounds: bool,
+    /// Whether the takes are switched on, where that is known.
+    pub takes: Option<bool>,
 }
 
 /// What a tick does.
@@ -37,6 +57,8 @@ pub enum Step {
     Waits(Wait),
     /// The script is asked for it.
     Ask,
+    /// It switched the takes off: on again.
+    TakesOn,
 }
 
 #[derive(Debug, Default)]
@@ -44,13 +66,20 @@ pub struct Rule {
     owed: bool,
     waits: Option<Wait>,
     asked: Option<u64>,
+    /// How often it was asked for since one was made.
+    asks: u32,
+    /// The takes were on as it was asked for; until when that counts.
+    takes: Option<u64>,
 }
 
 impl Wait {
     /// Its name in the event log and in `/api/status`.
     pub fn name(self) -> &'static str {
         match self {
+            Self::Lock => "lock",
             Self::Person => "person",
+            Self::Program => "program",
+            Self::Voice => "voice",
             Self::Plays => "plays",
             Self::Sounds => "sounds",
         }
@@ -70,17 +99,29 @@ impl Rule {
         if new {
             self.owed = owed;
             self.waits = None;
+            self.asks = 0;
         }
         new
     }
 
+    /// Whether it was asked for so lately that it is not again at `now`.
+    fn rests(&self, now: u64) -> bool {
+        let pause = AGAIN_MS << self.asks.saturating_sub(1).min(DOUBLES);
+        self.asked.is_some_and(|at| now - at < pause)
+    }
+
     /// One tick at `now` (ms).
     pub fn step(&mut self, seen: Seen, now: u64) -> Option<Step> {
-        if !self.owed || self.asked.is_some_and(|at| now - at < AGAIN_MS) {
+        if seen.takes == Some(false) && self.takes.take().is_some_and(|until| now < until) {
+            return Some(Step::TakesOn);
+        }
+        if !self.owed || self.rests(now) {
             return None;
         }
-        let waits = if seen.person {
-            Some(Wait::Person)
+        let waits = if seen.held.is_some() {
+            seen.held
+        } else if seen.voice {
+            Some(Wait::Voice)
         } else if seen.plays != Some(false) {
             Some(Wait::Plays)
         } else if seen.sounds {
@@ -94,6 +135,8 @@ impl Rule {
             Some(wait) => new.then_some(Step::Waits(wait)),
             None => {
                 self.asked = Some(now);
+                self.asks += 1;
+                self.takes = (seen.takes == Some(true)).then_some(now + TAKES_MS);
                 Some(Step::Ask)
             }
         }
@@ -105,9 +148,11 @@ mod tests {
     use super::*;
 
     const CLEAR: Seen = Seen {
-        person: false,
+        held: None,
+        voice: false,
         plays: Some(false),
         sounds: false,
+        takes: None,
     };
 
     fn owing() -> Rule {
@@ -128,16 +173,20 @@ mod tests {
     }
 
     #[test]
-    fn it_waits_for_the_person_the_song_and_the_hall() {
+    fn it_waits_for_the_lock_the_voices_the_song_and_the_hall() {
         let mut rule = owing();
         let mut seen = Seen {
-            person: true,
+            held: Some(Wait::Person),
+            voice: true,
             plays: Some(true),
             sounds: true,
+            takes: None,
         };
         assert_eq!(rule.step(seen, 1_000), Some(Step::Waits(Wait::Person)));
         assert_eq!(rule.step(seen, 1_200), None, "said once");
-        seen.person = false;
+        seen.held = None;
+        assert_eq!(rule.step(seen, 1_300), Some(Step::Waits(Wait::Voice)));
+        seen.voice = false;
         assert_eq!(rule.step(seen, 1_400), Some(Step::Waits(Wait::Plays)));
         seen.plays = None;
         assert_eq!(rule.step(seen, 1_600), None, "not known is not stopped");
@@ -148,16 +197,45 @@ mod tests {
     }
 
     #[test]
-    fn one_that_did_not_come_about_is_asked_for_again_later() {
+    fn one_that_did_not_come_about_is_asked_for_again_later_and_later() {
         let mut rule = owing();
-        assert_eq!(rule.step(CLEAR, 1_000), Some(Step::Ask));
-        assert_eq!(rule.step(CLEAR, 1_000 + AGAIN_MS - 1), None);
-        assert_eq!(rule.step(CLEAR, 1_000 + AGAIN_MS), Some(Step::Ask));
+        let mut now = 1_000;
+        assert_eq!(rule.step(CLEAR, now), Some(Step::Ask));
+        for pause in [30_000, 60_000, 120_000, 240_000, 240_000] {
+            assert_eq!(rule.step(CLEAR, now + pause - 1), None);
+            now += pause;
+            assert_eq!(rule.step(CLEAR, now), Some(Step::Ask));
+        }
         // Made, and lost anew at once.
         rule.owes(false);
         rule.owes(true);
-        assert_eq!(rule.step(CLEAR, 1_001 + AGAIN_MS), None);
-        assert_eq!(rule.step(CLEAR, 1_000 + 2 * AGAIN_MS), Some(Step::Ask));
+        assert_eq!(rule.step(CLEAR, now + AGAIN_MS - 1), None);
+        assert_eq!(rule.step(CLEAR, now + AGAIN_MS), Some(Step::Ask));
+    }
+
+    #[test]
+    fn the_takes_it_switched_off_go_on_again() {
+        let with = |takes| Seen { takes, ..CLEAR };
+        let asked = |takes| {
+            let mut rule = owing();
+            assert_eq!(rule.step(with(takes), 1_000), Some(Step::Ask));
+            rule
+        };
+        // Off after the start has been made, as the place is back.
+        let mut rule = asked(Some(true));
+        assert_eq!(rule.step(with(Some(true)), 2_000), None);
+        rule.owes(false);
+        assert_eq!(rule.step(with(None), 4_000), None);
+        let last = 1_000 + TAKES_MS - 1;
+        assert_eq!(rule.step(with(Some(false)), last), Some(Step::TakesOn));
+        // Once: a person who switches them off now means it.
+        assert_eq!(rule.step(with(Some(false)), last), None);
+        // Later it was a person; before it they were off, or nobody knew.
+        let late = |takes| asked(takes).step(with(Some(false)), last + 1);
+        assert_eq!(late(Some(true)), None);
+        for takes in [Some(false), None] {
+            assert_eq!(asked(takes).step(with(Some(false)), last), None);
+        }
     }
 
     #[test]

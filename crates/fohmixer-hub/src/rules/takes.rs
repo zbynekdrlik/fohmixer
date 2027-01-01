@@ -299,6 +299,12 @@ impl Takes {
         acts
     }
 
+    /// Whether the takes are switched on, where that is known.
+    pub fn switched(&self) -> Option<bool> {
+        let muted = self.switch.as_ref()?.as_ref().ok()?;
+        Some(!muted)
+    }
+
     /// Whether the takes are switched on.
     fn on(&self) -> bool {
         self.switch == Some(Ok(false))

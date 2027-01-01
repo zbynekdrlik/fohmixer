@@ -327,6 +327,14 @@ impl Router {
         Some(io.rule.status(&io.cfg.instance))
     }
 
+    /// Whether the takes of `instance` are switched on, and their switch
+    /// track; none while that is not known.
+    pub(super) fn takes_switch(&self, instance: &str) -> Option<(bool, String)> {
+        let io = self.takes.as_ref()?;
+        let on = io.rule.switched().filter(|_| io.cfg.instance == instance)?;
+        Some((on, track_target(io.switch?)))
+    }
+
     /// What the takes do, for the recording watch of `instance`; none
     /// without `[takes]` for that Live.
     pub(super) fn takes_watch(&self, instance: &str) -> Option<TakesWatch> {
