@@ -340,7 +340,7 @@ fn a_service_that_ended_with_a_spare_counts_for_both_microphones() {
         part(from, 300, -250, 0, "9"),
     ];
     let days = TrimDays {
-        lines: vec![line],
+        lines: vec![line.clone(), line],
         changes: Vec::new(),
     };
     let mut item = mic(0);
@@ -370,7 +370,7 @@ fn a_part_from_before_a_turned_trim_is_taken_back_from_its_own_end() {
         songs: Vec::new(),
     }];
     let mut days = TrimDays {
-        lines: vec![line],
+        lines: vec![line.clone(), line],
         changes: vec![change(from + 2000, -30, 0)],
     };
     let mut item = mic(0);
@@ -432,7 +432,7 @@ fn a_row_of_services_is_one_microphones() {
 fn a_turn_is_worth_three_rounded_db() {
     let at = |level: i16| {
         let days = TrimDays {
-            lines: vec![sung(TODAY - 5, level, Some(0))],
+            lines: [5, 9].map(|ago| sung(TODAY - ago, level, Some(0))).into(),
             changes: Vec::new(),
         };
         suggested(&mic(0), &days).unwrap()
