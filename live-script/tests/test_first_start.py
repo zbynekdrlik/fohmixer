@@ -15,7 +15,17 @@ import site_builder
 from c_instance import CInstance
 from FohMixer import Config
 from FohMixer import surface as surface_module
-from FohMixer.first_start import CALM_S, GIVE_UP_S, MAX_GAP_S, PLAY_S, SETTLE_S, FirstStart
+from FohMixer.first_start import (
+    CALM_AGAIN_S,
+    CALM_S,
+    GIVE_UP_S,
+    LOST_S,
+    MAX_GAP_S,
+    PLAY_S,
+    SETTLE_S,
+    FirstStart,
+)
+from FohMixer.lom.errors import OpError
 
 LAST = 94202.625
 SILENT = LAST + 1.0
@@ -95,7 +105,9 @@ class Lines(logging.Handler):
         self.lines.append(record.getMessage())
 
 
-class FirstStartTest(unittest.TestCase):
+class FirstStartCase(unittest.TestCase):
+    """A song, a silent start on it, and ticks by hand."""
+
     def setUp(self):
         self.song = LiveSong()
         self.saved = self.song.place()
@@ -129,6 +141,8 @@ class FirstStartTest(unittest.TestCase):
     def finish(self):
         return self.until(lambda: self.first.done)
 
+
+class FirstStartTest(FirstStartCase):
     def test_a_calm_live_plays_behind_the_last_event_and_goes_back(self):
         self.assertFalse(self.tick())
         waited = self.until(lambda: self.song.is_playing)
@@ -464,6 +478,115 @@ class FirstStartTest(unittest.TestCase):
         self.assertEqual([call[0] for call in self.song.calls], ["start"])
 
 
+class OwedStartTest(FirstStartCase):
+    """Live lost what the start prepared (#373): one more is owed, and made
+    when the hub asks."""
+
+    def setUp(self):
+        super().setUp()
+        self.finish()
+        self.song.calls.clear()
+        self.handler.lines.clear()
+
+    def calm(self, seconds=CALM_AGAIN_S):
+        began = self.now
+        while self.now - began < seconds:
+            self.assertFalse(self.tick())
+
+    def refused(self):
+        with self.assertRaises(OpError) as caught:
+            self.first.ask()
+        return caught.exception.detail
+
+    def test_a_start_that_played_leaves_none_owed(self):
+        self.calm()
+        self.assertIsNone(self.first.owed)
+        self.assertEqual(self.refused(), "none is owed")
+
+    def test_a_short_stall_loses_nothing(self):
+        self.tick(LOST_S)
+        self.assertIsNone(self.first.owed)
+
+    def test_after_a_long_stall_it_is_made_again_when_asked(self):
+        self.tick(4.84)
+        self.assertEqual(self.first.owed, "Live stood still for 4.8 s")
+        # Never by itself: it costs blocks, and the hub hears the hall.
+        self.calm(CALM_S * 2)
+        self.assertEqual(self.song.calls, [])
+        self.assertEqual(self.first.ask(), "Live stood still for 4.8 s")
+        while not self.first.done:
+            self.assertTrue(self.tick())
+            if self.song.is_playing:
+                self.assertIsNotNone(self.first.owed, "owed until it has played")
+                self.assertEqual(self.refused(), "it is under way")
+        self.assertEqual(self.song.calls[0], ("start", SILENT))
+        self.assertEqual([call[0] for call in self.song.calls], ["start", "stop"])
+        self.assertEqual(self.song.place(), self.saved)
+        self.assertIsNone(self.first.owed)
+        self.assertEqual(
+            self.handler.lines,
+            ["silent start again (Live stood still for 4.8 s): played 2 s at beat 94203.6"],
+        )
+
+    def test_a_live_not_calm_yet_is_not_started(self):
+        self.tick(4.84)
+        self.calm(CALM_AGAIN_S - 1.0)
+        self.tick(MAX_GAP_S * 1.5)
+        self.calm(CALM_AGAIN_S - 1.0)
+        self.assertEqual(self.refused(), "Live is not calm yet")
+        self.calm(1.0)
+        self.first.ask()
+
+    def test_a_playing_or_recording_live_is_left_alone(self):
+        self.tick(4.84)
+        self.calm()
+        self.song.is_playing = True
+        self.assertEqual(self.refused(), "Live plays")
+        self.song.is_playing = False
+        self.song.record_mode = True
+        self.assertEqual(self.refused(), "arrangement record is on")
+        self.assertIsNotNone(self.first.owed)
+        self.assertEqual(self.song.calls, [])
+
+    def test_a_song_started_right_after_the_ask_keeps_its_place(self):
+        self.tick(4.84)
+        self.calm()
+        self.first.ask()
+        self.song.is_playing = True
+        self.song.current_song_time = 80865.0
+        self.assertFalse(self.tick())
+        self.assertLess(self.song.current_song_time, 80866.0)
+        self.assertEqual(self.song.start_time, self.saved[0])
+        self.assertEqual(self.song.calls, [])
+        self.assertEqual(self.first.owed, "the one before: none, Live plays already")
+
+    def test_one_that_somebody_broke_off_stays_owed(self):
+        self.tick(4.84)
+        self.calm()
+        self.first.ask()
+        self.play()
+        self.song.current_song_time = 80865.0
+        self.finish()
+        self.assertIn("somebody", self.first.owed)
+
+    def test_the_script_going_after_the_ask_starts_nothing(self):
+        self.tick(4.84)
+        self.calm()
+        self.first.ask()
+        self.first.cancel()
+        self.assertEqual(self.song.calls, [])
+        self.assertEqual(self.song.place(), self.saved)
+
+
+class NoStartAtTheLoadTest(FirstStartCase):
+    def test_a_load_whose_start_did_not_play_owes_one(self):
+        self.tick()
+        self.song.is_playing = True
+        self.assertIsNone(self.first.owed, "the load's own may still come")
+        self.tick()
+        self.assertEqual(self.first.owed, "the one before: none, Live plays already")
+
+
 class SurfaceFirstStartTest(unittest.TestCase):
     """The surface ticked by hand: it serves nobody during the silent start."""
 
@@ -515,6 +638,41 @@ class SurfaceFirstStartTest(unittest.TestCase):
         self.clock += TICK
         surface._on_timer()
         self.assertEqual(len(served), count + 1, "served again")
+
+    def heartbeats(self, surface, seconds):
+        """What the heartbeats say meanwhile."""
+        told = []
+        surface.server.broadcast_heartbeat = told.append
+        for _ in range(int(seconds / TICK)):
+            self.clock += TICK
+            surface._on_timer()
+        return told
+
+    def command(self, surface):
+        command = {"target": "live_set", "name": "silent_start", "args": {}}
+        return surface._run_command(command, None)
+
+    def test_the_hub_hears_that_one_is_owed_and_asks_for_it(self):
+        surface = self.surface(True)
+        self.assertEqual(self.command(surface)["error"], "not now: none is owed")
+        told = self.heartbeats(surface, CALM_S + PLAY_S + 3 * SETTLE_S + 1.0)
+        self.assertFalse(any("start_owed" in data for data in told))
+        self.clock += 4.84
+        told = self.heartbeats(surface, CALM_AGAIN_S + 1.0)
+        self.assertTrue(all(data["start_owed"] is True for data in told))
+        answer = self.command(surface)
+        self.assertEqual(answer, {"ok": True, "data": "Live stood still for 4.9 s"})
+        told = self.heartbeats(surface, PLAY_S + 3 * SETTLE_S + 1.0)
+        self.assertTrue(told)
+        self.assertFalse(any("start_owed" in data for data in told))
+
+    def test_a_live_without_the_setting_makes_none(self):
+        surface = self.surface(False)
+        self.clock += 4.84
+        told = self.heartbeats(surface, 1.0)
+        self.assertFalse(any("start_owed" in data for data in told))
+        answer = self.command(surface)
+        self.assertEqual(answer["error"], "not now: this Live makes no silent start")
 
     def test_without_the_setting_the_port_is_open_at_once_and_nothing_plays(self):
         self.assertFalse(Config.FIRST_START, "off unless the installer writes it")
