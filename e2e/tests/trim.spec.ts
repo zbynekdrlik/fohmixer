@@ -157,8 +157,8 @@ test.describe("The mics' input trims", () => {
     await openSurface(page);
     const off = strip(page, "Vox 1");
     const hint = off.getByTestId("trim-hint");
-    // The value to set, as ALL MICS suggests it: 4 dB more than its -4.
-    await expect(hint).toHaveText("TRIM→0");
+    // By how much to turn it: ALL MICS suggests 0 for its -4 (#378).
+    await expect(hint).toHaveText("TRIM+4");
     await expect(strip(page, "Vox 2")).toBeVisible();
     await expect(strip(page, "Vox 2").getByTestId("trim-hint")).toHaveCount(0);
     for (const [width, height] of [
@@ -201,9 +201,9 @@ test.describe("The mics' input trims", () => {
     live = await LiveClient.open();
     await openSurface(page);
     const hint = strip(page, "Vox 1").getByTestId("trim-hint");
-    await expect(hint).toHaveText("TRIM→−1");
+    await expect(hint).toHaveText("TRIM+3");
     await page.reload();
-    await expect(hint).toHaveText("TRIM→−1");
+    await expect(hint).toHaveText("TRIM+3");
     await expect(strip(page, "Vox 2").getByTestId("trim-hint")).toHaveCount(0);
     // The table says the same.
     const detail = await open(page, "Vox 1", "mics");
@@ -214,7 +214,20 @@ test.describe("The mics' input trims", () => {
     await turn(-1);
     await expect(hint).toHaveCount(0);
     await turn(-4);
-    await expect(hint).toHaveText("TRIM→−1");
+    await expect(hint).toHaveText("TRIM+3");
+  });
+
+  test("one service alone advises nothing, on the strip or in the table (#378)", async ({ page }) => {
+    const files = kept();
+    for (const name of Object.keys(files)) if (name !== `trim-${dayOf(5)}.jsonl`) delete files[name];
+    await harness("/hub/trim", { files });
+    await openSurface(page);
+    const detail = await open(page, "Vox 1", "mics");
+    const row = detail.locator('[data-testid="am-row"][data-label="Vox 1"]');
+    // The service's own result is there, so the days were read.
+    await expect(row).toContainText("−4");
+    await expect(row.getByTestId("am-to")).toHaveText("—");
+    await expect(strip(page, "Vox 1").getByTestId("trim-hint")).toHaveCount(0);
   });
 
   test("INPUT says how far off the mic is, for this service, a past one and over the graph", async ({ page }) => {
