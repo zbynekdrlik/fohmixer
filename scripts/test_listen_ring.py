@@ -193,6 +193,17 @@ class Ring(unittest.TestCase):
         memory.run(4)
         self.whole(memory)
 
+    def test_a_start_where_the_place_turns_round_begins_soon(self) -> None:
+        for before in (0, 1, 511, 1_500):
+            with self.subTest(before=before):
+                memory = Memory()
+                memory.count = 192_000 * 80 - before
+                memory.play(64)
+                memory.start()
+                memory.run(1)
+                self.whole(memory)
+                self.assertLess(memory.sent[0], 3_000)
+
     def test_an_audio_engine_that_starts_again_brings_no_old_sound(self) -> None:
         for seconds in (1.05, 2.5, 7.77):
             for stand in (1, 64, 2_000, 30_000):
@@ -206,6 +217,21 @@ class Ring(unittest.TestCase):
                     memory.run(1)
                     self.assertGreaterEqual(memory.sent[before], last - 2_000)
                     self.whole(memory, before)
+
+    def test_a_poll_right_after_such_a_start_sends_nothing_from_before_it(self) -> None:
+        for stand in (1, 64, 510, 511):
+            with self.subTest(stand=stand):
+                memory = Memory()
+                memory.start()
+                memory.run(2.5)
+                before = len(memory.sent)
+                memory.audio_starts_again()
+                last = memory.played
+                memory.play(stand)
+                memory.poll()
+                memory.run(1)
+                self.assertGreaterEqual(memory.sent[before], last)
+                self.whole(memory, before)
 
     def test_a_stand_longer_than_the_memory_begins_at_now(self) -> None:
         for stand in (2.0, 2.7, 4.9, 60):

@@ -386,6 +386,32 @@ mod tests {
         assert_eq!(from.iter().next().unwrap().at, at(begin, 1_010));
     }
 
+    #[test]
+    fn a_stand_of_more_than_a_second_at_the_beginning_is_waited_out() {
+        let begin = Instant::now();
+        let sound = |ms: u64, samples: usize| Sound {
+            at: at(begin, ms),
+            rate: 96_000,
+            samples: vec![0.25; samples],
+        };
+        // Live stood from 100 ms before the beginning to 1.2 s after it: its
+        // sound comes at once, half a second in the first matrix.
+        let (to, from) = sync_channel(4);
+        for (ms, samples) in [
+            (1_200, 48_000),
+            (1_201, 28_800),
+            (2_199, 95_808),
+            (2_200, 96),
+        ] {
+            to.send(sound(ms, samples)).unwrap();
+        }
+        drop(to);
+        let mut first = VecDeque::from([sound(1_200, 48_000)]);
+        assert_eq!(settle(&from, begin, &mut first), 0);
+        let has: usize = first.iter().map(|sound| sound.samples.len()).sum();
+        assert_eq!(has, 2_200 * 96);
+    }
+
     #[tokio::test]
     async fn the_files_of_two_microphones_begin_at_the_same_moment() {
         let dir = tempfile::tempdir().unwrap();
