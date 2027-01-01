@@ -4,10 +4,9 @@
 //! point (`LufsPoint::mic`).
 //!
 //! - Its own subscriber [`TRIM_CLIENT`] (in the `Status` `own` lists)
-//!   follows each mic track's `devices`, `current_monitoring_state`, input
-//!   channel (its microphone, #374; never written) and mute (its device
-//!   reads the microphone of a muted track too, which can be the one
-//!   another singer has). The devices named `Trim IN…` are read once per list ([`trim_walk`]: `class_name` and
+//!   follows each mic track's `devices`, `current_monitoring_state` and
+//!   input channel (its microphone, #374; never written). The devices named
+//!   `Trim IN…` are read once per list ([`trim_walk`]: `class_name` and
 //!   `parameters`); a Utility's `Output` is then followed. A set that goes
 //!   takes all of it along; it is found anew at the next connect. What
 //!   failed is due again after [`RETRY_MS`] (`trim/tries.rs`).
@@ -66,7 +65,6 @@ pub const REST_MS: i64 = 2000;
 pub const KEEP_MS: i64 = 30_000;
 const MONITORING: &str = "current_monitoring_state";
 const INPUT: &str = "input_routing_channel";
-const MUTE: &str = "mute";
 
 /// The trims' own messages.
 #[derive(Debug)]
@@ -119,7 +117,6 @@ enum Part {
     Devices,
     Monitoring,
     Input,
-    Mute,
     /// The gain of its trim with this place.
     Gain(usize),
 }
@@ -142,7 +139,6 @@ struct MicIo {
     monitoring: Option<Monitoring>,
     /// Its microphone.
     input: Option<String>,
-    mute: Option<bool>,
     /// The devices as last listed.
     list: Option<Value>,
     /// The walk of that list failed: it is listed and walked again.
@@ -159,7 +155,6 @@ impl MicIo {
             point,
             monitoring: None,
             input: None,
-            mute: None,
             list: None,
             stale: false,
             trims: Vec::new(),
@@ -202,7 +197,6 @@ impl MicIo {
             (track.clone(), DEVICES, Part::Devices),
             (track.clone(), MONITORING, Part::Monitoring),
             (track.clone(), INPUT, Part::Input),
-            (track.clone(), MUTE, Part::Mute),
         ];
         for (i, trim) in self.trims.iter().enumerate() {
             wanted.push((trim.found.path.clone(), "value", Part::Gain(i)));
@@ -214,7 +208,6 @@ impl MicIo {
     fn forget(&mut self) {
         self.monitoring = None;
         self.input = None;
-        self.mute = None;
         self.list = None;
         self.stale = false;
         self.trims.clear();
@@ -285,7 +278,6 @@ impl Router {
                 let old = before.swap_remove(at);
                 mic.monitoring = old.monitoring;
                 mic.input = old.input;
-                mic.mute = old.mute;
                 mic.list = old.list;
                 mic.stale = old.stale;
                 mic.trims = old.trims;
@@ -479,10 +471,6 @@ impl Router {
             Part::Input => {
                 self.trim.tries.well(key);
                 self.trim.mics[at].input = value.as_str().and_then(card_channel);
-            }
-            Part::Mute => {
-                self.trim.tries.well(key);
-                self.trim.mics[at].mute = value.as_bool();
             }
             Part::Devices => self.trim_devices(at, value),
             Part::Gain(place) => {
@@ -711,13 +699,15 @@ impl Router {
         for io in &self.trim.mics {
             let mic = io.mic();
             let point = (io.point.instance.clone(), io.point.target.clone());
-            let arm = self.lufs.faders.get(&point).and_then(|f| f.arm);
+            let fader = self.lufs.faders.get(&point).copied().unwrap_or_default();
             let reading = readings
                 .iter()
                 .find(|r| r.instance == point.0 && r.target == point.1)
                 .and_then(|r| r.tenths);
             let plays = self.transport_now(mic.instance);
-            if let Some(reading) = counts(plays, passes(io.monitoring, arm, io.mute), reading) {
+            if let Some(reading) =
+                counts(plays, passes(io.monitoring, fader.arm, fader.mute), reading)
+            {
                 judge.second(&mic, ms, reading, self.history_song(mic.instance));
                 counted = true;
             }

@@ -210,8 +210,7 @@ pub fn verdict(item: Option<&TrimItem>, days: &TrimDays, day: Option<i64>, today
     let off = line.off.unwrap_or_default();
     let fits = kept[at..]
         .iter()
-        .filter(|l| same_input(&l.input, &line.input))
-        .filter_map(|l| l.off)
+        .filter_map(|l| of_input(l, &line.input)?.off)
         .map(Fit::of);
     let changed = changes_of(&days.changes, item).find(|c| c.ms > line.last);
     Verdict {
@@ -261,8 +260,7 @@ fn running(item: &TrimItem, kept: &[&MicLine], today: i64) -> Verdict {
     let earlier = kept
         .iter()
         .filter(|l| utc_day(l.first) != today)
-        .filter(|l| same_input(&l.input, &item.input))
-        .filter_map(|l| l.off)
+        .filter_map(|l| of_input(l, &item.input)?.off)
         .map(Fit::of);
     Verdict {
         when: "THIS SERVICE".to_string(),
@@ -337,14 +335,15 @@ fn same_input(a: &Option<String>, b: &Option<String>) -> bool {
     a.is_none() || b.is_none() || a == b
 }
 
-/// What a service says of the microphone the track has now: its verdict, else
-/// its newest one sung into that microphone; none without one.
-fn of_input(line: &MicLine, item: &TrimItem) -> Option<MicLine> {
+/// What a service says of the microphone `input`: its verdict, else its
+/// newest one sung into that microphone; none without one.
+fn of_input(line: &MicLine, input: &Option<String>) -> Option<MicLine> {
     let mut of = line.clone();
-    if !same_input(&line.input, &item.input) {
-        let sung = |p: &&Part| p.off.is_some() && p.input == item.input;
+    if !same_input(&line.input, input) {
+        let sung = |p: &&Part| p.off.is_some() && p.input == *input;
         let part = line.parts.iter().rev().find(sung)?;
         (of.last, of.level, of.trim) = (part.last, Some(part.level), part.trim);
+        of.off = part.off;
     }
     Some(of)
 }
@@ -359,7 +358,7 @@ pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
     let kept = services(&days.lines, item);
     let wanted: Vec<i32> = kept
         .iter()
-        .filter_map(|l| of_input(l, item))
+        .filter_map(|l| of_input(l, &item.input))
         .take(LAST)
         .map(|l| {
             let then = trim_then(&l, item, &days.changes, now)?;
@@ -375,7 +374,7 @@ pub fn suggested(item: &TrimItem, days: &TrimDays) -> Option<Suggested> {
         services: wanted.len(),
         skipped: kept[..wanted.len()]
             .iter()
-            .any(|l| of_input(l, item).is_none()),
+            .any(|l| of_input(l, &item.input).is_none()),
     })
 }
 

@@ -127,7 +127,7 @@ pub fn words(line: &str) -> Vec<(bool, String)> {
 /// this mic` where one between them had another.
 pub fn source_text(suggested: Option<Suggested>) -> String {
     let Some(s) = suggested else {
-        return "no service with this mic yet".to_string();
+        return "none for this mic yet".to_string();
     };
     let with = if s.skipped { " with this mic" } else { "" };
     match s.services {

@@ -276,8 +276,8 @@ def decide(takes, laid, ends, replace=False, unheard=False):
     planned = laid
 
     began = {i: began_of(takes[i], ends) for i in spans}
-    waiting = set(began.values())
-    copied = [c for of_take in copies.values() for c in of_take]
+    waiting = {began_of(take, ends) for take in takes} - {None}
+    files = {take.file for take in takes}
 
     def turn(item):
         i, (start, _, _) = item
@@ -310,9 +310,10 @@ def decide(takes, laid, ends, replace=False, unheard=False):
         ]
         # Of two takes with one slot, song and start (a rehearsal's and the
         # event's) the log keeps the later: a clip it gives the time of a take
-        # still in its slot is the one before it, as old as its file.
+        # still in its slot is the one before it, as old as its file; the
+        # take's own copy, which a run that stopped left there, is not.
         ages = [(c, laid_of(c, ends)) for c in clips]
-        made = [(c, c.made if at in waiting and c not in copied else at) for c, at in ages]
+        made = [(c, c.made if at in waiting and c.file not in files else at) for c, at in ages]
         unknown = [c for c, at in made if not ordered(at, began[i])]
         later = [c for c, at in made if ordered(at, began[i]) and at > began[i]]
         if clips and not replace:
