@@ -236,6 +236,24 @@ test.describe("A mixer that is no Live (#379)", () => {
     await expect.poll(devices, { timeout: UP }).toEqual({ dfb: false, Gate: true, Compressor: true });
   });
 
+  test("a dfb that is a part of the mixer says there what it does, and its key shows it", async ({ page }) => {
+    // #393. A plug-in's file at first; the mixer's word counts once it has
+    // the module itself, whatever stands in a file.
+    await harness("/dfb", { files: { "now-7.json": { state: "knows", takes_db: 3.2 } } });
+    const word = strip(page, "Hand 2").getByTestId("dfb-key").getByTestId("dfb-word");
+    await expect(word).toHaveText("−3.2", { timeout: UP });
+    for (const [does, takes_db, dfb, text] of [
+      ["waits", 0, true, "WAIT"],
+      ["knows", 4.1, true, "−4.1"],
+      ["off", 0, false, "OFF"],
+      // On, and yet it says off: nothing is known of it.
+      ["off", 0, true, "—"],
+    ] as const) {
+      await harness("/mixer/strip", { id: "strip:hand-2", to: { does, takes_db, devices: { dfb } } });
+      await expect(word).toHaveText(text, { timeout: UP });
+    }
+  });
+
   test("there and without sound, its strips say why in its own words", async ({ page }) => {
     await harness("/mixer/plays", { because: "no sound card" });
     for (const label of ["Hand 1", "Hand 2"]) {

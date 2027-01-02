@@ -2,7 +2,7 @@
 //! and what a write becomes.
 
 use super::*;
-use wstack_mixer::{Can, Device, DeviceNow, MixerNow, Muting, Now, SetUp};
+use wstack_mixer::{Can, Device, DeviceNow, MixerNow, Muting, Now, SetUp, Setting};
 
 const VOX: &str = "strip:vox";
 
@@ -417,6 +417,100 @@ fn dfbs_module_and_the_gates_are_on_or_off() {
         why(of("one", Part::Gates)),
         r#"the strip "one" has no device "Gate""#
     );
+}
+
+/// The strip with a dfb that is a part of the mixer, as it is now.
+fn with_dfb(dfb: DeviceNow) -> State {
+    let mut state = state(now(0.0, false, 0.0));
+    state.strips[1].devices = vec![Device {
+        id: "d1".into(),
+        name: "dfb".into(),
+        values: vec![Setting {
+            id: "takes_db".into(),
+            name: "Takes".into(),
+            unit: "dB".into(),
+            min: None,
+            max: None,
+            writable: false,
+        }],
+        ..Device::default()
+    }];
+    let devices = [("d1".to_string(), dfb)].into();
+    state.at.get_mut(VOX).unwrap().devices = devices;
+    state
+}
+
+fn dfb(state: DeviceState, does: Option<&str>, takes_db: Value<f64>) -> DeviceNow {
+    DeviceNow {
+        on: Value::is(true),
+        state,
+        does: does.map(str::to_string),
+        values: [("takes_db".to_string(), takes_db)].into(),
+    }
+}
+
+#[test]
+fn a_dfb_of_the_mixer_says_what_it_does_and_a_plug_in_does_not() {
+    let said = |now: DeviceNow| {
+        let mut table = Table::default();
+        table.see(Arc::new(with_dfb(now)));
+        table.value(&vox(Part::Does)).unwrap().value
+    };
+    let in_mixer = |does: Json, takes_db: Json, passed_by: Json| json!({"does": does, "takes_db": takes_db, "passed_by": passed_by});
+    let nothing = || in_mixer(Json::Null, Json::Null, Json::Null);
+    let works = dfb(DeviceState::Runs, Some("knows"), Value::is(3.2));
+    assert_eq!(
+        said(works),
+        in_mixer(json!("knows"), json!(3.2), Json::Null)
+    );
+    let waits = dfb(DeviceState::Runs, Some("waits"), Value::Unknown);
+    assert_eq!(
+        said(waits),
+        in_mixer(json!("waits"), Json::Null, Json::Null)
+    );
+    // Until it runs its words of before stand for nothing.
+    let why = DeviceState::PassedBy("it takes too long".into());
+    assert_eq!(
+        said(dfb(why, Some("knows"), Value::is(3.2))),
+        in_mixer(Json::Null, Json::Null, json!("it takes too long"))
+    );
+    for state in [DeviceState::Starts, DeviceState::Other] {
+        assert_eq!(said(dfb(state, Some("knows"), Value::is(3.2))), nothing());
+    }
+    let mut early = with_dfb(DeviceNow::default());
+    early.at.get_mut(VOX).unwrap().devices.clear();
+    let mut table = Table::default();
+    table.see(Arc::new(early));
+    assert_eq!(table.value(&vox(Part::Does)).unwrap().value, nothing());
+
+    let plug_in = with_devices([true, true, true, true].map(Value::is));
+    assert_eq!(plug_in.value(&vox(Part::Does)), told(Json::Null, None));
+    assert_eq!(
+        plug_in.value(&of("one", Part::Does)).unwrap_err(),
+        r#"the strip "one" has no device "dfb""#
+    );
+    assert!(plug_in.write(&vox(Part::Does), &json!("knows")).is_err());
+}
+
+#[test]
+fn what_a_dfb_does_is_news_when_it_changes() {
+    let mut table = Table::default();
+    let works = |db| {
+        Arc::new(with_dfb(dfb(
+            DeviceState::Runs,
+            Some("knows"),
+            Value::is(db),
+        )))
+    };
+    table.see(works(3.2));
+    table.listen(vox(Part::Does)).unwrap();
+    table.see(works(3.2));
+    assert!(table.news().is_empty());
+    table.see(works(4.0));
+    let news = table.news();
+    assert_eq!(news.len(), 1);
+    assert_eq!(news[0].key, "dfb strip:vox.does");
+    assert_eq!(news[0].value["takes_db"], json!(4.0));
 }
 
 #[test]

@@ -58,6 +58,46 @@ fn an_old_file_a_fault_or_none_is_a_module_that_fails() {
 }
 
 #[test]
+fn a_mixer_says_it_in_the_words_of_the_file() {
+    let says = |does: &str, takes_db| {
+        let does = Some(does.to_string());
+        InMixer {
+            does,
+            takes_db,
+            passed_by: None,
+        }
+        .says()
+    };
+    assert_eq!(says("waits", None), Some(DfbDoes::Waits));
+    assert_eq!(says("looks", Some(0.0)), Some(DfbDoes::Looks));
+    assert_eq!(says("off", Some(3.2)), Some(DfbDoes::Off));
+    let knows = |tenths| Some(DfbDoes::Knows { tenths });
+    assert_eq!(says("knows", Some(3.2)), knows(32));
+    assert_eq!(says("knows", Some(4000.0)), knows(999));
+}
+
+#[test]
+fn a_module_in_a_mixer_works_only_by_a_word_that_says_so() {
+    let knows = InMixer {
+        does: Some("knows".into()),
+        ..InMixer::default()
+    };
+    assert_eq!(knows.says(), None, "how much is not known");
+    let newer = InMixer {
+        does: Some("dances".into()),
+        takes_db: Some(3.2),
+        passed_by: None,
+    };
+    assert_eq!(newer.says(), None);
+    assert_eq!(InMixer::default().says(), None, "it starts");
+    let passed_by = InMixer {
+        passed_by: Some("it takes too long".into()),
+        ..knows
+    };
+    assert_eq!(passed_by.says(), Some(DfbDoes::Fails));
+}
+
+#[test]
 fn each_microphone_has_its_own_file() {
     assert_eq!(file_name(0), "now.json");
     assert_eq!(file_name(1), "now-1.json");

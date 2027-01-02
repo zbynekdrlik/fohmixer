@@ -220,7 +220,9 @@ loudness.
                                          ({"strip", "device"}), or null (#385)
     POST /mixer/strip {"id": I, "to": {...}}
                                          a strip moved at the mixer's own page:
-                                         ``{"fader": dB}`` or ``{"mute": bool}``
+                                         ``{"fader": dB}``, ``{"mute": bool}`` or
+                                         ``{"does": S, "takes_db": dB}``: its dfb
+                                         is the mixer's own then, and does this
     POST /mixer/plays {"because": S}     its sound off, for this reason, or on
                                          again (null)
     POST /hub/master_mixer {"on": <bool>}

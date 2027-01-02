@@ -12,11 +12,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use fohmixer_proto::dfb::{DEVICE, GATE};
+use fohmixer_proto::dfb::{DEVICE, GATE, InMixer, TAKES_DB};
 use fohmixer_proto::meter::live_value;
 use fohmixer_proto::volume::{value2db, volume_at};
 use serde_json::{Value as Json, json};
-use wstack_mixer::{Level, Now, Range, State, Strip, Value, What, Write};
+use wstack_mixer::{DeviceState, Level, Now, Range, State, Strip, Value, What, Write};
 
 use super::window;
 use super::words::{Part, Word};
@@ -98,6 +98,31 @@ fn switched(strip: &Strip, now: Option<&Now>, name: &str) -> Result<f64, String>
     }
     on.map(|on| f64::from(u8::from(on)))
         .ok_or_else(|| no_device(strip, name))
+}
+
+/// What dfb's module of this strip does ([`InMixer`]); null for a plug-in,
+/// which says it in a file of its own. The list tells them apart, so it is
+/// known while the module only starts too.
+fn does(strip: &Strip, now: Option<&Now>) -> Result<Json, String> {
+    let module = strip.devices.iter().find(|device| device.name == DEVICE);
+    let module = module.ok_or_else(|| no_device(strip, DEVICE))?;
+    if module.values.iter().all(|value| value.id != TAKES_DB) {
+        return Ok(Json::Null);
+    }
+    let now = now.and_then(|now| now.devices.get(&module.id));
+    let said = now.map_or_else(InMixer::default, |now| match &now.state {
+        DeviceState::Runs => InMixer {
+            does: now.does.clone(),
+            takes_db: now.values.get(TAKES_DB).and_then(Value::get).copied(),
+            passed_by: None,
+        },
+        DeviceState::PassedBy(why) => InMixer {
+            passed_by: Some(why.clone()),
+            ..InMixer::default()
+        },
+        DeviceState::Starts | DeviceState::Other => InMixer::default(),
+    });
+    Ok(json!(said))
 }
 
 /// The state of a mixer, its peaks, and what the hub listens to.
@@ -221,6 +246,7 @@ impl Table {
                 Told::plain(names.collect::<Vec<_>>())
             }
             Part::Dfb => Told::plain(switched(strip, now, DEVICE)?),
+            Part::Does => Told::plain(does(strip, now)?),
             Part::Gates => Told::plain(switched(strip, now, GATE)?),
         })
     }

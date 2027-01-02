@@ -6,6 +6,9 @@
 //! hears nothing of the PA meanwhile. What it does it writes into a small
 //! file once a second ([`file_name`]), which the hub reads ([`read`]) and
 //! tells the pages ([`DfbItem`]).
+//!
+//! Where the module is a part of a mixer that is no Live (#393), it writes
+//! no file: the mixer says what it does ([`InMixer`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +24,11 @@ pub const MICROPHONE: &str = "Microphone";
 /// The device the hub switches the other way, and Live's own switch of one.
 pub const GATE: &str = "Gate";
 pub const DEVICE_ON: &str = "Device On";
+/// What a module that is a part of a mixer says: the property of its device,
+/// and the value there with the dB it takes away. A plug-in has no such
+/// value.
+pub const DOES: &str = "does";
+pub const TAKES_DB: &str = "takes_db";
 /// Nothing of its channel is heard: it may sleep.
 pub const MUTED: &str = "Muted";
 /// How many modules may be on in one Live: each costs about 7 % of it while a
@@ -86,6 +94,7 @@ struct Said {
     fault: bool,
 }
 
+/// A module's word for what it does.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SaidState {
@@ -93,6 +102,46 @@ enum SaidState {
     Looks,
     Knows,
     Off,
+}
+
+impl SaidState {
+    /// What it means, for a module that takes this much away.
+    fn does(self, takes_db: f64) -> DfbDoes {
+        match self {
+            SaidState::Waits => DfbDoes::Waits,
+            SaidState::Looks => DfbDoes::Looks,
+            SaidState::Off => DfbDoes::Off,
+            SaidState::Knows => DfbDoes::Knows {
+                tenths: (takes_db.abs() * 10.0).round().min(TAKES_MAX) as u16,
+            },
+        }
+    }
+}
+
+/// What a mixer says of a module that is a part of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InMixer {
+    /// What it does while it runs, in the words of a module's file.
+    pub does: Option<String>,
+    /// What it takes away, in dB.
+    pub takes_db: Option<f64>,
+    /// Why the sound goes past it.
+    pub passed_by: Option<String>,
+}
+
+impl InMixer {
+    /// What its key says; none while nothing is known of it, and for a word
+    /// of a newer mixer: that never stands for a module that works.
+    pub fn says(&self) -> Option<DfbDoes> {
+        if self.passed_by.is_some() {
+            return Some(DfbDoes::Fails);
+        }
+        let word = serde_json::from_value(self.does.clone()?.into()).ok()?;
+        match word {
+            SaidState::Knows => Some(SaidState::Knows.does(self.takes_db?)),
+            word => Some(word.does(0.0)),
+        }
+    }
 }
 
 /// The file of the module whose `Microphone` is `number`.
@@ -113,14 +162,7 @@ pub fn read(text: Option<&str>, now_ms: i64) -> DfbDoes {
     if said.fault || age.abs() > STALE_MS {
         return DfbDoes::Fails;
     }
-    match said.state {
-        SaidState::Waits => DfbDoes::Waits,
-        SaidState::Looks => DfbDoes::Looks,
-        SaidState::Off => DfbDoes::Off,
-        SaidState::Knows => DfbDoes::Knows {
-            tenths: (said.takes_db.abs() * 10.0).round().min(TAKES_MAX) as u16,
-        },
-    }
+    said.state.does(said.takes_db)
 }
 
 /// The path of a module's parameter from its track.

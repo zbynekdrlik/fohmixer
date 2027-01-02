@@ -25,6 +25,9 @@
 //! - At a mixer that is no Live (#385) a module works on while the mixer lets
 //!   the sound past it: it is off whatever its file says, it is never told
 //!   its mute, and [`AT_ONCE`] says nothing of the load there.
+//! - A module that is a part of such a mixer writes no file (#393): what it
+//!   does is a value of the mixer, followed beside its switch ([`Says`]). The
+//!   mixer's word stands as it is, and goes with the connection.
 //! - [`AT_ONCE`] modules may be on in one Live: a page's write that would
 //!   switch on one more is refused, and the pages are told which module that
 //!   is. What is switched on in Live itself stays on. A write that Live has
@@ -38,7 +41,8 @@ use std::time::Duration;
 
 use fohmixer_proto::client::{ServerMsg, ValueItem, hub_key};
 use fohmixer_proto::dfb::{
-    AMOUNT, AT_ONCE, DfbDoes, DfbItem, DfbTrack, MICROPHONE, MUTED, file_name, param_path, read,
+    AMOUNT, AT_ONCE, DEVICE, DOES, DfbDoes, DfbItem, DfbTrack, InMixer, MICROPHONE, MUTED,
+    file_name, param_path, read,
 };
 use fohmixer_proto::layout::is_strip_path;
 use fohmixer_proto::path::canonical_target;
@@ -115,10 +119,18 @@ enum Part {
     Sleeps,
     /// The track's mute.
     Mute,
+    /// What a mixer says that it does.
+    Does,
 }
 
 impl Part {
-    const ALL: [Part; 4] = [Part::Amount, Part::Microphone, Part::Sleeps, Part::Mute];
+    const ALL: [Part; 5] = [
+        Part::Amount,
+        Part::Microphone,
+        Part::Sleeps,
+        Part::Mute,
+        Part::Does,
+    ];
 
     /// Whether it is followed for the module on `track`.
     fn is_of(self, track: &DfbTrack) -> bool {
@@ -126,6 +138,7 @@ impl Part {
             Part::Amount => true,
             Part::Microphone => track.number.is_none(),
             Part::Sleeps | Part::Mute => !is_strip_path(&track.target),
+            Part::Does => is_strip_path(&track.target),
         }
     }
 
@@ -137,6 +150,7 @@ impl Part {
             Part::Microphone => param(MICROPHONE),
             Part::Sleeps => param(MUTED),
             Part::Mute => (track.to_string(), "mute"),
+            Part::Does => (format!("{track} devices[name={DEVICE}]"), DOES),
         }
     }
 
@@ -153,10 +167,20 @@ struct Heard {
     text: Option<String>,
 }
 
+/// Who says what a module does.
+#[derive(Debug, PartialEq)]
+enum Says {
+    /// The mixer, as soon as it is heard of: a plug-in may be there as well.
+    Nobody,
+    File,
+    Mixer(InMixer),
+}
+
 /// One module.
 #[derive(Debug)]
 struct Module {
     track: DfbTrack,
+    says: Says,
     /// Whether it is switched on; none until Live says.
     on: Option<bool>,
     /// The write that switches it on: its key, and when it was taken. None
@@ -170,6 +194,8 @@ struct Module {
     gates: Owed,
     sleep: Owed,
     does: Option<DfbDoes>,
+    /// Why its mixer lets the sound past it.
+    why: Option<String>,
     /// How many reads in a row said `off` while it is on.
     off_reads: u32,
 }
@@ -182,10 +208,16 @@ impl Module {
             muted: None,
             sleeps: None,
             number: track.number,
+            says: if is_strip_path(&track.target) {
+                Says::Nobody
+            } else {
+                Says::File
+            },
             track,
             gates: Owed::default(),
             sleep: Owed::default(),
             does: None,
+            why: None,
             off_reads: 0,
         }
     }
@@ -219,7 +251,32 @@ impl Module {
                 self.muted = Some(mute_of(value)?);
                 self.sleep_due()
             }
+            Part::Does => {
+                let said: Option<InMixer> = serde_json::from_value(value.clone()).ok()?;
+                self.says = said.map_or(Says::File, Says::Mixer);
+                None
+            }
         }
+    }
+
+    /// What its mixer says that it does, and why it lets the sound past it;
+    /// none where that is not the mixer's to say.
+    fn by_mixer(&self) -> Option<(Option<DfbDoes>, Option<String>)> {
+        let Says::Mixer(said) = &self.says else {
+            return None;
+        };
+        // On, and yet it says `off`: that is no module that works.
+        let odd = |does: &DfbDoes| self.on == Some(true) && *does == DfbDoes::Off;
+        let does = said.says().filter(|does| !odd(does));
+        Some((does, said.passed_by.clone()))
+    }
+
+    /// What it does now, and why its mixer lets the sound past it; whether
+    /// that is something else than before.
+    fn began(&mut self, does: Option<DfbDoes>, why: Option<String>) -> bool {
+        let told = std::mem::replace(&mut self.does, does);
+        let other = std::mem::replace(&mut self.why, why) != self.why;
+        does.is_some_and(|now| is_else(told, now) || other)
     }
 
     /// Its `Muted` is held at the track's mute, by what it will be once the
@@ -232,8 +289,14 @@ impl Module {
 
     /// Live does not give `part`.
     fn refused(&mut self, part: Part, error: &str) {
-        if part == Part::Microphone && !transient(error) {
-            self.number = Some(0);
+        if transient(error) {
+            return;
+        }
+        match part {
+            Part::Microphone => self.number = Some(0),
+            // No module is there, and its file says as much.
+            Part::Does => self.says = Says::File,
+            Part::Amount | Part::Sleeps | Part::Mute => {}
         }
     }
 
@@ -244,6 +307,10 @@ impl Module {
         self.sleeps = None;
         self.sleep.forget();
         self.asked = None;
+        if matches!(self.says, Says::Mixer(_)) {
+            self.says = Says::Nobody;
+            self.began(None, None);
+        }
     }
 
     /// Its Live set went.
@@ -252,12 +319,12 @@ impl Module {
         self.on = None;
         self.number = self.track.number;
         self.gates.forget();
-        self.does = None;
+        self.began(None, None);
         self.off_reads = 0;
     }
 
     /// What a read of its file means, with what Live says of it.
-    fn says(&mut self, does: DfbDoes) -> DfbDoes {
+    fn by_file(&mut self, does: DfbDoes) -> DfbDoes {
         let does = match does {
             DfbDoes::Fails => DfbDoes::Fails,
             _ if self.on == Some(false) => DfbDoes::Off,
@@ -405,6 +472,7 @@ impl Router {
     pub(super) fn dfb_offline(&mut self, instance: &str) {
         self.dfb.of(instance).for_each(Module::lost);
         self.dfb_follow();
+        self.dfb_tell();
     }
 
     /// Makes the subscriptions what the connected sets' modules want.
@@ -484,6 +552,10 @@ impl Router {
             Ok(said) => {
                 self.dfb.tries.well(key);
                 let begins = self.dfb.module(&track).and_then(|m| m.heard(part, &said));
+                let by_mixer = self.dfb.module(&track).and_then(|m| m.by_mixer());
+                if let Some((does, why)) = by_mixer {
+                    self.dfb_does(&track, does, why);
+                }
                 if let Some(kind) = begins {
                     self.dfb_write(track, kind);
                 }
@@ -608,7 +680,8 @@ impl Router {
         dfb.read_ms = Some(now);
         dfb.reading = true;
         let file = |m: &Module| Some((m.track.clone(), dfb.folder.join(file_name(m.number?))));
-        let files: Vec<_> = dfb.modules.iter().filter_map(file).collect();
+        let modules = dfb.modules.iter().filter(|m| m.says == Says::File);
+        let files: Vec<_> = modules.filter_map(file).collect();
         let tx = self.io.tx.clone();
         tokio::task::spawn_blocking(move || {
             let read = files
@@ -625,26 +698,39 @@ impl Router {
     fn dfb_read(&mut self, read: Vec<(DfbTrack, DfbDoes)>) {
         self.dfb.reading = false;
         for (track, does) in read {
-            // Its set went while the file was read.
-            let known = |m: &&mut Module| m.number.is_some();
+            // Its set went while the file was read, or its mixer says it now.
+            let known = |m: &&mut Module| m.number.is_some() && m.says == Says::File;
             let Some(module) = self.dfb.module(&track).filter(known) else {
                 continue;
             };
-            let does = module.says(does);
-            let told = module.does.replace(does);
-            if is_else(told, does) {
-                let mut fields = json!(DfbItem {
-                    instance: track.instance,
-                    target: track.target,
-                    does,
-                    full: false,
-                });
-                fields["what"] = json!("does");
-                tracing::info!(record = %fields, "dfb: what a module does");
-                self.io.events.record("dfb", fields);
-            }
+            let does = module.by_file(does);
+            self.dfb_does(&track, Some(does), None);
         }
         self.dfb_tell();
+    }
+
+    /// A module does this now, or nothing is known of it; `why` its mixer
+    /// lets the sound past it.
+    fn dfb_does(&mut self, track: &DfbTrack, does: Option<DfbDoes>, why: Option<String>) {
+        let Some(module) = self.dfb.module(track) else {
+            return;
+        };
+        let is_new = module.began(does, why.clone());
+        let Some(does) = does.filter(|_| is_new) else {
+            return;
+        };
+        let mut fields = json!(DfbItem {
+            instance: track.instance.clone(),
+            target: track.target.clone(),
+            does,
+            full: false,
+        });
+        fields["what"] = json!("does");
+        if let Some(why) = why {
+            fields["why"] = json!(why);
+        }
+        tracing::info!(record = %fields, "dfb: what a module does");
+        self.io.events.record("dfb", fields);
     }
 
     /// Tells every page the modules when they differ from what was told.
