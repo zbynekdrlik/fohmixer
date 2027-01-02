@@ -773,13 +773,13 @@ class _TrackClass(_session.SessionTrack, _LiveObject):
     is_grouped = _Prop(readonly=True, observable=False)
     group_track = _Prop(readonly=True, observable=False)
     mixer_device = _Prop(readonly=True, observable=False)
-    # The output routing (#267, the stream proof reads it): objects with a
+    # The output routing (#267): objects with a
     # `display_name`, as Live's RoutingType / RoutingChannel. Live can set
     # and listen to them; nothing in fohmixer does, so SimLive keeps them
     # read only (a fixture's `output` sets them).
     output_routing_type = _Prop(readonly=True, observable=False)
     output_routing_channel = _Prop(readonly=True, observable=False)
-    # The input routing type (#267: the proof reads the stream track's): a
+    # The input routing type (#267): a
     # fixture's `input` sets it. A new audio track's is `Ext. In` in Live; a
     # group takes no input (`No Input`). It and the second box of the input
     # menu (#299) take another track's own object and tell their listeners,
