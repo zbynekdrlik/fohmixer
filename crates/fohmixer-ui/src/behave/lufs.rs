@@ -11,10 +11,9 @@
 use fohmixer_proto::layout::{Binding, Control, Layout, LufsKind, LufsSpec, Strip, readouts};
 use fohmixer_proto::lufs::{LufsProblem, LufsState, caption, in_band, judge, text};
 use fohmixer_proto::path::canonical_target;
-use fohmixer_proto::sectors::{SectorLayout, pool};
+use fohmixer_proto::sectors::SectorLayout;
 
 use super::fader::VolumeLaw;
-use super::login::one_instance;
 use super::scale::tick_pos;
 
 /// The key the hub sends a strip's reading under (`LufsItem`'s instance
@@ -40,23 +39,13 @@ pub fn track_key(binding: &Binding) -> Option<(String, String)> {
     Some((binding.instance.clone(), canonical_target(&target)))
 }
 
-/// Whether a `lufs_readout` of the Live set `instance` shows (#184, mockup
-/// v3): always on a page whose faders are one Live set's (`one_instance`,
-/// the MBC hub's), else only while a picked layout holds a fader of
-/// `instance` (the FOH page with a sector paged to the MBC faders).
-pub fn stream_shown(instance: &str, picked: &[&SectorLayout], one_instance: bool) -> bool {
-    one_instance
-        || picked
-            .iter()
-            .any(|layout| layout.refs().any(|s| s.instance == instance))
-}
-
-/// Whether `layout` is a page of one Live set's faders (#184: the MBC
-/// hub's), where a readout always shows, at its full size: a pool of at
-/// least one fader, all of one Live set. An empty pool (no marker read yet,
-/// the Lives down) is none: the FOH page then shows no readout of its own.
-pub fn stream_page(layout: &Layout) -> bool {
-    !pool(layout).is_empty() && one_instance(layout)
+/// Whether a `lufs_readout` of the instance `instance` shows (#184): only
+/// while a picked layout holds a fader of it (a sector paged to the MBC
+/// faders).
+pub fn stream_shown(instance: &str, picked: &[&SectorLayout]) -> bool {
+    picked
+        .iter()
+        .any(|layout| layout.refs().any(|s| s.instance == instance))
 }
 
 /// A frame's global `lufs_readout`s (#184, `STREAM LUFS`) as label, target
@@ -289,46 +278,16 @@ mod tests {
     }
 
     #[test]
-    fn stream_lufs_shows_on_one_instance_or_while_a_sector_shows_its_faders() {
+    fn stream_lufs_shows_while_a_sector_shows_its_faders() {
         let foh = layout_of(&[("band", "Vox 1"), ("master", "Hand1 #")]);
         let mbc = layout_of(&[("mbc", "Hand 1"), ("mbc", "Choir")]);
         let mixed = layout_of(&[("band", "Vox 1"), ("mbc", "Choir")]);
-        // The MBC hub's page: shown with nothing picked.
-        assert!(stream_shown("mbc", &[], true));
-        assert!(stream_shown("mbc", &[&foh], true));
-        // The FOH page: RD paged to the MBC faders, then back.
-        assert!(stream_shown("mbc", &[&foh, &mbc], false));
-        assert!(stream_shown("mbc", &[&mixed], false));
-        assert!(!stream_shown("mbc", &[&foh, &foh], false));
-        assert!(!stream_shown("mbc", &[], false));
-        assert!(!stream_shown("band", &[&mbc], false));
-    }
-
-    #[test]
-    fn a_stream_page_is_a_pool_of_one_live_sets_faders_and_never_empty() {
-        let page = |strips: Vec<(&str, &str)>| -> Layout {
-            let controls: Vec<serde_json::Value> = strips
-                .into_iter()
-                .map(|(instance, label)| {
-                    json!({"kind": "strip", "strip_kind": "standard", "label": label,
-                        "binding": {"instance": instance, "anchor": {"kind": "track_at", "index": 0}}})
-                })
-                .collect();
-            serde_json::from_value(json!({"schema": 2, "default_page": "p", "pages": [
-                {"id": "p", "title": "P", "rows": [{"sections": [
-                    {"kind": "group", "id": "g", "controls": controls}]}]}]}))
-            .unwrap()
-        };
-        assert!(stream_page(&page(vec![
-            ("mbc", "Hand 1"),
-            ("mbc", "Choir")
-        ])));
-        assert!(stream_page(&page(vec![("mbc", "Hand 1")])));
-        assert!(!stream_page(&page(vec![
-            ("band", "Vox 1"),
-            ("mbc", "Choir")
-        ])));
-        assert!(!stream_page(&page(vec![])));
+        // RD paged to the MBC faders, then back.
+        assert!(stream_shown("mbc", &[&foh, &mbc]));
+        assert!(stream_shown("mbc", &[&mixed]));
+        assert!(!stream_shown("mbc", &[&foh, &foh]));
+        assert!(!stream_shown("mbc", &[]));
+        assert!(!stream_shown("band", &[&mbc]));
     }
 
     #[test]

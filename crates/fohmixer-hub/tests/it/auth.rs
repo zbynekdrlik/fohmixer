@@ -1,17 +1,15 @@
 //! The login end to end (S3 plan, Task 6; #321): the API and the WebSocket
-//! need one, `POST /api/login` with a role's PIN gives it as a cookie, and
+//! need one, `POST /api/login` with the PIN gives it as a cookie, and
 //! a socket ends with its login. No Live host: this runs on Windows too.
 
 use std::time::{Duration, Instant};
 
-use fohmixer_proto::client::ServerMsg;
-use fohmixer_proto::roles::Role;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::json;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::support::{
-    Client, Socket, TestHub, exchange, http, log_in, pin, runtime, serial, upgrade,
+    Client, PIN, Socket, TestHub, exchange, http, log_in, runtime, serial, upgrade,
 };
 
 /// How long a socket may outlive its login: the hub looks once a second.
@@ -56,27 +54,12 @@ fn the_api_needs_a_login_and_a_pin_gives_one() {
         };
         assert_eq!(post(json!({"pin": "9753"})).await, 401);
         assert_eq!(post(json!({"nope": 1})).await, 422, "a body without a PIN");
-        let login = log_in(hub.addr, pin(Role::Engineer)).await;
-        let client = Client::connect(&hub.ws_url(), &login).await;
-        assert!(matches!(
-            client.hello,
-            ServerMsg::Hello {
-                role: Some(Role::Engineer),
-                ..
-            }
-        ));
+        let login = log_in(hub.addr, PIN).await;
+        // Past its hello.
+        Client::connect(&hub.ws_url(), &login).await;
         let (code, body) = http(hub.addr, "GET", "/api/status", Some(&login), None).await;
         assert_eq!(code, 200);
-        assert_eq!(body["login"], json!({"pins": ["engineer"], "error": null}));
-        // The MBC operator's PIN, set while the hub runs, is let in at once.
-        let mbc = hub.client_as(Role::Mbc).await;
-        assert!(matches!(
-            mbc.hello,
-            ServerMsg::Hello {
-                role: Some(Role::Mbc),
-                ..
-            }
-        ));
+        assert_eq!(body["login"], json!({"error": null}));
         hub.stop().await;
 
         // A login outlives the hub (a deploy).
@@ -115,53 +98,9 @@ fn both_sockets_close_when_their_login_is_over() {
                 .any(|r| r["reason"] == "its login is over")
         };
         hub.events_until(SOON, closed).await;
-        // Another login of the same role stays.
+        // Another login stays.
         assert_eq!(hub.status().await.clients, 1);
         drop(kept);
-        hub.stop().await;
-    });
-}
-
-/// A browser can have two logins, that of HTTPS and a plain one, and they may
-/// be of two roles.
-#[test]
-fn both_sockets_close_with_the_login_they_were_opened_with() {
-    let _serial = serial();
-    runtime().block_on(async {
-        let dir = tempfile::tempdir().unwrap();
-        let mut config = fohmixer_hub::config::Config::defaults(dir.path());
-        config.lufs.port = 0;
-        config.claps.port = 0;
-        config.claps.device_port = 0;
-        config.listen.port = crate::support::free_port();
-        let hub = TestHub::start_config(config).await;
-        let mbc = hub.login_as(Role::Mbc).await;
-        let engineer = format!("__Host-{}", hub.new_login().await);
-        let both = format!("{mbc}; {engineer}");
-        let page = Client::connect(&hub.ws_url(), &both).await;
-        assert!(matches!(
-            page.hello,
-            ServerMsg::Hello {
-                role: Some(Role::Engineer),
-                ..
-            }
-        ));
-        let audio = upgrade(&format!("ws://{}/ws/audio", hub.addr), &both);
-        let (audio, _) = tokio_tungstenite::connect_async(audio).await.unwrap();
-        let (code, head, _) =
-            exchange(hub.addr, "POST", "/api/logout", Some(&engineer), None).await;
-        assert_eq!(code, 204, "{head}");
-        closed_soon([page.into_socket(), audio]).await;
-        // The browser is still in, as the MBC operator.
-        let still = Client::connect(&hub.ws_url(), &both).await;
-        assert!(matches!(
-            still.hello,
-            ServerMsg::Hello {
-                role: Some(Role::Mbc),
-                ..
-            }
-        ));
-        drop(still);
         hub.stop().await;
     });
 }

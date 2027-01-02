@@ -258,17 +258,6 @@ fn rules_of_a_scene_are_every_faders_rule_for_it() {
 }
 
 #[test]
-fn only_keeps_one_live_sets_rules_and_every_name() {
-    let doc = heard_two()
-        .with(&band("Vox 1"), "intro", Some(rule(Some(-5.0), None)))
-        .with(&strip("mbc", "Hand"), "intro", Some(rule(Some(-1.0), None)));
-    let mbc = doc.only("mbc");
-    assert_eq!(mbc.known, doc.known);
-    assert_eq!(mbc.strips(), vec![strip("mbc", "Hand")]);
-    assert_eq!(doc.only("none").count(), 0);
-}
-
-#[test]
 fn validate_names_every_problem() {
     assert!(heard_two().validate().is_empty());
     let mut doc = ScenesDoc {

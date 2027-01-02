@@ -170,7 +170,6 @@ fn server_messages_round_trip() {
             build: "0.1.0".into(),
             min_client_proto: MIN_CLIENT_PROTO,
             policy: Some("0123456789abcdef".into()),
-            role: None,
             review: false,
         },
         json!({"type": "hello", "proto": 2, "build": "0.1.0", "min_client_proto": 2,
@@ -182,23 +181,10 @@ fn server_messages_round_trip() {
             build: "0.1.0".into(),
             min_client_proto: MIN_CLIENT_PROTO,
             policy: None,
-            role: Some(crate::roles::Role::Mbc),
-            review: false,
-        },
-        json!({"type": "hello", "proto": 2, "build": "0.1.0", "min_client_proto": 2,
-            "role": "mbc"}),
-    );
-    round_trip_server(
-        ServerMsg::Hello {
-            proto: UI_PROTO,
-            build: "0.1.0".into(),
-            min_client_proto: MIN_CLIENT_PROTO,
-            policy: None,
-            role: Some(crate::roles::Role::Engineer),
             review: true,
         },
         json!({"type": "hello", "proto": 2, "build": "0.1.0", "min_client_proto": 2,
-            "role": "engineer", "review": true}),
+            "review": true}),
     );
     round_trip_server(
         ServerMsg::Result {
@@ -453,7 +439,6 @@ fn the_hellos_page_policy_is_optional_both_ways() {
             build: "1.0.8".into(),
             min_client_proto: 2,
             policy: None,
-            role: None,
             review: false,
         }
     );
@@ -1140,16 +1125,12 @@ fn api_bodies_round_trip() {
             spare: Vec::new(),
         }),
         login: LoginStatus {
-            pins: vec!["mbc".into()],
             error: Some("no engineer PIN".into()),
         },
     };
     let json = serde_json::to_value(&status).unwrap();
-    // #321: who can log in, the defaults for an older hub.
-    assert_eq!(
-        json["login"],
-        json!({"pins": ["mbc"], "error": "no engineer PIN"})
-    );
+    // #321: why nobody can log in, the defaults for an older hub.
+    assert_eq!(json["login"], json!({"error": "no engineer PIN"}));
     let mut no_login = json.clone();
     no_login.as_object_mut().unwrap().remove("login");
     assert_eq!(
@@ -1542,8 +1523,8 @@ fn api_bodies_round_trip() {
     );
     assert_eq!(serde_json::from_value::<HubStatus>(json).unwrap(), status);
     assert_eq!(
-        serde_json::to_value(ApiError::new("ROLE", "Not allowed")).unwrap(),
-        json!({"code": "ROLE", "message": "Not allowed"})
+        serde_json::to_value(ApiError::new("ORIGIN", "Not allowed")).unwrap(),
+        json!({"code": "ORIGIN", "message": "Not allowed"})
     );
 }
 

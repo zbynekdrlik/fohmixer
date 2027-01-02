@@ -143,7 +143,7 @@ impl Shown {
     fn later(self, nth: u64, again: impl Fn() + 'static) {
         set_timeout(
             move || {
-                let here = matches!(self.session.try_get_untracked(), Some(Session::In(_)));
+                let here = self.session.try_get_untracked() == Some(Session::In);
                 if here && self.wants(nth) {
                     again();
                 }

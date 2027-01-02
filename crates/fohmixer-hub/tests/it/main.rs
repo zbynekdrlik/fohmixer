@@ -49,7 +49,6 @@ mod remote;
 mod reverb;
 mod review;
 mod review_reads;
-mod roles;
 mod scenes;
 mod sectors;
 mod serve_until;

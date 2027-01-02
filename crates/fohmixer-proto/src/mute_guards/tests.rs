@@ -61,18 +61,6 @@ fn with_marks_clears_and_drops_an_empty_live_set() {
 }
 
 #[test]
-fn only_keeps_one_live_sets_marks() {
-    let doc = MuteGuardsDoc::empty()
-        .with(&band("Vox 1"), true)
-        .with(&mbc("Hand 1"), true)
-        .with(&mbc("Hand 2"), true);
-    let only = doc.only("mbc");
-    assert_eq!(only.strips(), vec![mbc("Hand 1"), mbc("Hand 2")]);
-    assert_eq!(doc.only("band").strips(), vec![band("Vox 1")]);
-    assert_eq!(doc.only("master"), MuteGuardsDoc::empty());
-}
-
-#[test]
 fn validate_refuses_an_empty_live_set_or_label() {
     let bad: MuteGuardsDoc =
         serde_json::from_value(json!({"mute_guards": {"": ["Vox 1"], "band": [" "]}})).unwrap();

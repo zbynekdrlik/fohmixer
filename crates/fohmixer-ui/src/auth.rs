@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use fohmixer_proto::roles::Role;
+use fohmixer_proto::client::ENGINEER;
 use leptos::prelude::*;
 use wstack_login::{Tried, page};
 
@@ -24,13 +24,17 @@ pub enum Session {
     /// It gave no answer and is asked again.
     Unanswered,
     Out,
-    In(Role),
+    In,
 }
 
-/// The session of what the hub answered: who is in, if anybody. A role this
-/// page does not know opens nothing here.
+/// The session of what the hub answered: who is in, if anybody. A login
+/// this page does not know opens nothing here.
 pub fn session_of(who: Option<&str>) -> Session {
-    who.and_then(Role::named).map_or(Session::Out, Session::In)
+    if who == Some(ENGINEER) {
+        Session::In
+    } else {
+        Session::Out
+    }
 }
 
 /// What a try at the login gave: the session, or what the login page says and
@@ -67,18 +71,18 @@ mod tests {
 
     #[test]
     fn somebody_is_in_or_nobody_is() {
-        for role in Role::ALL {
-            assert_eq!(session_of(Some(role.as_str())), Session::In(role));
-        }
+        assert_eq!(session_of(Some("engineer")), Session::In);
         assert_eq!(session_of(None), Session::Out);
-        assert_eq!(session_of(Some("a role of a newer hub")), Session::Out);
+        for other in ["a login of a newer hub", "mbc"] {
+            assert_eq!(session_of(Some(other)), Session::Out, "{other}");
+        }
     }
 
     #[test]
     fn a_try_opens_a_page_or_says_why_not() {
         let engineer = Tried::In("engineer".into());
-        assert_eq!(entered(&engineer), Ok(Session::In(Role::Engineer)));
-        let newer = Tried::In("a role of a newer hub".into());
+        assert_eq!(entered(&engineer), Ok(Session::In));
+        let newer = Tried::In("a login of a newer hub".into());
         let old = "This page is older than the hub, reload it";
         assert_eq!(entered(&newer), Err((old.into(), 0)));
         // The words of the others are the shared login's, the wait too.

@@ -2,8 +2,6 @@
 //!
 //!   fohmixer-hub                        serve on 0.0.0.0:$PORT (default: the config's, 8480)
 //!   fohmixer-hub pin set-engineer       read a PIN from stdin, store its hash as the engineer PIN
-//!   fohmixer-hub pin set-mbc            the same for the MBC operator's PIN (#184; one equal to
-//!                                       the engineer's is refused, exit 2)
 //!   fohmixer-hub cloudflare set-token   read a Cloudflare API token from stdin, store it sealed
 //!                                       (its records at Cloudflare prove the names, #17)
 //!   fohmixer-hub automation set-token   read the automation token of POST /api/scene (#207)
@@ -56,10 +54,9 @@ use anyhow::Context as _;
 use fohmixer_hub::automation::{mixer_key, names_a_key};
 use fohmixer_hub::config::Config;
 use fohmixer_hub::provision::{self, ProvisionError};
-use fohmixer_proto::roles::Role;
 use tokio::sync::oneshot;
 
-const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | automation set-token | happening set-token | mixer set-key <instance> | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
+const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | cloudflare set-token | automation set-token | happening set-token | mixer set-key <instance> | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("FOHMIXER_DATA").unwrap_or_else(|_| ".".to_string()))
@@ -68,11 +65,6 @@ fn data_dir() -> PathBuf {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let ["pin", command] = args.as_slice()
-        && let Some(role) = pin_role(command)
-    {
-        return pin_command(role);
-    }
     match args.as_slice() {
         [] => match run() {
             Ok(()) => ExitCode::SUCCESS,
@@ -82,6 +74,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        ["pin", "set-engineer"] => pin_command(),
         ["cloudflare", "set-token"] => token_command(),
         ["automation", "set-token"] => automation_command(&fohmixer_hub::automation::AUTOMATION),
         ["happening", "set-token"] => automation_command(&fohmixer_hub::automation::HAPPENING),
@@ -101,18 +94,12 @@ fn main() -> ExitCode {
     }
 }
 
-/// The role of `pin set-<role>`.
-fn pin_role(command: &str) -> Option<Role> {
-    Role::named(command.strip_prefix("set-")?)
-}
-
-/// `pin set-<role>`: exit 0 when stored, 2 for a bad PIN (or one that is
-/// another role's), 1 on an error.
-fn pin_command(role: Role) -> ExitCode {
+/// `pin set-engineer`: exit 0 when stored, 2 for a bad PIN, 1 on an error.
+fn pin_command() -> ExitCode {
     let stdin = std::io::stdin();
-    match provision::run(&data_dir(), stdin.lock(), role) {
+    match provision::run(&data_dir(), stdin.lock()) {
         Ok(()) => {
-            eprintln!("fohmixer-hub: stored the {} PIN hash", role.as_str());
+            eprintln!("fohmixer-hub: stored the engineer PIN hash");
             ExitCode::SUCCESS
         }
         Err(e @ ProvisionError::Invalid(_)) => {

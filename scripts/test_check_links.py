@@ -26,7 +26,7 @@ def status(**changed: Any) -> dict[str, Any]:
         "presenter": {"online": True, "last_error": None},
         "companion": {"online": True, "last_error": None},
         "ableset": {"online": True, "last_error": None, "cert": UP},
-        "login": {"pins": ["engineer"], "error": None},
+        "login": {"error": None},
         "remote": {"name": "foh.example.org", "https": {"port": 443, "bound": True, "bind_error": None, **UP},
                    "access": True, "tunnel": {"ready_connections": 4, "error": None}},
     }

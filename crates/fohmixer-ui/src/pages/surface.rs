@@ -38,7 +38,6 @@ use crate::components::detail::{DetailStrip, DetailView};
 use crate::components::detail_lufs::DetailMiddle;
 use crate::components::eq::{EqNav, EqScreen, EqTarget};
 use crate::components::fold::ColumnFold;
-use crate::components::stream_lufs::page_readouts;
 use crate::components::{ControlView, Settings, owns_surface, owns_touches};
 use crate::diag;
 use crate::diag::trace::{self, IemStep};
@@ -726,9 +725,6 @@ fn PageView(page: Page, global: Vec<Control>, sub: Memo<Option<usize>>) -> impl 
     };
     let narrow_attr = move || narrow_flags().is_some_and(|n| n.normal).to_string();
     let narrow_wide_attr = move || narrow_flags().is_some_and(|n| n.wide).to_string();
-    // STREAM LUFS (#184) under the tabs on a page of one Live set's faders
-    // without sectors (the MBC hub's), as the sectors page draws it.
-    let stream = page_readouts(&expect_context::<Head>().layout);
     let line_view = move |line: usize| {
         let model = model.clone();
         view! { <LineView arranged=arranged line_rooms=line_rooms model=model line=line /> }
@@ -736,7 +732,6 @@ fn PageView(page: Page, global: Vec<Control>, sub: Memo<Option<usize>>) -> impl 
     let shift =
         move |line: usize| view! { <ShiftView arranged=arranged offsets=offsets line=line /> };
     let above = view! {
-        {stream}
         <div class="shifts">
             <For each=move || shifted.try_get().unwrap_or_default() key=|line| *line children=shift />
         </div>

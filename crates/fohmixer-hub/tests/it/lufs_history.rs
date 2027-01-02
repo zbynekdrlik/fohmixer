@@ -1,13 +1,12 @@
 //! The LUFS history's API end to end (#219): a hub started over day files
-//! a previous run left serves them, bucketed, its days newest first, and an
-//! MBC login reaches only its own Live set's points. Host-free.
+//! a previous run left serves them, bucketed, its days newest first, and
+//! only to a login. Host-free.
 
 use std::time::Duration;
 
 use crate::support::{TestHub, http};
 use fohmixer_hub::rules::lufs::history::{MinuteLine, PointMinute, encode};
 use fohmixer_proto::lufs::{HistoryDays, HistorySeries};
-use fohmixer_proto::roles::Role;
 
 const VOX: &str = "live_set tracks 1";
 const DAY: i64 = 86_400_000;
@@ -110,28 +109,14 @@ async fn the_history_of_earlier_runs_is_served_and_an_mbc_login_reaches_only_its
     assert_eq!(code, 400, "{body}");
     assert_eq!(body["code"], "BAD_WINDOW", "{body}");
 
-    // An MBC login: its own Live set's points only.
-    let mbc = hub.login_as(Role::Mbc).await;
-    let band_path = path.clone();
+    // Another Live set's points of the same path.
     let mbc_path = path.replace("instance=band", "instance=mbc");
-    let (code, body) = http(hub.addr, "GET", &band_path, Some(&mbc), None).await;
-    assert_eq!(code, 403, "{body}");
-    assert_eq!(body["code"], "ROLE", "{body}");
-    let (code, _) = http(
-        hub.addr,
-        "GET",
-        "/api/lufs/days?instance=band&target=live_set%20tracks%201",
-        Some(&mbc),
-        None,
-    )
-    .await;
-    assert_eq!(code, 403);
-    let (code, body) = http(hub.addr, "GET", &mbc_path, Some(&mbc), None).await;
+    let (code, body) = hub.get(&mbc_path).await;
     assert_eq!(code, 200, "{body}");
     let series: HistorySeries = serde_json::from_value(body).unwrap();
     assert_eq!(series.values[0], Some(-140));
     // No login: 401.
-    let (code, _) = http(hub.addr, "GET", &band_path, None, None).await;
+    let (code, _) = http(hub.addr, "GET", &path, None, None).await;
     assert_eq!(code, 401);
 
     // The status counts what a full queue dropped (none here).

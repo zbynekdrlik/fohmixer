@@ -469,12 +469,8 @@ pub enum ServerMsg {
         /// reloads. None from a hub before it; a page before it ignores it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         policy: Option<String>,
-        /// The role of the socket's login (#184): the page shows `logged
-        /// in: MBC`. None from a hub before it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        role: Option<crate::roles::Role>,
-        /// The hub keeps recordings of the band's mix (`[review]`) and this
-        /// login may look them over (#320): the page shows its REVIEW tab.
+        /// The hub keeps recordings of the band's mix (`[review]`, #320): the
+        /// page shows its REVIEW tab.
         /// False from a hub before it; a page before it ignores it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         review: bool,
@@ -1829,12 +1825,14 @@ pub struct SilentStartStatus {
     pub waits: Option<String>,
 }
 
+/// The one login's name: what its PIN is kept under, and what
+/// `/api/session` answers to a page that is in.
+pub const ENGINEER: &str = "engineer";
+
 /// `/api/status` `login` (#321).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginStatus {
-    /// The roles with a PIN, by name.
-    pub pins: Vec<String>,
-    /// Why nobody can log in as the engineer, when nobody can.
+    /// Why nobody can log in, when nobody can.
     pub error: Option<String>,
 }
 

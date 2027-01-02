@@ -6,8 +6,9 @@
 
 use std::f64::consts::PI;
 
-use fohmixer_proto::roles::MBC_INSTANCE;
 use serde_json::{Value, json};
+
+use super::live_down::MBC_INSTANCE;
 
 pub const LABEL: &str = "HALL";
 

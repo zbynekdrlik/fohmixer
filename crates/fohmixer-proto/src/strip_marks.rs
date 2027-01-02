@@ -63,18 +63,6 @@ pub trait StripMarks: Sized {
             .collect()
     }
 
-    /// The document with only the Live set `instance`'s marks (a role that
-    /// reaches that set alone).
-    fn only(&self, instance: &str) -> Self {
-        Self::of_marks(
-            self.marks()
-                .iter()
-                .filter(|(set, _)| set.as_str() == instance)
-                .map(|(set, labels)| (set.clone(), labels.clone()))
-                .collect(),
-        )
-    }
-
     /// Every problem of the document (empty: valid): a Live set or a label
     /// that is empty or only spaces (no fader is known by it).
     fn validate(&self) -> Vec<String> {

@@ -34,13 +34,8 @@
 //! protocol check these two lines are the only trace sure to name its
 //! client.
 //!
-//! Roles (#184): the socket's role is its login's (the cookie of the
-//! upgrade, #321), and it is closed when that login is over
-//! ([`LOGIN_OVER`]); every message it sends passes [`role::inbound`] first
-//! and every message its writer writes passes [`role::outbound`], so an MBC
-//! login neither reaches nor sees the FOH side.
-
-pub mod role;
+//! A socket is closed when the login it was opened with (the cookie of the
+//! upgrade, #321) is over ([`LOGIN_OVER`]).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -50,13 +45,12 @@ use axum::{
     extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     extract::{ConnectInfo, Query, State},
     http::{HeaderMap, header},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use fohmixer_proto::client::{
     CLOSE_RELOAD, ClientMsg, LiveCommand, MIN_CLIENT_PROTO, Pace, ServerMsg, UI_PROTO, meter_pace,
     proto_ok,
 };
-use fohmixer_proto::roles::Role;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 
@@ -154,7 +148,7 @@ fn log_socket(what: &str, client: ClientId, opener: &Opener) {
     );
 }
 
-/// `GET /ws`: 401 without a login, else the upgrade. Both listeners
+/// `GET /ws`: the upgrade, of a login (`routes::login_gate`). Both listeners
 /// insert the peer (`ConnectInfo`), and the Access check refuses a request
 /// without one before it gets here.
 pub async fn ws_handler(
@@ -164,14 +158,10 @@ pub async fn ws_handler(
     headers: HeaderMap,
     Query(query): Query<WsQuery>,
 ) -> Response {
-    let role = match hub.login.require(&headers) {
-        Ok(role) => role,
-        Err(refused) => return refused.into_response(),
-    };
     let who = opener(peer, &headers);
     ws.on_upgrade(async move |socket| {
-        let over = hub.login.over(&headers, role);
-        session(socket, &hub, query.proto, who, role, over).await;
+        let over = hub.login.over(&headers);
+        session(socket, &hub, query.proto, who, over).await;
     })
 }
 
@@ -205,7 +195,6 @@ async fn session(
     hub: &Hub,
     proto: Option<u32>,
     who: Opener,
-    role: Role,
     over: impl Future<Output = ()>,
 ) {
     let Some(proto) = proto else {
@@ -219,9 +208,8 @@ async fn session(
         min_client_proto: MIN_CLIENT_PROTO,
         // #90: a page that loaded with another policy reloads.
         policy: Some(hub.policy_rev.clone()),
-        role: Some(role),
         // #320: its REVIEW tab, where there is something to look over.
-        review: role == Role::Engineer && hub.config.review.is_some(),
+        review: hub.config.review.is_some(),
     };
     if socket.send(text(&hello)).await.is_err() {
         return;
@@ -238,7 +226,6 @@ async fn session(
         outbox: Arc::clone(&outbox),
         peer: who.peer.clone(),
         lan: who.is_lan(),
-        role,
     });
     if !attached {
         // The router stopped between this page's hello and its attach
@@ -259,19 +246,8 @@ async fn session(
         tokio::spawn(async move {
             while let Some(batch) = outbox.next_batch().await {
                 // The messages, then the frame taken with them (PR I).
-                // The role's view of each (#184): an MBC login is sent
-                // nothing of the FOH side.
-                // A Pro-Q 4 frame reaches only an open editor's holder,
-                // and an MBC login opens none: kept from it all the same.
-                let frame = batch
-                    .frame
-                    .filter(|_| role == Role::Engineer)
-                    .map(Message::Binary);
-                let messages = batch
-                    .messages
-                    .into_iter()
-                    .filter_map(|m| role::outbound(role, m));
-                for message in messages.map(|m| text(&m)).chain(frame) {
+                let frame = batch.frame.map(Message::Binary);
+                for message in batch.messages.iter().map(text).chain(frame) {
                     if let Err(why) = deliver(&mut sink, message, client).await {
                         outbox.close();
                         return why;
@@ -289,8 +265,6 @@ async fn session(
         clock: ClockSync::default(),
         offset: None,
         last_step_warn: None,
-        role,
-        refusals: crate::ration::Ration::default(),
     };
     let mut over = std::pin::pin!(over);
     let reason = loop {
@@ -370,10 +344,6 @@ struct Conn {
     offset: Option<f64>,
     /// The hub time (UTC ms) of the last clock-step warn line (#54).
     last_step_warn: Option<f64>,
-    /// The socket's role (#184).
-    role: Role,
-    /// The ration of its `role refused` lines.
-    refusals: crate::ration::Ration,
 }
 
 /// The least time between two clock-step warn lines of one client (#54).
@@ -476,14 +446,7 @@ fn handle_text(hub: &Hub, conn: &mut Conn, text: &str) {
     if hub.hears_clients() {
         hub.route(RouterMsg::Heard { client });
     }
-    let msg = serde_json::from_str::<ClientMsg>(text);
-    if let Ok(msg) = &msg
-        && let Err(word) = role::inbound(conn.role, msg)
-    {
-        refuse_role(conn, msg, word);
-        return;
-    }
-    match msg {
+    match serde_json::from_str::<ClientMsg>(text) {
         Ok(ClientMsg::Cmd {
             id,
             instance,
@@ -708,42 +671,6 @@ fn handle_text(hub: &Hub, conn: &mut Conn, text: &str) {
                 message: format!("unreadable message: {e}"),
             });
         }
-    }
-}
-
-/// The fields of a `role refused` line: the role, the message's type and
-/// the Live set it named (none for one that names none).
-pub fn refused_fields(role: Role, msg: &ClientMsg) -> (String, Option<String>) {
-    let kind = serde_json::to_value(msg)
-        .ok()
-        .and_then(|v| v.get("type").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_default();
-    let instance = match msg {
-        ClientMsg::Cmd { instance, .. }
-        | ClientMsg::Sub { instance, .. }
-        | ClientMsg::Set { instance, .. } => Some(instance.clone()),
-        _ => None,
-    };
-    (format!("{} {kind}", role.as_str()), instance)
-}
-
-/// Answers a message the socket's role may not send: the `error` with the
-/// message's id, and one info line, rationed per socket.
-fn refuse_role(conn: &mut Conn, msg: &ClientMsg, word: &'static str) {
-    conn.outbox.reply(role::refusal(msg, word));
-    if let Some(skipped) = conn
-        .refusals
-        .take(std::time::Instant::now(), role::REFUSED_LINES)
-    {
-        let (what, instance) = refused_fields(conn.role, msg);
-        tracing::info!(
-            client = conn.client,
-            peer = %conn.who.peer,
-            what = %what,
-            instance = ?instance,
-            skipped,
-            "role refused"
-        );
     }
 }
 

@@ -5,7 +5,6 @@
 
 use std::time::Duration;
 
-use fohmixer_proto::roles::Role;
 use leptos::prelude::*;
 
 use crate::auth::{self, Session};
@@ -123,19 +122,16 @@ impl Turn {
     }
 }
 
-/// Whether `role` sees the review at `place`: the MBC operator never.
-fn reviews(role: Role, place: Place) -> bool {
-    role == Role::Engineer && place == Place::Review
-}
-
 /// The address the page shows: the surface at `/`, the login at `/login`,
 /// the review at its own, and as it is until the hub has said who is in.
 pub fn page_path(session: Session, place: Place) -> Option<&'static str> {
     match session {
         Session::Asked | Session::Unanswered => None,
         Session::Out => Some("/login"),
-        Session::In(role) if reviews(role, place) => Some(REVIEW),
-        Session::In(_) => Some("/"),
+        Session::In => Some(match place {
+            Place::Mixer => "/",
+            Place::Review => REVIEW,
+        }),
     }
 }
 
@@ -169,7 +165,7 @@ pub fn App() -> impl IntoView {
     auth::ask(session);
     Effect::new(move |_| {
         let session = session.get();
-        crate::usage::note_login(matches!(session, Session::In(_)));
+        crate::usage::note_login(session == Session::In);
         if let Some(path) = page_path(session, place.get()) {
             show_path(path);
         }
@@ -181,10 +177,10 @@ pub fn App() -> impl IntoView {
             view! { <p class="unanswered" data-testid="unanswered">{waiting}</p> }.into_any()
         }
         Session::Out => view! { <Login session=session /> }.into_any(),
-        Session::In(role) if reviews(role, place.get()) => {
-            view! { <Review session=session /> }.into_any()
-        }
-        Session::In(_) => view! { <Surface session=session /> }.into_any(),
+        Session::In => match place.get() {
+            Place::Mixer => view! { <Surface session=session /> }.into_any(),
+            Place::Review => view! { <Review session=session /> }.into_any(),
+        },
     };
     // No `<main>`: the login page is one itself.
     view! {
@@ -229,12 +225,9 @@ mod tests {
     }
 
     #[test]
-    fn each_login_lands_on_its_page() {
-        let lands = |role: Role| {
-            ["/", "/login", "/review", "/review/", "/reviews"]
-                .map(|opened| page_path(Session::In(role), Place::of(opened)).unwrap())
-        };
-        assert_eq!(lands(Role::Engineer), ["/", "/", "/review", "/review", "/"]);
-        assert_eq!(lands(Role::Mbc), ["/"; 5]);
+    fn a_login_lands_on_the_page_that_was_opened() {
+        let lands = ["/", "/login", "/review", "/review/", "/reviews"]
+            .map(|opened| page_path(Session::In, Place::of(opened)).unwrap());
+        assert_eq!(lands, ["/", "/", "/review", "/review", "/"]);
     }
 }

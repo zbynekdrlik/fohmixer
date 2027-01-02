@@ -59,7 +59,7 @@ pub enum AudioState {
     /// Another page started another track: this one stopped (one track at
     /// a time on a hub; the newest start wins).
     Taken,
-    /// The role reaches no such instance, or the message did not parse.
+    /// The names can be no track's, or the message did not parse.
     Refused,
 }
 

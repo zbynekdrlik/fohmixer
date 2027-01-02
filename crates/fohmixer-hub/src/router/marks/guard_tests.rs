@@ -184,16 +184,6 @@ async fn a_guard_for_a_fader_not_in_the_pool_or_another_live_set_is_refused() {
             message: "not in the pool".into(),
         }]
     );
-    let mbc = super::super::tests::attach_as(&mut router, 2, fohmixer_proto::roles::Role::Mbc);
-    mbc.take();
-    router.handle(set(2, "g2", "Bass", true));
-    assert_eq!(
-        mbc.take().unwrap(),
-        vec![ServerMsg::Error {
-            id: Some("g2".into()),
-            message: "role".into(),
-        }]
-    );
     assert_eq!(guard_records(&rx), Vec::<Value>::new());
     assert!(
         !dir.path().join(MUTE_GUARDS_FILE).exists(),

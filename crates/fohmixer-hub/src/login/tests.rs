@@ -16,34 +16,39 @@ use super::*;
 use crate::Hub;
 use crate::ws::tests::logged;
 
-/// The test PIN of a role.
-fn pin(role: Role) -> &'static str {
-    match role {
-        Role::Engineer => "2468",
-        Role::Mbc => "1357",
-    }
-}
+/// The test PIN.
+const PIN: &str = "2468";
 
-/// The `Cookie` header of a login of `role` at `hub` (made once: each takes
-/// two hashes of its PIN).
-pub(crate) async fn cookie(hub: &Hub, role: Role) -> String {
-    static MADE: Mutex<Option<HashMap<(PathBuf, Role), String>>> = Mutex::new(None);
-    let key = (hub.config.data_dir.clone(), role);
+const LAN: [u8; 4] = [10, 0, 0, 5];
+
+/// The `Cookie` header of a login at `hub` (made once: each takes two hashes
+/// of its PIN).
+pub(crate) async fn cookie(hub: &Hub) -> String {
+    static MADE: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
+    let key = hub.config.data_dir.clone();
     let made = || MADE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(cookie) = made().as_ref().and_then(|made| made.get(&key)) {
         return cookie.clone();
     }
-    let login = &hub.login.open.get().expect("an open login").login;
-    login.pins().set(role.as_str(), pin(role)).unwrap();
-    let from = Host::default().client(IpAddr::from([10, 0, 0, 5]), &HeaderMap::new());
-    let names = [role.as_str().to_string()];
-    let entered = login.enter(from, &names, pin(role)).await.unwrap();
-    let cookie = format!("{COOKIE}={}", entered.value);
+    let cookie = cookie_of(hub, ENGINEER, PIN).await;
     made().get_or_insert_default().insert(key, cookie.clone());
     cookie
 }
 
-const LAN: [u8; 4] = [10, 0, 0, 5];
+/// The `Cookie` header of a new login of `name`, whose PIN becomes `pin`.
+async fn cookie_of(hub: &Hub, name: &str, pin: &str) -> String {
+    let login = &hub.login.open.get().expect("an open login").login;
+    login.pins().set(name, pin).unwrap();
+    let from = Host::default().client(IpAddr::from(LAN), &HeaderMap::new());
+    let entered = login.enter(from, &[name.into()], pin).await.unwrap();
+    format!("{COOKIE}={}", entered.value)
+}
+
+/// The headers of a request with `cookie`.
+fn with_cookie(cookie: &str) -> HeaderMap {
+    let value = HeaderValue::from_str(cookie).unwrap();
+    HeaderMap::from_iter([(header::COOKIE, value)])
+}
 
 /// A request to `hub` from the LAN: the status, the headers and the body.
 async fn ask(
@@ -87,56 +92,47 @@ async fn session(hub: &Hub, cookie: &str) -> Value {
     name
 }
 
-fn set(hub: &Hub, role: Role) {
-    crate::provision::store_pin(&hub.config.data_dir, pin(role), role).unwrap();
+fn set(hub: &Hub) {
+    crate::provision::store_pin(&hub.config.data_dir, PIN).unwrap();
 }
 
 #[tokio::test]
-async fn a_pin_lets_its_role_in_until_it_logs_out() {
+async fn the_pin_lets_in_until_the_logout() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
     // Set by the command line while the hub runs.
-    for role in Role::ALL {
-        set(&hub, role);
-    }
+    set(&hub);
     let (status, _, _) = enter(&hub, json!({"pin": "0000"})).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    for role in Role::ALL {
-        let (status, headers, name) = enter(&hub, json!({"pin": pin(role)})).await;
-        assert_eq!((status, &name), (StatusCode::OK, &json!(role.as_str())));
-        let set_cookie = headers[header::SET_COOKIE].to_str().unwrap();
-        assert!(set_cookie.starts_with("fohmixer="), "{set_cookie}");
-        assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
-        let cookie = set_cookie.split(';').next().unwrap();
-        assert_eq!(session(&hub, cookie).await, name);
-        let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
-        assert_eq!(hub.login.role(&headers), Some(role));
-        let (status, ..) = ask(
-            &hub,
-            Method::POST,
-            LOGOUT,
-            &[("cookie", cookie)],
-            &json!(null),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
-        assert_eq!(session(&hub, cookie).await, json!(null));
-        assert_eq!(hub.login.role(&headers), None);
-    }
+    let (status, headers, name) = enter(&hub, json!({"pin": PIN})).await;
+    assert_eq!((status, &name), (StatusCode::OK, &json!("engineer")));
+    let set_cookie = headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(set_cookie.starts_with("fohmixer="), "{set_cookie}");
+    assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
+    let cookie = set_cookie.split(';').next().unwrap();
+    assert_eq!(session(&hub, cookie).await, name);
+    let headers = with_cookie(cookie);
+    assert!(hub.login.require(&headers).is_ok());
+    let (status, ..) = ask(
+        &hub,
+        Method::POST,
+        LOGOUT,
+        &[("cookie", cookie)],
+        &json!(null),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(session(&hub, cookie).await, json!(null));
+    assert!(hub.login.require(&headers).is_err());
     hub.stop();
 }
 
 #[tokio::test]
-async fn a_login_of_no_role_and_another_sites_page_are_refused() {
+async fn a_login_of_another_name_and_another_sites_page_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
-    let login = Arc::clone(&hub.login.open.get().unwrap().login);
-    login.pins().set("guest", "9999").unwrap();
-    let from = Host::default().client(IpAddr::from(LAN), &HeaderMap::new());
-    let guest = login.enter(from, &["guest".into()], "9999").await.unwrap();
-    let guest = format!("{COOKIE}={}", guest.value);
-    let engineer = cookie(&hub, Role::Engineer).await;
+    let guest = cookie_of(&hub, "guest", "9999").await;
+    let engineer = cookie(&hub).await;
     let foreign = ("origin", "https://elsewhere.example.org");
     for (headers, status, code) in [
         (vec![("cookie", guest.as_str())], 401, "UNAUTHORIZED"),
@@ -149,6 +145,27 @@ async fn a_login_of_no_role_and_another_sites_page_are_refused() {
     hub.stop();
 }
 
+/// A hub that was installed before #379 may still have the PIN and the
+/// logins of the mixing computer's operator.
+#[tokio::test]
+async fn the_pin_of_an_older_hubs_second_login_lets_nobody_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = crate::test_hub(dir.path());
+    let mbc = cookie_of(&hub, "mbc", "1357").await;
+    assert!(hub.login.status().error.unwrap().contains("no engineer"));
+    let engineer = cookie(&hub).await;
+    let (status, ..) = enter(&hub, json!({"pin": "1357"})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // A browser with both, one of plain HTTP and one of HTTPS.
+    let headers = with_cookie(&format!("{mbc}; __Host-{engineer}"));
+    assert!(hub.login.require(&headers).is_ok());
+    set(&hub);
+    let over = tokio::time::timeout(Duration::from_secs(10), hub.login.over(&headers));
+    over.await.expect("the engineer's login is over");
+    assert!(hub.login.require(&headers).is_err(), "mbc's is not");
+    hub.stop();
+}
+
 /// The `login` records written so far.
 fn logins(records: &Receiver<Value>) -> Vec<Value> {
     let ours = records.try_iter().filter(|record| record["ev"] == "login");
@@ -158,7 +175,7 @@ fn logins(records: &Receiver<Value>) -> Vec<Value> {
 #[tokio::test]
 async fn every_login_refusal_and_logout_is_recorded_without_what_was_typed() {
     let dir = tempfile::tempdir().unwrap();
-    crate::provision::store_pin(dir.path(), pin(Role::Engineer), Role::Engineer).unwrap();
+    crate::provision::store_pin(dir.path(), PIN).unwrap();
     let (events, records) = EventLog::channel(64);
     let login = HubLogin::open(dir.path(), &events);
     let peer = ConnectInfo(SocketAddr::from((LAN, 40000)));
@@ -184,16 +201,13 @@ async fn every_login_refusal_and_logout_is_recorded_without_what_was_typed() {
     for row in &mut rows {
         assert!(row.as_object_mut().unwrap().remove("ts").is_some());
     }
-    let lan = json!({"ev": "login", "what": "refused", "role": null, "why": "wrong PIN",
+    let lan = json!({"ev": "login", "what": "refused", "why": "wrong PIN",
         "peer": "10.0.0.5", "source": "lan", "device": "Mozilla/5.0 (iPad)", "skipped": 0});
     assert_eq!(rows[0], lan);
-    let entered = json!({"ev": "login", "what": "in", "role": "engineer", "why": null,
+    let entered = json!({"ev": "login", "what": "in", "why": null,
         "peer": "10.0.0.5", "source": "lan", "device": "Mozilla/5.0 (iPad)", "skipped": null});
     assert_eq!(rows[1], entered);
-    assert_eq!(
-        (&rows[2]["what"], &rows[2]["role"]),
-        (&json!("out"), &json!("engineer"))
-    );
+    assert_eq!(rows[2]["what"], "out");
     assert_eq!(rows[2]["source"], "internet");
     assert_eq!(rows.len(), 3);
     let all = json!(rows).to_string();
@@ -257,7 +271,6 @@ async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
     let hub = crate::test_hub(dir.path());
     let why = "the PINs cannot be read (invalid data), the hub's log says more";
     let shut = LoginStatus {
-        pins: Vec::new(),
         error: Some(why.into()),
     };
     assert_eq!(hub.login.status(), shut);
@@ -273,7 +286,7 @@ async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body, json!({"code": "UNAUTHORIZED", "message": why}));
     // No login, so whatever waits for its end has nothing to wait for.
-    hub.login.over(&HeaderMap::new(), Role::Engineer).await;
+    hub.login.over(&HeaderMap::new()).await;
 
     // Once the file is away it opens by itself, and has no PIN.
     std::fs::rename(&pins, dir.path().join("aside")).unwrap();
@@ -287,25 +300,10 @@ async fn while_nobody_can_log_in_the_hub_runs_and_says_why() {
     assert_eq!(session(&hub, "fohmixer=x").await, json!(null));
     let (status, ..) = enter(&hub, json!({"pin": "2468"})).await;
     assert_eq!(status, StatusCode::CONFLICT, "no PIN is set");
-    let status = hub.login.status();
-    assert_eq!(status.pins, Vec::<String>::new());
-    assert!(
-        status
-            .error
-            .unwrap()
-            .contains("fohmixer-hub pin set-engineer")
-    );
-    set(&hub, Role::Mbc);
-    assert!(
-        hub.login.status().error.is_some(),
-        "the engineer still cannot"
-    );
-    set(&hub, Role::Engineer);
-    let both = LoginStatus {
-        pins: vec!["engineer".into(), "mbc".into()],
-        error: None,
-    };
-    assert_eq!(hub.login.status(), both);
+    let error = hub.login.status().error.unwrap();
+    assert!(error.contains("fohmixer-hub pin set-engineer"), "{error}");
+    set(&hub);
+    assert_eq!(hub.login.status(), LoginStatus { error: None });
     let (status, ..) = enter(&hub, json!({"pin": "2468"})).await;
     assert_eq!(status, StatusCode::OK);
     // A 401 with nothing wrong asks for the PIN.
@@ -355,34 +353,13 @@ fn the_log_says_each_reason_once_and_when_it_is_over() {
 async fn a_socket_waits_for_the_end_of_its_login() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
-    let mut headers = HeaderMap::new();
-    let cookie = cookie(&hub, Role::Engineer).await;
-    headers.insert(header::COOKIE, HeaderValue::from_str(&cookie).unwrap());
-    let over = || hub.login.over(&headers, Role::Engineer);
+    let headers = with_cookie(&cookie(&hub).await);
+    let over = || hub.login.over(&headers);
     let soon = tokio::time::timeout(Duration::from_millis(50), over());
     assert!(soon.await.is_err(), "it is in");
-    set(&hub, Role::Engineer);
+    set(&hub);
     let over = tokio::time::timeout(Duration::from_secs(10), over());
     over.await.expect("the same PIN set again ends its logins");
-    hub.stop();
-}
-
-#[tokio::test]
-async fn a_socket_ends_with_the_login_of_its_role_whatever_else_the_browser_has() {
-    let dir = tempfile::tempdir().unwrap();
-    let hub = crate::test_hub(dir.path());
-    // Over plain HTTP as the MBC operator, over HTTPS as the engineer.
-    let mbc = cookie(&hub, Role::Mbc).await;
-    let engineer = cookie(&hub, Role::Engineer).await;
-    let both = format!("{mbc}; __Host-{engineer}");
-    let mut headers = HeaderMap::new();
-    headers.insert(header::COOKIE, HeaderValue::from_str(&both).unwrap());
-    assert_eq!(hub.login.role(&headers), Some(Role::Engineer));
-    set(&hub, Role::Engineer);
-    let over = hub.login.over(&headers, Role::Engineer);
-    let over = tokio::time::timeout(Duration::from_secs(10), over);
-    over.await.expect("the engineer's login is over");
-    assert_eq!(hub.login.role(&headers), Some(Role::Mbc));
     hub.stop();
 }
 
@@ -390,7 +367,7 @@ async fn a_socket_ends_with_the_login_of_its_role_whatever_else_the_browser_has(
 async fn after_three_mistakes_the_right_pin_has_to_wait_too() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
-    set(&hub, Role::Engineer);
+    set(&hub);
     for _ in 0..3 {
         let (status, ..) = enter(&hub, json!({"pin": "0000"})).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);

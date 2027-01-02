@@ -110,7 +110,7 @@ impl Page {
                 to: Box::pin(unfold(to_page, send)),
             };
             let who = opener(([127, 0, 0, 1], 5000).into(), &HeaderMap::new());
-            session(&mut wire, listen, Role::Engineer, 7, &who).await;
+            session(&mut wire, listen, 7, &who).await;
         });
         Self {
             to,

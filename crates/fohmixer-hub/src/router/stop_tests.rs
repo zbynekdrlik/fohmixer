@@ -5,8 +5,6 @@
 
 use std::sync::Arc;
 
-use fohmixer_proto::roles::Role;
-
 use super::RouterMsg;
 use super::tests::offline_router;
 use crate::outbox::Outbox;
@@ -23,7 +21,6 @@ async fn an_attach_queued_behind_the_stop_is_closed() {
         outbox: Arc::clone(&late),
         peer: "10.0.0.1".into(),
         lan: true,
-        role: Role::Engineer,
     })
     .unwrap();
     router.run(own).await;

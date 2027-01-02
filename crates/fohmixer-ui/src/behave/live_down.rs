@@ -172,7 +172,7 @@ pub fn live_word(connected: bool, view: Option<&InstanceView>, seen: Seen) -> Op
 /// The hint while a Live of the FOH PC is not running (the mockup's words).
 pub const NOT_RUNNING_HINT: &str = "Start Live on the FOH PC. The faders come back by themselves.";
 
-/// The MBC Live's instance name (fixed by its installer, `FohmixerMbc.ps1`).
+/// The name of the mixing computer's instance (its place in the layouts).
 pub const MBC_INSTANCE: &str = "mbc";
 
 /// The hint while the MBC Live is not running: it runs on the MBC PC (#184).

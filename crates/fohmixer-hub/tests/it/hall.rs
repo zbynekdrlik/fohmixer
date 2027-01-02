@@ -20,7 +20,6 @@ use fohmixer_hub::review::opus_file::{OpusFile, SILENCE};
 use fohmixer_proto::client::{ClientMsg, ServerMsg};
 use fohmixer_proto::review::hall::{HUSH, HallAsk, HallPhase, HallState, HallWhy};
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewSong};
-use fohmixer_proto::roles::Role;
 use serde_json::{Value, json};
 use wstack_mixer::PlayEnd;
 
@@ -447,13 +446,6 @@ fn a_hall_in_use_starts_nothing() {
             .await;
         refused(&mut page, HallWhy::BandUnknown).await;
         assert_eq!(page.get("master", SLOT, "has_clip").await, false);
-        // An operator of another Live has no hall to play in.
-        let mut mbc = rig.hub.client_as(Role::Mbc).await;
-        ask(&mut mbc, open(SONG, 0)).await;
-        mbc.wait(SECS_5, |msg| {
-            matches!(msg, ServerMsg::Error { .. }).then_some(())
-        })
-        .await;
         let login = rig.hub.new_login().await;
         let (code, days) = http(rig.hub.addr, "GET", "/api/review/days", Some(&login), None).await;
         assert_eq!((code, &days["hall"]), (200, &json!(true)));
