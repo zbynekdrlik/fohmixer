@@ -59,8 +59,8 @@
 #   MIDI effect at Presets\MIDI Effects\Max MIDI Effect, #220; the Pilot
 #   audio effect beside the audio ones, #289), a second
 #   run writing nothing, a changed one written again;
-# - the MBC PC's install and the FOH install's link (#184 PR D): see
-#   Test-FohmixerMbc.ps1, dot-sourced here.
+# - the mixers that are no Live (#379, #385): see Test-FohmixerMixers.ps1,
+#   dot-sourced here.
 # - an install whose checking hub's image stays held (#250): the install's
 #   own error always reported, the unpacked folder removed once the image is
 #   free; see Test-FohmixerHeld.ps1, dot-sourced here.
@@ -1220,8 +1220,8 @@ try {
     $want13b = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Remote (Get-FohRemoteToml @tablesR)
     Assert ([IO.File]::ReadAllText((Join-Path $dataR 'fohmixer-hub.toml')) -ceq $want13b) 'install-13b-removes-the-iem-table'
 
-    # ---- the MBC PC and the FOH install's link (#184 PR D): Test-FohmixerMbc.ps1 ----
-    . (Join-Path $here 'Test-FohmixerMbc.ps1')
+    # ---- the mixers that are no Live (#379, #385): Test-FohmixerMixers.ps1 ----
+    . (Join-Path $here 'Test-FohmixerMixers.ps1')
 
     # ---- the tasks, registered for this user in a test folder (never started) ----
     Register-FohHubTasks -AppDir $appV1 -DataDir $data -User $me -TaskPath $taskFolder

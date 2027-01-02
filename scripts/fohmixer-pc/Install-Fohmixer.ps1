@@ -84,33 +84,15 @@ the hub registers there as one more Stream Deck ("fohmixer"). A run without
 Presenter's stage tab (#90), only with -PresenterUrl: the toml gets [presenter]
 (Presenter's server on the LAN as http://<address>[:port]; the hub checks it).
 A run without -PresenterUrl keeps an installed [presenter] table as it is.
-The MBC Live through its link (#184), only with -MbcLink: the toml gets the
-linked instance mbc after band and master (ws://<MBC LAN address>:39201). A
-mixer there that is no Live (#379) takes http://<MBC LAN address>:<port>; its
-key: fohmixer-hub mixer set-key mbc, as the band user. A
-run without -MbcLink keeps an installed linked instance as it is.
+The instance mbc, a mixer that is no Live (#379), only with -MbcMixer
+http://<address>:<port>: the toml gets it after band and master; its key:
+fohmixer-hub mixer set-key mbc, as the band user. A run without -MbcMixer
+keeps what is installed.
 A mixer that is no Live in the master Live's place (#385), only with
 -MasterMixer http://<address>:<port>; its key: fohmixer-hub mixer set-key
 master. -MasterMixer live puts the Live back; a run without it keeps what
 is installed.
--Site Mbc (#184) installs the MBC PC instead: the hub runs as -MbcUser; the
-toml has one instance mbc on -MbcPort (39103) and [link] on -LinkListen
-(checked by the new hub: never every address), the text from [tls] on kept;
-FohMixer goes into Live's built-in -ScriptFolder (it must hold Live's
-_Framework) with INSTANCE mbc, the port and LOG_DIR <DataDir>\logs, a copy
-it replaces kept under <DataDir>\script-backups\<UTC stamp>; a first install
-takes the bundle's mbc-frame.json as layout.json; the firewall rule
-fohmixer-hub-link opens the link's port. The app window (#280): the toml's
-[tray] app and the MBC user's Startup shortcut "MBC mixer" (kept when it
-already runs the same) start Brave's app window on the local hub in the
-profile -AppProfile ("Profile 1"); Brave is found in its App Paths entry,
-Program Files or the MBC user's own install, or given with -AppBrowser;
--StartupFolder when the Startup folder is not the default one. The tray's
-Open then brings that window to the front, never a browser tab, and its menu
-says Open MBC mixer. The FOH parameters are refused
-there, and the MBC ones on the FOH PC. Selecting FohMixer in a free
-control-surface slot of the MBC Live is a step in Live.
-The data folder gets a protected DACL: SYSTEM, Administrators and the hub's user.
+The data folder gets a protected DACL: SYSTEM, Administrators and the band user.
 When a step after the stop fails, the hub and tray tasks that ran are started again.
 -NoTask (the self-test) leaves out steps 1, 6, 7 and the DACL.
 Errors: one "fohmixer install FAILED: ..." line on stderr, exit code 1.
@@ -119,53 +101,30 @@ Errors: one "fohmixer install FAILED: ..." line on stderr, exit code 1.
 powershell -NoProfile -ExecutionPolicy Bypass -File <unzipped bundle>\Install-Fohmixer.ps1 -BundleZip <bundle zip> -BandUser <band account> -MasterUser <master account> -Layout <import folder>\layout.json
 
 .EXAMPLE
-powershell -NoProfile -ExecutionPolicy Bypass -File <unzipped bundle>\Install-Fohmixer.ps1 -Site Mbc -BundleZip <bundle zip> -MbcUser <MBC account> -LinkListen <MBC LAN address>:39201 -ScriptFolder "<Live's folder>\Resources\MIDI Remote Scripts"
-
-.EXAMPLE
 Get-Content <token file> | powershell -NoProfile -ExecutionPolicy Bypass -File <unzipped bundle>\Install-Fohmixer.ps1 -BundleZip <bundle zip> -BandUser <band account> -MasterUser <master account> -PublicName <name> -AccessTeam <team>.cloudflareaccess.com -AccessAud <aud> -SetTunnelToken
 #>
 [CmdletBinding()]
 param(
     # The CI bundle zip (the artifact fohmixer-windows-<version>-<sha> of a master push).
     [Parameter(Mandatory)][string]$BundleZip,
-    # Which PC (#184): Foh (the default: the band and master Lives) or Mbc
-    # (the MBC Live, its hub and its instance link).
-    [ValidateSet('Foh', 'Mbc')][string]$Site = 'Foh',
-    # FOH: the Windows account that runs the band Live (and the hub): a local
-    # account of this PC, without a domain part (looked up as
-    # <computer>\<name>, also where the account is named like the computer).
-    [string]$BandUser = '',
-    # FOH: the Windows account that runs the master Live (a local account, as -BandUser).
-    [string]$MasterUser = '',
-    # FOH (#184): the MBC hub's instance link, ws://<MBC LAN address>:39201,
-    # or (#379) a mixer there that is no Live, http://<MBC LAN address>:<port>;
-    # without it an installed linked instance is kept.
-    [string]$MbcLink = '',
-    # FOH (#385): a mixer that is no Live in the master Live's place,
+    # The Windows account that runs the band Live (and the hub): a local account
+    # of this PC, without a domain part (looked up as <computer>\<name>, also
+    # where the account is named like the computer).
+    [Parameter(Mandatory)][string]$BandUser,
+    # The Windows account that runs the master Live (a local account, as -BandUser).
+    [Parameter(Mandatory)][string]$MasterUser,
+    # The instance mbc (#379): a mixer that is no Live, http://<address>:<port>;
+    # without it what is installed is kept.
+    [string]$MbcMixer = '',
+    # A mixer that is no Live in the master Live's place (#385),
     # http://<address>:<port>; live: the Live again; without it what is
     # installed is kept.
     [string]$MasterMixer = '',
-    # MBC (#184): the Windows account that runs the MBC Live (and the hub there).
-    [string]$MbcUser = '',
-    # MBC: the instance link's LAN address and port, <MBC LAN address>:39201
-    # (never every address: the hub refuses 0.0.0.0).
-    [string]$LinkListen = '',
-    # MBC: the MBC Live's FohMixer script port.
-    [int]$MbcPort = 39103,
-    # MBC: Live's built-in MIDI Remote Scripts folder (in Live's Resources).
-    [string]$ScriptFolder = '',
-    # MBC (#280): the Brave profile of the app window (the one set up without
-    # the profile picker), Brave's brave.exe when it is not found by itself,
-    # and the MBC user's Startup folder when it is not the default one.
-    [string]$AppProfile = 'Profile 1',
-    [string]$AppBrowser = '',
-    [string]$StartupFolder = '',
     [string]$DataDir = (Join-Path $env:ProgramData 'fohmixer'),
     [int]$HttpPort = 8480,
     [int]$BandPort = 39101,
     [int]$MasterPort = 39102,
-    # The layout file to install (the TouchOSC import's output); none keeps the installed one
-    # (on the MBC PC a first install takes the bundle's mbc-frame.json).
+    # The layout file to install (the TouchOSC import's output); none keeps the installed one.
     [string]$Layout = '',
     # Live's User Library of each user, when not <SystemDrive>\Users\<user>\Documents\Ableton\User Library.
     [string]$BandUserLibrary = '',
@@ -213,28 +172,6 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 try {
     Import-Module (Join-Path $PSScriptRoot 'FohmixerPc.psm1') -Force
-    # Each PC's own parameters (#184): the other PC's are refused, the needed ones asked for.
-    $given = @($PSBoundParameters.Keys)
-    $mbcOnly = @('MbcUser', 'LinkListen', 'MbcPort', 'ScriptFolder', 'AppProfile', 'AppBrowser', 'StartupFolder')
-    $fohOnly = @('BandUser', 'MasterUser', 'BandPort', 'MasterPort', 'BandUserLibrary', 'MasterUserLibrary', 'BandAbletonPrefs',
-        'MasterAbletonPrefs', 'MbcLink', 'MasterMixer', 'PublicName', 'HttpsPort', 'AccessTeam', 'AccessAud',
-        'SetTunnelToken', 'CloudflaredExe', 'TunnelMetricsPort', 'TunnelDir', 'HostsFile', 'BandDesktop', 'AbleSetName',
-        'AbleSetAccessAud', 'AbleSetTitle', 'IemUrl', 'IemTitle', 'CompanionHost', 'PresenterUrl')
-    if ($Site -eq 'Mbc') {
-        Test-FohSiteArgs -Site $Site -Given $given -Others $fohOnly -Where 'FOH PC'
-        foreach ($k in @('MbcUser', 'LinkListen', 'ScriptFolder')) {
-            if (-not $PSBoundParameters[$k]) { throw "-Site Mbc needs -$k" }
-        }
-        $result = Invoke-FohInstall -Site Mbc -BundleZip $BundleZip -MbcUser $MbcUser -DataDir $DataDir -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort `
-            -MbcPort $MbcPort -LinkListen $LinkListen -ScriptFolder $ScriptFolder -Layout $Layout -NoTask:$NoTask `
-            -AppProfile $AppProfile -AppBrowser $AppBrowser -StartupFolder $StartupFolder
-        ConvertTo-Json -InputObject $result -Depth 5
-        exit 0
-    }
-    Test-FohSiteArgs -Site $Site -Given $given -Others $mbcOnly -Where 'MBC PC'
-    foreach ($k in @('BandUser', 'MasterUser')) {
-        if (-not $PSBoundParameters[$k]) { throw "-Site Foh needs -$k" }
-    }
     # Remote access (#17): checked, the tunnel token read, before any change.
     $remoteArgs = @{}
     foreach ($k in @('PublicName', 'HttpsPort', 'AccessTeam', 'AccessAud', 'SetTunnelToken',
@@ -262,8 +199,8 @@ try {
     $lock = Resolve-FohLock -DataDir $DataDir
     # The preacher's voice recorded in a silent hall (#360): an installed [voice] table is kept as it is.
     $voice = Resolve-FohVoice -DataDir $DataDir
-    # The MBC Live through its link (#184): checked before any change, kept when not given.
-    $linked = Resolve-FohMbcLink -DataDir $DataDir -MbcLink $MbcLink
+    # The instance mbc, a mixer that is no Live (#379): checked before any change, kept when not given.
+    $mbcTable = Resolve-FohMbcMixer -DataDir $DataDir -MbcMixer $MbcMixer
     # A mixer in the master Live's place (#385): the same.
     $masterMixer = Resolve-FohMasterMixer -DataDir $DataDir -MasterMixer $MasterMixer
     $result = Invoke-FohInstall -BundleZip $BundleZip -BandUser $BandUser -MasterUser $MasterUser -DataDir $DataDir `
@@ -271,7 +208,7 @@ try {
         -BandUserLibrary $BandUserLibrary -MasterUserLibrary $MasterUserLibrary `
         -BandAbletonPrefs $BandAbletonPrefs -MasterAbletonPrefs $MasterAbletonPrefs -NoTask:$NoTask -Companion $companion `
         -Eq $eq -Presenter $presenter -Claps $claps -Takes $takes -Review $review -Happening $happening -Lock $lock -Voice $voice `
-        -Remote $remote -Linked $linked -MasterMixer $masterMixer
+        -Remote $remote -MbcMixer $mbcTable -MasterMixer $masterMixer
     ConvertTo-Json -InputObject $result -Depth 5
 } catch {
     # One unwrapped line (a 5.1 error record wraps at the console width), then where it failed.

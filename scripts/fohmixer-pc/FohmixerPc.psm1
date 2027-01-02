@@ -25,7 +25,7 @@ $script:StopTask = 'fohmixer-hub-stop'
 # What a bundle holds besides SHA256SUMS (design note section 2).
 $script:BundleFiles = @('VERSION', 'fohmixer-hub.exe', 'fohmixer-tray.exe', 'THIRD-PARTY-NOTICES.md', 'Install-Fohmixer.ps1', 'FohmixerPc.psm1',
     'FohmixerLivePrefs.ps1', 'FohmixerFirewall.ps1', 'FohmixerRemote.ps1', 'FohmixerTray.ps1', 'FohmixerHubProcess.ps1',
-    'FohmixerTasks.ps1', 'FohmixerTables.ps1', 'FohmixerMbc.ps1', 'FohmixerHeld.ps1', 'Start-FohmixerHub.ps1', 'Stop-FohmixerHub.ps1', 'mbc-frame.json',
+    'FohmixerTasks.ps1', 'FohmixerTables.ps1', 'FohmixerMixers.ps1', 'FohmixerHeld.ps1', 'Start-FohmixerHub.ps1', 'Stop-FohmixerHub.ps1',
     'FohMixer/__init__.py', 'FohMixer/Config.py', 'FohMixer/version.py',
     'live-device/FohMixer LUFS.amxd', 'live-device/FohMixer Meter.amxd', 'live-device/FohMixer Listen.amxd',
     'live-device/FohMixer Claps.amxd', 'live-device/FohMixer Pilot.amxd')
@@ -38,8 +38,6 @@ $script:Devices = @('FohMixer LUFS.amxd', 'FohMixer Meter.amxd', 'FohMixer Liste
 $script:DevicePresets = 'Presets\Audio Effects\Max Audio Effect'
 $script:MidiDevices = @('FohMixer Claps.amxd')
 $script:MidiDevicePresets = 'Presets\MIDI Effects\Max MIDI Effect'
-# The MBC hub's frame (#184), in the bundle beside the scripts.
-$script:MbcFrame = 'mbc-frame.json'
 # A SemVer version that is also a safe folder name (no trailing dot, no "..").
 $script:SemVer = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?\z'
 
@@ -63,9 +61,9 @@ $script:SemVer = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z
 # The toml's optional tables ([eq], [companion], [presenter]), in a file of
 # their own.
 . (Join-Path $PSScriptRoot 'FohmixerTables.ps1')
-# The MBC PC (#184): its toml, its FohMixer copy in Live's own folder, and
-# the FOH install's linked instance, in a file of their own.
-. (Join-Path $PSScriptRoot 'FohmixerMbc.ps1')
+# The mixers that are no Live (#379, #385): the instance mbc and the one in
+# the master Live's place, in a file of their own.
+. (Join-Path $PSScriptRoot 'FohmixerMixers.ps1')
 # Files in use (#250): their holders, the wait until one is free, the
 # removal of a leftover that never throws, and the new hub's check that
 # returns once its exe is free, in a file of their own.
@@ -264,8 +262,6 @@ function New-FohBundle {
             Where-Object { @('.ps1', '.psm1') -contains $_.Extension })) {
         Copy-Item -LiteralPath $f.FullName -Destination $stage
     }
-    # The MBC hub's frame (#184): the MBC PC's first layout.
-    Copy-Item -LiteralPath (Join-Path $RepoRoot ('scripts\fohmixer-pc\' + $script:MbcFrame)) -Destination $stage
     [IO.File]::WriteAllText((Join-Path $stage 'VERSION'), ($version + "`n"), $script:Utf8NoBom)
     $zip = Join-Path $OutDir ($name + '.zip')
     New-FohBundleZip -Stage $stage -Zip $zip
@@ -373,8 +369,8 @@ function New-FohHubToml {
     # port, the two instances and the layout file (relative to the data folder;
     # with $MasterMixer, the address of a mixer that is no Live, that one
     # stands in the place of the master Live's port, #385),
-    # then $Linked (Get-FohLinkedToml: the MBC PC's Live through its link,
-    # #184, after the local instances), then $Eq (Get-FohInstalledEqToml: the Pro-Q 4 screen's table, #71, kept
+    # then $MbcMixer (Resolve-FohMbcMixer: the table of the instance mbc, a
+    # mixer that is no Live, #379), then $Eq (Get-FohInstalledEqToml: the Pro-Q 4 screen's table, #71, kept
     # from the installed file, never written by the install itself), then
     # $Companion (Get-FohCompanionToml: the Stream Deck tab, #52), then
     # $Presenter (Get-FohPresenterToml: Presenter's stage tab, #90), then
@@ -390,7 +386,7 @@ function New-FohHubToml {
     # There is no data_dir key: the hub's data folder is FOHMIXER_DATA.
     param([Parameter(Mandatory)][int]$HttpPort, [Parameter(Mandatory)][int]$BandPort, [Parameter(Mandatory)][int]$MasterPort,
           [AllowEmptyString()][string]$Eq = '', [AllowEmptyString()][string]$Companion = '', [AllowEmptyString()][string]$Remote = '',
-          [AllowEmptyString()][string]$Presenter = '', [AllowEmptyString()][string]$Linked = '',
+          [AllowEmptyString()][string]$Presenter = '', [AllowEmptyString()][string]$MbcMixer = '',
           [AllowEmptyString()][string]$Claps = '', [AllowEmptyString()][string]$Takes = '',
           [AllowEmptyString()][string]$Review = '', [AllowEmptyString()][string]$Happening = '',
           [AllowEmptyString()][string]$Lock = '', [AllowEmptyString()][string]$Voice = '',
@@ -408,7 +404,7 @@ function New-FohHubToml {
         '[[instances]]',
         'name = "master"',
         $master)
-    return (($lines -join "`r`n") + "`r`n" + $Linked + $Eq + $Companion + $Presenter + $Claps + $Takes + $Review + $Happening + $Lock + $Voice + $Remote)
+    return (($lines -join "`r`n") + "`r`n" + $MbcMixer + $Eq + $Companion + $Presenter + $Claps + $Takes + $Review + $Happening + $Lock + $Voice + $Remote)
 }
 
 function Test-FohHubToml {
@@ -442,22 +438,15 @@ function Test-FohHubLayout {
 
 function Set-FohConfigText {
     # Config.py's text with INSTANCE and PORT set, FIRST_START on for band only
-    # (#304: the set's silent first start), and LOG_DIR when -LogDir is
-    # given (#184: a copy in Live's own folder, which Live's user cannot
-    # write, logs into the data folder; forward slashes, a plain Python
-    # string). Exactly one assignment of each must exist; everything else is
-    # kept, line endings included.
+    # (#304: the set's silent first start). Exactly one assignment of each must
+    # exist; everything else is kept, line endings included.
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [Parameter(Mandatory)][string]$Instance,
-          [Parameter(Mandatory)][int]$Port, [string]$LogDir = '')
+          [Parameter(Mandatory)][int]$Port)
     if ($Instance -cnotmatch '^[a-z][a-z0-9_-]*\z') { throw "instance name refused: $Instance" }
     $rules = @(
         @{ key = 'INSTANCE'; value = ('INSTANCE = "{0}"' -f $Instance) },
         @{ key = 'PORT'; value = ('PORT = {0}' -f $Port) },
         @{ key = 'FIRST_START'; value = ('FIRST_START = {0}' -f ($Instance -ceq 'band')) })
-    if ($LogDir) {
-        if ($LogDir -cnotmatch '\A[^"\r\n]+\z') { throw "log folder refused: [$LogDir]" }
-        $rules += @{ key = 'LOG_DIR'; value = ('LOG_DIR = "{0}"' -f $LogDir.Replace('\', '/')) }
-    }
     foreach ($r in $rules) {
         $pattern = '(?m)^' + $r.key + '[ \t]*=[^\r\n]*'
         $n = [regex]::Matches($Text, $pattern).Count
@@ -492,66 +481,47 @@ function Install-FohLayout {
 
 function Install-FohUserScript {
     # Design note section 3 step 5, one Live user: <UserLibrary>\Remote
-    # Scripts\FohMixer (Install-FohScriptCopy). The User Library must exist
-    # (Live made it; a missing one means Live keeps it elsewhere, and nothing
-    # is guessed). Returns what changed.
+    # Scripts\FohMixer. The User Library must exist (Live made it; a missing one
+    # means Live keeps it elsewhere, and nothing is guessed). The copy is
+    # replaced only when its version.py differs from the bundle's: every bundle
+    # file is written, version.py last (an interrupted copy is redone next
+    # time), and files the bundle no longer has are removed; Live's logs\ and
+    # Python's __pycache__\ stay. Config.py always carries this user's INSTANCE
+    # and PORT and is written only when that changes it. Live reads the folder at
+    # its start only, so a running Live is not affected. Returns what changed.
     param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$UserLibrary,
           [Parameter(Mandatory)][string]$Instance, [Parameter(Mandatory)][int]$Port)
     if (-not (Test-Path -LiteralPath $UserLibrary -PathType Container)) { throw "Live's User Library not found: $UserLibrary" }
     $dest = Join-Path (Join-Path $UserLibrary 'Remote Scripts') $script:ScriptName
-    return (Install-FohScriptCopy -Source $Source -Dest $dest -Instance $Instance -Port $Port)
-}
-
-function Install-FohScriptCopy {
-    # The FohMixer folder $Dest made a copy of $Source. It is replaced only
-    # when its version.py differs from the bundle's: every bundle file is
-    # written, version.py last (an interrupted copy is redone next time), and
-    # files the bundle no longer has are removed; Live's logs\ and Python's
-    # __pycache__\ stay. With -BackupDir (#184, Live's own folder) a copy it
-    # replaces is first kept whole as <BackupDir>\<UTC stamp>\FohMixer.
-    # Config.py always carries this instance's INSTANCE and PORT (and
-    # LOG_DIR with -LogDir) and is written only when that changes it. Live
-    # reads the folder at its start only, so a running Live is not affected.
-    # Returns what changed.
-    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Dest,
-          [Parameter(Mandatory)][string]$Instance, [Parameter(Mandatory)][int]$Port,
-          [string]$LogDir = '', [string]$BackupDir = '')
     $sourceVersion = [IO.File]::ReadAllText((Join-Path $Source 'version.py'))
-    $destVersion = Join-Path $Dest 'version.py'
-    $there = Test-Path -LiteralPath $Dest -PathType Container
+    $destVersion = Join-Path $dest 'version.py'
     $replace = $true
     if (Test-Path -LiteralPath $destVersion -PathType Leaf) { $replace = ([IO.File]::ReadAllText($destVersion) -cne $sourceVersion) }
     $removed = @()
-    $backup = $null
     if ($replace) {
-        if ($BackupDir -and $there) {
-            $backup = Join-Path (Join-Path $BackupDir ([DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))) $script:ScriptName
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $backup) | Out-Null
-            Copy-Item -LiteralPath $Dest -Destination $backup -Recurse
-        }
-        New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
         $files = @(Get-FohRelativeFiles -Root $Source | Where-Object { -not (Test-FohSkipped $_.rel) })
         $keep = @{}
         foreach ($f in $files) {
             $keep[$f.rel] = $true
             if ($f.rel -ceq 'version.py' -or $f.rel -ceq 'Config.py') { continue }
-            $target = Join-Path $Dest $f.rel.Replace('/', '\')
+            $target = Join-Path $dest $f.rel.Replace('/', '\')
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
             Copy-Item -LiteralPath $f.full -Destination $target -Force
         }
-        foreach ($f in @(Get-FohRelativeFiles -Root $Dest)) {
+        foreach ($f in @(Get-FohRelativeFiles -Root $dest)) {
             if ((Test-FohSkipped $f.rel) -or $keep.ContainsKey($f.rel)) { continue }
             Remove-Item -LiteralPath $f.full
             $removed += $f.rel
         }
     }
-    $config = Join-Path $Dest 'Config.py'
+    $config = Join-Path $dest 'Config.py'
     $base = Join-Path $Source 'Config.py'
     if (-not $replace -and (Test-Path -LiteralPath $config -PathType Leaf)) { $base = $config }
-    $configText = Set-FohConfigText -Text ([IO.File]::ReadAllText($base)) -Instance $Instance -Port $Port -LogDir $LogDir
+    $configText = Set-FohConfigText -Text ([IO.File]::ReadAllText($base)) -Instance $Instance -Port $Port
     $configWritten = Write-FohText -Path $config -Text $configText
     if ($replace) { Copy-Item -LiteralPath (Join-Path $Source 'version.py') -Destination $destVersion -Force }
-    return [pscustomobject]@{ path = $Dest; replaced = $replace; config_written = $configWritten; removed = $removed; backup = $backup }
+    return [pscustomobject]@{ path = $dest; replaced = $replace; config_written = $configWritten; removed = $removed }
 }
 
 function Install-FohUserDevices {
@@ -690,8 +660,8 @@ function Test-FohUserName {
     }
 }
 
-function Test-FohFohInstallArgs {
-    # The FOH PC's install parameters checked before any change (two local
+function Test-FohInstallArgs {
+    # The install's parameters checked before any change (two local
     # accounts, distinct ports, both User Libraries there and the ones each
     # Live uses, #9). Returns the User Libraries resolved.
     param([string]$BandUser, [string]$MasterUser, [int]$HttpPort, [int]$BandPort, [int]$MasterPort,
@@ -736,30 +706,14 @@ function Invoke-FohInstall {
     # [review] table kept (#320, Resolve-FohReview); $Happening the installed
     # [happening] table kept (#334, Resolve-FohHappening); $Lock the installed
     # [lock] table kept (#346, Resolve-FohLock); $Voice the installed
-    # [voice] table kept (#360, Resolve-FohVoice); $Linked the MBC Live's
-    # linked instance (#184, Resolve-FohMbcLink); $MasterMixer a mixer in the
-    # master Live's place (#385, Resolve-FohMasterMixer). -Site Mbc (#184) installs
-    # the MBC PC instead: its hub runs as -MbcUser, its toml is
-    # New-FohMbcHubToml's (the text from [tls] on kept as installed), its
-    # FohMixer goes into Live's own -ScriptFolder (Install-FohMbcScript), its
-    # first layout is the bundle's MBC frame, the link's port gets a
-    # firewall rule, and the app window (#280, Get-FohMbcAppPlan: Brave in
-    # -AppProfile, -AppBrowser) goes into the toml's [tray] and the MBC
-    # user's Startup shortcut MBC mixer; the FOH parameters are not used.
+    # [voice] table kept (#360, Resolve-FohVoice); $MbcMixer the table of the
+    # instance mbc, a mixer that is no Live (#379, Resolve-FohMbcMixer);
+    # $MasterMixer a mixer in the master Live's place (#385,
+    # Resolve-FohMasterMixer).
     param(
         [Parameter(Mandatory)][string]$BundleZip,
-        [ValidateSet('Foh', 'Mbc')][string]$Site = 'Foh',
-        [string]$BandUser = '',
-        [string]$MasterUser = '',
-        [string]$MbcUser = '',
-        [int]$MbcPort = 39103,
-        [string]$LinkListen = '',
-        [string]$ScriptFolder = '',
-        [string]$AppProfile = 'Profile 1',
-        [string]$AppBrowser = '',
-        [string]$StartupFolder = '',
-        [AllowEmptyString()][string]$Linked = '',
-        [AllowEmptyString()][string]$MasterMixer = '',
+        [Parameter(Mandatory)][string]$BandUser,
+        [Parameter(Mandatory)][string]$MasterUser,
         [Parameter(Mandatory)][string]$DataDir,
         [Parameter(Mandatory)][int]$HttpPort,
         [Parameter(Mandatory)][int]$BandPort,
@@ -781,30 +735,19 @@ function Invoke-FohInstall {
         [AllowEmptyString()][string]$Happening = '',
         [AllowEmptyString()][string]$Lock = '',
         [AllowEmptyString()][string]$Voice = '',
+        [AllowEmptyString()][string]$MbcMixer = '',
+        [AllowEmptyString()][string]$MasterMixer = '',
         $Remote = $null
     )
     # ---- checks ----
     $BundleZip = Resolve-FohPath $BundleZip
     $DataDir = Resolve-FohPath $DataDir
     if (-not (Test-Path -LiteralPath $BundleZip -PathType Leaf)) { throw "bundle not found: $BundleZip" }
-    $mbc = $Site -eq 'Mbc'
-    if ($mbc) {
-        $hubUser = $MbcUser
-        $accounts = @($MbcUser)
-        $checked = Test-FohMbcInstallArgs -MbcUser $MbcUser -HttpPort $HttpPort -MbcPort $MbcPort -LinkListen $LinkListen -ScriptFolder $ScriptFolder
-        $ScriptFolder = $checked.scriptFolder
-        $linkPort = $checked.linkPort
-        # The app window (#280): checked before any change.
-        $appPlan = Get-FohMbcAppPlan -AppBrowser $AppBrowser -AppProfile $AppProfile -HttpPort $HttpPort -MbcUser $MbcUser -StartupFolder $StartupFolder
-    } else {
-        $hubUser = $BandUser
-        $accounts = @($BandUser, $MasterUser)
-        $checked = Test-FohFohInstallArgs -BandUser $BandUser -MasterUser $MasterUser -HttpPort $HttpPort -BandPort $BandPort `
-            -MasterPort $MasterPort -BandUserLibrary $BandUserLibrary -MasterUserLibrary $MasterUserLibrary `
-            -BandAbletonPrefs $BandAbletonPrefs -MasterAbletonPrefs $MasterAbletonPrefs
-        $BandUserLibrary = $checked.bandLibrary
-        $MasterUserLibrary = $checked.masterLibrary
-    }
+    $libraries = Test-FohInstallArgs -BandUser $BandUser -MasterUser $MasterUser -HttpPort $HttpPort -BandPort $BandPort `
+        -MasterPort $MasterPort -BandUserLibrary $BandUserLibrary -MasterUserLibrary $MasterUserLibrary `
+        -BandAbletonPrefs $BandAbletonPrefs -MasterAbletonPrefs $MasterAbletonPrefs
+    $BandUserLibrary = $libraries.bandLibrary
+    $MasterUserLibrary = $libraries.masterLibrary
 
     if ($Layout) {
         $Layout = Resolve-FohPath $Layout
@@ -815,9 +758,9 @@ function Invoke-FohInstall {
     if (-not $NoTask) {
         $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
         if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            throw 'run the install elevated: it registers the hub''s tasks for its user and writes the FohMixer copies'
+            throw 'run the install elevated: it registers the tasks for the band user and writes both users'' User Libraries'
         }
-        foreach ($u in $accounts) { $null = Get-FohAccountSid $u }
+        foreach ($u in @($BandUser, $MasterUser)) { $null = Get-FohAccountSid $u }
     }
 
     # ---- the bundle: unpacked and checked before anything else changes ----
@@ -828,30 +771,19 @@ function Invoke-FohInstall {
     $trayWasRunning = $false
     try {
         # The new config, checked by the new hub before anything else changes.
-        if ($mbc) {
-            # The MBC hub's toml (#184); the text from [tls] on kept as installed.
-            $installedToml = Join-Path $DataDir 'fohmixer-hub.toml'
-            $kept = ''
-            if (Test-Path -LiteralPath $installedToml -PathType Leaf) { $kept = Get-FohInstalledRemoteToml -Text ([IO.File]::ReadAllText($installedToml)) }
-            $tomlText = New-FohMbcHubToml -HttpPort $HttpPort -MbcPort $MbcPort -LinkListen $LinkListen -Tray $appPlan.toml -Remote $kept
-        } else {
-            $tomlText = New-FohHubToml -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Linked $Linked -Eq $Eq -Companion $Companion -Presenter $Presenter -Claps $Claps -Takes $Takes -Review $Review -Happening $Happening -Lock $Lock -Voice $Voice -Remote $remoteToml -MasterMixer $MasterMixer
-        }
+        $tomlText = New-FohHubToml -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -MbcMixer $MbcMixer -Eq $Eq -Companion $Companion -Presenter $Presenter -Claps $Claps -Takes $Takes -Review $Review -Happening $Happening -Lock $Lock -Voice $Voice -Remote $remoteToml -MasterMixer $MasterMixer
         $accepted = Test-FohHubToml -Exe (Join-Path $unpacked.dir $script:HubExe) -Text $tomlText -Dir (Split-Path -Parent $unpacked.dir)
         Write-Host "fohmixer install: the new hub accepts the config ($accepted)"
         # The layout it will serve (the new one, else the one in place), checked by
         # the new hub too (#21).
         $served = $Layout
-        # The MBC PC's first layout is the bundle's MBC frame (#184); an installed one is kept.
-        $frameFirst = $mbc -and -not $Layout -and -not (Test-Path -LiteralPath (Join-Path $DataDir 'layout.json') -PathType Leaf)
-        if ($frameFirst) { $served = Join-Path $unpacked.dir $script:MbcFrame }
         if (-not $served) { $served = Join-Path $DataDir 'layout.json' }
         if (Test-Path -LiteralPath $served -PathType Leaf) {
             $null = Test-FohHubLayout -Exe (Join-Path $unpacked.dir $script:HubExe) -Layout $served -Text $tomlText -Dir (Split-Path -Parent $unpacked.dir)
             Write-Host 'fohmixer install: the new hub accepts the layout'
         }
         if (-not $NoTask) {
-            Set-FohDataDirAcl -Path $DataDir -User $hubUser
+            Set-FohDataDirAcl -Path $DataDir -User $BandUser
             # 1. the running tray (#39: it runs from app\<version>), then the running hub
             $trayWasRunning = @(Get-FohTrayProcess -DataDir $DataDir).Count -gt 0
             $trayStop = Stop-FohTray -DataDir $DataDir -TaskPath $TaskPath
@@ -875,7 +807,6 @@ function Invoke-FohInstall {
         if ($Voice) { Write-Host 'fohmixer install: the [voice] table kept as installed (the voice recorded in a silent hall)' }
         # 4. the layout
         $layoutChanged = $false
-        if ($frameFirst) { $Layout = Join-Path $app.dir $script:MbcFrame }
         if ($Layout) {
             $layoutChanged = Install-FohLayout -Layout $Layout -DataDir $DataDir
             Write-Host "fohmixer install: layout.json (changed: $layoutChanged)"
@@ -887,15 +818,9 @@ function Invoke-FohInstall {
         $copies = @()
         # (#151) A running Live keeps its loaded devices: see Install-FohUserDevices.
         $liveRunning = Test-FohLiveRunning
-        if ($mbc) {
-            # The MBC Live's FohMixer in Live's own folder (#184, spec 6.5).
-            $r = Install-FohMbcScript -Source $source -ScriptFolder $ScriptFolder -Port $MbcPort -DataDir $DataDir
-            Write-Host ("fohmixer install: the mbc FohMixer in Live's MIDI Remote Scripts (replaced: {0}, Config.py written: {1}, old copy kept: {2})" -f $r.replaced, $r.config_written, [bool]$r.backup)
-            $copies += [pscustomobject]@{ instance = 'mbc'; replaced = $r.replaced; config_written = $r.config_written; removed = $r.removed; kept = [bool]$r.backup }
-        }
         foreach ($u in @(
                 @{ instance = 'band'; library = $BandUserLibrary; port = $BandPort },
-                @{ instance = 'master'; library = $MasterUserLibrary; port = $MasterPort }) | Where-Object { -not $mbc }) {
+                @{ instance = 'master'; library = $MasterUserLibrary; port = $MasterPort })) {
             $r = Install-FohUserScript -Source $source -UserLibrary $u.library -Instance $u.instance -Port $u.port
             Write-Host ("fohmixer install: the {0} user's FohMixer (replaced: {1}, Config.py written: {2})" -f $u.instance, $r.replaced, $r.config_written)
             # The Max for Live devices (#151), printed by name only.
@@ -909,27 +834,17 @@ function Invoke-FohInstall {
             }
             $copies += [pscustomobject]@{ instance = $u.instance; replaced = $r.replaced; config_written = $r.config_written; removed = $r.removed; devices = @($devices); devices_held = @($held) }
         }
-        # 5a. the MBC user's Startup shortcut of the app window (#280)
-        $startup = $null
-        if ($mbc) {
-            $startup = Set-FohAppShortcut -Folder $appPlan.startup -App $appPlan.app
-            Write-Host "fohmixer install: the MBC user's Startup shortcut $($script:AppShortcut) (changed: $startup)"
-        }
-        # 5b. remote access (#17): the name on this PC, the shortcut, the tunnel token
+        # 5a. remote access (#17): the name on this PC, the shortcut, the tunnel token
         $remoteResult = $null
         if ($Remote) { $remoteResult = Install-FohRemoteFiles -Remote $Remote }
         # 6. the tasks and the firewall rule
         if (-not $NoTask) {
-            Register-FohHubTasks -AppDir $app.dir -DataDir $DataDir -User $hubUser -TaskPath $TaskPath
+            Register-FohHubTasks -AppDir $app.dir -DataDir $DataDir -User $BandUser -TaskPath $TaskPath
             Write-Host "fohmixer install: tasks $TaskPath$($script:HubTask) and $TaskPath$($script:StopTask) registered and read back"
-            Register-FohTrayTasks -AppDir $app.dir -DataDir $DataDir -User $hubUser -TaskPath $TaskPath
+            Register-FohTrayTasks -AppDir $app.dir -DataDir $DataDir -User $BandUser -TaskPath $TaskPath
             Write-Host "fohmixer install: tasks $TaskPath$($script:TrayTask) and $TaskPath$($script:TrayStopTask) registered and read back"
             $firewall = Set-FohFirewallRule -Port $HttpPort
             Write-Host "fohmixer install: firewall rule fohmixer-hub-http, TCP $HttpPort, Domain and Private (changed: $firewall)"
-            if ($mbc) {
-                $linkRule = Set-FohFirewallRule -Port $linkPort -Name $script:LinkRule
-                Write-Host "fohmixer install: firewall rule $($script:LinkRule), TCP $linkPort, Domain and Private (changed: $linkRule)"
-            }
             if ($Remote) { Install-FohRemoteServices -Remote $Remote -Result $remoteResult }
             foreach ($n in @(Get-NetConnectionProfile | Where-Object { "$($_.NetworkCategory)" -eq 'Public' })) {
                 $publicNote = 'fohmixer install: the network on {0} is Public; the rule allows Domain and Private only, ' +
@@ -982,6 +897,6 @@ function Invoke-FohInstall {
     return [pscustomobject]@{
         version = $unpacked.version; app = $app.dir; app_changed = $app.changed; config_changed = $toml
         layout_changed = $layoutChanged; copies = $copies; hub = $answer; tray = $trayPid; remote = $remoteResult; companion = [bool]$Companion; presenter = [bool]$Presenter
-        eq = [bool]$Eq; claps = [bool]$Claps; takes = [bool]$Takes; review = [bool]$Review; happening = [bool]$Happening; lock = [bool]$Lock; voice = [bool]$Voice; site = $Site; linked = [bool]$Linked; startup = $startup
+        eq = [bool]$Eq; claps = [bool]$Claps; takes = [bool]$Takes; review = [bool]$Review; happening = [bool]$Happening; lock = [bool]$Lock; voice = [bool]$Voice; mbc_mixer = [bool]$MbcMixer; master_mixer = [bool]$MasterMixer
     }
 }
