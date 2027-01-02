@@ -46,7 +46,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use axum::Router;
@@ -54,6 +54,7 @@ use axum::http::{HeaderName, HeaderValue};
 use fohmixer_proto::client::{HubStatus, InstanceStatus, LayoutStatus};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use hyper_util::server::conn::auto;
+use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -76,7 +77,6 @@ pub mod events;
 pub mod http_client;
 pub mod https;
 pub mod layout;
-pub mod link;
 pub mod listen;
 pub mod live;
 pub mod lock;
@@ -104,9 +104,6 @@ pub mod script_watch;
 pub mod secrets;
 pub mod sectors;
 pub mod setter;
-pub mod sites;
-pub mod smixer;
-pub mod stream_proof;
 #[cfg(test)]
 pub(crate) mod test_certs;
 #[cfg(test)]
@@ -199,8 +196,6 @@ pub struct HubInner {
     pub deny_lines: access::DenyLines,
     /// AbleSet's name behind the hub (#90, `[ableset]`).
     pub ableset: Option<Arc<ableset::AbleSet>>,
-    /// The further names' web apps (#317, `[sites]`).
-    pub sites: sites::Sites,
     /// Presenter's stage page behind the hub (#90, `[presenter]`).
     pub presenter: Option<Arc<presenter::Presenter>>,
     /// Where the router hands a page's stage switch (#90): taken by the
@@ -241,23 +236,15 @@ pub struct HubInner {
     /// The per-control UI usage log (#291, `<data>/usage/`): the pages'
     /// uses, `POST /api/ui-usage`, and their summary.
     pub usage: usage::UsageLog,
-    /// The instance link this hub serves (#184, `[link]`).
-    pub link: Option<Arc<link::server::LinkState>>,
     /// Listen (#210, `[listen]`); none with `port = 0`.
     pub listen: Option<Arc<listen::Listen>>,
     /// The recording of the band's mix (#320, `[review]`) and its task, which ends
     /// after the router and closes the last file.
     pub review: Option<Arc<review::Review>>,
-    /// How the hub follows the stream's source (#314).
-    pub follow: smixer::follow::Follow,
     review_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The automation token of `POST /api/scene` (#207); none: the hub
     /// takes no scene.
     pub automation: Option<automation::AutomationToken>,
-    /// The stream proof's read-only token (#274): it opens `GET
-    /// /api/mbc/stream-proof` only; none: that route takes the automation
-    /// token alone.
-    pub stream_proof_token: Option<automation::AutomationToken>,
     /// The token of `GET /api/happening` (#334), which opens that route
     /// only; none: nobody reads what goes on.
     pub happening_token: Option<automation::AutomationToken>,
@@ -272,9 +259,6 @@ pub struct HubInner {
     pub happening_refusals: Mutex<ration::Ration>,
     /// The ration of the scene requests' refusal lines and records.
     pub scene_refusals: Mutex<ration::Ration>,
-    /// The MBC stream proofs (#267, `GET /api/mbc/stream-proof`): the last
-    /// answer and the route's refusal ration.
-    pub stream_proofs: stream_proof::StreamProofs,
     /// Its window worker, awaited after the stop so its windows are handed
     /// back and its contact ended before the process ends.
     plugwin: Option<plugwin::Plugwin>,
@@ -304,7 +288,6 @@ impl HubInner {
         if let Some(site) = &self.ableset {
             site.stop();
         }
-        self.sites.stop();
         // Presenter's stage sockets (#90) likewise.
         if let Some(site) = &self.presenter {
             site.stop();
@@ -421,14 +404,6 @@ impl HubInner {
         }
     }
 
-    /// Waits up to [`ableset::CLOSED_WAIT`] for the `[sites]` names'
-    /// WebSocket tunnels to end after a stop (#317), as AbleSet's.
-    pub async fn sites_closed(&self) {
-        if let Some(warning) = sites_warning(self.sites.closed(ableset::CLOSED_WAIT).await) {
-            tracing::warn!("{warning}");
-        }
-    }
-
     /// Waits up to [`presenter::CLOSED_WAIT`] for Presenter's stage sockets
     /// to end after a stop (#90), as AbleSet's tunnels.
     pub async fn presenter_closed(&self) {
@@ -498,14 +473,11 @@ impl HubInner {
         if let (Some(status), Some(site)) = (ableset.as_mut(), self.ableset.as_ref()) {
             site.fill(status);
         }
-        let mut sites = self.remote.sites(&self.config, now);
-        self.sites.fill(&mut sites);
         let instances = self
             .config
             .instances
             .iter()
             .map(|cfg| {
-                let smixer = self.live.get(&cfg.name).is_some_and(LiveHandle::smixer);
                 let snap = self
                     .live
                     .get(&cfg.name)
@@ -513,7 +485,7 @@ impl HubInner {
                     .unwrap_or_default();
                 InstanceStatus {
                     name: cfg.name.clone(),
-                    port: self.live.get(&cfg.name).map_or(cfg.port, LiveHandle::port),
+                    port: cfg.port,
                     online: snap.online,
                     busy: snap.busy,
                     set_name: snap.info.set_name,
@@ -529,9 +501,8 @@ impl HubInner {
                     script_missing: router::script_shown(
                         snap.online,
                         router.script_missing.contains(&cfg.name),
-                        smixer,
                     ),
-                    smixer,
+                    smixer: cfg.mixer.is_some(),
                 }
             })
             .collect();
@@ -560,14 +531,12 @@ impl HubInner {
             remote: self.remote.snapshot(&self.config, https, now),
             companion: self.companion.as_ref().map(CompanionHandle::status),
             ableset,
-            sites,
             presenter: self.presenter.as_ref().map(|site| site.status()),
             sectors: router.sectors,
             colors: router.colors,
             mute_alarms: router.mute_alarms,
             mute_guards: router.mute_guards,
             scenes: router.scenes,
-            link: self.link.as_ref().map(|state| state.status()),
             listen: self
                 .listen
                 .as_ref()
@@ -576,7 +545,6 @@ impl HubInner {
             claps: router.claps,
             takes: router.takes,
             review: self.review.as_ref().map(|r| r.status()),
-            follow: self.follow.status(),
             lock: self.lock.as_ref().map(|lock| lock.view()),
             hall: router.hall,
             voice: router.voice,
@@ -585,10 +553,6 @@ impl HubInner {
                 happening.token = self.happening_token.is_some();
                 happening
             }),
-            stream_proof: fohmixer_proto::client::StreamProofStatus {
-                automation: self.automation.is_some(),
-                read_only: self.stream_proof_token.is_some(),
-            },
             login: self.login.status(),
         }
     }
@@ -631,7 +595,6 @@ impl Hub {
                     events.clone(),
                 ))
             });
-        let sites = sites::Sites::new(&config, &events);
         // Presenter's stage page (#90): its proxy and the link's state.
         let presenter = config
             .presenter
@@ -647,33 +610,9 @@ impl Hub {
         // The router's beat (PR #146 review I1): the writers ping the
         // scripts only while the router's loop turns.
         let beat = live::client::Beat::router();
-        // The LUFS listener's counts (#151): a linked instance's datagrams
-        // (#184) are counted there too.
+        // The LUFS listener's counts (#151).
         let lufs = Arc::new(lufs_udp::Counters::default());
-        // The instance link's secret (#184): a linked instance signs its
-        // link tokens with it, `[link]` checks them.
-        let linked = config.linked_instances();
-        let link_secret = if linked.is_empty() && config.link.is_none() {
-            None
-        } else {
-            // A secret that cannot be read never stops the hub: band and
-            // master run on, the link is refused or fails with its reason.
-            let (secret, warning) =
-                link::usable(link::load(&config.data_dir.join(secrets::SECRETS_DIR)));
-            if let Some(warning) = warning {
-                tracing::warn!("{warning}");
-            }
-            secret
-        };
-        // smixer in the MBC Live's place (#314): where `mbc` is, for its
-        // client and the instance link.
-        let follow = smixer::follow::Follow::default();
-        let switcher = smixer::switched(&config.instances)
-            .map(|cfg| smixer::Switcher::open(&config.data_dir, cfg));
-        let target_of = |cfg: &config::InstanceCfg| match &switcher {
-            Some(switcher) if smixer::switched(&config.instances) == Some(cfg) => switcher.target(),
-            _ => smixer::fixed(cfg),
-        };
+        let no_lives = config.mixers();
         // The mixers that are no Live (#379): their keys and where their
         // strips stand.
         let secrets_dir = config.data_dir.join(secrets::SECRETS_DIR);
@@ -704,7 +643,7 @@ impl Hub {
         let mut live = BTreeMap::new();
         for instance in &config.instances {
             if let Some(address) = &instance.mixer {
-                let events = live_events(router_tx.clone(), None);
+                let events = live_events(router_tx.clone());
                 let key = read_token(&automation::mixer_key(&instance.name));
                 let key = key.as_ref().map(automation::AutomationToken::text);
                 let windows = config::is_here(address).then(remote_http).transpose()?;
@@ -722,21 +661,8 @@ impl Hub {
                 tasks.extend(task);
                 continue;
             }
-            let linked_lufs = instance.link.is_some().then(|| {
-                Arc::new(lufs_udp::LinkedLufs::new(
-                    Arc::clone(&lufs),
-                    events.clone(),
-                    router_tx.clone(),
-                ))
-            });
-            let events = live_events(router_tx.clone(), linked_lufs);
-            let (handle, task) = LiveHandle::spawn_dialing(
-                instance,
-                target_of(instance),
-                link_secret.clone(),
-                events,
-                beat.clone(),
-            );
+            let events = live_events(router_tx.clone());
+            let (handle, task) = LiveHandle::spawn_with(instance, events, beat.clone());
             live.insert(instance.name.clone(), handle);
             tasks.push(task);
         }
@@ -768,7 +694,7 @@ impl Hub {
         }
         let names: Vec<String> = config.instances.iter().map(|i| i.name.clone()).collect();
         let layout = Arc::new(
-            layout::store_in(&config.data_dir, &config.layout, names).with_linked(linked.clone()),
+            layout::store_in(&config.data_dir, &config.layout, names).with_mixers(no_lives.clone()),
         );
         let hub_state = rules::HubState::load(&config.data_dir);
         let policy = page_policy(&config);
@@ -779,7 +705,6 @@ impl Hub {
             stage_aut = hub_state.stage_aut,
             public_name = config.tls.as_ref().map(|t| t.name.as_str()).unwrap_or("-"),
             ableset = config.ableset.as_ref().map(|a| a.name.as_str()).unwrap_or("-"),
-            sites = config.sites.len(),
             iem = config.iem.as_ref().map(|i| i.url.as_str()).unwrap_or("-"),
             presenter = config.presenter.as_ref().map(|p| p.base()).unwrap_or("-"),
             access = config.access.is_some(),
@@ -789,20 +714,15 @@ impl Hub {
             policy = %revision,
             "hub started"
         );
-        // The automation token (#207) and the read-only tokens of the stream
-        // proof (#274) and of what goes on (#334): read at the start; a
-        // token that cannot be read never stops the hub, it runs without it.
+        // The automation token (#207) and the read-only token of what goes
+        // on (#334): read at the start; a token that cannot be read never
+        // stops the hub, it runs without it.
         let automation = read_token(&automation::AUTOMATION);
-        let read_only = |kind: &automation::Kind| {
-            let (token, same) =
-                automation::read_only_apart(kind, automation.as_ref(), read_token(kind));
-            if let Some(same) = same {
-                tracing::warn!("{same}");
-            }
-            token
-        };
-        let stream_proof_token = read_only(&automation::STREAM_PROOF);
-        let happening_token = read_only(&automation::HAPPENING);
+        let happening = read_token(&automation::HAPPENING);
+        let (happening_token, same) = automation::happening_apart(automation.as_ref(), happening);
+        if let Some(same) = same {
+            tracing::warn!("{same}");
+        }
         let mut router = router::Router::new(
             live.clone(),
             hub_state,
@@ -883,25 +803,6 @@ impl Hub {
             router = router.with_voice();
         }
         tokio::spawn(router.run(router_rx));
-        // The instance link (#184, `[link]`): its LUFS tap and its server,
-        // which binds its LAN address again until it can (the address may
-        // come up after the hub); the hub runs meanwhile.
-        let link_tap = config.link.as_ref().map(|_| link::server::tap());
-        let link = match (&config.link, &link_tap) {
-            (Some(cfg), Some(tap)) => {
-                let target = config
-                    .instances
-                    .iter()
-                    .find(|i| i.name == cfg.instance)
-                    .map(&target_of)
-                    .context("[link] instance is none of the hub's")?;
-                let (state, task) =
-                    link::server::spawn(cfg, target, link_secret.clone(), tap, events.clone());
-                tasks.push(task);
-                Some(state)
-            }
-            _ => None,
-        };
         // The LUFS devices' listener (#151): 127.0.0.1 only; a port taken
         // is recorded and shown, and the hub runs on without it.
         // The devices' poll ports (#264): one table for every kind (they
@@ -913,7 +814,6 @@ impl Hub {
                 router_tx.clone(),
                 Arc::clone(&lufs),
                 events.clone(),
-                link_tap,
                 config.lufs.sweep.clone(),
                 Arc::clone(&poll_ports),
             )
@@ -996,20 +896,10 @@ impl Hub {
         if config.claps.device_port != 0 {
             tasks.push(tokio::spawn(claps_udp::ticks(router_tx.clone())));
         }
-        if lufs_ticks_due(config.lufs.port, &linked) {
+        if lufs_ticks_due(config.lufs.port, &no_lives) {
             tasks.push(tokio::spawn(router::lufs_ticks(
                 router_tx.clone(),
                 router::LUFS_TICK,
-            )));
-        }
-        if let Some(switcher) = switcher {
-            tasks.push(tokio::spawn(switcher.run(smixer::CHECK_EVERY)));
-            tasks.push(tokio::spawn(smixer::follow::watch(
-                config.data_dir.clone(),
-                remote_http()?.with_timeout(smixer::follow::LIMIT),
-                follow.clone(),
-                events.clone(),
-                smixer::follow::EVERY,
             )));
         }
         // `script missing` (#184 PR D): Live running without its script.
@@ -1039,7 +929,6 @@ impl Hub {
             policy_rev: revision,
             deny_lines: access::DenyLines::default(),
             ableset,
-            sites,
             presenter,
             presenter_switches: Mutex::new(presenter_switches),
             remote,
@@ -1056,49 +945,32 @@ impl Hub {
             pictures,
             eq,
             lufs,
-            link,
             listen,
             review,
-            follow,
             review_task: Mutex::new(review_task),
             plugwin,
             live,
             router: router_tx,
             automation,
-            stream_proof_token,
             happening_token,
             happening,
             lock,
             voice,
             happening_refusals: Mutex::new(ration::Ration::default()),
             scene_refusals: Mutex::new(ration::Ration::default()),
-            stream_proofs: stream_proof::StreamProofs::default(),
             next_client: AtomicU64::new(1),
             tasks: Mutex::new(tasks),
         })))
     }
 }
 
-/// The event sink of one Live instance's task: everything to the router,
-/// but a linked instance's LUFS datagrams (#184), which go through the
-/// hub's LUFS parser and a bound of their own (`linked`) as the listener's
-/// do; without `linked` (a local instance) they are dropped.
-pub fn live_events(
-    tx: mpsc::UnboundedSender<RouterMsg>,
-    linked: Option<Arc<lufs_udp::LinkedLufs>>,
-) -> Events {
-    Arc::new(move |name: &str, event: LiveEvent| match event {
-        LiveEvent::Lufs { osc } => {
-            if let Some(linked) = &linked {
-                linked.take(&osc, std::time::Instant::now());
-            }
-        }
-        event => {
-            let _ = tx.send(RouterMsg::Live {
-                instance: name.to_string(),
-                event,
-            });
-        }
+/// The event sink of one instance's task: everything to the router.
+pub fn live_events(tx: mpsc::UnboundedSender<RouterMsg>) -> Events {
+    Arc::new(move |name: &str, event: LiveEvent| {
+        let _ = tx.send(RouterMsg::Live {
+            instance: name.to_string(),
+            event,
+        });
     })
 }
 
@@ -1110,10 +982,10 @@ pub fn set_name_of(live: &BTreeMap<String, LiveHandle>, instance: &str) -> Optio
         .filter(|name| !name.is_empty())
 }
 
-/// Whether the LUFS rule's tick runs: a listener of its own, or a linked
-/// instance whose readings come over its link (#184).
-pub fn lufs_ticks_due(port: u16, linked: &std::collections::BTreeSet<String>) -> bool {
-    port != 0 || !linked.is_empty()
+/// Whether the LUFS rule's tick runs: a listener of its own, or a mixer
+/// that is no Live and says its readings itself (#379).
+pub fn lufs_ticks_due(port: u16, mixers: &std::collections::BTreeSet<String>) -> bool {
+    port != 0 || !mixers.is_empty()
 }
 
 /// The window backend of `[eq]` (#71 PR E): none when it is `off`; the
@@ -1321,8 +1193,7 @@ pub fn page_csp(framed: Option<(&str, u16)>, iem: Option<&str>, presenter: bool)
 /// from this server, so its requests are same-origin; a foreign page gets
 /// no `Access-Control-Allow-Origin` and cannot read API responses. With
 /// `[ableset]` (#90) a request for AbleSet's name goes to its own router
-/// before any of that (`ableset::dispatch`), and one for a `[sites]` name
-/// (#317) to its app before that (`sites::dispatch`).
+/// before any of that (`ableset::dispatch`).
 fn router(hub: Hub, redirect: bool) -> Router {
     let x_frame_options = SetResponseHeaderLayer::overriding(
         HeaderName::from_static("x-frame-options"),
@@ -1379,7 +1250,7 @@ fn router(hub: Hub, redirect: bool) -> Router {
         }
         None => app,
     };
-    let app = match hub.ableset.clone() {
+    match hub.ableset.clone() {
         Some(site) => {
             let redirect = if redirect { Some(hub.clone()) } else { None };
             let to = ableset::Dispatch {
@@ -1389,12 +1260,7 @@ fn router(hub: Hub, redirect: bool) -> Router {
             app.layer(axum::middleware::from_fn_with_state(to, ableset::dispatch))
         }
         None => app,
-    };
-    if hub.sites.is_empty() {
-        return app;
     }
-    let to = hub.sites.routers(redirect.then_some(&hub));
-    app.layer(axum::middleware::from_fn_with_state(to, sites::dispatch))
 }
 
 /// The plain-HTTP listener's application: [`router`] with the redirect of
@@ -1456,7 +1322,7 @@ pub fn port_from(value: Option<&str>, default: u16) -> anyhow::Result<u16> {
 /// it, shows the certificate it keeps or gets the first one (`https.rs`), and
 /// stops with the HTTP listener. A port it cannot bind
 /// never stops plain HTTP (the emergency path): the error is in
-/// `/api/status` and the bind is tried again every [`HTTPS_BIND_RETRY`].
+/// `/api/status` and the bind is tried again ([`https_wait`]).
 pub async fn serve_until<F>(
     addr: SocketAddr,
     config: Config,
@@ -1466,13 +1332,46 @@ pub async fn serve_until<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    serve_bounded(addr, config, ready, stop, HEADER_READ).await
+    serve_on(bind_http(addr, Duration::ZERO).await?, config, ready, stop).await
 }
 
-/// [`serve_until`] with `header_read` as its listener's request-head bound
+/// How often a port that is still taken is tried again by [`bind_http`].
+const HTTP_BIND_AGAIN: Duration = Duration::from_millis(250);
+
+/// A listener on `addr`. One that is taken is tried again until `within` is
+/// over: a program that served there itself a moment ago (#390) has to wait
+/// for the system to let go of it.
+pub async fn bind_http(addr: SocketAddr, within: Duration) -> anyhow::Result<TcpListener> {
+    let until = Instant::now() + within;
+    loop {
+        match TcpListener::bind(addr).await {
+            Ok(listener) => return Ok(listener),
+            Err(why) if Instant::now() >= until => {
+                return Err(why).with_context(|| format!("binding {addr}"));
+            }
+            Err(why) => tracing::warn!(%addr, %why, "the port is still taken"),
+        }
+        tokio::time::sleep(HTTP_BIND_AGAIN).await;
+    }
+}
+
+/// [`serve_until`] on a `listener` that is there already ([`bind_http`]).
+pub async fn serve_on<F>(
+    listener: TcpListener,
+    config: Config,
+    ready: oneshot::Sender<SocketAddr>,
+    stop: F,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    serve_bounded(listener, config, ready, stop, HEADER_READ).await
+}
+
+/// [`serve_on`] with `header_read` as its listener's request-head bound
 /// (#90 follow-up 5: a test proves the listener applies it itself).
 pub(crate) async fn serve_bounded<F>(
-    addr: SocketAddr,
+    listener: TcpListener,
     config: Config,
     ready: oneshot::Sender<SocketAddr>,
     stop: F,
@@ -1481,14 +1380,11 @@ pub(crate) async fn serve_bounded<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("binding {addr}"))?;
     let local = listener.local_addr().context("reading the bound address")?;
     let https_at = config
         .tls
         .as_ref()
-        .map(|tls| SocketAddr::new(addr.ip(), tls.port));
+        .map(|tls| SocketAddr::new(local.ip(), tls.port));
     let hub = Hub::start(config).context("starting the hub")?;
     if let Some(at) = https_at {
         start_https(&hub, at, HTTPS_BIND_RETRY);
@@ -1547,7 +1443,6 @@ where
     hub.review_stopped().await;
     hub.plugwin_stopped().await;
     hub.ableset_closed().await;
-    hub.sites_closed().await;
     hub.presenter_closed().await;
     if let Some(https) = hub.https.get() {
         // It took the stop with the HTTP server and ends its connections
@@ -1570,12 +1465,6 @@ fn plugwin_stop_warning(ended: bool) -> Option<&'static str> {
 /// wait (`ended`: whether they had).
 fn tunnels_warning(ended: bool) -> Option<&'static str> {
     (!ended).then_some("AbleSet's WebSocket tunnels did not all end within the stop's wait")
-}
-
-/// The warning when the `[sites]` names' tunnels had not all ended within
-/// the stop's wait (`ended`: whether they had).
-fn sites_warning(ended: bool) -> Option<&'static str> {
-    (!ended).then_some("the sites' WebSocket tunnels did not all end within the stop's wait")
 }
 
 /// The warning when Presenter's stage sockets had not all ended within the
@@ -1647,23 +1536,32 @@ fn start_link(hub: &Hub, period: Duration) {
     hub.add_task(tokio::spawn(watch));
 }
 
-/// How often an HTTPS port that could not be bound is tried again.
+/// How often an HTTPS port that could not be bound is tried again in the end.
 pub const HTTPS_BIND_RETRY: Duration = Duration::from_secs(60);
 
+/// The wait after `tries` binds that did not work, `longest` at most: a
+/// second first, for a port that the hub itself had a moment ago (#390),
+/// and twice as long each time.
+fn https_wait(tries: u32, longest: Duration) -> Duration {
+    Duration::from_secs(1)
+        .saturating_mul(2_u32.saturating_pow(tries))
+        .min(longest)
+}
+
 /// The HTTPS listener on `at`: bound now when the port is free, else the bind
-/// error is recorded for `/api/status` and the bind is tried again every
-/// `retry` in the background, until it works or the hub stops.
-fn start_https(hub: &Hub, at: SocketAddr, retry: Duration) {
+/// error is recorded for `/api/status` and the bind is tried again in the
+/// background, in the end every `longest`, until it works or the hub stops.
+fn start_https(hub: &Hub, at: SocketAddr, longest: Duration) {
     if let Err(why) = bind_https(hub, at) {
         tracing::error!(
-            "{why}: plain HTTP serves; the bind is tried again every {} s",
-            retry.as_secs()
+            "{why}: plain HTTP serves; the bind is tried again, in the end every {} s",
+            longest.as_secs()
         );
         hub.remote.set_bind_error(Some(why));
         let hub_again = hub.clone();
         hub.add_task(tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(retry).await;
+            for tries in 0.. {
+                tokio::time::sleep(https_wait(tries, longest)).await;
                 match bind_https(&hub_again, at) {
                     Ok(()) => return,
                     Err(why) => hub_again.remote.set_bind_error(Some(why)),
@@ -1692,62 +1590,8 @@ fn bind_https(hub: &Hub, at: SocketAddr) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn lufs_datagram() -> Vec<u8> {
-        use fohmixer_proto::lufs::wire::{DeviceKind, Reading, encode};
-        encode(&Reading {
-            kind: DeviceKind::Lufs,
-            device: 7,
-            version: "v1.42.0".to_string(),
-            parents: ["Ambience", "MBC", "-", "-"].map(str::to_string),
-            first: -230,
-            second: -230,
-            port: None,
-        })
-    }
-
     #[test]
-    fn a_lufs_event_reaches_the_router_as_a_reading() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let counters = Arc::new(lufs_udp::Counters::default());
-        let (events_log, _records) = EventLog::channel(8);
-        let linked = Arc::new(lufs_udp::LinkedLufs::new(
-            Arc::clone(&counters),
-            events_log,
-            tx.clone(),
-        ));
-        let events = live_events(tx.clone(), Some(linked));
-        events(
-            "mbc",
-            LiveEvent::Lufs {
-                osc: lufs_datagram(),
-            },
-        );
-        match rx.try_recv() {
-            Ok(RouterMsg::Lufs { reading }) => {
-                assert_eq!(reading.device, 7);
-                assert_eq!(reading.parents[0], "Ambience");
-            }
-            _ => panic!("no reading"),
-        }
-        assert_eq!(counters.status().taken, 1, "counted as the listener's");
-        events("mbc", LiveEvent::Disconnected);
-        assert!(matches!(
-            rx.try_recv(),
-            Ok(RouterMsg::Live { instance, event: LiveEvent::Disconnected }) if instance == "mbc"
-        ));
-        // A local instance has no link: a LUFS frame from it goes nowhere.
-        let local = live_events(tx, None);
-        local(
-            "band",
-            LiveEvent::Lufs {
-                osc: lufs_datagram(),
-            },
-        );
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn the_lufs_tick_runs_for_a_listener_or_a_linked_instance() {
+    fn the_lufs_tick_runs_for_a_listener_or_a_mixer() {
         let none = std::collections::BTreeSet::new();
         let mbc = std::collections::BTreeSet::from(["mbc".to_string()]);
         assert!(lufs_ticks_due(39110, &none));
@@ -1791,6 +1635,37 @@ mod tests {
         assert_eq!(names, 1, "nothing is left beside it");
     }
 
+    #[test]
+    fn a_taken_https_port_is_tried_again_soon_and_then_ever_less() {
+        let waits = |tries| https_wait(tries, HTTPS_BIND_RETRY).as_secs();
+        assert_eq!([0, 1, 2, 5, 6, 7, 99].map(waits), [1, 2, 4, 32, 60, 60, 60]);
+        let short = Duration::from_millis(50);
+        assert_eq!(https_wait(0, short), short);
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_is_waited_for_only_as_long_as_said() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = taken.local_addr().unwrap();
+        let bounded = |within| {
+            let bind = bind_http(at, within);
+            async move { tokio::time::timeout(Duration::from_secs(5), bind).await }
+        };
+        for within in [Duration::ZERO, HTTP_BIND_AGAIN] {
+            let began = Instant::now();
+            let error = bounded(within).await.unwrap().unwrap_err();
+            assert_eq!(error.to_string(), format!("binding {at}"));
+            assert!(began.elapsed() >= within);
+        }
+        // Somebody lets go of it meanwhile.
+        let waits = tokio::spawn(bounded(Duration::from_secs(60)));
+        tokio::time::sleep(HTTP_BIND_AGAIN / 2).await;
+        assert!(!waits.is_finished());
+        drop(taken);
+        let bound = waits.await.unwrap().unwrap().unwrap();
+        assert_eq!(bound.local_addr().unwrap(), at);
+    }
+
     #[tokio::test]
     async fn a_taken_https_port_is_bound_again_once_it_is_free() {
         let dir = tempfile::tempdir().unwrap();
@@ -1828,8 +1703,7 @@ mod tests {
     async fn the_listener_keeps_a_certificate_for_each_name_and_the_status_says_how_it_stands() {
         let dir = tempfile::tempdir().unwrap();
         let text = "http_port = 1\n[tls]\nname = \"foh.example.org\"\nport = 2\n\
-                    [ableset]\nname = \"ableset.example.org\"\n[sites]\n\
-                    \"mixer.example.org\" = \"http://127.0.0.1:8490\"\n";
+                    [ableset]\nname = \"ableset.example.org\"\n";
         let mut config = Config::parse(text, dir.path()).unwrap();
         config.instances.clear();
         // Without a token nobody is asked for anything, and each name says so.
@@ -1840,12 +1714,12 @@ mod tests {
             let status = hub.status().await;
             let (tls, ableset) = (status.remote.https.unwrap(), status.ableset.unwrap());
             assert!(tls.bound);
-            [tls.cert, ableset.cert, status.sites[0].cert.clone()]
+            [tls.cert, ableset.cert]
         };
         let expected =
             |cert: &fohmixer_proto::client::CertStatus| (cert.serving, cert.error.clone());
         let no_token = (false, Some(https::NO_TOKEN.to_string()));
-        let wanted = [no_token.clone(), (true, None), no_token];
+        let wanted = [no_token, (true, None)];
         for _ in 0..200 {
             if status().await.each_ref().map(expected) == wanted {
                 break;
@@ -1858,12 +1732,8 @@ mod tests {
         // Only the name whose certificate is there is worth sending anybody to.
         let port = hub.https.get().map(|https| https.addr().port());
         assert!(port.is_some());
-        let names = [
-            "foh.example.org",
-            "ableset.example.org",
-            "mixer.example.org",
-        ];
-        assert_eq!(names.map(|name| hub.https_port(name)), [None, port, None]);
+        let names = ["foh.example.org", "ableset.example.org"];
+        assert_eq!(names.map(|name| hub.https_port(name)), [None, port]);
         hub.stop();
     }
 
@@ -1981,8 +1851,6 @@ mod tests {
     fn only_ablesets_tunnels_still_open_are_warned_about() {
         assert_eq!(tunnels_warning(true), None);
         assert!(tunnels_warning(false).unwrap().contains("did not all end"));
-        assert_eq!(sites_warning(true), None);
-        assert!(sites_warning(false).unwrap().contains("did not all end"));
         assert_eq!(presenter_warning(true), None);
         assert!(
             presenter_warning(false)
@@ -2012,7 +1880,8 @@ mod tests {
         let stop_on = async move {
             let _ = stopped.await;
         };
-        let served = tokio::spawn(serve_bounded(addr, config, ready, stop_on, bound));
+        let listener = bind_http(addr, Duration::ZERO).await.unwrap();
+        let served = tokio::spawn(serve_bounded(listener, config, ready, stop_on, bound));
         let at = at.await.unwrap();
         let page = tokio::net::TcpStream::connect(at).await.unwrap();
         closes_half_a_head(page, bound).await;
@@ -2065,7 +1934,6 @@ mod tests {
         config.instances = vec![config::InstanceCfg {
             name: "mbc".into(),
             port,
-            link: None,
             mixer: None,
         }];
         let hub = Hub::start(config).expect("a test hub");

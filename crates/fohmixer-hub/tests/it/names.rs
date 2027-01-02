@@ -54,7 +54,6 @@ fn the_status_lists_the_bindings_that_do_not_resolve() {
             InstanceCfg {
                 name: "master".into(),
                 port: 1,
-                link: None,
                 mixer: None,
             },
         ];

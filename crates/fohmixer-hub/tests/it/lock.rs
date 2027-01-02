@@ -8,7 +8,6 @@ use crate::support::{Client, Locks, TestHub, http, runtime};
 use fohmixer_hub::config::Config;
 use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::lock::{LOCK, LockState, LockView};
-use fohmixer_proto::roles::Role;
 use serde_json::{Value, json};
 
 const LIMIT: Duration = Duration::from_secs(20);
@@ -132,9 +131,6 @@ fn a_press_is_the_engineers_and_needs_a_lock() {
         let take = json!("take");
         let (code, _) = http(with.addr, "PUT", LOCK, None, Some(&take)).await;
         assert_eq!(code, 401);
-        let mbc = with.login_as(Role::Mbc).await;
-        let (code, _) = http(with.addr, "PUT", LOCK, Some(&mbc), Some(&take)).await;
-        assert_eq!(code, 403);
         for wrong in [
             json!("dance"),
             json!({"give": []}),

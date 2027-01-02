@@ -5,9 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use fohmixer_proto::client::{
-    AbleSetStatus, CertStatus, HttpsStatus, RemoteStatus, SiteStatus, TunnelStatus,
-};
+use fohmixer_proto::client::{AbleSetStatus, CertStatus, HttpsStatus, RemoteStatus, TunnelStatus};
 
 use crate::config::Config;
 use crate::https::Https;
@@ -103,20 +101,6 @@ impl RemoteState {
             sockets: 0,
         })
     }
-
-    /// The `sites` part of `/api/status` at `now` (#317): one per `[sites]`
-    /// name, in the table's order (`sockets` is the sites' own,
-    /// `sites::Sites::fill`).
-    pub fn sites(&self, config: &Config, now: i64) -> Vec<SiteStatus> {
-        let inner = self.inner();
-        let one = |(name, upstream): (&String, &String)| SiteStatus {
-            name: name.clone(),
-            upstream: upstream.clone(),
-            cert: inner.cert(name, now),
-            sockets: 0,
-        };
-        config.sites.iter().map(one).collect()
-    }
 }
 
 #[cfg(test)]
@@ -206,14 +190,9 @@ mod tests {
     fn each_names_certificate_is_its_own() {
         let state = RemoteState::default();
         let all = config(
-            "[tls]\nname = \"foh.example.org\"\n[ableset]\nname = \"ableset.example.org\"\n\
-             [sites]\n\"b.example.org\" = \"http://127.0.0.1:8491\"\n\"a.example.org\" = \"http://127.0.0.1:8490\"\n",
+            "[tls]\nname = \"foh.example.org\"\n[ableset]\nname = \"ableset.example.org\"\n",
         );
-        for (name, days) in [
-            (NAME, 10),
-            ("ableset.example.org", 20),
-            ("b.example.org", 30),
-        ] {
+        for (name, days) in [(NAME, 10), ("ableset.example.org", 20)] {
             state.told(told(name, Some(days * DAY), None));
         }
         let https = state.snapshot(&all, None, 0).https.unwrap();
@@ -221,22 +200,6 @@ mod tests {
         let ableset = state.ableset(&all, 0).unwrap();
         assert_eq!(ableset.name, "ableset.example.org");
         assert_eq!(ableset.cert.days_left, Some(20));
-        let sites: Vec<_> = state
-            .sites(&all, 0)
-            .into_iter()
-            .map(|site| (site.name, site.upstream, site.cert.days_left))
-            .collect();
-        let site =
-            |name: &str, upstream: &str, days| (name.to_string(), upstream.to_string(), days);
-        assert_eq!(
-            sites,
-            [
-                site("a.example.org", "http://127.0.0.1:8490", None),
-                site("b.example.org", "http://127.0.0.1:8491", Some(30))
-            ]
-        );
-        assert!(!state.serves("a.example.org", 0));
         assert_eq!(state.ableset(&config(""), 0), None);
-        assert!(state.sites(&config(""), 0).is_empty());
     }
 }

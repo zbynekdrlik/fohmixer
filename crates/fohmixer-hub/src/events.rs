@@ -180,7 +180,8 @@ pub fn date_of_file(name: &str) -> Option<UtcDate> {
 /// after a connect: when it has any) or it failed (its `error`): a read at
 /// every transport change whose problems are known and unchanged is bulk
 /// (review M8). The LUFS history's day cap (`lufs_history`, #219): at most
-/// one a day.
+/// one a day. Who stands in an instance's place from then on, a Live or its
+/// mixer (`standing`, #390): a few a day.
 pub fn is_warn(record: &Value) -> bool {
     let ev = record.get("ev").and_then(Value::as_str).unwrap_or("");
     let failed = record.get("error").is_some_and(|e| !e.is_null())
@@ -219,9 +220,8 @@ pub fn is_warn(record: &Value) -> bool {
                 | "scene_rule"
                 | "scene_glide"
                 | "script"
-                | "smixer"
                 | "mixer"
-                | "follow"
+                | "standing"
                 | "trim"
                 | "listen"
                 | "lufs_history"

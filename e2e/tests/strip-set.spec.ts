@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
-import { MBC_BASE, frames, openSurface, resetSectors, setSectors, type SectorsDoc } from "./support/live";
+import { frames, openSurface, resetSectors, setSectors, type SectorsDoc } from "./support/live";
 import { SECTORS, band, master, openSectors, stripsOf } from "./support/sectors";
 
 // Every strip says which Live set it belongs to (#211, the owner's approved
@@ -14,10 +14,9 @@ import { SECTORS, band, master, openSectors, stripsOf } from "./support/sectors"
 // On the rows page (titled, untitled and mixed groups) and the FOH sectors
 // page (a band, a master, a mixed and an MBC layout: the master `Hand1 #`
 // and the MBC `Hand 1`, the owner's case of two Lives' faders named alike,
-// each with its own word) and the MBC hub's page, at the iPad's
-// 1194 x 834 and both phones: the set seen whole or yielded whole
-// (outside the side box's clip), never over the LUFS row, the group's
-// name or SEL, never clipped.
+// each with its own word), at the iPad's 1194 x 834 and both phones: the
+// set seen whole or yielded whole (outside the side box's clip), never over
+// the LUFS row, the group's name or SEL, never clipped.
 
 const SIZES = [
   { width: 1194, height: 834 },
@@ -195,15 +194,5 @@ test.describe("Every strip says its Live set (#211)", () => {
     const travels = (await readSets(page, SECTORS)).travels;
     expect(travels.length).toBe(9);
     for (const h of travels) expect(h).toBeGreaterThanOrEqual(322 - 0.5);
-  });
-
-  test("on the MBC hub's page every strip says MBC", async ({ page }) => {
-    await page.setViewportSize(SIZES[0]);
-    await openSurface(page, { base: MBC_BASE });
-    await expect(page.locator('[data-testid="strip"][data-instance="mbc"]').first()).toBeVisible();
-    const ipad = await everySize(page, '[data-testid="page"]');
-    expect(Object.keys(ipad.says)).toEqual(["mbc"]);
-    expect(ipad.says.mbc.set).toBeGreaterThan(0);
-    expect(ipad.yielded).toBe(0);
   });
 });

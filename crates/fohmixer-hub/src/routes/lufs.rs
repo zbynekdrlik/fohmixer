@@ -1,6 +1,4 @@
-//! The LUFS history's API (#219, the design on the ticket), read only and
-//! for a login: an MBC one reaches only its own Live set's points
-//! (`Role::reaches`), as everywhere else.
+//! The LUFS history's API (#219, the design on the ticket), read only.
 //!
 //! - `GET /api/lufs/history?instance=&target=&from=&to=` (UTC ms, at most
 //!   24 h): `HistorySeries`, bucketed to at most 900 values; 400
@@ -12,13 +10,11 @@
 use axum::{
     Json,
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
 };
 use fohmixer_proto::lufs::{HistoryDays, HistorySeries};
-use fohmixer_proto::roles::Role;
 use serde::Deserialize;
 
-use super::role::role_forbidden;
 use crate::Hub;
 use crate::routes::{Rejection, error_response};
 
@@ -38,17 +34,6 @@ pub struct DaysQuery {
     pub target: String,
 }
 
-/// The login's role, refused 403 `ROLE` for a point of a Live set it does
-/// not reach.
-fn reach(hub: &Hub, headers: &HeaderMap, instance: &str) -> Result<Role, Rejection> {
-    let role = hub.login.require(headers)?;
-    if role.reaches(instance) {
-        Ok(role)
-    } else {
-        Err(Rejection::from(role_forbidden()))
-    }
-}
-
 /// The 500 of a read whose task died.
 pub(super) fn read_failed() -> Rejection {
     Rejection::from(error_response(
@@ -61,10 +46,8 @@ pub(super) fn read_failed() -> Rejection {
 /// `GET /api/lufs/history`.
 pub async fn get_history(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     Query(query): Query<HistoryQuery>,
 ) -> Result<Json<HistorySeries>, Rejection> {
-    reach(&hub, &headers, &query.instance)?;
     let history = hub.lufs_history.clone();
     let series = tokio::task::spawn_blocking(move || {
         history.history(&query.instance, &query.target, query.from, query.to)
@@ -83,10 +66,8 @@ pub async fn get_history(
 /// `GET /api/lufs/days`.
 pub async fn get_days(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     Query(query): Query<DaysQuery>,
 ) -> Result<Json<HistoryDays>, Rejection> {
-    reach(&hub, &headers, &query.instance)?;
     let history = hub.lufs_history.clone();
     let days = tokio::task::spawn_blocking(move || history.days(&query.instance, &query.target))
         .await

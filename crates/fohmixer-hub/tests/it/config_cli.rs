@@ -40,6 +40,43 @@ fn a_good_config_passes_and_a_bad_one_is_exit_2_with_why() {
 }
 
 #[test]
+fn what_a_mixer_in_turn_with_a_live_needs_is_asked_for_while_the_live_is_there() {
+    // #390: the installer finds it, not the change in the middle of a service.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("fohmixer-hub.toml.check");
+    let config = |strip: &str| {
+        format!(
+            r#"[[instances]]
+name = "band"
+port = 39101
+[[instances]]
+name = "master"
+port = 39102
+mixer = "http://10.0.0.5:8500"
+[review]
+instance = "master"
+track = "Band In"
+songs = "band"
+path = [{{ instance = "master", track = "Band In"{strip} }}]
+folder = '{}'
+"#,
+            dir.path().join("review").display()
+        )
+    };
+    std::fs::write(&file, config(", strip = \"strip:band\"")).unwrap();
+    let out = check(&file);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    std::fs::write(&file, config("")).unwrap();
+    let out = check(&file);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    for said in ["with the mixer in the place of", "its strip's id is needed"] {
+        assert!(stderr.contains(said), "{stderr}");
+    }
+}
+
+#[test]
 fn a_missing_file_or_argument_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let out = check(&dir.path().join("none.toml"));
@@ -51,78 +88,6 @@ fn a_missing_file_or_argument_is_refused() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("config check <file>"));
-}
-
-#[test]
-fn config_check_refuses_an_unspecified_link_listen() {
-    // #184: the instance link binds the LAN address it is given, never all.
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("fohmixer-hub.toml.check");
-    let config = |listen: &str| {
-        format!(
-            "[[instances]]\nname = \"mbc\"\nport = 39103\n\
-             [link]\nlisten = \"{listen}\"\ninstance = \"mbc\"\n"
-        )
-    };
-    std::fs::write(&file, config("10.0.0.5:39201")).unwrap();
-    let out = check(&file);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    std::fs::write(&file, config("0.0.0.0:39201")).unwrap();
-    let out = check(&file);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("never every address"), "{stderr}");
-}
-
-fn link_secret(dir: &std::path::Path, stdin: &str) -> Output {
-    use std::io::Write;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fohmixer-hub"))
-        .args(["link", "set-secret"])
-        .env("FOHMIXER_DATA", dir)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn fohmixer-hub");
-    // The child may exit before reading stdin: the exit code is checked.
-    let _ = child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(stdin.as_bytes());
-    child.wait_with_output().expect("wait for fohmixer-hub")
-}
-
-#[test]
-fn link_set_secret_exits_2_on_a_short_secret() {
-    use base64::Engine as _;
-    let engine = base64::engine::general_purpose::STANDARD;
-    let dir = tempfile::tempdir().unwrap();
-    // Low-entropy secrets built at run time (never a secret-shaped literal).
-    let short = format!("{}\n", engine.encode([6u8; 31]));
-    let out = link_secret(dir.path(), &short);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("32 bytes in base64"));
-    assert!(!dir.path().join("secrets").exists(), "nothing stored");
-    let good = format!("{}\n", engine.encode([6u8; 32]));
-    let out = link_secret(dir.path(), &good);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("stored the link secret (sealed)"),
-        "{stderr}"
-    );
-    assert!(!stderr.contains(good.trim()), "never printed");
-    assert!(out.stdout.is_empty());
-    let stored = fohmixer_hub::link::load(&dir.path().join("secrets")).unwrap();
-    assert_eq!(
-        stored,
-        Some(fohmixer_hub::link::LinkSecret::from_bytes([6; 32]))
-    );
 }
 
 fn layout_check(layout: &std::path::Path, config: &std::path::Path) -> Output {
@@ -404,14 +369,6 @@ fn stores_its_token_apart(command: &[&str], kind: &fohmixer_hub::automation::Kin
 }
 
 #[test]
-fn stream_proof_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
-    stores_its_token_apart(
-        &["stream-proof", "set-token"],
-        &fohmixer_hub::automation::STREAM_PROOF,
-    );
-}
-
-#[test]
 fn happening_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
     stores_its_token_apart(
         &["happening", "set-token"],
@@ -436,38 +393,4 @@ fn mixer_set_key_wants_the_instance_it_is_for() {
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(said.contains("mixer set-key <instance>"), "{said}");
     }
-}
-
-fn smixer(dir: &std::path::Path, args: &[&str]) -> (Option<i32>, String) {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fohmixer-hub"))
-        .env("FOHMIXER_DATA", dir)
-        .arg("smixer")
-        .args(args)
-        .output()
-        .unwrap();
-    (
-        out.status.code(),
-        String::from_utf8_lossy(&out.stdout).trim().to_string(),
-    )
-}
-
-#[test]
-fn smixer_on_and_off_say_which_mixer_holds() {
-    // #314.
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("fohmixer-hub.toml"),
-        "[[instances]]\nname = \"mbc\"\nport = 39103\n",
-    )
-    .unwrap();
-    let live = (Some(0), "mbc is Live, port 39103".to_string());
-    let on = (Some(0), "mbc is smixer, port 39121".to_string());
-    assert_eq!(smixer(dir.path(), &[]), live);
-    assert_eq!(smixer(dir.path(), &["on"]), on);
-    assert_eq!(smixer(dir.path(), &[]), on);
-    assert_eq!(smixer(dir.path(), &["off"]), live);
-    assert_eq!(smixer(dir.path(), &["maybe"]), (Some(2), String::new()));
-    // A hub without an MBC mixer of its own.
-    std::fs::remove_file(dir.path().join("fohmixer-hub.toml")).unwrap();
-    assert_eq!(smixer(dir.path(), &["on"]), (Some(1), String::new()));
 }

@@ -13,14 +13,13 @@
 //! once.
 
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
 use std::path::Path;
 
 use fohmixer_proto::markers::{Found, TrackKind};
 use serde::Deserialize;
 use wstack_mixer::{State, Strip};
 
-use crate::doc_store::json_of;
+use crate::doc_store::json_or_empty;
 
 /// The tags of every mixer's strips, by instance and id.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -35,12 +34,7 @@ impl Book {
     /// is one that cannot be read: every strip stands in the default group
     /// then.
     pub fn read(data_dir: &Path) -> (Self, Option<String>) {
-        let read = match std::fs::read(data_dir.join(FILE)) {
-            Ok(text) => json_of(&text),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e.to_string()),
-        };
-        match read {
+        match json_or_empty(&data_dir.join(FILE)) {
             Ok(book) => (book, None),
             Err(why) => {
                 let warning =
@@ -92,6 +86,7 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc_store::json_of;
     use wstack_mixer::{Can, Range};
 
     fn strip(id: &str, name: &str, fader: bool) -> Strip {

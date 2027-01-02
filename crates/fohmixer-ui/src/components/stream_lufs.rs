@@ -12,19 +12,13 @@ use fohmixer_proto::layout::{Binding, Layout, LufsSpec};
 use fohmixer_proto::sectors::{SectorId, SectorLayout, SectorsDoc};
 use leptos::prelude::*;
 
-use crate::behave::lufs::{look, readout_specs, stream_page, stream_shown, target_text, track_key};
+use crate::behave::lufs::{look, readout_specs, stream_shown, target_text, track_key};
 use crate::binding::sectors::{Picks, picked};
 use crate::store::LiveStore;
 
-/// The readout `label` of `binding`'s track against `target`; `compact`
-/// draws its number 30 px (the FOH column), else 40 px (the MBC page).
+/// The readout `label` of `binding`'s track against `target`.
 #[component]
-pub fn StreamLufs(
-    label: String,
-    target: i8,
-    binding: Binding,
-    #[prop(into)] compact: Signal<bool>,
-) -> impl IntoView {
+fn StreamLufs(label: String, target: i8, binding: Binding) -> impl IntoView {
     let store = expect_context::<LiveStore>();
     let key = StoredValue::new(track_key(&binding));
     let spec = Some(LufsSpec {
@@ -46,15 +40,8 @@ pub fn StreamLufs(
     let problem = move || shown.try_with(|l| l.problem).flatten();
     let goal = target_text(target);
     let line = move || problem().map_or_else(|| goal.clone(), str::to_string);
-    let size = move || {
-        if compact.try_get().unwrap_or(false) {
-            "compact"
-        } else {
-            "full"
-        }
-    };
     view! {
-        <div class="slufs" data-testid="stream-lufs-box" data-size=size aria-hidden="true">
+        <div class="slufs" data-testid="stream-lufs-box" aria-hidden="true">
             <div class="slufs-cap" data-testid="stream-lufs-cap">{label}</div>
             <div class="slufs-n" data-testid="stream-lufs" data-l=state>
                 {number}
@@ -67,16 +54,13 @@ pub fn StreamLufs(
 }
 
 /// The global `lufs_readout`s (#184, `STREAM LUFS`) under the sectors
-/// page's ARRANGE (`pages::sectors`): each while
-/// `behave::lufs::stream_shown` says so (always on a page of one
-/// Live set's faders, the MBC hub's, at 40 px; on the FOH page only while a
-/// picked layout shows its Live set's faders, at 30 px).
+/// page's ARRANGE (`pages::sectors`): each while a picked layout shows its
+/// instance's faders (`behave::lufs::stream_shown`).
 pub(crate) fn stream_readouts(
     layout: &Layout,
     doc: Memo<Option<SectorsDoc>>,
     picks: RwSignal<Picks>,
 ) -> impl IntoView + use<> {
-    let one = stream_page(layout);
     readout_specs(layout)
         .into_iter()
         .map(|(label, target, binding)| {
@@ -96,11 +80,10 @@ pub(crate) fn stream_readouts(
                                 .unwrap_or_default()
                         })
                         .unwrap_or_default();
-                    stream_shown(&instance, &picked, one)
+                    stream_shown(&instance, &picked)
                 })
                 .unwrap_or(false)
             });
-            let compact = Signal::derive(move || !one);
             move || {
                 shown.try_get().unwrap_or(false).then(|| {
                     view! {
@@ -108,26 +91,10 @@ pub(crate) fn stream_readouts(
                             label=label.clone()
                             target=target
                             binding=binding.clone()
-                            compact=compact
                         />
                     }
                 })
             }
-        })
-        .collect_view()
-}
-
-/// The global `lufs_readout`s on the rows page's column (#184, the page
-/// without sectors): by the same `behave::lufs::stream_shown` with no picked
-/// layout (the rows page has no sector picks), so always on a page of one
-/// Live set's faders (the MBC hub's, at 40 px) and never on the FOH page.
-pub(crate) fn page_readouts(layout: &Layout) -> impl IntoView + use<> {
-    let one = stream_page(layout);
-    readout_specs(layout)
-        .into_iter()
-        .filter(|(_, _, binding)| stream_shown(&binding.instance, &[], one))
-        .map(|(label, target, binding)| {
-            view! { <StreamLufs label=label target=target binding=binding compact=false /> }
         })
         .collect_view()
 }

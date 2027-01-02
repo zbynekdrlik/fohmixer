@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use fohmixer_proto::client::{ServerMsg, set_key};
-use fohmixer_proto::roles::Role;
 use fohmixer_proto::scenes::{DEFAULT_TIME_MS, SceneMute, SceneRule, ScenesDoc, heard};
 use fohmixer_proto::sectors::StripRef;
 use fohmixer_proto::volume::volume_of;
@@ -10,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::super::reverb::tests::{answer, slot};
-use super::super::tests::{attach, attach_as, offline_router, records, set_msg, status};
+use super::super::tests::{attach, offline_router, records, set_msg, status};
 use super::super::{Router, RouterMsg};
 use super::*;
 use crate::scenes::SCENES_FILE;
@@ -274,22 +273,6 @@ async fn a_rule_is_set_recorded_told_and_followed() {
     set_rule(&mut router, 1, "r5", "intro", None);
     assert!(router.scenes.watched.is_empty());
     assert_eq!(status(&mut router).scenes.strips, 0);
-}
-
-#[tokio::test]
-async fn an_mbc_login_cannot_set_a_band_rule() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut router, _own, _rx) = served(dir.path(), true, Some(&ruled()));
-    let page = attach_as(&mut router, 1, Role::Mbc);
-    taken(&page);
-    set_rule(&mut router, 1, "r1", "talk", Some(rule(Some(0.0), None)));
-    assert_eq!(
-        taken(&page),
-        vec![ServerMsg::Error {
-            id: Some("r1".into()),
-            message: crate::ws::role::REFUSED.into()
-        }]
-    );
 }
 
 #[tokio::test]

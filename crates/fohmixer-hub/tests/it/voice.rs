@@ -16,7 +16,6 @@ use fohmixer_hub::config::{
 use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::layout::Anchor;
 use fohmixer_proto::lock::LOCK;
-use fohmixer_proto::roles::Role;
 use fohmixer_proto::voice::{VOICE, VoiceAnswer, VoicePhase, VoiceState, VoiceWhy};
 use serde_json::{Value, json};
 
@@ -259,7 +258,6 @@ fn a_tap_at_a_mixer_shuts_its_strips_and_gives_them_back() {
         let master = InstanceCfg {
             name: "master".into(),
             port: 0,
-            link: None,
             mixer: Some(format!("http://{}", mixer.address)),
         };
         let mic = MicCfg {
@@ -296,7 +294,7 @@ fn a_tap_at_a_mixer_shuts_its_strips_and_gives_them_back() {
         let over = told(&mut page, |s| s.phase == VoicePhase::Off).await;
         assert_eq!(over.why, None);
         assert_eq!(is_muted(), [false, false]);
-        assert!(!dir.path().join("voice.json").exists());
+        assert!(!dir.path().join("voice-mixer.json").exists());
 
         let mut files = std::fs::read_dir(dir.path().join("voice")).unwrap();
         let (rate, samples) = samples_of(&files.next().unwrap().unwrap().path());
@@ -311,7 +309,7 @@ fn a_tap_at_a_mixer_shuts_its_strips_and_gives_them_back() {
 }
 
 #[test]
-fn only_the_engineers_login_records_and_only_where_it_is_set_up() {
+fn only_a_login_records_and_only_where_it_is_set_up() {
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
         let mut config = Config::defaults(dir.path());
@@ -321,9 +319,6 @@ fn only_the_engineers_login_records_and_only_where_it_is_set_up() {
         let press = json!("stop");
         let (code, _) = http(hub.addr, "PUT", VOICE, None, Some(&press)).await;
         assert_eq!(code, 401);
-        let mbc = hub.login_as(Role::Mbc).await;
-        let (code, _) = http(hub.addr, "PUT", VOICE, Some(&mbc), Some(&press)).await;
-        assert_eq!(code, 403);
         let (code, answer) = http(hub.addr, "PUT", VOICE, Some(&hub.login), Some(&press)).await;
         assert_eq!((code, &answer["code"]), (503, &json!("NO_VOICE")));
         hub.stop().await;

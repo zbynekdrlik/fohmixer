@@ -57,7 +57,7 @@ pub struct Page {
     pub title: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub view: bool,
-    /// A linked Live set's tag group (#184): its faders are in the sectors'
+    /// A mixer's tag group (#184, one that is no Live): its faders are in the sectors'
     /// pool (ARRANGE), but it is never a page tab or a VIEWS button. Only
     /// on a view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

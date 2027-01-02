@@ -2,7 +2,8 @@
 //! cloudflared's readiness and dcontroller's answers (#314, #346). HTTPS checks the server against the platform's
 //! roots (the Windows certificate store on the PC); plain http is only ever
 //! used for a loopback URL (`config::url_allowed` decides what a config may
-//! name). Every exchange is bounded in time and in size, and an error names
+//! name) and for what a mixer on the same network says without a key
+//! (`mixer::follow`, #390). Every exchange is bounded in time and in size, and an error names
 //! the URL.
 
 use std::sync::Arc;

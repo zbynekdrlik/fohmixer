@@ -1,39 +1,43 @@
-//! A mixer whose tracks stand in another order takes an instance's place
-//! (#329): until the pages have the layout with its track numbers, none of
-//! its values reaches a page under a neighbour's number and no page's write
-//! reaches a neighbour. The mixer is changed with the switch of #314; a Live
-//! that opened another set comes back the same way.
+//! A Live that opened another set comes back with its tracks in another
+//! order (#329): until the pages have the layout with its track numbers,
+//! none of its values reaches a page under a neighbour's number and no
+//! page's write reaches a neighbour.
 #![cfg(unix)]
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::support::{Client, Host, TestHub, repo, runtime, serial};
-use fohmixer_hub::config::CONFIG_FILE;
-use fohmixer_hub::smixer::{Ask, run};
+use crate::support::{Client, Host, TestHub, runtime, serial};
 use fohmixer_proto::client::{ClientMsg, HubStatus, ServerMsg};
 use serde_json::{Value, json};
 
 const LIMIT: Duration = Duration::from_secs(10);
 const FIRST: &str = "live_set tracks 0 mixer_device volume";
 const SECOND: &str = "live_set tracks 1 mixer_device volume";
-/// The two mixers' volumes of `Hand 1 mbc#` and `Hand 2 mbc#`.
+/// The two sets' volumes of `Hand 1 mbc#` and `Hand 2 mbc#`.
 const HAND_1: f64 = 0.31;
 const HAND_2: f64 = 0.62;
 
-/// The MBC test set, its first two tracks as they are or the other way round.
-fn site(dir: &Path, swapped: bool) -> Host {
-    let text = std::fs::read(repo().join("sim").join("fixtures").join("mbc-site.json")).unwrap();
-    let mut set: Value = serde_json::from_slice(&text).unwrap();
-    let tracks = set["tracks"].as_array_mut().unwrap();
-    tracks[0]["volume"] = json!(HAND_1);
-    tracks[1]["volume"] = json!(HAND_2);
+/// A Live on `port` (0: the OS picks) with a set of two tracks, in this
+/// order or the other way round.
+fn site(dir: &Path, swapped: bool, port: u16) -> Host {
+    let track = |name: &str, volume: f64, marker: &str| {
+        json!({"name": format!("{name} mbc#"), "volume": volume,
+            "devices": [{"template": "plain", "class_name": "Tuner",
+                "name": format!("\"{name}\" {marker}")}]})
+    };
+    let mut tracks = vec![
+        track("Hand 1", HAND_1, "+G:MBC:1"),
+        track("Hand 2", HAND_2, "+G:MBC:2"),
+    ];
     if swapped {
-        tracks.swap(0, 1);
+        tracks.reverse();
     }
+    let set = json!({"name": "MBC", "live_version": [12, 2, 5], "tracks": tracks,
+        "returns": [], "master": {"name": "Main"}});
     let file = dir.join(if swapped { "swapped.json" } else { "set.json" });
-    std::fs::write(&file, serde_json::to_vec(&set).unwrap()).unwrap();
-    Host::start_site("mbc", &file, 0, 0.0)
+    std::fs::write(&file, set.to_string()).unwrap();
+    Host::start_site("mbc", &file, port, 0.0)
 }
 
 /// One page with one group of the MBC tag.
@@ -47,20 +51,25 @@ fn frame() -> Value {
     })
 }
 
-/// The hub on the first set, its markers served, and the second set beside
-/// it (not dialled yet).
+/// The hub on the first set, its markers served.
 struct Rig {
     hub: TestHub,
-    other: Host,
-    _live: Host,
+    live: Option<Host>,
     dir: tempfile::TempDir,
+}
+
+impl Rig {
+    /// The Live closed, and open again with the other set where the hub
+    /// looks for it.
+    fn another_set(&mut self) {
+        let port = self.live.take().expect("its Live").port;
+        self.live = Some(site(self.dir.path(), true, port));
+    }
 }
 
 async fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let (live, other) = (site(dir.path(), false), site(dir.path(), true));
-    let toml = format!("[[instances]]\nname = \"mbc\"\nport = {}\n", live.port);
-    std::fs::write(dir.path().join(CONFIG_FILE), toml).unwrap();
+    let live = site(dir.path(), false, 0);
     std::fs::write(
         dir.path().join("layout.json"),
         serde_json::to_vec(&frame()).unwrap(),
@@ -73,8 +82,7 @@ async fn rig() -> Rig {
     .await;
     Rig {
         hub,
-        other,
-        _live: live,
+        live: Some(live),
         dir,
     }
 }
@@ -106,16 +114,16 @@ async fn rev(hub: &TestHub) -> u64 {
 fn a_page_never_sees_a_neighbour_when_the_track_order_changes() {
     let _serial = serial();
     runtime().block_on(async {
-        let rig = rig().await;
+        let mut rig = rig().await;
         let mut page = rig.hub.client().await;
         page.instance_state("mbc", true, None, LIMIT).await;
         assert_eq!(shown(&mut page, FIRST).await, json!(HAND_1));
         let key = format!("mbc|{FIRST}|value|false");
         let old = rev(&rig.hub).await;
 
-        run(rig.dir.path(), Ask::On(rig.other.port)).unwrap();
+        rig.another_set();
         page.instance_state("mbc", false, None, LIMIT).await;
-        // What came before the offline is the first mixer's own.
+        // What came before the offline is the first set's own.
         page.clear();
         // In arrival order: the new layout is out before the instance is
         // online again, and until then no value goes under the old numbers.
@@ -155,7 +163,7 @@ fn a_page_never_sees_a_neighbour_when_the_track_order_changes() {
 fn a_page_never_writes_a_neighbour_when_the_track_order_changes() {
     let _serial = serial();
     runtime().block_on(async {
-        let rig = rig().await;
+        let mut rig = rig().await;
         let mut page = rig.hub.client().await;
         page.instance_state("mbc", true, None, LIMIT).await;
         let key = format!("mbc|{FIRST}|value");
@@ -169,7 +177,7 @@ fn a_page_never_writes_a_neighbour_when_the_track_order_changes() {
 
         // A finger that moves on `Hand 1` through the whole change, until
         // the page hears of it: its last writes cross the news on the way.
-        run(rig.dir.path(), Ask::On(rig.other.port)).unwrap();
+        rig.another_set();
         page.instance_state("mbc", false, None, LIMIT).await;
         let (mut seq, mut refused) = (1, 0);
         let deadline = Instant::now() + LIMIT;

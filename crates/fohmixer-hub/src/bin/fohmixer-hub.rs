@@ -2,16 +2,12 @@
 //!
 //!   fohmixer-hub                        serve on 0.0.0.0:$PORT (default: the config's, 8480)
 //!   fohmixer-hub pin set-engineer       read a PIN from stdin, store its hash as the engineer PIN
-//!   fohmixer-hub pin set-mbc            the same for the MBC operator's PIN (#184; one equal to
-//!                                       the engineer's is refused, exit 2)
 //!   fohmixer-hub cloudflare set-token   read a Cloudflare API token from stdin, store it sealed
 //!                                       (its records at Cloudflare prove the names, #17)
-//!   fohmixer-hub link set-secret        read the instance link's secret (32 bytes in base64)
 //!   fohmixer-hub automation set-token   read the automation token of POST /api/scene (#207)
 //!                                       from stdin, store it sealed (#184): exit 0, 2 for a bad one
-//!   fohmixer-hub stream-proof set-token the same for the read-only token of GET
-//!                                       /api/mbc/stream-proof only (#274), a file of its own
-//!   fohmixer-hub happening set-token    the same for GET /api/happening only (#334)
+//!   fohmixer-hub happening set-token    the same for the read-only token of GET
+//!                                       /api/happening only (#334), a file of its own
 //!   fohmixer-hub mixer set-key <instance>
 //!                                       the same for the key that the mixer in this instance's
 //!                                       place takes (#379)
@@ -48,6 +44,10 @@
 //! `fohmixer_hub=debug`), else `fohmixer_hub::DEFAULT_LOG_FILTER`. SIGTERM or
 //! SIGINT (Windows: Ctrl-Break or Ctrl-C) stop it gracefully: open requests get up to 5 s, then it exits 0. Nothing is
 //! force-killed (spec I7).
+//!
+//! An instance with a port and a mixer changes between the two while the
+//! program runs (#390): the serving ends as at a stop and begins again in
+//! the same process, on the same port, with the other one in that place.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -57,11 +57,13 @@ use std::time::Duration;
 use anyhow::Context as _;
 use fohmixer_hub::automation::{mixer_key, names_a_key};
 use fohmixer_hub::config::Config;
+use fohmixer_hub::config::standing::{Settings, Standing, Stands};
+use fohmixer_hub::http_client::HttpClient;
+use fohmixer_hub::mixer::follow;
 use fohmixer_hub::provision::{self, ProvisionError};
-use fohmixer_proto::roles::Role;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
-const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | happening set-token | mixer set-key <instance> | smixer [on [port] | off | follow <url> | follow off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
+const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | cloudflare set-token | automation set-token | happening set-token | mixer set-key <instance> | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("FOHMIXER_DATA").unwrap_or_else(|_| ".".to_string()))
@@ -70,11 +72,6 @@ fn data_dir() -> PathBuf {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let ["pin", command] = args.as_slice()
-        && let Some(role) = pin_role(command)
-    {
-        return pin_command(role);
-    }
     match args.as_slice() {
         [] => match run() {
             Ok(()) => ExitCode::SUCCESS,
@@ -84,17 +81,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        ["pin", "set-engineer"] => pin_command(),
         ["cloudflare", "set-token"] => token_command(),
-        ["link", "set-secret"] => link_secret_command(),
         ["automation", "set-token"] => automation_command(&fohmixer_hub::automation::AUTOMATION),
-        ["stream-proof", "set-token"] => {
-            automation_command(&fohmixer_hub::automation::STREAM_PROOF)
-        }
         ["happening", "set-token"] => automation_command(&fohmixer_hub::automation::HAPPENING),
         ["mixer", "set-key", instance] if names_a_key(instance) => {
             automation_command(&mixer_key(instance))
         }
-        ["smixer", rest @ ..] => smixer_command(rest),
         ["trim-day", rest @ ..] => trim_day_command(rest),
         ["config", "check", file] => config_command(file),
         ["layout", "check", layout, config] => layout_command(layout, config),
@@ -108,18 +101,12 @@ fn main() -> ExitCode {
     }
 }
 
-/// The role of `pin set-<role>`.
-fn pin_role(command: &str) -> Option<Role> {
-    Role::named(command.strip_prefix("set-")?)
-}
-
-/// `pin set-<role>`: exit 0 when stored, 2 for a bad PIN (or one that is
-/// another role's), 1 on an error.
-fn pin_command(role: Role) -> ExitCode {
+/// `pin set-engineer`: exit 0 when stored, 2 for a bad PIN, 1 on an error.
+fn pin_command() -> ExitCode {
     let stdin = std::io::stdin();
-    match provision::run(&data_dir(), stdin.lock(), role) {
+    match provision::run(&data_dir(), stdin.lock()) {
         Ok(()) => {
-            eprintln!("fohmixer-hub: stored the {} PIN hash", role.as_str());
+            eprintln!("fohmixer-hub: stored the engineer PIN hash");
             ExitCode::SUCCESS
         }
         Err(e @ ProvisionError::Invalid(_)) => {
@@ -153,50 +140,6 @@ fn token_command() -> ExitCode {
     }
 }
 
-/// `link set-secret` (#184): exit 0 when stored, 2 for a bad secret, 1 on
-/// an error. The secret is never printed.
-fn link_secret_command() -> ExitCode {
-    let stdin = std::io::stdin();
-    match fohmixer_hub::link::run(&data_dir(), stdin.lock()) {
-        Ok(()) => {
-            eprintln!("fohmixer-hub: stored the link secret (sealed)");
-            ExitCode::SUCCESS
-        }
-        Err(e @ ProvisionError::Invalid(_)) => {
-            eprintln!("fohmixer-hub: {e}");
-            ExitCode::from(2)
-        }
-        Err(e) => {
-            eprintln!("fohmixer-hub: {e}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-/// `smixer [on [port] | off | follow <url> | follow off]` (#314): which
-/// mixer the instance `mbc` is, and whether the hub follows the stream.
-/// Exit 0 with what holds on stdout, 2 for bad words, 1 on an error. The
-/// running hub takes it within `smixer::CHECK_EVERY`.
-fn smixer_command(words: &[&str]) -> ExitCode {
-    let ask = match fohmixer_hub::smixer::ask(words) {
-        Ok(ask) => ask,
-        Err(why) => {
-            eprintln!("fohmixer-hub: {why}");
-            return ExitCode::from(2);
-        }
-    };
-    match fohmixer_hub::smixer::run(&data_dir(), ask) {
-        Ok(line) => {
-            println!("{line}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("fohmixer-hub: {e:#}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
 /// `trim-day <day> <from> <to>` (#319): a past day's kept input levels
 /// built from its second-by-second readings. Exit 0 with a line per mic on
 /// stdout, 2 for bad words, 1 when nothing was written.
@@ -220,10 +163,9 @@ fn trim_day_command(words: &[&str]) -> ExitCode {
     }
 }
 
-/// `automation set-token` (#207), `stream-proof set-token` (#274),
-/// `happening set-token` (#334) and `mixer set-key` (#379): exit
-/// 0 when stored, 2 for a bad token, 1 on an error. The token is never
-/// printed; the hub reads it at its start.
+/// `automation set-token` (#207), `happening set-token` (#334) and
+/// `mixer set-key` (#379): exit 0 when stored, 2 for a bad token, 1 on an
+/// error. The token is never printed; the hub reads it at its start.
 fn automation_command(kind: &fohmixer_hub::automation::Kind) -> ExitCode {
     let stdin = std::io::stdin();
     match fohmixer_hub::automation::run(kind, &data_dir(), stdin.lock()) {
@@ -383,25 +325,116 @@ fn run() -> anyhow::Result<()> {
     ended
 }
 
-/// The hub, until it is asked to stop.
+/// How long the port that the round before had is tried again.
+const BIND_WITHIN: Duration = Duration::from_secs(30);
+
+/// The hub, until it is asked to stop: round after round, each with who
+/// stands in its instances' places from then on (#390). A program without an
+/// instance that has a port and a mixer has one round.
 fn serve(data: &Path) -> anyhow::Result<()> {
-    let config = Config::load(data)?;
+    // Of a runtime of its own, and before the first bind: a stop is heard as
+    // long as the program runs, between two rounds too.
+    let program = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .context("creating the program's runtime")?;
+    let stop = program
+        .block_on(async { stop_asked() })
+        .context("registering the stop signals")?;
+    let mut settings = Settings::load(data)?;
     let port_env = std::env::var("PORT").ok();
-    let port = fohmixer_hub::port_from(port_env.as_deref(), config.http_port)?;
+    let port = fohmixer_hub::port_from(port_env.as_deref(), settings.http_port())?;
     tracing::info!(port, from_env = port_env.is_some(), data = %data.display(), "HTTP port resolved");
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let runtime = tokio::runtime::Runtime::new().context("creating the tokio runtime")?;
-    let served = runtime.block_on(async {
-        // Installed before the bind, so a stop that arrives while the server
-        // starts is not lost.
-        let stop = shutdown_signal().context("registering the stop signals")?;
-        let (ready, _) = oneshot::channel();
-        fohmixer_hub::serve_until(addr, config, ready, stop).await
-    });
-    runtime.shutdown_timeout(Duration::from_secs(1));
-    served?;
+    let (mut standing, unread) = Standing::read(data);
+    if let Some(warning) = unread {
+        tracing::warn!("{warning}");
+    }
+    let mut addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let mut within = Duration::ZERO;
+    while let Some(next) = round(data, &settings, standing, addr, within, stop.clone())? {
+        (addr, standing) = next;
+        within = BIND_WITHIN;
+        // A file that somebody is writing in just now does not end the program.
+        match Settings::load(data) {
+            Ok(read) => settings = read,
+            Err(why) => tracing::error!("the settings stay as they were: {why:#}"),
+        }
+    }
     tracing::info!("fohmixer-hub stopped");
     Ok(())
+}
+
+/// Serves with who stands there now, on `addr`, which a round before may
+/// have had `within` a moment ago. Where the next round serves and who
+/// stands there then; none: the program was asked to stop.
+///
+/// It has a runtime of its own: with it every task of this round ends, and
+/// with them their sockets, before the next one opens its own. What keeps
+/// any hub from starting (no thread, no event log) ends the program here
+/// too, and the PC's launcher starts it again.
+fn round(
+    data: &Path,
+    settings: &Settings,
+    mut standing: Standing,
+    addr: SocketAddr,
+    within: Duration,
+    stop: watch::Receiver<bool>,
+) -> anyhow::Result<Option<(SocketAddr, Standing)>> {
+    let config = settings.settled(&standing)?;
+    let followed = settings.followed(&standing);
+    for of in &followed {
+        tracing::info!(instance = %of.instance, stands = ?of.stands, mixer = %of.mixer,
+            "a Live and a mixer stand there in turn");
+        if of.stands == Stands::Live
+            && let Some(why) = follow::missing(data, &of.instance)
+        {
+            tracing::warn!(instance = %of.instance, "the mixer cannot be driven when it comes: {why}");
+        }
+    }
+    let data = data.to_path_buf();
+    let runtime = tokio::runtime::Runtime::new().context("creating the tokio runtime")?;
+    let served = runtime.block_on(async {
+        let listener = tokio::select! {
+            biased;
+            () = asked(stop.clone()) => return Ok(None),
+            listener = fohmixer_hub::bind_http(addr, within) => listener?,
+        };
+        let client = HttpClient::new()?.with_timeout(follow::EVERY);
+        let (ready, bound) = oneshot::channel();
+        let (tell, next) = oneshot::channel();
+        let until = async move {
+            tokio::select! {
+                biased;
+                () = asked(stop) => {}
+                change = follow::changed(&client, followed, follow::EVERY) => {
+                    change.take(&data, &mut standing);
+                    let _ = tell.send(standing);
+                }
+            }
+        };
+        fohmixer_hub::serve_on(listener, config, ready, until).await?;
+        anyhow::Ok(bound.await.ok().zip(next.await.ok()))
+    });
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    served
+}
+
+/// Ends once the program was asked to stop.
+async fn asked(mut stop: watch::Receiver<bool>) {
+    // An error is the end of who listens to the signals: no stop would come.
+    let _ = stop.wait_for(|asked| *asked).await;
+}
+
+/// Listens to the stop signals from now on: true once one came.
+fn stop_asked() -> std::io::Result<watch::Receiver<bool>> {
+    let signal = shutdown_signal()?;
+    let (ask, asked) = watch::channel(false);
+    tokio::spawn(async move {
+        signal.await;
+        ask.send_replace(true);
+    });
+    Ok(asked)
 }
 
 /// The graceful stop request: SIGTERM or SIGINT. The handlers are installed

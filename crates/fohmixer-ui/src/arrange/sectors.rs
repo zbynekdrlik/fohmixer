@@ -224,8 +224,8 @@ impl SectorArrangement {
 }
 
 /// The rows' weights for [`sector_lines`] (#184): a row that has layouts
-/// but no strip in any of them (the MBC hub's seeded `ld` and `rd`) weighs
-/// 0, so the page takes one line and the faders the whole height; every
+/// but no strip in any of them (a seed of few strips leaves `ld` and `rd`
+/// so) weighs 0, so the page takes one line and the faders the whole height; every
 /// other row 1, and both 1 when both rows are empty. A row with no layout
 /// at all keeps its line. Every layout counts, not the picked one: a page
 /// through a sector never changes the lines.

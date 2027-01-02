@@ -443,9 +443,8 @@
 
 /* STREAM LUFS (#184, the approved mockup mbc-layout-v3.html): the stream's
    loudness under ARRANGE, read only, #151's look (the display face, nearly
-   white, green only within ±1.0 LU of its target). 39 px on a page of one
-   Live set's faders (the MBC hub), 30 px on the FOH column. Every line is a
-   px line above its face's content area (clipped()). */
+   white, green only within ±1.0 LU of its target). Every line is a px line
+   above its face's content area (clipped()). */
 .column .slufs {
     display: flex;
     flex: none;
@@ -462,18 +461,12 @@
 }
 
 .slufs-n {
-    min-height: 48px;
+    min-height: 36px;
     color: var(--lufs-text);
-    font: 700 39px/48px var(--display);
+    font: 700 30px/36px var(--display);
     font-variant-numeric: tabular-nums;
     text-align: center;
     white-space: nowrap;
-}
-
-.slufs[data-size="compact"] .slufs-n {
-    min-height: 36px;
-    font-size: 30px;
-    line-height: 36px;
 }
 
 .slufs-n[data-l="in"] {

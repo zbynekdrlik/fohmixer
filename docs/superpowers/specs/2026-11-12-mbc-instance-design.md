@@ -1,5 +1,7 @@
 # The MBC Ableton in fohmixer (#184)
 
+**Over since 2.1.2027 (#379):** the mixing computer has no Live any more, its mixer is smixer, and the hall's hub follows smixer itself; the second hub, the link between the hubs and the MBC login described here are out of the code.
+
 Status: draft for the owner's approval, 2026-11-12. Mockup: `docs/mockups/mbc-layout-v1.html`.
 Public-repo hygiene: this text holds no host names, addresses, Windows user names, people's
 or real track names. The strip names below (`Hand 1`, `Moderator 1`, `Ambience`) are

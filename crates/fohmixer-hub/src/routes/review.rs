@@ -1,8 +1,8 @@
 //! The recordings of the band's mix for the review's page (#320), to read
 //! only, and the two things that page writes (#344): what it leaves out
 //! ([`VIEW`]), and what makes silence in the hall ([`HUSH`], for a page
-//! whose socket is dead); for the engineer's login; the addresses and the
-//! answers are `fohmixer_proto::review::reads`. What is told is `review/read.rs`; every
+//! whose socket is dead); the addresses and the answers are
+//! `fohmixer_proto::review::reads`. What is told is `review/read.rs`; every
 //! file is read on the blocking pool, a recording's own two as they are
 //! sent, never whole in memory, with byte ranges (`206`, `416`).
 //!
@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -97,11 +97,7 @@ async fn off_runtime<T: Send + 'static>(
     })
 }
 
-async fn get_days(
-    State(hub): State<Hub>,
-    headers: HeaderMap,
-) -> Result<Json<ReviewDays>, Rejection> {
-    hub.login.require(&headers)?;
+async fn get_days(State(hub): State<Hub>) -> Result<Json<ReviewDays>, Rejection> {
     let Some(cfg) = hub.config.review.clone() else {
         return Ok(Json(ReviewDays::default()));
     };
@@ -115,10 +111,8 @@ async fn get_days(
 
 async fn get_songs(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     Query(query): Query<DayQuery>,
 ) -> Result<Json<ReviewSongs>, Rejection> {
-    hub.login.require(&headers)?;
     let day = day_named(&query.day).ok_or_else(|| {
         let why = "a day is written YYYY-MM-DD";
         Rejection::from(error_response(StatusCode::BAD_REQUEST, "BAD_DAY", why))
@@ -190,53 +184,41 @@ async fn send(path: PathBuf, mime: &str, request: Request) -> Response {
 
 async fn get_history(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     Query(query): Query<FileQuery>,
     request: Request,
 ) -> Result<Response, Rejection> {
-    let role = hub.login.require(&headers)?;
     let (recording, path) = found(&hub, query.file, keep::HISTORY).await?;
-    tracing::info!(role = role.as_str(), file = %recording.file, "review: a recording opened");
+    tracing::info!(file = %recording.file, "review: a recording opened");
     Ok(send(path, "application/x-ndjson", request).await)
 }
 
 async fn get_sound(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     Query(query): Query<FileQuery>,
     request: Request,
 ) -> Result<Response, Rejection> {
-    hub.login.require(&headers)?;
     let (_, path) = found(&hub, query.file, keep::SOUND).await?;
     Ok(send(path, "audio/ogg", request).await)
 }
 
 async fn get_looks(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     Query(query): Query<FileQuery>,
 ) -> Result<Json<ReviewLooks>, Rejection> {
-    hub.login.require(&headers)?;
     let (recording, _) = found(&hub, query.file, keep::HISTORY).await?;
     let looks = off_runtime(move || Ok(looks_of(&hub, &recording)));
     Ok(Json(looks.await?))
 }
 
-async fn get_view(
-    State(hub): State<Hub>,
-    headers: HeaderMap,
-) -> Result<Json<ReviewView>, Rejection> {
-    hub.login.require(&headers)?;
+async fn get_view(State(hub): State<Hub>) -> Result<Json<ReviewView>, Rejection> {
     let store = hub.review_view.clone();
     Ok(Json(off_runtime(move || Ok(store.get())).await?))
 }
 
 async fn put_view(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     body: Result<Json<ReviewView>, JsonRejection>,
 ) -> Result<StatusCode, Rejection> {
-    hub.login.require(&headers)?;
     let refused =
         |why: &str| Rejection::from(error_response(StatusCode::BAD_REQUEST, "BAD_VIEW", why));
     let Json(view) = body.map_err(|why| refused(&why.body_text()))?;
@@ -261,10 +243,8 @@ async fn put_view(
 /// The hub stops that hold, or has another one by now: 204 for both.
 async fn hall_hush(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     body: Result<Json<HallAsk>, JsonRejection>,
 ) -> Result<StatusCode, Rejection> {
-    hub.login.require(&headers)?;
     let bad = |why: &str| Rejection::from(error_response(StatusCode::BAD_REQUEST, "BAD_ASK", why));
     let Json(ask) = body.map_err(|why| bad(&why.body_text()))?;
     if !matches!(ask, HallAsk::Pause { .. } | HallAsk::Off { .. }) {

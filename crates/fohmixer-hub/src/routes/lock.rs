@@ -1,11 +1,10 @@
 //! `PUT /api/lock` (#346): the sound engineer's held key, who then has the
-//! Ableton sets for themselves or gives them back (`crate::lock`), for the
-//! engineer's login.
+//! Ableton sets for themselves or gives them back (`crate::lock`).
 
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use fohmixer_proto::lock::{LockPress, LockView};
 
 use super::{Rejection, error_response};
@@ -16,10 +15,8 @@ pub use fohmixer_proto::lock::LOCK;
 
 pub async fn put_lock(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     body: Result<Json<LockPress>, JsonRejection>,
 ) -> Result<Json<LockView>, Rejection> {
-    hub.login.require(&headers)?;
     let refused =
         |status, code: &str, why: &str| Rejection::from(error_response(status, code, why));
     let Some(lock) = &hub.lock else {

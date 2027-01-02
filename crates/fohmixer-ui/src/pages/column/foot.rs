@@ -6,21 +6,18 @@ use leptos::prelude::*;
 use crate::app::version_text;
 use crate::behave::live_down::{LiveWord, foot_lives};
 use crate::components::listen::ListenLine;
-use crate::components::login_line::LoginLine;
 use crate::components::owns_touches;
 use crate::components::rec::RecKey;
 use crate::components::scene_news::{NowLine, SceneLine};
 use crate::store::{Badge, LiveStore};
 
-/// The foot: the login line and LOG OUT where the login is worth a line
-/// (#184), what goes on, then the status (the dropout counter, the badges,
+/// The foot: what goes on, then the status (the dropout counter, the badges,
 /// REC, the version); a red state stays red. The Stream Deck's capture
 /// listener lifts no hold on a down there, as in the head (`.column-foot`).
 #[component]
 pub(super) fn ColumnFoot() -> impl IntoView {
     view! {
         <div class="column-foot" data-testid="column-foot">
-            <LoginLine />
             <SceneLine />
             <NowLine />
             <ListenLine />
@@ -72,7 +69,7 @@ fn StatusCluster() -> impl IntoView {
     let badges = move || {
         let words = store.live.try_get().unwrap_or_default();
         let instances = store.instances.try_get().unwrap_or_default();
-        // Another hub's Live (#184) is left out while this hub holds its own.
+        // smixer (#184) says on its own strips that it is down.
         let shown = foot_lives(&instances);
         instances
             .into_iter()

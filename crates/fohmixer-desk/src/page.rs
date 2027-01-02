@@ -1,9 +1,11 @@
 //! What a person does at the mixer's own page, for a test to do: read how its
 //! strips stand, move one, and switch its sound off and on. And the windows of
 //! its plug-ins, as master-mixer opens them: no window comes, a test reads
-//! which one is open.
+//! which one is open. And what it says of itself to whoever has no key, as
+//! master-mixer does (#390).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{Path, State};
@@ -30,7 +32,12 @@ struct Stands {
 /// `{"mute": true}` or `{"devices": {"Gate": false}}`; `POST /plays` with `{"because": "no sound card"}`, or
 /// with null: it plays again. `POST /api/window/open`, `keep` and `close`
 /// with the [`Which`], and `GET /window`: the one that is open, or null.
-pub(crate) fn router(desk: Desk) -> Router {
+/// `GET /api/status`, and `POST /on` with `{"on": false}`: whether it is on.
+pub(crate) fn router(desk: Desk, on: Arc<AtomicBool>) -> Router {
+    let itself = Router::new()
+        .route("/api/status", get(status))
+        .route("/on", post(turn))
+        .with_state((desk.clone(), on));
     let windows = Router::new()
         .route("/api/window/{what}", post(window))
         .route("/window", get(opened))
@@ -41,6 +48,42 @@ pub(crate) fn router(desk: Desk) -> Router {
         .route("/plays", post(plays))
         .with_state(desk)
         .merge(windows)
+        .merge(itself)
+}
+
+/// Whether the mixer is switched on; off, a Live stands in its place. It is
+/// not whether it plays.
+#[derive(Serialize, Deserialize)]
+struct On {
+    on: bool,
+}
+
+/// What it says of itself.
+#[derive(Serialize)]
+struct Status {
+    version: String,
+    #[serde(flatten)]
+    on: On,
+    plays: bool,
+    because: Option<String>,
+}
+
+type Itself = (Desk, Arc<AtomicBool>);
+
+async fn status(State((desk, on)): State<Itself>) -> Json<Status> {
+    let state = desk.state();
+    let on = on.load(Ordering::Relaxed);
+    Json(Status {
+        version: state.mixer.version.clone(),
+        on: On { on },
+        plays: on && state.mixer.ready,
+        because: state.mixer.because.clone(),
+    })
+}
+
+async fn turn(State((_, is)): State<Itself>, Json(On { on }): Json<On>) -> StatusCode {
+    is.store(on, Ordering::Relaxed);
+    StatusCode::NO_CONTENT
 }
 
 /// A plug-in of a strip.

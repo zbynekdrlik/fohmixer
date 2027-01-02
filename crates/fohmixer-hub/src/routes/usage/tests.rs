@@ -1,6 +1,5 @@
 //! Tests of `routes/usage.rs` in front of the real router: the post of a
-//! logged-in page only, the engineer's summary, automation left out unless
-//! asked, the days, the body limit, a body that does not read, the budget
+//! logged-in page only, the summary, automation left out unless asked, the days, the body limit, a body that does not read, the budget
 //! counted in uses and a page's reported losses.
 
 use std::net::SocketAddr;
@@ -9,7 +8,6 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
-use fohmixer_proto::roles::Role;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -22,17 +20,17 @@ fn lan(router: axum::Router) -> axum::Router {
     router.layer(axum::Extension(ConnectInfo(SocketAddr::from(LAN_PEER))))
 }
 
-/// `POST /api/ui-usage` of an engineer's login.
+/// `POST /api/ui-usage` of a login.
 async fn post(hub: &Hub, body: String) -> StatusCode {
-    post_as(hub, Some(Role::Engineer), body).await
+    post_as(hub, true, body).await
 }
 
-/// `POST /api/ui-usage` of a login of `role` (none: no login).
-async fn post_as(hub: &Hub, role: Option<Role>, body: String) -> StatusCode {
+/// `POST /api/ui-usage`, of a login or of nobody.
+async fn post_as(hub: &Hub, is_in: bool, body: String) -> StatusCode {
     let mut request =
         Request::post("/api/ui-usage").header(header::CONTENT_TYPE, "application/json");
-    if let Some(role) = role {
-        let cookie = crate::login::tests::cookie(hub, role).await;
+    if is_in {
+        let cookie = crate::login::tests::cookie(hub).await;
         request = request.header(header::COOKIE, cookie);
     }
     lan(crate::app_router(hub.clone()))
@@ -42,12 +40,12 @@ async fn post_as(hub: &Hub, role: Option<Role>, body: String) -> StatusCode {
         .status()
 }
 
-/// `GET <path>` of a login of `role` (none: no login): the status and
-/// the body as JSON (null when it is none).
-async fn get(hub: &Hub, path: &str, role: Option<Role>) -> (StatusCode, Value) {
+/// `GET <path>`, of a login or of nobody: the status and the body as JSON
+/// (null when it is none).
+async fn get(hub: &Hub, path: &str, is_in: bool) -> (StatusCode, Value) {
     let mut request = Request::get(path);
-    if let Some(role) = role {
-        let cookie = crate::login::tests::cookie(hub, role).await;
+    if is_in {
+        let cookie = crate::login::tests::cookie(hub).await;
         request = request.header(header::COOKIE, cookie);
     }
     let response = lan(crate::app_router(hub.clone()))
@@ -73,7 +71,7 @@ async fn summary_with(hub: &Hub, path: &str, n: usize) -> Value {
 async fn summary_once(hub: &Hub, path: &str, there: impl Fn(&Value) -> bool) -> Value {
     let mut last = Value::Null;
     for _ in 0..200 {
-        let (status, body) = get(hub, path, Some(Role::Engineer)).await;
+        let (status, body) = get(hub, path, true).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         if there(&body) {
             return body;
@@ -100,12 +98,11 @@ async fn a_logged_in_persons_uses_are_counted_and_a_post_without_a_login_is_refu
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
     assert_eq!(
-        post_as(&hub, None, batch(false, "nobody")).await,
+        post_as(&hub, false, batch(false, "nobody")).await,
         StatusCode::UNAUTHORIZED
     );
-    // An MBC login's page sends its uses too.
     assert_eq!(
-        post_as(&hub, Some(Role::Mbc), batch(false, "mute")).await,
+        post_as(&hub, true, batch(false, "mute")).await,
         StatusCode::NO_CONTENT
     );
     let summary = summary_with(&hub, "/api/ui-usage/summary", 1).await;
@@ -148,21 +145,17 @@ async fn automations_uses_are_kept_but_counted_only_when_asked() {
 }
 
 #[tokio::test]
-async fn the_summary_is_the_engineers_and_asks_for_one_to_400_days() {
+async fn the_summary_needs_a_login_and_asks_for_one_to_400_days() {
     let dir = tempfile::tempdir().unwrap();
     let hub = crate::test_hub(dir.path());
     let path = "/api/ui-usage/summary";
-    assert_eq!(get(&hub, path, None).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(
-        get(&hub, path, Some(Role::Mbc)).await.0,
-        StatusCode::FORBIDDEN
-    );
+    assert_eq!(get(&hub, path, false).await.0, StatusCode::UNAUTHORIZED);
     for days in ["0", "401"] {
-        let (status, body) = get(&hub, &format!("{path}?days={days}"), Some(Role::Engineer)).await;
+        let (status, body) = get(&hub, &format!("{path}?days={days}"), true).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{days}");
         assert_eq!(body["code"], "BAD_DAYS", "{body}");
     }
-    let (status, body) = get(&hub, &format!("{path}?days=1"), Some(Role::Engineer)).await;
+    let (status, body) = get(&hub, &format!("{path}?days=1"), true).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["controls"], json!([]));
     hub.stop();

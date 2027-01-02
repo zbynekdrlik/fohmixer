@@ -248,7 +248,6 @@ fn badges_are_offline_busy_or_online() {
         online,
         busy,
         set_name: String::new(),
-        linked: false,
         script_missing: false,
         smixer: false,
         not_playing: None,

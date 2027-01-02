@@ -18,7 +18,6 @@ use fohmixer_proto::client::{MarksStatus, ServerMsg};
 use fohmixer_proto::layout::Layout;
 use fohmixer_proto::mute_alarms::MuteAlarmsDoc;
 use fohmixer_proto::mute_guards::MuteGuardsDoc;
-use fohmixer_proto::roles;
 use fohmixer_proto::sectors::{self as sectors_model, StripRef};
 use fohmixer_proto::strip_marks::{self, StripMarks};
 use serde_json::{Value, json};
@@ -204,11 +203,6 @@ impl Router {
         strip: &StripRef,
         on: bool,
     ) {
-        if !roles::reaches_strip(self.role_of(client), strip) {
-            tracing::info!(client, "a strip's {} is refused: role", D::NAME);
-            self.marks_refuse(client, id, crate::ws::role::REFUSED.to_string());
-            return;
-        }
         let served = self.marks_layout();
         let pool = served
             .as_deref()

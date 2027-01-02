@@ -355,14 +355,22 @@ class HarnessTest(unittest.TestCase):
             {"answer": "LISTENERS 0"},
         )
 
-    def test_the_swapped_mbc_set_has_its_first_two_tracks_the_other_way_round(self):
-        with open(harness.MBC_SITE, encoding="utf-8") as f:
-            own = json.load(f)
-        with open(harness.swapped_site(self.data), encoding="utf-8") as f:
-            other = json.load(f)
-        said = [(t["name"], t["volume"]) for t in other["tracks"][:2]]
-        self.assertEqual(said, [(own["tracks"][1]["name"], 0.3), (own["tracks"][0]["name"], 0.6)])
-        self.assertEqual(other["tracks"][2:], own["tracks"][2:])
+    def test_the_swapped_pair_has_its_first_two_tracks_the_other_way_round(self):
+        sites = {**harness.SITES, **harness.pair_sites(self.data)}
+
+        def tracks(site):
+            with open(sites[site], encoding="utf-8") as f:
+                return json.load(f)["tracks"]
+
+        def said(site):
+            return [(t["name"], t["volume"], t["devices"][0]["name"]) for t in tracks(site)[:2]]
+
+        names = [t["name"] for t in tracks("test")]
+        one, two = '"Solo 1" +G:PAIR:1', '"Solo 2" +G:PAIR:2'
+        self.assertEqual(said("pair"), [(names[0], 0.85, one), (names[1], 0.85, two)])
+        self.assertEqual(said("pair-swapped"), [(names[1], 0.3, two), (names[0], 0.6, one)])
+        for site in ("pair", "pair-swapped"):
+            self.assertEqual(tracks(site)[2:], tracks("test")[2:])
 
     def test_the_layout_file_is_replaced_and_reset(self):
         path = os.path.join(self.data, "layout.json")
@@ -866,81 +874,40 @@ class EphemeralPorts(unittest.TestCase):
         self.assertFalse(hasattr(args, "listen_select_port"))
         self.assertEqual(harness.ports_at_risk([39197], "32768 60999", "39100-39199"), [])
 
-    def test_the_mbc_hubs_ports_are_fixed_only_when_it_is_on(self):
-        # #184: the MBC hub, its host, its link and its LUFS listener; all in
-        # the reserved 39100-39199 but the hub's HTTP port, below the range.
-        args = harness.parse_args([*("--data", "d", "--layout", "l"), *("--mbc-hub-port", "8490")])
-        ports = sorted(p for p in harness.fixed_ports(args) if p)
-        for port in (8490, 39103, 39196, 39111):
-            self.assertIn(port, ports)
-        self.assertEqual(
-            harness.ports_at_risk([8490, 39103, 39196, 39111], "32768 60999", "39100-39199"), []
-        )
-        off = harness.parse_args(["--data", "d", "--layout", "l"])
-        self.assertNotIn(39196, harness.fixed_ports(off))
-
-    def test_the_mixers_port_is_fixed_only_with_a_mixer(self):
-        off = [*("--data", "d", "--layout", "l"), *("--mbc-hub-port", "8490")]
-        self.assertNotIn(39198, harness.fixed_ports(harness.parse_args(off)))
+    def test_the_mixers_ports_are_fixed_only_with_a_mixer(self):
+        off = ["--data", "d", "--layout", "l"]
+        mixers = [39198, 39199]
+        for port in mixers:
+            self.assertNotIn(port, harness.fixed_ports(harness.parse_args(off)))
         on = harness.fixed_ports(harness.parse_args([*off, *("--mixer", "a-mixer")]))
-        self.assertIn(39198, on)
-        self.assertEqual(harness.ports_at_risk([39198], "32768 60999", "39100-39199"), [])
+        self.assertEqual(on[-2:], mixers)
+        self.assertEqual(harness.ports_at_risk(mixers, "32768 60999", "39100-39199"), [])
 
 
-class MbcConfig(unittest.TestCase):
-    def test_the_foh_hub_config_links_mbc_and_the_mbc_hub_serves_it(self):
-        text = harness.hub_config(8480, 1, 2, mbc_link="ws://127.0.0.1:39196")
+class MixerConfig(unittest.TestCase):
+    def test_the_hubs_config_has_the_mixer_as_mbc(self):
         self.assertEqual(
-            text,
+            harness.hub_config(8480, 1, 2, mbc_mixer="http://127.0.0.1:39198"),
             'http_port = 8480\nlayout = "layout.json"\nlayout_poll_ms = 200\n'
             '[[instances]]\nname = "band"\nport = 1\n'
             '[[instances]]\nname = "master"\nport = 2\n'
-            '[[instances]]\nname = "mbc"\nlink = "ws://127.0.0.1:39196"\n'
+            '[[instances]]\nname = "mbc"\nmixer = "http://127.0.0.1:39198"\n'
             '[eq]\nbackend = "sim"\n',
         )
+        self.assertNotIn("mbc", harness.hub_config(8480, 1, 2))
+
+    def test_a_mixer_in_turn_with_the_master_live_stands_beside_its_port(self):
+        # #390: both words, so the hub follows what the mixer says.
+        here = "http://127.0.0.1:39199"
         self.assertEqual(
-            harness.mbc_hub_config(8490, 39103, 39196, 39111),
-            'http_port = 8490\nlayout = "layout.json"\nlayout_poll_ms = 200\n'
-            '[[instances]]\nname = "mbc"\nport = 39103\n'
-            "[lufs]\nport = 39111\n"
-            "[listen]\nport = 0\n"
-            "[claps]\nport = 0\ndevice_port = 0\n"
-            '[link]\nlisten = "127.0.0.1:39196"\ninstance = "mbc"\n',
+            harness.hub_config(8480, 1, 2, master_mixer=here),
+            harness.hub_config(8480, 1, 2).replace(
+                'name = "master"\nport = 2\n', f'name = "master"\nport = 2\nmixer = "{here}"\n'
+            ),
         )
+        self.assertIn(here, harness.hub_config(8480, 1, 2, master_mixer=here))
 
-    def test_a_mixer_is_mbc_in_the_links_place(self):
-        link = "ws://127.0.0.1:39196"
-        text = harness.hub_config(8480, 1, 2, mbc_link=link, mbc_mixer="http://127.0.0.1:39198")
-        self.assertIn('[[instances]]\nname = "mbc"\nmixer = "http://127.0.0.1:39198"\n', text)
-        self.assertNotIn(link, text)
-        self.assertEqual(text.count('name = "mbc"'), 1)
-
-    def test_replace_doc_keeps_the_first_document_to_restore(self):
-        with tempfile.TemporaryDirectory(prefix="fohmixer-harness-doc-") as folder:
-            path = os.path.join(folder, "sectors.json")
-            seeded = {"rev": 1, "sectors": {"lu": [{"id": "lu-1", "title": "LU", "strips": []}]}}
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(seeded, f)
-            empty = {"rev": 0, "sectors": {}}
-            kept = harness.replace_doc(path, empty, None)
-            self.assertEqual(kept, seeded)
-            with open(path, encoding="utf-8") as f:
-                self.assertEqual(json.load(f), empty)
-            other = {"rev": 2, "sectors": {}}
-            self.assertEqual(
-                harness.replace_doc(path, other, kept), seeded, "the first one stays kept"
-            )
-            with open(path, encoding="utf-8") as f:
-                self.assertEqual(json.load(f), other)
-            harness.replace_doc(path, kept, kept)
-            with open(path, encoding="utf-8") as f:
-                self.assertEqual(json.load(f), seeded)
-            self.assertFalse(os.path.exists(path + ".tmp"))
-
-    def test_the_foh_layout_gets_the_stream_readout_as_the_mbc_frame_has_it(self):
-        with open(harness.MBC_FRAME, encoding="utf-8") as f:
-            frame = json.load(f)
-        self.assertEqual(frame["global"], [harness.STREAM_READOUT])
+    def test_the_layout_gets_the_stream_readout_after_its_own(self):
         layout = {"schema": 2, "pages": [], "global": [{"kind": "alert"}]}
         self.assertEqual(
             harness.with_stream_readout(layout)["global"],
@@ -956,25 +923,6 @@ class MbcConfig(unittest.TestCase):
         self.assertNotEqual(one, two)
         self.assertGreaterEqual(len(one), 32)
         self.assertTrue(all(c.isascii() and c.isprintable() and c != " " for c in one))
-
-    def test_a_link_secret_is_32_random_bytes_in_base64(self):
-        one, two = harness.link_secret_line(), harness.link_secret_line()
-        self.assertTrue(one.endswith("\n"))
-        self.assertEqual(len(base64.b64decode(one.strip())), 32)
-        self.assertNotEqual(one, two)
-
-    def test_the_pins_are_copied_and_nothing_else(self):
-        src = tempfile.mkdtemp(prefix="fohmixer-harness-test-")
-        dst = tempfile.mkdtemp(prefix="fohmixer-harness-test-")
-        self.addCleanup(shutil.rmtree, src, ignore_errors=True)
-        for folder in ("login", "secrets"):
-            os.mkdir(os.path.join(src, folder))
-        for name in ("login/pins.json", "login/logins.json", "secrets/pepper.test"):
-            with open(os.path.join(src, name), "w", encoding="utf-8") as f:
-                f.write(name)
-        harness.copy_pins(src, dst)
-        self.assertEqual(os.listdir(os.path.join(dst, "login")), ["pins.json"])
-        self.assertEqual(os.listdir(os.path.join(dst, "secrets")), ["pepper.test"])
 
 
 class Stop(unittest.TestCase):

@@ -54,7 +54,6 @@ use fohmixer_proto::client::{
     SongMapReport, SongMapStatus, StageAutStatus, Unresolved, ValueItem,
 };
 use fohmixer_proto::layout::{AutotuneTarget, Binding, CtrlId, Layout, LinkId, RuleFader};
-use fohmixer_proto::roles::Role;
 use fohmixer_proto::sectors::{Sectors, StripRef};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -183,16 +182,14 @@ pub enum RouterMsg {
         instance: String,
         event: LiveEvent,
     },
-    /// A client connected: its outbox, its peer's address, whether its
+    /// A client connected: its outbox, its peer's address, and whether its
     /// socket came over the LAN (the Access check's class,
-    /// `ws::Opener::is_lan`; AbleSet's page tells it so, #90) and its
-    /// login's role (#184: the documents' edits are checked by it).
+    /// `ws::Opener::is_lan`; AbleSet's page tells it so, #90).
     Attach {
         client: ClientId,
         outbox: Arc<Outbox>,
         peer: String,
         lan: bool,
-        role: Role,
     },
     Sub {
         client: ClientId,
@@ -862,8 +859,6 @@ pub struct Router {
     /// Whether each client's socket came over the LAN (#90: AbleSet's page
     /// message names it).
     lan: HashMap<ClientId, bool>,
-    /// Each client's login role (#184).
-    roles: HashMap<ClientId, Role>,
     live: BTreeMap<String, LiveHandle>,
     states: BTreeMap<String, InstanceState>,
     /// The local instances whose script is missing (#184 PR D, the script
@@ -1029,7 +1024,6 @@ impl Router {
                 (scenes::SCENES_CLIENT, scenes::SCENES_PEER.to_string()),
             ]),
             lan: HashMap::new(),
-            roles: HashMap::new(),
             states: live
                 .keys()
                 .map(|k| (k.clone(), InstanceState::default()))
@@ -1129,12 +1123,6 @@ impl Router {
         tracing::info!("router stopped");
     }
 
-    /// A client's role; a client the router does not know is given the
-    /// least (#184).
-    pub(super) fn role_of(&self, client: ClientId) -> Role {
-        self.roles.get(&client).copied().unwrap_or(Role::Mbc)
-    }
-
     fn handle(&mut self, msg: RouterMsg) -> bool {
         match msg {
             RouterMsg::Live { instance, event } => self.live_event(&instance, event),
@@ -1143,7 +1131,6 @@ impl Router {
                 outbox,
                 peer,
                 lan,
-                role,
             } => {
                 for name in self.states.keys() {
                     self.send_instance(&outbox, name);
@@ -1177,7 +1164,6 @@ impl Router {
                 self.clients.insert(client, outbox);
                 self.peers.insert(client, peer);
                 self.lan.insert(client, lan);
-                self.roles.insert(client, role);
             }
             RouterMsg::Sub {
                 client,
@@ -1304,7 +1290,6 @@ impl Router {
                 self.clients.remove(&client);
                 self.peers.remove(&client);
                 self.lan.remove(&client);
-                self.roles.remove(&client);
                 self.places.left(client);
                 self.hall_gone(client);
                 for setter in self.setters.values_mut() {
@@ -1721,21 +1706,12 @@ impl Router {
                 self.places_connected(instance);
                 self.broadcast_instance(instance);
             }
-            // The hub's event sink takes a link's LUFS datagrams
-            // (`live_events`): none reaches the router.
-            LiveEvent::Lufs { .. } => {}
             LiveEvent::Strips(found) => {
                 let first = !self.markers.has_read(instance);
                 let actions = self.markers.given(instance, found);
                 self.markers_known(instance, first, actions);
             }
             LiveEvent::Loudness(heard) => self.lufs_told(instance, heard),
-            LiveEvent::Smixer { on, port } => {
-                self.io
-                    .events
-                    .record("smixer", script::smixer_fields(instance, on, port));
-                self.broadcast_instance(instance);
-            }
             LiveEvent::NotPlaying(why) => self.mixer_plays(instance, why),
             LiveEvent::Closed { why } => {
                 // The script's reason (PR #146 review M5), before its
@@ -1834,9 +1810,7 @@ impl Router {
     /// are being read (#329).
     fn send_instance(&self, outbox: &Outbox, name: &str) {
         let known = self.states.get(name).cloned().unwrap_or_default();
-        let smixer = self.live.get(name).is_some_and(LiveHandle::smixer);
-        let script_missing =
-            script::shown(known.online, self.script_missing.contains(name), smixer);
+        let script_missing = script::shown(known.online, self.script_missing.contains(name));
         let not_playing = self.not_playing.get(name).cloned();
         let state = if self.places.held(name) {
             InstanceState::default()
@@ -1851,9 +1825,8 @@ impl Router {
                 online: state.online,
                 busy: state.busy,
                 set_name: state.set_name,
-                linked: self.live.get(name).is_some_and(LiveHandle::linked),
                 script_missing,
-                smixer,
+                smixer: self.live.get(name).is_some_and(LiveHandle::is_mixer),
                 not_playing,
                 layout: (state.online && self.layout_rev > 0).then_some(self.layout_rev),
             },
@@ -2536,7 +2509,6 @@ mod tests {
             &crate::config::InstanceCfg {
                 name: "band".into(),
                 port,
-                link: None,
                 mixer: None,
             },
             Arc::new(|_: &str, _: LiveEvent| {}),
@@ -2553,17 +2525,12 @@ mod tests {
     }
 
     pub(super) fn attach(router: &mut Router, client: ClientId) -> Arc<Outbox> {
-        attach_as(router, client, Role::Engineer)
-    }
-
-    pub(super) fn attach_as(router: &mut Router, client: ClientId, role: Role) -> Arc<Outbox> {
         let outbox = Arc::new(Outbox::new());
         router.handle(RouterMsg::Attach {
             client,
             outbox: Arc::clone(&outbox),
             peer: format!("10.0.0.{client}"),
             lan: true,
-            role,
         });
         outbox
     }
@@ -3386,7 +3353,6 @@ mod tests {
             online: false,
             busy: true,
             set_name: String::new(),
-            linked: false,
             script_missing: false,
             smixer: false,
             not_playing: None,

@@ -46,9 +46,9 @@ The full text of this rule is in `.claude/rules-reference/ui-rust.md`, which is 
   - 39: REVERB on the surface (#130, D18, PR 5; the approved mockup `docs/mockups/reverb-link-v2.html`, screens 1 and 3):
   - 40: AUTOTUNE on the surface (#140 PR 3c; the approved mockup `docs/mockups/autotune-v2.html`, the owner's approval of 2026-10-23; v1's look of…
   - 41: The Pro-Q 4 screen (#71 PR E, F28, D17; the mockup's EQ card and EQ screen; the hub's side and the protocol…
-  - 42: The login line and LOG OUT (#184):
+  - 42: **Who is in (#321):** the page keeps nothing of the login; `auth::ask` asks the hub at the start and until it answers (`Session`: `Asked`…
   - 43: STREAM LUFS (#184 PR C, mockup v3):
-  - 44: A linked Live (#184 PR B):
+  - 44: A mixer in a Live's place (#184, #379, #385):
   - 45: The control column (#63, D15; its parts since #348: "The column by use" below):
   - 46: The recording watch (#172; the approved `docs/mockups/rec-watch-v3.html` with the owner's correction of 2026-11-01: no box, a 6 px muted…
   - 47: The fader sectors (#148, the approved look `docs/mockups/sectors-v1.html`):
@@ -59,11 +59,11 @@ The full text of this rule is in `.claude/rules-reference/ui-rust.md`, which is 
 - 53: Mutation-proof by design (cargo-mutants 27 mutates every comparison, `!`, arithmetic, match guard, and constants in const expressions)
 - 62: web-sys 0.3.91 gaps
 - 66: Trunk
-- 70: A live check walks every state of the mockup's captions (#172)
-- 74: The LUFS history's graph (#219, #253; mockup `docs/mockups/lufs-history-v3.html`)
-  - 78: The Live set in the graph (#255, mockup `docs/mockups/lufs-history-v4.html`):
+- 72: A live check walks every state of the mockup's captions (#172)
+- 76: The LUFS history's graph (#219, #253; mockup `docs/mockups/lufs-history-v3.html`)
+  - 80: The Live set in the graph (#255, mockup `docs/mockups/lufs-history-v4.html`):
 
-<!-- rules-split 5ee951e5 def9234e 9ce6bc9e 57f672e9 d6afa9ad 295b5113 447e5d67 f5e6f87e d02b5c81 4b8ea578 442299da 3a91f4e4 5fdf07bd 76f7a21e 8dae5e0c 20b0936a f5b17ac5 b11ef243 7c9aaac4 db0c3070 1074ba07 -->
+<!-- rules-split 5ee951e5 def9234e 9ce6bc9e 57f672e9 d6afa9ad 295b5113 447e5d67 f5e6f87e d02b5c81 4b8ea578 442299da 3a91f4e4 5fdf07bd 76f7a21e 8dae5e0c 20b0936a ba0efb16 f5b17ac5 b11ef243 7c9aaac4 db0c3070 8ba3c2df -->
 
 ## Newest sections, in full
 
