@@ -1,8 +1,9 @@
 //! `/ws/audio` (#210): a page listens to one track. The upgrade is of the
 //! page's login (its cookie, #321), and the socket ends with it; the Access
-//! check guards the internet path as for every route. Text in: `AudioClientMsg` (`listen_start`, `listen_stop`);
-//! text out: `AudioServerMsg::AudioStatus`; binary out: one Opus packet per
-//! 20 ms frame.
+//! check guards the internet path as for every route. Text in:
+//! `AudioClientMsg` (`listen_start`, `listen_stop`); text out:
+//! `AudioServerMsg::AudioStatus`; binary out: one Opus packet per 20 ms
+//! frame.
 //!
 //! That no page hears it late or holds the track for good is the shared
 //! crate's (#325, `wstack_listen::send`): a page that is behind goes on with

@@ -1,7 +1,8 @@
 //! The HTTPS listener of the hub's public names (#17): the `[tls]` name and
-//! AbleSet's (#90), each with a certificate of its own that the shared crate `wstack-https` keeps good (#321: Let's
-//! Encrypt, by a DNS record at Cloudflare) and that a connection gets by the
-//! name it asks for. A name without a certificate holds back no other.
+//! AbleSet's (#90), each with a certificate of its own that the shared crate
+//! `wstack-https` keeps good (#321: Let's Encrypt, by a DNS record at
+//! Cloudflare) and that a connection gets by the name it asks for. A name
+//! without a certificate holds back no other.
 //!
 //! It is bound at the start next to the plain-HTTP listener, on the port of
 //! `[tls]` (a taken one costs HTTPS only: `lib.rs` `start_https` tries it

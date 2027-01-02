@@ -717,9 +717,8 @@ impl Hub {
         // on (#334): read at the start; a token that cannot be read never
         // stops the hub, it runs without it.
         let automation = read_token(&automation::AUTOMATION);
-        let read_only = read_token(&automation::HAPPENING);
-        let (happening_token, same) =
-            automation::read_only_apart(&automation::HAPPENING, automation.as_ref(), read_only);
+        let happening = read_token(&automation::HAPPENING);
+        let (happening_token, same) = automation::happening_apart(automation.as_ref(), happening);
         if let Some(same) = same {
             tracing::warn!("{same}");
         }

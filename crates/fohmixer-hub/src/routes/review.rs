@@ -1,7 +1,8 @@
 //! The recordings of the band's mix for the review's page (#320), to read
 //! only, and the two things that page writes (#344): what it leaves out
 //! ([`VIEW`]), and what makes silence in the hall ([`HUSH`], for a page
-//! whose socket is dead); the addresses and the answers are `fohmixer_proto::review::reads`. What is told is `review/read.rs`; every
+//! whose socket is dead); the addresses and the answers are
+//! `fohmixer_proto::review::reads`. What is told is `review/read.rs`; every
 //! file is read on the blocking pool, a recording's own two as they are
 //! sent, never whole in memory, with byte ranges (`206`, `416`).
 //!

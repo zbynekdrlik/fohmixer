@@ -166,7 +166,8 @@ impl HubLogin {
         Err(Rejection::from(refused))
     }
 
-    /// Waits until the login that made the request is over.
+    /// Waits until no login of the engineer's is left in the request's
+    /// cookies: plain HTTP and HTTPS have one each.
     pub async fn over(&self, headers: &HeaderMap) {
         if let Some(open) = self.open.get() {
             open.door.over(headers, ENGINEER).await;

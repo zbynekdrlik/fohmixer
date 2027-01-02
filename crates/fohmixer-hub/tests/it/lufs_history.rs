@@ -33,7 +33,7 @@ fn line_with(m: i64, instance: &str, tenths: i16, fader: Option<i16>) -> String 
 }
 
 #[tokio::test]
-async fn the_history_of_earlier_runs_is_served_and_an_mbc_login_reaches_only_its_own_points() {
+async fn the_history_of_earlier_runs_is_served_an_instance_each_and_to_a_login_only() {
     let dir = tempfile::tempdir().unwrap();
     let lufs = dir.path().join("lufs");
     std::fs::create_dir_all(&lufs).unwrap();

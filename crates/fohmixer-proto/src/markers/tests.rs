@@ -2619,7 +2619,7 @@ fn an_mbc_label_equal_to_a_band_label_is_no_conflict_when_mbc_is_a_mixer() {
 }
 
 #[test]
-fn the_label_domain_is_the_linked_sets_own_else_shared() {
+fn the_label_domain_is_a_mixers_own_else_shared() {
     assert_eq!(label_domain("mbc", &mbc_mixer()), "mbc");
     assert_eq!(label_domain("band", &mbc_mixer()), "");
     assert_eq!(label_domain("mbc", &BTreeSet::new()), "");

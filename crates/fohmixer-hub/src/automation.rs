@@ -212,20 +212,19 @@ pub fn same_as_other(
         .then(|| format!("{} equals {}: set another", kind.what, other.what))
 }
 
-/// The read-only token of `kind` a hub runs with beside `automation`, and
+/// The token of what goes on that a hub runs with beside `automation`, and
 /// the warn line when the two are equal (it is dropped: a reader never gets
 /// the scenes' writes).
-pub fn read_only_apart(
-    kind: &Kind,
+pub fn happening_apart(
     automation: Option<&AutomationToken>,
-    read_only: Option<AutomationToken>,
+    happening: Option<AutomationToken>,
 ) -> (Option<AutomationToken>, Option<String>) {
-    match read_only {
+    match happening {
         Some(token) if automation == Some(&token) => (
             None,
             Some(format!(
                 "{} equals {}, the hub takes it for nothing: set another with `fohmixer-hub {}`",
-                kind.what, AUTOMATION.what, kind.command
+                HAPPENING.what, AUTOMATION.what, HAPPENING.command
             )),
         ),
         other => (other, None),
@@ -487,19 +486,16 @@ mod tests {
     }
 
     #[test]
-    fn a_read_only_token_equal_to_the_automation_token_is_dropped_at_the_start() {
+    fn a_token_of_what_goes_on_equal_to_the_automation_token_is_dropped_at_the_start() {
         let a = AutomationToken::of(GOOD).unwrap();
         let b = AutomationToken::of(&"y".repeat(32)).unwrap();
         assert_eq!(
-            read_only_apart(&HAPPENING, Some(&a), Some(b.clone())),
+            happening_apart(Some(&a), Some(b.clone())),
             (Some(b.clone()), None)
         );
-        assert_eq!(
-            read_only_apart(&HAPPENING, None, Some(b.clone())),
-            (Some(b), None)
-        );
-        assert_eq!(read_only_apart(&HAPPENING, Some(&a), None), (None, None));
-        let (token, warning) = read_only_apart(&HAPPENING, Some(&a), Some(a.clone()));
+        assert_eq!(happening_apart(None, Some(b.clone())), (Some(b), None));
+        assert_eq!(happening_apart(Some(&a), None), (None, None));
+        let (token, warning) = happening_apart(Some(&a), Some(a.clone()));
         assert_eq!(token, None);
         assert_eq!(
             warning.as_deref(),

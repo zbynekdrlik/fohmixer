@@ -9,9 +9,10 @@
 //!   (`usage::USES_MAX`, counted in uses); the answer is 204 also over the
 //!   budget and for a body that does not read, counted `unreadable` (the
 //!   page puts a batch back only when its send failed: a 204 is taken).
-//! - `GET /api/ui-usage/summary?days=&automation=`: `UsageSummary` of the last `days` days (1 to 400,
-//!   default 400; 400 `BAD_DAYS` otherwise), automation's uses only with
-//!   `automation=1`. Reads the day files on the blocking pool.
+//! - `GET /api/ui-usage/summary?days=&automation=`: `UsageSummary` of the
+//!   last `days` days (1 to 400, default 400; 400 `BAD_DAYS` otherwise),
+//!   automation's uses only with `automation=1`. Reads the day files on the
+//!   blocking pool.
 
 use std::net::SocketAddr;
 use std::time::Instant;
