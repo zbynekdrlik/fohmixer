@@ -2,6 +2,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
 import {
   HARNESS,
+  LiveClient,
+  clipped,
   dispatchPointer,
   harness,
   hubStatus,
@@ -9,17 +11,19 @@ import {
   openDetail,
   openSurface,
   resetSectors,
+  servedLayout,
   setSectors,
   until,
   type SectorsDoc,
 } from "./support/live";
+import { openRules } from "./support/column";
 
-// A mixer that is no Live (#379), in the place of the linked instance `mbc`:
-// the harness runs the small mixer of `crates/fohmixer-desk`, which the
-// shared crate serves as it serves smixer, and the FOH hub follows it. The
-// page knows no difference: the same strips by the same labels, a fader that
-// moves on either side, the loudness and STREAM LUFS, and with the mixer
-// gone or without sound (#385) its strips alone say so.
+// A mixer that is no Live (#379), the instance `mbc`: the harness runs the
+// small mixer of `crates/fohmixer-desk`, which the shared crate serves as it
+// serves smixer, and the hub follows it. The page knows no difference: a
+// fader that moves on either side, the loudness and STREAM LUFS, and with
+// the mixer gone or without sound (#385) its strips alone say so. Its faders
+// are in ARRANGE's pool, for the sectors, and nowhere else (#184, mockup v3).
 
 const IPAD = { width: 1194, height: 834 };
 const UP = 15_000;
@@ -56,6 +60,12 @@ async function atTheMixer(): Promise<Record<string, { fader?: number; mute?: boo
   return answer.json();
 }
 
+/** The heights of the column's rail rows (`page.css`: 44 px each while it has the room). */
+async function railRows(page: Page): Promise<number[]> {
+  const rows = await page.locator(".rail-main").evaluate((e) => getComputedStyle(e).gridTemplateRows.split(" "));
+  return rows.map(parseFloat);
+}
+
 /** The dB of a fader from −14 dB up, by its value (Live's law). */
 const dbOf = (value: number) => 40 * value - 34;
 
@@ -71,7 +81,10 @@ async function mbcIs(online: boolean) {
 
 test.describe("A mixer that is no Live (#379)", () => {
   test.beforeEach(async ({ page }) => {
-    await harness("/hub/mixer", { on: true });
+    // A new one, its strips as it starts with them.
+    await harness("/mixer/stop");
+    await mbcIs(false);
+    await harness("/mixer/start");
     await mbcIs(true);
     await setSectors(DOC);
     await page.setViewportSize(IPAD);
@@ -79,11 +92,9 @@ test.describe("A mixer that is no Live (#379)", () => {
     await expect(mbcStrips(page)).toHaveCount(2, { timeout: UP });
   });
 
-  test.afterEach(async ({ page }) => {
-    // No page is open while the hub is down.
-    await page.goto("about:blank");
+  test.afterEach(async () => {
     try {
-      await harness("/hub/mixer", { on: false });
+      await harness("/mixer/start");
       await mbcIs(true);
     } finally {
       await resetSectors();
@@ -223,5 +234,102 @@ test.describe("A mixer that is no Live (#379)", () => {
     await expect(mbcStrips(page).and(page.locator("[data-live]"))).toHaveCount(0, { timeout: UP });
     await expect(page.getByTestId("strip-hint")).toHaveCount(0);
     await expect.poll(() => faderValue(page, "Hand 1"), { timeout: UP }).toBeCloseTo(0.6, 3);
+  });
+
+  test("its faders are in ARRANGE's pool, never a tab or a VIEWS button, and the hub takes them into a layout", async ({ page }) => {
+    const view = (await servedLayout()).pages.find((p: any) => p.id === "view-MBC");
+    expect(view?.pool_only, "its tag group is a pool-only view").toBe(true);
+    await expect(page.locator('[data-testid="tab"][data-page="view-MBC"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="view"][data-page="view-MBC"]')).toHaveCount(0);
+    await setSectors({ rev: 0, sectors: { lu: DOC.sectors.lu } });
+    await expect(mbcStrips(page)).toHaveCount(0, { timeout: UP });
+    const live = await LiveClient.open();
+    try {
+      const which = { instance: "mbc", label: "Hand 2" };
+      const tick = await live.ask({ type: "sector_tick", id: "t1", layout: "lu-1", strip: which, on: true });
+      expect(tick.type, JSON.stringify(tick)).toBe("result");
+    } finally {
+      live.close();
+    }
+    await expect(strip(page, "Hand 2")).toHaveCount(1, { timeout: UP });
+    await expect(mbcStrips(page)).toHaveCount(1);
+  });
+
+  for (const size of [IPAD, { width: 844, height: 390 }]) {
+    test(`the foot names the hub's Lives only and keeps its room at ${size.width} × ${size.height}`, async ({ page }) => {
+      await resetSectors();
+      await page.setViewportSize(size);
+      await openSurface(page);
+      await expect(page.locator('[data-testid="badge"][data-instance="band"]')).toHaveAttribute("data-live", "on", { timeout: UP });
+      if (size.width < 1000) {
+        await page.getByTestId("thin-burger").dispatchEvent("pointerdown");
+        await expect(page.locator('[data-column-open="true"]')).toBeAttached();
+      }
+      const badges = await page.getByTestId("badge").evaluateAll((all) => all.map((b) => b.getAttribute("data-instance")));
+      expect(badges).toEqual(["band", "master"]);
+      const foot = (await page.getByTestId("column-foot").boundingBox())!.height;
+      expect(foot, "the foot keeps its two rows").toBeLessThanOrEqual(34);
+      if (size === IPAD) {
+        await openRules(page);
+        for (const row of await railRows(page)) expect(row, "every rail row keeps 44 px").toBe(44);
+      }
+    });
+  }
+
+  test("STREAM LUFS stands in the column only while a sector shows its faders, and takes no room of theirs", async ({ page }) => {
+    const fx = { id: "rd-0", title: "FX", strips: [{ instance: "master", label: "Hand4 #" }] };
+    await setSectors({ rev: 0, sectors: { lu: DOC.sectors.lu, rd: [fx, ...DOC.sectors.rd!] } });
+    const rd = (id: string) => page.locator(`.lay-ed [data-testid="sector-tab"][data-layout="${id}"]`);
+    const turnTo = (id: string, pointerId: number) =>
+      rd(id).dispatchEvent("pointerdown", { pointerId, isPrimary: true, pointerType: "touch" });
+    const box = page.getByTestId("stream-lufs-box");
+    // RD shows its first layout.
+    await expect(rd("rd-0")).toHaveAttribute("aria-pressed", "true", { timeout: UP });
+    await expect(page.locator('.slot[data-sector="rd"] [data-testid="strip"][data-instance="master"]')).toHaveCount(1);
+    await expect(box).toHaveCount(0);
+    await openRules(page);
+    const before = await railRows(page);
+    const zone = page.locator('.slot[data-sector="lu"] [data-testid="strip"] .strip-zone').first();
+    const travel = (await zone.boundingBox())!.height;
+    // RD paged to the mixer's faders.
+    await turnTo("rd-1", 1);
+    await expect(mbcStrips(page)).toHaveCount(2, { timeout: UP });
+    await expect(box).toBeVisible();
+    await expect(box).toHaveCSS("pointer-events", "none");
+    await expect(box.getByTestId("stream-lufs-cap")).toHaveText("STREAM LUFS");
+    const n = box.getByTestId("stream-lufs");
+    await expect(n).toHaveText("−14.3", { timeout: UP });
+    await expect(n).toHaveAttribute("data-l", "in");
+    await expect(n).toHaveCSS("color", "rgb(47, 199, 154)");
+    await expect(n).toHaveCSS("font-size", "30px");
+    await expect(box.getByTestId("stream-lufs-goal")).toHaveText("target −14");
+    for (const id of ["stream-lufs-cap", "stream-lufs", "stream-lufs-goal"]) {
+      expect(await clipped(box.getByTestId(id)), id).toEqual([]);
+    }
+    // Its room comes from the rail's rows (`page.css` lets them give up room
+    // down to 24 px), never from the faders.
+    await openRules(page);
+    const after = await railRows(page);
+    expect(after.length).toBe(before.length);
+    for (const row of after) {
+      expect(row, "a rail row keeps page.css's floor").toBeGreaterThanOrEqual(24);
+      expect(row, "the readout never adds to a row").toBeLessThanOrEqual(before[0] + 0.01);
+    }
+    await expect(page.getByTestId("stage-mini")).toHaveCount(1);
+    expect((await zone.boundingBox())!.height, "the faders keep their travel").toBeCloseTo(travel, 1);
+    // Above the rail, over nothing of it.
+    const rail = (await page.getByTestId("rail").boundingBox())!;
+    const at = (await box.boundingBox())!;
+    expect(at.y + at.height).toBeLessThanOrEqual(rail.y + 0.5);
+    await turnTo("rd-0", 2);
+    await expect(box).toHaveCount(0, { timeout: UP });
+  });
+
+  test("the page without sectors draws no STREAM LUFS", async ({ page }) => {
+    await resetSectors();
+    await expect(page.locator('[data-testid="page"]:not([data-sectors])')).toBeVisible({ timeout: UP });
+    await expect(page.locator('[data-testid="strip"][data-instance="band"]').first()).toBeVisible({ timeout: UP });
+    await expect(page.getByTestId("rail")).toBeVisible();
+    await expect(page.getByTestId("stream-lufs-box")).toHaveCount(0);
   });
 });

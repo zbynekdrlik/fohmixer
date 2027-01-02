@@ -112,9 +112,9 @@ pub struct ControlUsage {
     pub first_ms: i64,
     pub last_ms: i64,
     /// Its uses while the band Live set played (the live window): the
-    /// transport of the FOH hub's band set as the page last heard it
-    /// (`ServerMsg::Rec`'s `playing`); a page that never heard it (the MBC
-    /// pages, a page offline) says nothing, so its uses are never live.
+    /// transport of the band set as the page last heard it
+    /// (`ServerMsg::Rec`'s `playing`); a page that never heard it (one
+    /// offline) says nothing, so its uses are never live.
     pub live: u64,
     /// Its uses per [`Action::name`].
     pub actions: BTreeMap<String, u64>,

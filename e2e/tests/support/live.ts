@@ -15,16 +15,11 @@ export const HARNESS = process.env.E2E_HARNESS_URL || "http://127.0.0.1:39190";
 // stall, drop and block (`impair`). The test's own `LiveClient` and API calls
 // use BASE, the hub itself, so they never lose their link.
 export const PIN = process.env.E2E_PIN || "";
-// The MBC hub (#184): a second hub on the MBC set (SimLive `mbc`), whose
-// instance link the harness's FOH hub dials; the same engineer PIN. Another
-// host than BASE's: cookies have no port, so under one name the two hubs'
-// pages would take each other's login (the real ones are two PCs).
-export const MBC_BASE = process.env.E2E_MBC_URL || "http://localhost:8490";
-// The Tuner markers of the MBC set (`sim/fixtures/mbc-site.json`, one per
-// strip): the FOH hub finds them through its link, so its `markers.found`
+// The markers of `mbc`, the mixer that is no Live (#379, the harness's
+// MIXER_STRIPS: two faders and the sound as sent): the hub's `markers.found`
 // counts them beside a test's own band and master Tuners.
-export const MBC_MARKERS = 12;
-// The FOH hub's own Lives (#184: `mbc` is linked, served by the MBC hub).
+export const MBC_MARKERS = 3;
+// The hub's Lives.
 export const FOH_LIVES = ["band", "master"];
 
 /** The LOM target of a track by name (the layout's binding form). */
@@ -238,7 +233,7 @@ export const FIXTURE_LAYOUT = join(__dirname, "..", "..", "..", "tools", "import
 /**
  * The fixture as the frame the harness gives the hub, to change and push
  * (#184): never the served layout, which holds the views the markers made
- * (the linked MBC set's `view-MBC`), refused in a frame.
+ * (the mixer's `view-MBC`), refused in a frame.
  */
 export function fixtureLayout(): any {
   return JSON.parse(readFileSync(FIXTURE_LAYOUT, "utf-8"));
@@ -389,37 +384,6 @@ export async function resetSectors() {
   );
 }
 
-/**
- * The MBC hub's `sectors.json` replaced by `doc` (#184: its page without
- * sectors) once it has seeded its own, served by it when this returns. A spec
- * that calls it puts the seeded document back with `restoreMbcSectors`.
- */
-export async function setMbcSectors(doc: SectorsDoc) {
-  const cookie = await login(MBC_BASE);
-  const status = async () => (await hubStatus(cookie, MBC_BASE)).sectors;
-  const seeded = await until(status, (s: any) => s.layouts > 0 && !s.error, "the MBC hub seeding its sectors");
-  await harness("/mbc-hub/sectors", { doc });
-  const layouts = layoutCount(doc);
-  await until(
-    status,
-    (s: any) => s.rev > seeded.rev && s.layouts === layouts && !s.error,
-    "the MBC hub serving the sectors document",
-  );
-}
-
-/** The MBC hub's seeded sectors back (#184), served by it when this returns. */
-export async function restoreMbcSectors() {
-  const cookie = await login(MBC_BASE);
-  const status = async () => (await hubStatus(cookie, MBC_BASE)).sectors;
-  const before = await status();
-  await harness("/mbc-hub/sectors/restore");
-  await until(
-    status,
-    (s: any) => s.layouts > 0 && !s.error && (before.layouts > 0 || s.rev > before.rev),
-    "the MBC hub serving its seeded sectors",
-  );
-}
-
 /** The strips' colours as `colors.json` holds them (#164): instance → label → palette key. */
 export type ColorsDoc = { colors: Record<string, Record<string, string>> };
 
@@ -500,9 +464,9 @@ export async function hostLine(instance: string, line: string): Promise<string |
   return (await harness(`/host/${instance}/line`, { line })).answer;
 }
 
-/** A fresh login of the engineer at the hub (`base`: another hub, #184): the `Cookie` header it gives. */
-export async function login(base = BASE): Promise<string> {
-  const response = await fetch(`${base}/api/login`, {
+/** A fresh login of the engineer at the hub: the `Cookie` header it gives. */
+export async function login(): Promise<string> {
+  const response = await fetch(`${BASE}/api/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ pin: PIN }),
@@ -513,12 +477,12 @@ export async function login(base = BASE): Promise<string> {
 
 /**
  * Gives the browser of `context` the login `cookie` (`login`), as if its page
- * had typed the PIN: at `base`, or at the hub's own address (a cookie has no
- * port, so the impair proxy's pages have it too) and at its public name.
+ * had typed the PIN: at the hub's own address (a cookie has no port, so the
+ * impair proxy's pages have it too) and at its public name.
  */
-export async function seed(context: BrowserContext, cookie: string, base?: string) {
+export async function seed(context: BrowserContext, cookie: string) {
   const value = cookie.slice(cookie.indexOf("=") + 1);
-  const urls = base ? [base] : [BASE, process.env.E2E_HTTPS_URL].filter((url) => url !== undefined);
+  const urls = [BASE, process.env.E2E_HTTPS_URL].filter((url) => url !== undefined);
   await context.addCookies(
     urls.map((url) => ({ name: cookieName(url), value, url, httpOnly: true, sameSite: "Strict" as const })),
   );
@@ -543,10 +507,16 @@ export async function loginOf(page: Page): Promise<string> {
 }
 
 /** `GET /api/status` (with `cookie`, a login taken once: every one hashes the PIN). */
-export async function hubStatus(cookie?: string, base = BASE): Promise<any> {
-  const response = await fetch(`${base}/api/status`, { headers: { cookie: cookie ?? (await login(base)) } });
+export async function hubStatus(cookie?: string): Promise<any> {
+  const response = await fetch(`${BASE}/api/status`, { headers: { cookie: cookie ?? (await login()) } });
   if (!response.ok) throw new Error(`status: ${response.status}`);
   return response.json();
+}
+
+/** What the hub finds wrong with the Lives' own markers. */
+export async function markerProblems(): Promise<any[]> {
+  const { problems } = (await hubStatus()).layout.markers;
+  return problems.filter((p: any) => FOH_LIVES.includes(p.instance));
 }
 
 /** Every client subscription the hub holds, over all instances. */
@@ -720,13 +690,10 @@ export async function until<T>(read: () => Promise<T>, ok: (v: T) => boolean, wh
   return last;
 }
 
-/**
- * Opens the surface logged in, connected to the hub; `base` opens another
- * hub's (#184: `MBC_BASE`) by its own address.
- */
-export async function openSurface(page: Page, { base }: { base?: string } = {}) {
-  await seed(page.context(), await login(base), base);
-  await page.goto(base ? `${base}/` : "/");
+/** Opens the surface logged in, connected to the hub. */
+export async function openSurface(page: Page) {
+  await seed(page.context(), await login());
+  await page.goto("/");
   await expect(page.getByTestId("stage")).toBeVisible();
   await expect(page.getByTestId("surface")).toHaveAttribute("data-connected", "true");
 }

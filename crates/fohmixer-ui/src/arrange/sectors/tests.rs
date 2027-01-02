@@ -560,7 +560,7 @@ fn a_row_with_layouts_but_no_strip_weighs_nothing() {
     assert_eq!(row_weights(&doc(vec![])), [1.0, 1.0]);
     assert_eq!(row_weights(&doc(vec![(Lu, vec![six.clone()])])), [1.0, 1.0]);
     assert_eq!(row_weights(&doc(vec![(Rd, vec![six.clone()])])), [1.0, 1.0]);
-    // The seeded MBC page: the lower row's layouts hold no strip.
+    // A seed of few strips: the lower row's layouts hold none.
     assert_eq!(
         row_weights(&doc(vec![
             (Lu, vec![six.clone()]),

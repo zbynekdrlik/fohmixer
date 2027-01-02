@@ -1043,56 +1043,6 @@ mod tests {
     }
 
     #[test]
-    fn the_mbc_hubs_frame_is_a_frame_the_hub_serves() {
-        // #184: scripts/fohmixer-pc/mbc-frame.json, the MBC hub's frame (the
-        // E2E harness's and the MBC PC's): one page whose MBC group shows
-        // the MBC set's Tuner strips.
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fohmixer-pc/mbc-frame.json");
-        let frame = check(&std::fs::read(path).unwrap(), &["mbc".to_string()]).unwrap();
-        let composed = compose_with(
-            &frame,
-            &[
-                Found {
-                    instance: "mbc".into(),
-                    kind: TrackKind::Track,
-                    index: 0,
-                    name: r#""Hand 1" +G:MBC:1"#.into(),
-                    tuners: 1,
-                    strip: None,
-                },
-                // The stream group's Tuner (PR C): a strip and the readout's
-                // `+CTRL:stream`, as `sim/fixtures/mbc-site.json` has it.
-                Found {
-                    instance: "mbc".into(),
-                    kind: TrackKind::Track,
-                    index: 8,
-                    name: r#""Stream" +G:MBC:12 +CTRL:stream"#.into(),
-                    tuners: 1,
-                    strip: None,
-                },
-            ],
-            &BTreeSet::new(),
-        );
-        assert!(composed.problems.is_empty());
-        assert_eq!(
-            composed.layout.pages.len(),
-            1,
-            "no view: the frame places MBC"
-        );
-        assert_eq!(fohmixer_proto::sectors::pool(&composed.layout).len(), 2);
-        // STREAM LUFS (#184 PR C): the frame's readout reads the stream
-        // group's track, -14.
-        let points = composed.layout.lufs_points();
-        assert_eq!(points.len(), 1);
-        assert_eq!(
-            (points[0].target.as_str(), points[0].label.as_str()),
-            ("live_set tracks 8", "STREAM LUFS")
-        );
-        assert_eq!(points[0].spec.target, Some(-14));
-    }
-
-    #[test]
     fn a_store_with_a_mixer_composes_its_labels_apart() {
         // #379: a mixer that is no Live is a label domain of its own, its
         // tag group a pool-only view.

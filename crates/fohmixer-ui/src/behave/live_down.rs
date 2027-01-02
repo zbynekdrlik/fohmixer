@@ -56,13 +56,10 @@ impl LiveWord {
 
     /// What to do about it, dim in a down strip's fader area (#178, the
     /// main session's ruling: the column's foot keeps its height, so the
-    /// hint lives on the strips; none while on). A Live that is not
-    /// running is started on the PC it runs on: the MBC Live (instance
-    /// `mbc`, the name its installer gives it) on the MBC PC, every other
-    /// Live on the FOH PC (#184). With a mixer in the Live's place
-    /// (`smixer` of its `view`) nothing says to start Live: smixer in the
-    /// MBC Live's (#314), master-mixer in the master Live's (#385); one that
-    /// does not play says why itself.
+    /// hint lives on the strips; none while on). A mixer that is no Live
+    /// (`smixer` of its `view`) is started itself, on the PC it runs on:
+    /// smixer, the instance `mbc`, and master-mixer in the master Live's
+    /// place (#385); one that does not play says why itself.
     pub fn hint<'a>(self, instance: &str, view: &'a InstanceView) -> Option<&'a str> {
         let mbc = instance == MBC_INSTANCE;
         match self {
@@ -71,7 +68,6 @@ impl LiveWord {
             Self::NotRunning if view.smixer => Some(MASTER_MIXER_NOT_RUNNING_HINT),
             Self::NoSet if view.smixer && mbc => Some(SMIXER_NO_TRACKS_HINT),
             Self::NoSet if view.smixer => Some(MASTER_MIXER_NO_TRACKS_HINT),
-            Self::NotRunning if mbc => Some(MBC_NOT_RUNNING_HINT),
             Self::NotRunning => Some(NOT_RUNNING_HINT),
             Self::ScriptMissing => Some(SCRIPT_MISSING_HINT),
             Self::NoSet => Some(NO_SET_HINT),
@@ -172,14 +168,10 @@ pub fn live_word(connected: bool, view: Option<&InstanceView>, seen: Seen) -> Op
 /// The hint while a Live of the FOH PC is not running (the mockup's words).
 pub const NOT_RUNNING_HINT: &str = "Start Live on the FOH PC. The faders come back by themselves.";
 
-/// The name of the mixing computer's instance (its place in the layouts).
-pub const MBC_INSTANCE: &str = "mbc";
+/// The name of smixer's instance (its place in the layouts).
+const MBC_INSTANCE: &str = "mbc";
 
-/// The hint while the MBC Live is not running: it runs on the MBC PC (#184).
-pub const MBC_NOT_RUNNING_HINT: &str =
-    "Start Live on the MBC PC. The faders come back by themselves.";
-
-/// The hint while smixer, in the MBC Live's place, does not answer (#314).
+/// The hint while smixer does not answer (#314).
 pub const SMIXER_NOT_RUNNING_HINT: &str =
     "Start smixer on the MBC PC. The faders come back by themselves.";
 
@@ -454,38 +446,9 @@ mod tests {
     }
 
     #[test]
-    fn a_not_running_live_is_started_on_the_pc_it_runs_on() {
-        // #184: the MBC Live runs on the MBC PC; its down strips said FOH.
-        assert_eq!(MBC_INSTANCE, "mbc");
-        assert_eq!(
-            MBC_NOT_RUNNING_HINT,
-            "Start Live on the MBC PC. The faders come back by themselves."
-        );
-        assert_eq!(
-            LiveWord::NotRunning.hint("mbc", &live()),
-            Some(MBC_NOT_RUNNING_HINT)
-        );
-        assert_eq!(
-            LiveWord::NotRunning.hint("band", &live()),
-            Some(NOT_RUNNING_HINT)
-        );
-        assert_eq!(
-            LiveWord::NotRunning.hint("master", &live()),
-            Some(NOT_RUNNING_HINT)
-        );
-        // Only the not-running hint names a PC: the others are the same
-        // for the MBC Live.
-        assert_eq!(
-            LiveWord::ScriptMissing.hint("mbc", &live()),
-            Some(SCRIPT_MISSING_HINT)
-        );
-        assert_eq!(LiveWord::NoSet.hint("mbc", &live()), Some(NO_SET_HINT));
-        assert_eq!(LiveWord::On.hint("mbc", &live()), None);
-    }
-
-    #[test]
-    fn with_smixer_in_its_place_nothing_says_to_start_live() {
+    fn smixers_strips_never_say_to_start_live() {
         // #314.
+        assert_eq!(MBC_INSTANCE, "mbc");
         assert_eq!(
             LiveWord::NotRunning.hint("mbc", &mixer()),
             Some("Start smixer on the MBC PC. The faders come back by themselves.")

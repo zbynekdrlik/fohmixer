@@ -2589,50 +2589,50 @@ fn a_frame_may_name_ctrl_ids_only_on_stage_alert_and_param_toggle() {
     }
 }
 
-fn linked_mbc() -> BTreeSet<String> {
+fn mbc_mixer() -> BTreeSet<String> {
     BTreeSet::from(["mbc".to_string()])
 }
 
 #[test]
-fn an_mbc_label_equal_to_a_band_label_is_no_conflict_when_mbc_is_linked() {
-    // #184: a linked Live set is a label domain of its own.
+fn an_mbc_label_equal_to_a_band_label_is_no_conflict_when_mbc_is_a_mixer() {
+    // #184, #379: a mixer that is no Live is a label domain of its own.
     let markers = vec![
         found("band", TrackKind::Track, 0, r#""Vox 1" +G:VOCALS"#),
         found("mbc", TrackKind::Track, 0, r#""Vox 1" +G:MBC"#),
     ];
-    let composed = compose_with(&frame(), &markers, &linked_mbc());
+    let composed = compose_with(&frame(), &markers, &mbc_mixer());
     assert_eq!(composed.problems, vec![]);
     let vocals = strips(&group(&composed.layout, "vocals").controls)[0];
     assert_eq!(vocals.mark, None);
     let mbc = strips(&group(&composed.layout, "view-MBC-strips").controls)[0];
     assert_eq!(mbc.mark, None);
-    // Not linked (the MBC hub's own `mbc`, or before #184): one domain.
+    // A Live of that name: one domain.
     let local = compose(&frame(), &markers);
     assert_eq!(local.problems.len(), 2, "{:?}", local.problems);
-    // Two equal labels inside the linked set are still a conflict.
+    // Two equal labels of the mixer are still a conflict.
     let twice = vec![
         found("mbc", TrackKind::Track, 0, r#""Hand 1" +G:MBC"#),
         found("mbc", TrackKind::Track, 1, r#""Hand 1" +G:MBC"#),
     ];
-    let composed = compose_with(&frame(), &twice, &linked_mbc());
+    let composed = compose_with(&frame(), &twice, &mbc_mixer());
     assert_eq!(composed.problems.len(), 2);
 }
 
 #[test]
 fn the_label_domain_is_the_linked_sets_own_else_shared() {
-    assert_eq!(label_domain("mbc", &linked_mbc()), "mbc");
-    assert_eq!(label_domain("band", &linked_mbc()), "");
+    assert_eq!(label_domain("mbc", &mbc_mixer()), "mbc");
+    assert_eq!(label_domain("band", &mbc_mixer()), "");
     assert_eq!(label_domain("mbc", &BTreeSet::new()), "");
 }
 
 #[test]
-fn a_linked_tag_group_is_a_pool_only_view() {
+fn a_mixers_tag_group_is_a_pool_only_view() {
     let markers = vec![
         found("band", TrackKind::Track, 3, r#""Vox 9" +G:TALKSHOW +PIN"#),
         found("mbc", TrackKind::Track, 0, r#""Hand 1" +G:MBC:1"#),
         found("mbc", TrackKind::Track, 1, r#""Ambience" +G:MBC:2"#),
     ];
-    let composed = compose_with(&frame(), &markers, &linked_mbc());
+    let composed = compose_with(&frame(), &markers, &mbc_mixer());
     let mbc = composed
         .layout
         .pages
@@ -2654,13 +2654,13 @@ fn a_linked_tag_group_is_a_pool_only_view() {
         .unwrap();
     assert!(talkshow.view && !talkshow.pool_only, "a band group: a view");
     assert_eq!(composed.layout.validate(), vec![]);
-    // A group name both Lives use: the band's part a view, the linked
-    // part a pool-only view of its own, named apart.
+    // A group name both use: the band's part a view, the mixer's part a
+    // pool-only view of its own, named apart.
     let mixed = vec![
         found("band", TrackKind::Track, 3, r#""Vox 9" +G:MBC"#),
         found("mbc", TrackKind::Track, 0, r#""Hand 1" +G:MBC"#),
     ];
-    let composed = compose_with(&frame(), &mixed, &linked_mbc());
+    let composed = compose_with(&frame(), &mixed, &mbc_mixer());
     let page = |id: &str| composed.layout.pages.iter().find(|p| p.id == id).unwrap();
     assert!(!page("view-MBC").pool_only);
     assert_eq!(
@@ -2677,13 +2677,13 @@ fn a_linked_tag_group_is_a_pool_only_view() {
 }
 
 #[test]
-fn a_linked_marker_never_fills_a_frame_group_and_its_pin_joins_no_local_view() {
+fn a_mixers_marker_never_fills_a_frame_group_and_its_pin_joins_no_lives_view() {
     let markers = vec![
         found("band", TrackKind::Track, 0, r#""Vox 1" +G:VOCALS"#),
         found("band", TrackKind::Track, 1, r#""Vox 2" +G:TALKSHOW"#),
         found("mbc", TrackKind::Track, 0, r#""Hand 1" +G:VOCALS +PIN"#),
     ];
-    let composed = compose_with(&frame(), &markers, &linked_mbc());
+    let composed = compose_with(&frame(), &markers, &mbc_mixer());
     // The frame's VOCALS shows band's only; MBC's VOCALS is pool-only.
     assert_eq!(
         labels(&group(&composed.layout, "vocals").controls),
@@ -2694,9 +2694,9 @@ fn a_linked_marker_never_fills_a_frame_group_and_its_pin_joins_no_local_view() {
         .pages
         .iter()
         .find(|p| p.id == "view-mbc-VOCALS")
-        .expect("the linked VOCALS");
+        .expect("the mixer's VOCALS");
     assert!(mbc.pool_only);
-    // TALKSHOW's view takes no linked pin.
+    // TALKSHOW's view takes no mixer's pin.
     let talkshow = composed
         .layout
         .pages
@@ -2705,7 +2705,7 @@ fn a_linked_marker_never_fills_a_frame_group_and_its_pin_joins_no_local_view() {
         .unwrap();
     assert_eq!(talkshow.rows[0].sections.len(), 1, "{talkshow:?}");
     assert_eq!(composed.layout.validate(), vec![]);
-    // Unlinked (the MBC hub's own, or before #184) it fills VOCALS as ever.
+    // A Live of that name fills VOCALS as ever.
     let local = compose(&frame(), &markers);
     assert_eq!(
         labels(&group(&local.layout, "vocals").controls),
@@ -2722,7 +2722,7 @@ fn a_pool_view_is_named_apart_only_beside_a_local_group_of_its_name() {
 
 #[test]
 fn a_local_mbc_group_the_frame_places_is_a_normal_group() {
-    // The MBC hub's case: `mbc` is local and its frame places `MBC`.
+    // `mbc` is a Live here, and the frame places `MBC`.
     let mut frame = serde_json::to_value(frame()).unwrap();
     frame["pages"][0]["rows"][0]["sections"]
         .as_array_mut()
@@ -2749,8 +2749,8 @@ fn a_pool_only_page_without_view_is_invalid() {
     );
 }
 
-/// The MBC frame's `STREAM LUFS` (#184): a readout in `global` naming the
-/// `+CTRL` id `stream` of the Live set `mbc`.
+/// `STREAM LUFS` (#184): a readout in `global` naming the `+CTRL` id
+/// `stream` of `mbc`.
 fn readout_frame() -> Layout {
     let mut frame = frame();
     frame.global.push(
@@ -2981,7 +2981,7 @@ fn a_mixers_strip_is_bound_by_its_id() {
         ]
     };
     let served = |found: &[Found]| {
-        let composed = compose_with(&frame(), found, &linked_mbc());
+        let composed = compose_with(&frame(), found, &mbc_mixer());
         strips(&group(&composed.layout, "view-MBC-strips").controls)
             .into_iter()
             .cloned()

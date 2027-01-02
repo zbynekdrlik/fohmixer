@@ -49,8 +49,8 @@ pub fn stream_shown(instance: &str, picked: &[&SectorLayout]) -> bool {
 }
 
 /// A frame's global `lufs_readout`s (#184, `STREAM LUFS`) as label, target
-/// and binding, in the frame's order: what the sectors page and the rows page
-/// draw (`components::stream_lufs`).
+/// and binding, in the frame's order: what the sectors page draws
+/// (`components::stream_lufs`).
 pub fn readout_specs(layout: &Layout) -> Vec<(String, i8, Binding)> {
     readouts(layout)
         .into_iter()
