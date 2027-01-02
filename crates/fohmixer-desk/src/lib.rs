@@ -8,6 +8,7 @@ mod played;
 
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -137,6 +138,8 @@ pub struct Mixer {
     /// The sounds somebody wants, and the number for their blocks.
     wanted: Arc<Mutex<Sounds>>,
     played: Arc<Mutex<Vec<Played>>>,
+    /// Whether it says that it is on.
+    on: Arc<AtomicBool>,
 }
 
 /// A strip and a place in it, and the number of the wish.
@@ -196,7 +199,8 @@ impl Mixer {
             }
         });
         let (served, key) = (desk.clone(), key.to_string());
-        let beside = page::router(desk.clone());
+        let on = Arc::new(AtomicBool::new(true));
+        let beside = page::router(desk.clone(), Arc::clone(&on));
         runs.spawn(async move { attend(served, &key, beside, listener).await });
         Self {
             desk,
@@ -204,7 +208,14 @@ impl Mixer {
             runs,
             wanted,
             played,
+            on,
         }
+    }
+
+    /// Says that it is on, or off, from now on; its strips stay there and
+    /// take what they are told. That it plays no more is [`Desk::ready`]'s.
+    pub fn turn(&self, on: bool) {
+        self.on.store(on, Ordering::Relaxed);
     }
 
     /// What surfaces have played so far, the newest last.
