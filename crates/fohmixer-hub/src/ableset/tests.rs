@@ -753,10 +753,9 @@ async fn a_request_over_the_limit_is_503_at_once_its_slot_held_while_an_answer_s
 /// The HTTPS listener with the certificate the hub keeps for [`NAME`], one
 /// the hub itself does not know of: the plain one sends nobody to it.
 async fn https_beside(hub: &Hub, header_read: Duration) -> Https {
-    let socket = Https::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let certificates = crate::https::certificates(&hub.config, &hub.remote);
     let app = crate::https_router(hub.clone());
-    let https = Https::serve(socket, app, certificates, header_read).unwrap();
+    let at = crate::test_certs::free();
+    let https = Https::open(at, &hub.config, &hub.remote, app, header_read).unwrap();
     shown(&hub.remote, NAME).await;
     https
 }

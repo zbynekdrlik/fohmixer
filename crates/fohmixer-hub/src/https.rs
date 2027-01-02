@@ -4,9 +4,13 @@
 //! Cloudflare) and that a connection gets by the name it asks for. A name
 //! without a certificate holds back no other.
 //!
-//! It is bound at the start next to the plain-HTTP listener, on the port of
-//! `[tls]` (a taken one costs HTTPS only: `lib.rs` `start_https` tries it
-//! again), and stopped with it (graceful, open requests get the same drain).
+//! It is opened at the start next to the plain-HTTP listener, on the port of
+//! `[tls]`, and stopped with it (graceful, open requests get the same
+//! drain). Other programs of the computer have their pages on the same port,
+//! each under its own name and with its own certificate (#392): whoever of
+//! them has the port passes the others' visitors on
+//! (`wstack_https::Shared`, which also tries again for as long as it takes).
+//! A port that somebody has who does not share it costs HTTPS only.
 
 use std::io::{self, BufRead};
 use std::net::SocketAddr;
@@ -18,9 +22,9 @@ use axum::Router;
 use axum_server::Handle;
 use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 use tokio::task::JoinHandle;
-use wstack_https::{ByName, Store, Token};
+use wstack_https::{ByName, Shared, Store, Token};
 
-use crate::accept::Peer;
+use crate::accept::{Door, Guest};
 use crate::config::Config;
 use crate::provision::ProvisionError;
 use crate::remote::RemoteState;
@@ -73,32 +77,38 @@ pub fn certificates(config: &Config, state: &Arc<RemoteState>) -> ByName {
 /// The listener, serving until it is stopped.
 pub struct Https {
     addr: SocketAddr,
-    handle: Handle<Peer>,
+    handle: Handle<Guest>,
     task: Mutex<Option<JoinHandle<io::Result<()>>>>,
 }
 
 impl Https {
-    /// Binds `addr` (port 0: any): the socket for [`Https::serve`].
-    pub fn listen(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
-        let listener = std::net::TcpListener::bind(addr)?;
-        listener.set_nonblocking(true)?;
-        Ok(listener)
-    }
-
-    /// Serves `app` on the bound `listener` with `certificates`; a request's
-    /// head gets `header_read`. Inside a tokio runtime.
-    pub fn serve(
-        listener: std::net::TcpListener,
+    /// Opens the port of `addr` for the names of `config` and serves `app`
+    /// there, each name with its certificate; `state` is told of the port
+    /// and of each certificate. A request's head gets `header_read`. Inside
+    /// a tokio runtime.
+    pub fn open(
+        addr: SocketAddr,
+        config: &Config,
+        state: &Arc<RemoteState>,
         app: Router,
-        certificates: ByName,
         header_read: Duration,
     ) -> io::Result<Self> {
-        let config = wstack_https::config(Arc::new(certificates)).map_err(io::Error::other)?;
-        let acceptor = RustlsAcceptor::new(RustlsConfig::from_config(Arc::new(config)));
-        let addr = listener.local_addr()?;
-        let listener = tokio::net::TcpListener::from_std(listener)?;
+        let certificates = Arc::new(certificates(config, state));
+        let tls = wstack_https::config(certificates).map_err(io::Error::other)?;
+        let acceptor = RustlsAcceptor::new(RustlsConfig::from_config(Arc::new(tls)));
+        let names = stores(config).into_iter().map(|(name, _)| name).collect();
+        let state = Arc::clone(state);
+        let tell = move |why: Option<String>| {
+            let why = why.map(|why| format!("HTTPS at {addr}: {why}"));
+            if state.set_port(why.clone())
+                && let Some(why) = why
+            {
+                tracing::error!("{why}: plain HTTP serves, and the port is tried again");
+            }
+        };
+        let door = Door::new(addr, Shared::open(addr, names, |_, _| true, tell));
         let handle = Handle::new();
-        let server = crate::accept::server(listener, header_read)
+        let server = crate::accept::at_door(door, header_read)
             .acceptor(acceptor)
             .handle(handle.clone())
             .serve(app.into_make_service_with_connect_info::<SocketAddr>());
@@ -109,12 +119,12 @@ impl Https {
         })
     }
 
-    /// The bound address.
+    /// The address it has, or tries to have.
     pub fn addr(&self) -> SocketAddr {
         self.addr
     }
 
-    /// The stop: the socket closes at once, open requests get `drain`.
+    /// The stop: the port is given back at once, open requests get `drain`.
     pub fn stop(&self, drain: Duration) {
         self.handle.graceful_shutdown(Some(drain));
     }

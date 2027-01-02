@@ -3,6 +3,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair, KeyUsagePurpose};
@@ -52,28 +53,53 @@ impl TestCa {
         (cert.pem(), key.serialize_pem())
     }
 
-    /// Puts a certificate for `name` where the hub of `config` keeps it, good
-    /// for so long that no new one is asked for; its end.
-    pub fn keep(&self, config: &Config, name: &str) -> u64 {
+    /// Puts a certificate for `name` into `store`, good for so long that no
+    /// new one is asked for; its end.
+    pub fn keep_in(&self, store: &wstack_https::Store, name: &str) -> u64 {
         let until = crate::events::now_secs() + 60 * DAY;
         let (cert, key) = self.leaf(name, until);
         let certificate = wstack_https::Certificate::read(cert + &key, name).unwrap();
-        let stores = crate::https::stores(config);
-        let (_, store) = stores.iter().find(|(its, _)| its == name).unwrap();
         store.keep_certificate(&certificate).unwrap();
         until
     }
+
+    /// Puts one where the hub of `config` keeps it; its end.
+    pub fn keep(&self, config: &Config, name: &str) -> u64 {
+        let stores = crate::https::stores(config);
+        let (_, store) = stores.iter().find(|(its, _)| its == name).unwrap();
+        self.keep_in(store, name)
+    }
 }
 
-/// Waits until `state` was told that `name` has a certificate.
-pub async fn shown(state: &RemoteState, name: &str) {
-    for _ in 0..500 {
-        if state.serves(name, 0) {
+/// An address of 127.0.0.1 whose port is free now. Never one the OS gives
+/// out itself: those start at 32768 on Linux and 49152 on Windows, and one
+/// of them may be taken before the test has it.
+pub fn free() -> SocketAddr {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // Test processes that run side by side start far from each other.
+    let start = std::process::id().wrapping_mul(7919);
+    (0..20_000)
+        .map(|_| start.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed)) % 20_000)
+        .map(|n| SocketAddr::from(([127, 0, 0, 1], 10_000 + u16::try_from(n).unwrap())))
+        .find(|at| std::net::TcpListener::bind(at).is_ok())
+        .expect("a free port")
+}
+
+/// Waits until `is` says so.
+pub async fn until(what: &str, is: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if is() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("no certificate for {name}");
+    panic!("not in time: {what}");
+}
+
+/// Waits until `state` was told that `name` has a certificate and that
+/// visitors get in at the port.
+pub async fn shown(state: &RemoteState, name: &str) {
+    until(name, || state.serves(name, 0) && state.is_open()).await;
 }
 
 /// A TLS connection to `addr` that trusts only the CA `ca` and wants a
@@ -113,10 +139,11 @@ pub fn good(name: &str) -> wstack_https::Https {
 /// An HTTPS listener for `hub` that keeps no certificate, so its state is
 /// what a test tells it ([`good`]); its port.
 pub fn bare(hub: &crate::Hub) -> u16 {
-    let socket = Https::listen("127.0.0.1:0".parse().unwrap()).unwrap();
-    let none = wstack_https::ByName(Vec::new());
-    let https = Https::serve(socket, axum::Router::new(), none, crate::HEADER_READ).unwrap();
+    let none = Config::defaults(&hub.config.data_dir);
+    let app = axum::Router::new();
+    let https = Https::open(free(), &none, &hub.remote, app, crate::HEADER_READ).unwrap();
     let port = https.addr().port();
     assert!(hub.https.set(Arc::new(https)).is_ok(), "one listener");
+    hub.remote.set_port(None);
     port
 }

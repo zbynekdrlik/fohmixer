@@ -465,7 +465,6 @@ impl HubInner {
     /// `GET /api/status`.
     pub async fn status(&self) -> HubStatus {
         let now = events::now_secs() as i64;
-        let https = self.https.get().map(Arc::as_ref);
         let (reply, answer) = oneshot::channel();
         self.route(RouterMsg::Status { reply });
         let router = answer.await.unwrap_or_default();
@@ -528,7 +527,7 @@ impl HubInner {
             },
             clients: router.clients,
             client_reports: self.reports.list(),
-            remote: self.remote.snapshot(&self.config, https, now),
+            remote: self.remote.snapshot(&self.config, now),
             companion: self.companion.as_ref().map(CompanionHandle::status),
             ableset,
             presenter: self.presenter.as_ref().map(|site| site.status()),
@@ -1318,11 +1317,11 @@ pub fn port_from(value: Option<&str>, default: u16) -> anyhow::Result<u16> {
 /// back (#71), AbleSet's WebSocket tunnels up to [`ableset::CLOSED_WAIT`]
 /// to close and record it (#90), and it returns `Ok`.
 ///
-/// With `[tls]` the HTTPS listener binds `addr`'s IP on its port next to
-/// it, shows the certificate it keeps or gets the first one (`https.rs`), and
-/// stops with the HTTP listener. A port it cannot bind
-/// never stops plain HTTP (the emergency path): the error is in
-/// `/api/status` and the bind is tried again ([`https_wait`]).
+/// With `[tls]` the HTTPS listener opens its port at `addr`'s IP next to it,
+/// together with other programs of the computer (#392), shows the
+/// certificate it keeps or gets the first one (`https.rs`), and stops with
+/// the HTTP listener. A port it cannot have never stops plain HTTP (the
+/// emergency path): the reason is in `/api/status` and it is tried again.
 pub async fn serve_until<F>(
     addr: SocketAddr,
     config: Config,
@@ -1387,7 +1386,7 @@ where
         .map(|tls| SocketAddr::new(local.ip(), tls.port));
     let hub = Hub::start(config).context("starting the hub")?;
     if let Some(at) = https_at {
-        start_https(&hub, at, HTTPS_BIND_RETRY);
+        start_https(&hub, at);
     }
     start_link(&hub, ableset::link::PERIOD);
     start_presenter(&hub);
@@ -1536,54 +1535,19 @@ fn start_link(hub: &Hub, period: Duration) {
     hub.add_task(tokio::spawn(watch));
 }
 
-/// How often an HTTPS port that could not be bound is tried again in the end.
-pub const HTTPS_BIND_RETRY: Duration = Duration::from_secs(60);
-
-/// The wait after `tries` binds that did not work, `longest` at most: a
-/// second first, for a port that the hub itself had a moment ago (#390),
-/// and twice as long each time.
-fn https_wait(tries: u32, longest: Duration) -> Duration {
-    Duration::from_secs(1)
-        .saturating_mul(2_u32.saturating_pow(tries))
-        .min(longest)
-}
-
-/// The HTTPS listener on `at`: bound now when the port is free, else the bind
-/// error is recorded for `/api/status` and the bind is tried again in the
-/// background, in the end every `longest`, until it works or the hub stops.
-fn start_https(hub: &Hub, at: SocketAddr, longest: Duration) {
-    if let Err(why) = bind_https(hub, at) {
-        tracing::error!(
-            "{why}: plain HTTP serves; the bind is tried again, in the end every {} s",
-            longest.as_secs()
-        );
-        hub.remote.set_bind_error(Some(why));
-        let hub_again = hub.clone();
-        hub.add_task(tokio::spawn(async move {
-            for tries in 0.. {
-                tokio::time::sleep(https_wait(tries, longest)).await;
-                match bind_https(&hub_again, at) {
-                    Ok(()) => return,
-                    Err(why) => hub_again.remote.set_bind_error(Some(why)),
-                }
-            }
-        }));
-    }
-}
-
-/// Binds the HTTPS listener on `at` and serves the hub's names on it. Their
-/// certificates are kept good only from then on: without the port they help
-/// nobody.
-fn bind_https(hub: &Hub, at: SocketAddr) -> Result<(), String> {
-    let listener = Https::listen(at).map_err(|e| format!("binding HTTPS {at}: {e}"))?;
-    let certificates = https::certificates(&hub.config, &hub.remote);
+/// The HTTPS listener with the hub's names at `at`. Plain HTTP does not wait
+/// for it, and serves without it.
+fn start_https(hub: &Hub, at: SocketAddr) {
     let app = https_router(hub.clone());
-    let https = Https::serve(listener, app, certificates, HEADER_READ)
-        .map_err(|e| format!("the HTTPS listener: {e}"))?;
-    tracing::info!(addr = %https.addr(), "HTTPS listener bound");
-    let _ = hub.https.set(Arc::new(https));
-    hub.remote.set_bind_error(None);
-    Ok(())
+    match Https::open(at, &hub.config, &hub.remote, app, HEADER_READ) {
+        Ok(https) => {
+            let _ = hub.https.set(Arc::new(https));
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "no HTTPS listener: plain HTTP serves");
+            hub.remote.set_port(Some(e.to_string()));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1635,14 +1599,6 @@ mod tests {
         assert_eq!(names, 1, "nothing is left beside it");
     }
 
-    #[test]
-    fn a_taken_https_port_is_tried_again_soon_and_then_ever_less() {
-        let waits = |tries| https_wait(tries, HTTPS_BIND_RETRY).as_secs();
-        assert_eq!([0, 1, 2, 5, 6, 7, 99].map(waits), [1, 2, 4, 32, 60, 60, 60]);
-        let short = Duration::from_millis(50);
-        assert_eq!(https_wait(0, short), short);
-    }
-
     #[tokio::test]
     async fn a_taken_port_is_waited_for_only_as_long_as_said() {
         let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1667,49 +1623,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_taken_https_port_is_bound_again_once_it_is_free() {
+    async fn a_port_that_is_not_shared_is_said_and_had_once_it_is_free() {
         let dir = tempfile::tempdir().unwrap();
         let mut config = Config::defaults(dir.path());
         config.instances.clear();
+        let taken = tokio::net::TcpListener::bind(test_certs::free())
+            .await
+            .unwrap();
+        let at = taken.local_addr().unwrap();
         config.tls = Some(config::TlsCfg {
             name: "foh.example.org".into(),
-            port: 0,
+            port: at.port(),
             redirect_http: true,
         });
         let hub = Hub::start(config.clone()).unwrap();
-        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let at = taken.local_addr().unwrap();
-        start_https(&hub, at, Duration::from_millis(50));
-        assert!(hub.https.get().is_none());
-        let status = hub.remote.snapshot(&config, None, 0).https.unwrap();
-        let why = status.bind_error.unwrap();
-        assert!(why.starts_with(&format!("binding HTTPS {at}: ")), "{why}");
-        assert!(!status.bound);
-        drop(taken);
-        for _ in 0..200 {
-            if hub.https.get().is_some() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        let https = hub.https.get().expect("bound once the port is free");
-        assert_eq!(https.addr(), at);
-        let status = hub.remote.snapshot(&config, Some(https), 0).https.unwrap();
-        assert_eq!((status.bound, status.bind_error), (true, None));
+        // A program that does not know how: it hangs up on whoever asks.
+        let other = tokio::spawn(async move { while taken.accept().await.is_ok() {} });
+        start_https(&hub, at);
+        let https = || hub.remote.snapshot(&config, 0).https.unwrap();
+        test_certs::until("the reason", || https().bind_error.is_some()).await;
+        let why = https().bind_error.unwrap();
+        assert!(why.starts_with(&format!("HTTPS at {at}: ")), "{why}");
+        assert!(!https().bound);
+        other.abort();
+        test_certs::until("the port", || https().bound).await;
+        assert_eq!(https().bind_error, None);
         hub.stop();
     }
 
     #[tokio::test]
     async fn the_listener_keeps_a_certificate_for_each_name_and_the_status_says_how_it_stands() {
         let dir = tempfile::tempdir().unwrap();
-        let text = "http_port = 1\n[tls]\nname = \"foh.example.org\"\nport = 2\n\
-                    [ableset]\nname = \"ableset.example.org\"\n";
-        let mut config = Config::parse(text, dir.path()).unwrap();
+        let at = test_certs::free();
+        let text = format!(
+            "http_port = 1\n[tls]\nname = \"foh.example.org\"\nport = {}\n\
+             [ableset]\nname = \"ableset.example.org\"\n",
+            at.port()
+        );
+        let mut config = Config::parse(&text, dir.path()).unwrap();
         config.instances.clear();
         // Without a token nobody is asked for anything, and each name says so.
         let end = test_certs::TestCa::new().keep(&config, "ableset.example.org") as i64;
         let hub = Hub::start(config).unwrap();
-        start_https(&hub, "127.0.0.1:0".parse().unwrap(), HTTPS_BIND_RETRY);
+        start_https(&hub, at);
+        test_certs::until("the port", || hub.remote.is_open()).await;
         let status = || async {
             let status = hub.status().await;
             let (tls, ableset) = (status.remote.https.unwrap(), status.ableset.unwrap());
@@ -1730,10 +1687,12 @@ mod tests {
         assert_eq!(told.each_ref().map(expected), wanted);
         assert_eq!((told[0].not_after, told[1].not_after), (None, Some(end)));
         // Only the name whose certificate is there is worth sending anybody to.
-        let port = hub.https.get().map(|https| https.addr().port());
-        assert!(port.is_some());
         let names = ["foh.example.org", "ableset.example.org"];
-        assert_eq!(names.map(|name| hub.https_port(name)), [None, port]);
+        let ports = || names.map(|name| hub.https_port(name));
+        assert_eq!(ports(), [None, Some(at.port())]);
+        // Nor to a port where nobody gets in.
+        hub.remote.set_port(Some("taken".into()));
+        assert_eq!(ports(), [None, None]);
         hub.stop();
     }
 
