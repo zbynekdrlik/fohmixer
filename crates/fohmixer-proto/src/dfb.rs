@@ -23,9 +23,10 @@ pub const GATE: &str = "Gate";
 pub const DEVICE_ON: &str = "Device On";
 /// Nothing of its channel is heard: it may sleep.
 pub const MUTED: &str = "Muted";
-/// How many modules may be on in one Live: each costs 5 to 9 % of it while a
-/// voice goes through it. Two had peaks of 78 % of Live, three of 84 %, and
-/// four of 106 %, a gap in the sound (the hall's computer, 1.1.2027, #372).
+/// How many modules may be on in one Live: each costs about 7 % of it while a
+/// voice goes through it. Two had peaks of up to 85 % of Live, three of 92 %,
+/// and four of over 100 %, a gap in the sound (the hall's computer, 1. and
+/// 2.1.2027, #372).
 pub const AT_ONCE: usize = 3;
 /// A file older than this is of a module that does not run.
 pub const STALE_MS: i64 = 3000;

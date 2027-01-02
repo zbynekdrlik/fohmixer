@@ -240,6 +240,57 @@ async fn with_the_mixer_gone_nothing_plays() {
 }
 
 #[tokio::test]
+async fn a_mixer_that_is_not_ready_any_more_is_quiet() {
+    let rig = Rig::at(96_000).await;
+    rig.loaded(60_000).await;
+    rig.deck.fire(0).await.unwrap();
+    rig.last(|played| !played.heard.is_empty()).await;
+    let desk = &rig.mixer.as_ref().unwrap().desk;
+    desk.now(REVIEW, |now| {
+        now.mute = Some(wstack_mixer::Value::is(false))
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(rig.deck.look().await.unwrap().plays, "another news of it");
+    desk.ready(Err("the card is gone".into()));
+    rig.last(|played| played.end == Some(PlayEnd::Stopped))
+        .await;
+    assert!(!rig.deck.look().await.unwrap().plays);
+}
+
+#[tokio::test]
+async fn a_strip_that_is_not_quiet_yet_is_waited_for() {
+    let rig = Rig::at(96_000).await;
+    rig.loaded(1_000).await;
+    let by_another = || async {
+        let list = rig.surface.seen().borrow().state.clone().unwrap();
+        let play = Play {
+            set_up: list.mixer.set_up.version,
+            strip: REVIEW.into(),
+            by: "another".into(),
+            rate: 96_000,
+            channels: 2,
+        };
+        rig.surface.play(play, 0).await.unwrap()
+    };
+    let other = by_another().await;
+    let fired = rig.deck.fire(0);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(other);
+    fired.await.unwrap();
+    rig.last(|played| played.by == WHO && !played.heard.is_empty())
+        .await;
+    rig.deck.pause().await.unwrap();
+
+    // Not for ever.
+    let _other = by_another().await;
+    let began = Instant::now();
+    let (whose, why) = rig.deck.fire(0).await.unwrap_err();
+    assert_eq!(whose, HallWhy::Refused);
+    assert!(why.contains("another"), "{why}");
+    assert!(began.elapsed() < 2 * PATIENCE);
+}
+
+#[tokio::test]
 async fn a_hub_that_ends_leaves_nothing_playing() {
     let mut rig = Rig::at(96_000).await;
     rig.loaded(60_000).await;

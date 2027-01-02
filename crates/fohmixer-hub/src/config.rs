@@ -938,8 +938,7 @@ fn default_review_services() -> Vec<ServiceTime> {
 
 impl ReviewCfg {
     /// The table for what stands in its instances' places (#385): of a
-    /// mixer the strips, of a Live the tracks. A mixer's track that plays a
-    /// recording in the hall is not there yet: no PA key then.
+    /// mixer the strips, of a Live the tracks.
     pub fn at(&self, instances: &[InstanceCfg]) -> anyhow::Result<Self> {
         let way = |way: &ReviewWayCfg| {
             let strip = strip_at(instances, "review", (&way.instance, &way.track, &way.strip))?;
@@ -951,6 +950,13 @@ impl ReviewCfg {
         let path: Vec<_> = self.path.iter().map(way).collect::<anyhow::Result<_>>()?;
         let mixer = |i: &InstanceCfg| i.name == self.instance && i.mixer.is_some();
         let mixer = instances.iter().any(mixer);
+        let without = self.hall.is_some() && self.hall_strip.is_none();
+        if mixer && without {
+            tracing::warn!(
+                instance = %self.instance,
+                "[review] hall is a Live's track, and a mixer stands there: no PA key without hall_strip"
+            );
+        }
         Ok(Self {
             path,
             hall: self.hall.clone().filter(|_| !mixer),

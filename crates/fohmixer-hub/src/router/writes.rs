@@ -211,6 +211,7 @@ impl Router {
         if set.client != SCENES_CLIENT {
             self.scenes_hand(&key);
         }
+        self.dfb_asked(&set.instance, &set.target, &set.value);
         let now = self.now_ms();
         let want = Want {
             client: set.client,

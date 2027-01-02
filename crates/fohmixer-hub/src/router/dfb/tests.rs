@@ -786,6 +786,13 @@ async fn two_modules_at_once_do_not_make_four() {
     assert_eq!(page_sets(&mut rig, &page, 6, (&all[2], 1.0)).await, Ok(()));
 }
 
+#[test]
+fn a_write_that_live_never_shows_is_forgotten() {
+    assert!(!is_coming(None, 0.0));
+    assert!(is_coming(Some(500.0), 499.0 + COMES_MS));
+    assert!(!is_coming(Some(500.0), 500.0 + COMES_MS));
+}
+
 #[tokio::test]
 async fn at_a_mixer_the_number_is_the_tags_and_the_module_is_not_told_its_mute() {
     let mut rig = rig();

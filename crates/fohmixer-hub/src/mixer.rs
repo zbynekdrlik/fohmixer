@@ -52,7 +52,7 @@ use book::Book;
 use play::Plays;
 use sound::Sounds;
 use table::Table;
-use window::{Ask, Wanted, Windows};
+use window::{Ask, Hears, Wanted, Windows};
 use words::Word;
 
 /// What the mixer's log calls the hub.
@@ -433,7 +433,7 @@ struct Follower {
     /// Until when the peaks heard last count; none: none do.
     peaks_until: Option<Instant>,
     going: mpsc::UnboundedSender<Going>,
-    windows: Option<mpsc::UnboundedSender<Ask>>,
+    windows: Option<mpsc::UnboundedSender<Hears>>,
 }
 
 /// Waits until `at`, without one for ever.
@@ -549,6 +549,9 @@ impl Follower {
         }
         if self.found.take().is_some() {
             self.table.forget();
+            if let Some(windows) = &self.windows {
+                let _ = windows.send(Hears::Away);
+            }
             self.tell(LiveEvent::Closed { why });
             self.tell(LiveEvent::Disconnected);
         }
@@ -614,11 +617,11 @@ impl Follower {
         }
         let mut answers = Answers::of(&mut self.table, &request.commands);
         if let (Some(wanted), Some(windows)) = (answers.window.take(), &self.windows) {
-            let _ = windows.send(Ask {
+            let _ = windows.send(Hears::Ask(Box::new(Ask {
                 request,
                 answers,
                 wanted,
-            });
+            })));
         } else if answers.writes.is_empty() {
             self.reply(request, answers.slots);
         } else {

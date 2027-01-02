@@ -14,7 +14,9 @@
 //!   fader does not wait for it. What takes longer than [`PATIENCE`] is
 //!   answered as done; the window worker looks for the window after that.
 //! - **The mixer closes a window that nobody keeps** within 10 s, so the task
-//!   says [`KEEP`] by [`KEEP`] that it is still wanted.
+//!   says [`KEEP`] by [`KEEP`] that it is still wanted. One that opened when
+//!   whoever asked had given up is closed again, and so is the open one when
+//!   the connection to the mixer ends: nobody could close it then.
 
 use std::time::Duration;
 
@@ -24,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
-use tracing::warn;
+use tracing::{info, warn};
 use wstack_mixer::{Device, State};
 
 use super::{Answers, Written};
@@ -115,11 +117,25 @@ impl Wanted {
     }
 }
 
+/// What the task hears.
+pub(super) enum Hears {
+    Ask(Box<Ask>),
+    /// The mixer is not there any more, or not ready.
+    Away,
+}
+
 /// A request that wants one.
 pub(super) struct Ask {
     pub request: Request,
     pub answers: Answers,
     pub wanted: Wanted,
+}
+
+/// Why the mixer did not do what it was told.
+struct NotDone {
+    /// It has no such window open.
+    is_gone: bool,
+    why: String,
 }
 
 /// The mixer's windows, as its routes open, keep and close them.
@@ -143,44 +159,62 @@ impl Windows {
         }
     }
 
-    async fn say(&self, what: &str, which: &Which) -> Result<(), String> {
+    async fn say(&self, what: &str, which: &Which) -> Result<(), NotDone> {
         let url = format!("{}/api/window/{what}", self.address);
         let reply = self.http.post_json(&url, &json!(which)).await;
-        let reply = reply.map_err(|e| format!("{e:#}"))?;
+        let reply = reply.map_err(|e| NotDone {
+            is_gone: false,
+            why: format!("{e:#}"),
+        })?;
         (reply.status == 200).then_some(()).ok_or_else(|| {
             let said = reply.snippet();
-            format!("the mixer does not {what} the window: {said}")
+            NotDone {
+                is_gone: matches!(reply.status, 404 | 410),
+                why: format!("the mixer does not {what} the window: {said}"),
+            }
         })
     }
 
-    /// Says that the one that is open is still wanted. The mixer closes one
-    /// that it does not keep, so that is not said again.
+    /// Says that the one that is open is still wanted, until the mixer says
+    /// that it is not open.
     async fn keep(&mut self) {
         let Some(which) = &self.open else { return };
-        if let Err(why) = self.say("keep", which).await {
-            warn!(?which, %why, "a plug-in's window at the mixer is not kept any more");
-            self.open = None;
+        if let Err(NotDone { is_gone, why }) = self.say("keep", which).await {
+            warn!(?which, is_gone, %why, "a plug-in's window at the mixer is not kept");
+            if is_gone {
+                self.open = None;
+            }
         }
     }
 
+    /// Closes one that nobody can see. One that does not close is not kept,
+    /// and the mixer closes it by itself.
+    async fn shut(&self, which: &Which) {
+        let came = self.say("close", which).await;
+        let why = came.err().map(|not| not.why);
+        info!(
+            ?which,
+            ?why,
+            "a plug-in's window that nobody has is closed at the mixer"
+        );
+    }
+
     /// Opens or closes one: `soon` gets what came of it, or that it goes on
-    /// when it takes long.
+    /// when it takes long, and says whether anybody still waited for that.
     async fn ask(
         &mut self,
         Wanted { which, opens }: Wanted,
-        soon: impl FnOnce(Result<(), String>),
+        soon: impl FnOnce(Result<(), String>) -> bool,
     ) {
-        let came = {
-            let came = self.say(if opens { "open" } else { "close" }, &which);
+        let (came, waited) = {
+            let said = self.say(if opens { "open" } else { "close" }, &which);
+            let came = async { said.await.map_err(|not| not.why) };
             tokio::pin!(came);
             match tokio::time::timeout(self.times.0, &mut came).await {
-                Ok(came) => {
-                    soon(came.clone());
-                    came
-                }
+                Ok(came) => (came.clone(), soon(came)),
                 Err(_) => {
-                    soon(Ok(()));
-                    came.await
+                    let waited = soon(Ok(()));
+                    (came.await, waited)
                 }
             }
         };
@@ -188,7 +222,11 @@ impl Windows {
             warn!(?which, opens, %why, "a plug-in's window at the mixer");
         }
         if opens && came.is_ok() {
-            self.open = Some(which);
+            // The mixer has one window: the one before is closed.
+            self.open = waited.then(|| which.clone());
+            if !waited {
+                self.shut(&which).await;
+            }
         } else if !opens && self.open.as_ref() == Some(&which) {
             // Also one that did not close: the mixer does it when nobody
             // keeps it.
@@ -200,7 +238,7 @@ impl Windows {
     /// what is open. Ends with the hub's task of this mixer.
     pub(super) async fn attend(
         mut self,
-        mut asks: mpsc::UnboundedReceiver<Ask>,
+        mut asks: mpsc::UnboundedReceiver<Hears>,
         to: mpsc::UnboundedSender<Written>,
     ) {
         let mut every = tokio::time::interval(self.times.1);
@@ -213,25 +251,33 @@ impl Windows {
                     continue;
                 }
             };
-            let Some(Ask {
+            let Ask {
                 request,
                 answers,
                 wanted,
-            }) = ask
-            else {
-                return;
+            } = match ask {
+                Some(Hears::Ask(ask)) => *ask,
+                Some(Hears::Away) => {
+                    if let Some(which) = self.open.take() {
+                        self.shut(&which).await;
+                    }
+                    continue;
+                }
+                None => return,
             };
             // Whoever wanted one and does not wait any more sees none.
             if wanted.opens && request.given_up() {
                 continue;
             }
             let soon = |came: Result<(), String>| {
+                let waited = !request.given_up();
                 let came = came.map(|()| Vec::new());
                 let _ = to.send(Written {
                     request,
                     answers,
                     came,
                 });
+                waited
             };
             self.ask(wanted, soon).await;
         }

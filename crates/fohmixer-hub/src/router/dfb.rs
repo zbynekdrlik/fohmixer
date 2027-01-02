@@ -27,7 +27,8 @@
 //!   its mute, and [`AT_ONCE`] says nothing of the load there.
 //! - [`AT_ONCE`] modules may be on in one Live: a page's write that would
 //!   switch on one more is refused, and the pages are told which module that
-//!   is. What is switched on in Live itself stays on.
+//!   is. What is switched on in Live itself stays on. A write that Live has
+//!   not shown yet counts as well, for [`COMES_MS`].
 //! - Every switch and every change of what a module does (not of how much
 //!   it takes away) is one `dfb` record.
 
@@ -61,6 +62,9 @@ use owed::{Next, Owed};
 pub const DFB_CLIENT: ClientId = ClientId::MAX - 12;
 /// How often their files are read.
 pub const READ_MS: u64 = 1000;
+/// How long a write may take until Live says the new `Amount`: as long as a
+/// request has.
+const COMES_MS: f64 = 3000.0;
 /// How many reads in a row may say `off` of a module that is on: one just
 /// switched on is up to a second behind.
 const OFF_READS: u32 = 3;
@@ -154,6 +158,9 @@ struct Module {
     track: DfbTrack,
     /// Whether it is switched on; none until Live says.
     on: Option<bool>,
+    /// When a write that switches it on was taken; none once Live said
+    /// anything of it.
+    asked: Option<f64>,
     /// The track's mute, and the module's `Muted`.
     muted: Option<bool>,
     sleeps: Option<bool>,
@@ -170,6 +177,7 @@ impl Module {
     fn of(track: DfbTrack) -> Self {
         Self {
             on: None,
+            asked: None,
             muted: None,
             sleeps: None,
             number: track.number,
@@ -194,6 +202,7 @@ impl Module {
         match part {
             Part::Amount => {
                 let on = is_on(value.as_f64()?);
+                self.asked = None;
                 let before = self.on.replace(on)?;
                 (before != on && self.gates.want(!on)).then_some(Kind::Gates)
             }
@@ -233,6 +242,7 @@ impl Module {
         self.muted = None;
         self.sleeps = None;
         self.sleep.forget();
+        self.asked = None;
     }
 
     /// Its Live set went.
@@ -296,12 +306,22 @@ impl DfbIo {
         modules.filter(move |m| m.track.instance == instance)
     }
 
-    /// Whether `module` is off and has to stay so.
-    fn is_full(&self, module: &Module) -> bool {
-        let on = |m: &&Module| m.on == Some(true) && m.track.instance == module.track.instance;
+    /// Whether `module` is off and has to stay so, with those that are `on`.
+    fn is_full(&self, module: &Module, on: impl Fn(&Module) -> bool) -> bool {
+        let other = |m: &&Module| {
+            m.track.instance == module.track.instance && m.track != module.track && on(m)
+        };
         module.on != Some(true)
             && !is_strip_path(&module.track.target)
-            && self.modules.iter().filter(on).count() >= AT_ONCE
+            && self.modules.iter().filter(other).count() >= AT_ONCE
+    }
+
+    /// The module whose `Amount` is at `target`.
+    fn of_amount(&self, instance: &str, target: &str) -> Option<usize> {
+        let track = target.strip_suffix(&param_path(AMOUNT))?.trim_end();
+        let track = canonical_target(track);
+        let of = |m: &Module| m.track.instance == instance && m.track.target == track;
+        self.modules.iter().position(of)
     }
 
     fn items(&self) -> Vec<DfbItem> {
@@ -310,7 +330,7 @@ impl DfbIo {
                 instance: m.track.instance.clone(),
                 target: m.track.target.clone(),
                 does: m.does?,
-                full: self.is_full(m),
+                full: self.is_full(m, |m| m.on == Some(true)),
             })
         };
         self.modules.iter().filter_map(item).collect()
@@ -320,6 +340,11 @@ impl DfbIo {
 /// Whether the files are due at `now`.
 fn is_due(now: u64, last: Option<u64>) -> bool {
     last.is_none_or(|last| now.saturating_sub(last) >= READ_MS)
+}
+
+/// Whether what was `asked` may still come.
+fn is_coming(asked: Option<f64>, now: f64) -> bool {
+    asked.is_some_and(|asked| now - asked < COMES_MS)
 }
 
 /// Whether a module began to do something else than `told`: how much it
@@ -485,13 +510,21 @@ impl Router {
         target: &str,
         value: &Value,
     ) -> Option<String> {
-        let track = target.strip_suffix(&param_path(AMOUNT))?.trim_end();
         value.as_f64().filter(|amount| is_on(*amount))?;
-        let track = canonical_target(track);
-        let of = |m: &&Module| m.track.instance == instance && m.track.target == track;
-        let module = self.dfb.modules.iter().find(of)?;
+        let module = &self.dfb.modules[self.dfb.of_amount(instance, target)?];
+        let now = self.now_ms();
+        let on = |m: &Module| m.on == Some(true) || is_coming(m.asked, now);
         let why = || format!("{AT_ONCE} modules are on already: switch another one off first");
-        self.dfb.is_full(module).then(why)
+        self.dfb.is_full(module, on).then(why)
+    }
+
+    /// A write that goes to Live, whoever made it.
+    pub(super) fn dfb_asked(&mut self, instance: &str, target: &str, value: &Value) {
+        if let Some(at) = self.dfb.of_amount(instance, target) {
+            let now = self.now_ms();
+            let on = value.as_f64().is_some_and(is_on);
+            self.dfb.modules[at].asked = on.then_some(now);
+        }
     }
 
     fn dfb_later(&self, msg: DfbMsg) {

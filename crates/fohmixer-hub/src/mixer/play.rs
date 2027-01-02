@@ -10,6 +10,8 @@
 //!   hub that starts finds nothing left playing.
 //! - **One thing after the other**, so a stop never passes the start before
 //!   it. A start ends what played before.
+//! - **A mixer that is not online plays nothing**: its rule asks for nothing
+//!   then, and the sound has a connection of its own, which may live on.
 //! - **The mixer changes no rate**: its own may be twice that of the file
 //!   ([`Doubler`]).
 
@@ -22,9 +24,10 @@ use fohmixer_proto::listen::{CHANNELS, SAMPLE_RATE};
 use fohmixer_proto::review::hall::HallWhy;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::time::Instant;
 use tracing::{info, warn};
 use wstack_mixer::follow::{NotDone, Playhead, Playing, Surface};
-use wstack_mixer::{Play, PlayEnd};
+use wstack_mixer::{Play, PlayEnd, Reason};
 
 use super::{WHO, why_away};
 use crate::review::hall_file::Sound;
@@ -33,6 +36,9 @@ use crate::rules::hall::{Came, Found, Look};
 /// How long the mixer has to say that it is quiet; then its connection is
 /// closed, which makes it quiet too.
 const PATIENCE: Duration = Duration::from_secs(1);
+
+/// How often a strip is asked again whose last sound has not ended there yet.
+const AGAIN: Duration = Duration::from_millis(20);
 
 /// What comes of an act, later.
 pub type Coming<T> = Pin<Box<dyn Future<Output = Came<T>> + Send>>;
@@ -104,17 +110,20 @@ impl Plays {
             file: None,
             on: None,
         };
-        // Who asked may be gone: then nobody hears the answer.
-        while let Some(job) = self.jobs.recv().await {
-            match job {
-                Job::Sweep(tell) => drop(tell.send(player.sweep().await)),
-                Job::Load(path, tell) => drop(tell.send(player.load(path))),
-                Job::Fire(at_ms, tell) => drop(tell.send(player.fire(at_ms).await)),
-                Job::Pause(tell) => {
-                    player.stop().await;
-                    let _ = tell.send(Ok(()));
+        let mut seen = player.surface.seen();
+        loop {
+            tokio::select! {
+                job = self.jobs.recv() => match job {
+                    Some(job) => player.does(job).await,
+                    None => return,
+                },
+                // The player has a surface, so this has no end.
+                Ok(()) = seen.changed() => {
+                    let away = why_away(&seen.borrow_and_update()).is_some();
+                    if away {
+                        player.stop().await;
+                    }
                 }
-                Job::Look(tell) => drop(tell.send(Ok(player.look()))),
             }
         }
     }
@@ -142,7 +151,28 @@ fn no_file(why: &dyn std::fmt::Display) -> (HallWhy, String) {
     (HallWhy::File, format!("the hall's file: {why}"))
 }
 
+/// The file from `at_ms` on.
+async fn opened(path: PathBuf, at_ms: u64) -> Came<Sound> {
+    let sound = spawn_blocking(move || Sound::open(&path, at_ms)).await;
+    let sound = sound.map_err(|e| no_file(&e))?;
+    sound.map_err(|e| no_file(&e))
+}
+
 impl Player {
+    /// Who asked may be gone: then nobody hears the answer.
+    async fn does(&mut self, job: Job) {
+        match job {
+            Job::Sweep(tell) => drop(tell.send(self.sweep().await)),
+            Job::Load(path, tell) => drop(tell.send(self.load(path).await)),
+            Job::Fire(at_ms, tell) => drop(tell.send(self.fire(at_ms).await)),
+            Job::Pause(tell) => {
+                self.stop().await;
+                let _ = tell.send(Ok(()));
+            }
+            Job::Look(tell) => drop(tell.send(Ok(self.look()))),
+        }
+    }
+
     /// The word a play begins with, for the mixer as it is now.
     fn play(&self) -> Came<Play> {
         let seen = self.surface.seen();
@@ -184,9 +214,9 @@ impl Player {
         Ok((Found { clip, ran: false }, why))
     }
 
-    fn load(&mut self, path: PathBuf) -> Came<()> {
+    async fn load(&mut self, path: PathBuf) -> Came<()> {
         self.play()?;
-        Sound::open(&path, 0).map_err(|e| no_file(&e))?;
+        opened(path.clone(), 0).await?;
         self.file = Some(path);
         Ok(())
     }
@@ -195,10 +225,10 @@ impl Player {
         self.stop().await;
         let play = self.play()?;
         let path = self.file.as_ref().ok_or_else(|| no_file(&"none"))?;
-        let sound = Sound::open(path, at_ms).map_err(|e| no_file(&e))?;
+        let sound = opened(path.clone(), at_ms).await?;
         let a_ms = u64::from(play.rate) / 1000;
         let doubler = (play.rate == HIGH_RATE).then(Doubler::new);
-        let playing = self.surface.play(play, at_ms * a_ms).await;
+        let playing = self.begun(play, at_ms * a_ms).await;
         let playing = playing.map_err(|why| {
             let whose = match why {
                 NotDone::Refused(_) => HallWhy::Refused,
@@ -215,6 +245,23 @@ impl Player {
             task: tokio::spawn(run(playing, sound, doubler, quits)),
         });
         Ok(())
+    }
+
+    /// Begins `play`. What played before may not have ended at the mixer yet:
+    /// one that was stopped in its last half second ends with its connection,
+    /// which the mixer may see after this.
+    async fn begun(&self, play: Play, from: u64) -> Result<Playing, NotDone> {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            match self.surface.play(play.clone(), from).await {
+                Err(NotDone::Refused(why))
+                    if why.code == Reason::Busy && Instant::now() < until =>
+                {
+                    tokio::time::sleep(AGAIN).await;
+                }
+                came => return came,
+            }
+        }
     }
 
     /// Quiet now.
