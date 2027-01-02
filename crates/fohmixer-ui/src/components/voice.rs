@@ -104,8 +104,9 @@ fn Key() -> impl IntoView {
                 Ok(answer) => {
                     let at = dom::now();
                     let _ = now.try_set(at);
+                    // How it stands comes over the socket alone: this answer
+                    // may be older than what was told there meanwhile (#385).
                     let _ = said.try_set(answer.refused.map(|why| Said { why, at }));
-                    store.voice_told(answer.state);
                 }
                 Err(why) => {
                     dom::log(&format!("the voice's recording: {why}"));
