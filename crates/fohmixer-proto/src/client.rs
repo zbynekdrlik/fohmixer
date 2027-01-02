@@ -1842,10 +1842,6 @@ pub struct HubStatus {
     /// an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silent_start: Option<SilentStartStatus>,
-    /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
-    /// defaults in an older hub's answer.
-    #[serde(default)]
-    pub stream_proof: StreamProofStatus,
     /// Who can log in (#321); the defaults in an older hub's answer.
     #[serde(default)]
     pub login: LoginStatus,
@@ -1878,14 +1874,6 @@ pub struct LoginStatus {
     pub pins: Vec<String>,
     /// Why nobody can log in as the engineer, when nobody can.
     pub error: Option<String>,
-}
-
-/// `/api/status` `stream_proof` (#274): whether the automation token (#207)
-/// and the stream proof's read-only token are set, never a value.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StreamProofStatus {
-    pub automation: bool,
-    pub read_only: bool,
 }
 
 /// `/api/status` `link` (#184): the instance link a hub serves: where it

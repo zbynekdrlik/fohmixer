@@ -40,7 +40,6 @@ pub mod lufs;
 pub mod review;
 pub mod role;
 pub mod scene;
-pub mod stream_proof;
 pub mod trim;
 pub mod usage;
 pub mod voice;
@@ -400,7 +399,6 @@ pub fn api_routes(hub: Hub) -> Router<Hub> {
             // 1 KiB, a literal for cargo-mutants (a name is 64 characters).
             post(scene::post_scene).layer(DefaultBodyLimit::max(1_024)),
         )
-        .route(stream_proof::PATH, get(stream_proof::get_stream_proof))
         .route(happening::PATH, get(happening::get_happening))
         .route(
             lock::LOCK,

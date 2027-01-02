@@ -33,13 +33,12 @@ test-group = 'hub-ports'
 # the recording of the band's mix (#320): two SimLive hosts, one streaming, holes in real time;
 # claps (#220): SimLive hosts playing, the device a real UDP socket;
 # a stopping hub's late page (#246): host-free, a 3 s close window;
-# the MBC stream proof (#267): SimLive hosts;
 # what goes on in the hall (#334): a SimLive host, a second's wait;
 # a recording played in the hall (#344): two SimLive hosts, the hall quiet for 8 s;
 # the input trims (#319): a SimLive host opened twice;
 # another mixer in an instance's place (#314, #329): SimLive hosts, a time limit;
 # layout
-filter = 'binary_id(fohmixer-hub::it) & (test(/^live_client::/) | test(/^fanout::/) | test(/^stage_aut::/) | test(/^layout::/) | test(/^auth::/) | test(/^names::/) | test(/^ping::/) | test(/^setter::/) | test(/^companion_client::/) | test(/^deck::/) | test(/^unfold::/) | test(/^markers::/) | test(/^eq::/) | test(/^reverb::/) | test(/^rec::/) | test(/^fader_link::/) | test(/^autotune::/) | test(/^autotune_keys::/) | test(/^autotune_safe::/) | test(/^autotune_switch::/) | test(/^songmap::/) | test(/^lufs::/) | test(/^lufs_listener::/) | test(/^lufs_ports::/) | test(/^sectors::/) | test(/^colors::/) | test(/^mute_alarms::/) | test(/^mute_guards::/) | test(/^roles::/) | test(/^instance_link::/) | test(/^scenes::/) | test(/^listen::/) | test(/^listen_wire::/) | test(/^claps::/) | test(/^takes::/) | test(/^review::/) | test(/^trim::a_mic/) | test(/^stopping::/) | test(/^stream_proof::/) | test(/^happening::/) | test(/^hall::/) | test(/^smixer::/) | test(/^places::/))'
+filter = 'binary_id(fohmixer-hub::it) & (test(/^live_client::/) | test(/^fanout::/) | test(/^stage_aut::/) | test(/^layout::/) | test(/^auth::/) | test(/^names::/) | test(/^ping::/) | test(/^setter::/) | test(/^companion_client::/) | test(/^deck::/) | test(/^unfold::/) | test(/^markers::/) | test(/^eq::/) | test(/^reverb::/) | test(/^rec::/) | test(/^fader_link::/) | test(/^autotune::/) | test(/^autotune_keys::/) | test(/^autotune_safe::/) | test(/^autotune_switch::/) | test(/^songmap::/) | test(/^lufs::/) | test(/^lufs_listener::/) | test(/^lufs_ports::/) | test(/^sectors::/) | test(/^colors::/) | test(/^mute_alarms::/) | test(/^mute_guards::/) | test(/^roles::/) | test(/^instance_link::/) | test(/^scenes::/) | test(/^listen::/) | test(/^listen_wire::/) | test(/^claps::/) | test(/^takes::/) | test(/^review::/) | test(/^trim::a_mic/) | test(/^stopping::/) | test(/^happening::/) | test(/^hall::/) | test(/^smixer::/) | test(/^places::/))'
 test-group = 'hub-hosts'
 
 [profile.mutants]

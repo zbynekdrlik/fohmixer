@@ -1181,10 +1181,6 @@ fn api_bodies_round_trip() {
             }],
             spare: Vec::new(),
         }),
-        stream_proof: StreamProofStatus {
-            automation: false,
-            read_only: true,
-        },
         login: LoginStatus {
             pins: vec!["mbc".into()],
             error: Some("no engineer PIN".into()),
@@ -1196,19 +1192,6 @@ fn api_bodies_round_trip() {
     assert_eq!(
         json["follow"],
         json!({"url": "https://desk.example.org/last", "scene": "stream mix smixer", "error": null})
-    );
-    // #274: which tokens the stream proof takes, the defaults for an older hub.
-    assert_eq!(
-        json["stream_proof"],
-        json!({"automation": false, "read_only": true})
-    );
-    let mut no_tokens = json.clone();
-    no_tokens.as_object_mut().unwrap().remove("stream_proof");
-    assert_eq!(
-        serde_json::from_value::<HubStatus>(no_tokens)
-            .unwrap()
-            .stream_proof,
-        StreamProofStatus::default()
     );
     // #321: who can log in, the defaults for an older hub.
     assert_eq!(
@@ -2425,7 +2408,6 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         lock: None,
         follow: None,
         silent_start: None,
-        stream_proof: StreamProofStatus::default(),
         login: LoginStatus::default(),
     };
     let mut json = serde_json::to_value(&status).unwrap();

@@ -1,7 +1,6 @@
-//! The gate of the automation routes (#207 `POST /api/scene`, #267 `GET
-//! /api/mbc/stream-proof`, #334 `GET /api/happening`): one order of checks
-//! for every caller that shows a token of `crate::automation` instead of a
-//! login.
+//! The gate of the automation routes (#207 `POST /api/scene`, #334 `GET
+//! /api/happening`): one order of checks for every caller that shows a
+//! token of `crate::automation` instead of a login.
 //!
 //! [`gate`] (pure): an internet request is 403 (`LAN_ONLY`) before anything
 //! else; a hub without a token 503 (`NO_AUTOMATION`, naming the command

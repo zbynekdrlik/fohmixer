@@ -404,14 +404,6 @@ fn stores_its_token_apart(command: &[&str], kind: &fohmixer_hub::automation::Kin
 }
 
 #[test]
-fn stream_proof_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
-    stores_its_token_apart(
-        &["stream-proof", "set-token"],
-        &fohmixer_hub::automation::STREAM_PROOF,
-    );
-}
-
-#[test]
 fn happening_set_token_exits_2_on_a_bad_token_and_stores_a_good_one_sealed_apart() {
     stores_its_token_apart(
         &["happening", "set-token"],

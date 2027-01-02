@@ -106,7 +106,6 @@ pub mod sectors;
 pub mod setter;
 pub mod sites;
 pub mod smixer;
-pub mod stream_proof;
 #[cfg(test)]
 pub(crate) mod test_certs;
 #[cfg(test)]
@@ -254,10 +253,6 @@ pub struct HubInner {
     /// The automation token of `POST /api/scene` (#207); none: the hub
     /// takes no scene.
     pub automation: Option<automation::AutomationToken>,
-    /// The stream proof's read-only token (#274): it opens `GET
-    /// /api/mbc/stream-proof` only; none: that route takes the automation
-    /// token alone.
-    pub stream_proof_token: Option<automation::AutomationToken>,
     /// The token of `GET /api/happening` (#334), which opens that route
     /// only; none: nobody reads what goes on.
     pub happening_token: Option<automation::AutomationToken>,
@@ -272,9 +267,6 @@ pub struct HubInner {
     pub happening_refusals: Mutex<ration::Ration>,
     /// The ration of the scene requests' refusal lines and records.
     pub scene_refusals: Mutex<ration::Ration>,
-    /// The MBC stream proofs (#267, `GET /api/mbc/stream-proof`): the last
-    /// answer and the route's refusal ration.
-    pub stream_proofs: stream_proof::StreamProofs,
     /// Its window worker, awaited after the stop so its windows are handed
     /// back and its contact ended before the process ends.
     plugwin: Option<plugwin::Plugwin>,
@@ -585,10 +577,6 @@ impl HubInner {
                 happening.token = self.happening_token.is_some();
                 happening
             }),
-            stream_proof: fohmixer_proto::client::StreamProofStatus {
-                automation: self.automation.is_some(),
-                read_only: self.stream_proof_token.is_some(),
-            },
             login: self.login.status(),
         }
     }
@@ -789,20 +777,16 @@ impl Hub {
             policy = %revision,
             "hub started"
         );
-        // The automation token (#207) and the read-only tokens of the stream
-        // proof (#274) and of what goes on (#334): read at the start; a
-        // token that cannot be read never stops the hub, it runs without it.
+        // The automation token (#207) and the read-only token of what goes
+        // on (#334): read at the start; a token that cannot be read never
+        // stops the hub, it runs without it.
         let automation = read_token(&automation::AUTOMATION);
-        let read_only = |kind: &automation::Kind| {
-            let (token, same) =
-                automation::read_only_apart(kind, automation.as_ref(), read_token(kind));
-            if let Some(same) = same {
-                tracing::warn!("{same}");
-            }
-            token
-        };
-        let stream_proof_token = read_only(&automation::STREAM_PROOF);
-        let happening_token = read_only(&automation::HAPPENING);
+        let read_only = read_token(&automation::HAPPENING);
+        let (happening_token, same) =
+            automation::read_only_apart(&automation::HAPPENING, automation.as_ref(), read_only);
+        if let Some(same) = same {
+            tracing::warn!("{same}");
+        }
         let mut router = router::Router::new(
             live.clone(),
             hub_state,
@@ -1065,14 +1049,12 @@ impl Hub {
             live,
             router: router_tx,
             automation,
-            stream_proof_token,
             happening_token,
             happening,
             lock,
             voice,
             happening_refusals: Mutex::new(ration::Ration::default()),
             scene_refusals: Mutex::new(ration::Ration::default()),
-            stream_proofs: stream_proof::StreamProofs::default(),
             next_client: AtomicU64::new(1),
             tasks: Mutex::new(tasks),
         })))

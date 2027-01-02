@@ -9,9 +9,8 @@
 //!   fohmixer-hub link set-secret        read the instance link's secret (32 bytes in base64)
 //!   fohmixer-hub automation set-token   read the automation token of POST /api/scene (#207)
 //!                                       from stdin, store it sealed (#184): exit 0, 2 for a bad one
-//!   fohmixer-hub stream-proof set-token the same for the read-only token of GET
-//!                                       /api/mbc/stream-proof only (#274), a file of its own
-//!   fohmixer-hub happening set-token    the same for GET /api/happening only (#334)
+//!   fohmixer-hub happening set-token    the same for the read-only token of GET
+//!                                       /api/happening only (#334), a file of its own
 //!   fohmixer-hub mixer set-key <instance>
 //!                                       the same for the key that the mixer in this instance's
 //!                                       place takes (#379)
@@ -61,7 +60,7 @@ use fohmixer_hub::provision::{self, ProvisionError};
 use fohmixer_proto::roles::Role;
 use tokio::sync::oneshot;
 
-const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | stream-proof set-token | happening set-token | mixer set-key <instance> | smixer [on [port] | off | follow <url> | follow off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
+const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | pin set-mbc | cloudflare set-token | link set-secret | automation set-token | happening set-token | mixer set-key <instance> | smixer [on [port] | off | follow <url> | follow off] | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
 
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("FOHMIXER_DATA").unwrap_or_else(|_| ".".to_string()))
@@ -87,9 +86,6 @@ fn main() -> ExitCode {
         ["cloudflare", "set-token"] => token_command(),
         ["link", "set-secret"] => link_secret_command(),
         ["automation", "set-token"] => automation_command(&fohmixer_hub::automation::AUTOMATION),
-        ["stream-proof", "set-token"] => {
-            automation_command(&fohmixer_hub::automation::STREAM_PROOF)
-        }
         ["happening", "set-token"] => automation_command(&fohmixer_hub::automation::HAPPENING),
         ["mixer", "set-key", instance] if names_a_key(instance) => {
             automation_command(&mixer_key(instance))
@@ -220,10 +216,9 @@ fn trim_day_command(words: &[&str]) -> ExitCode {
     }
 }
 
-/// `automation set-token` (#207), `stream-proof set-token` (#274),
-/// `happening set-token` (#334) and `mixer set-key` (#379): exit
-/// 0 when stored, 2 for a bad token, 1 on an error. The token is never
-/// printed; the hub reads it at its start.
+/// `automation set-token` (#207), `happening set-token` (#334) and
+/// `mixer set-key` (#379): exit 0 when stored, 2 for a bad token, 1 on an
+/// error. The token is never printed; the hub reads it at its start.
 fn automation_command(kind: &fohmixer_hub::automation::Kind) -> ExitCode {
     let stdin = std::io::stdin();
     match fohmixer_hub::automation::run(kind, &data_dir(), stdin.lock()) {

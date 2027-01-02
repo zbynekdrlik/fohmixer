@@ -2,12 +2,10 @@
 //! LAN shows instead of a login.
 //!
 //! - [`AUTOMATION`] (#207): Companion's scene buttons' token for `POST
-//!   /api/scene`; it also reads `GET /api/mbc/stream-proof` (#267).
-//! - [`STREAM_PROOF`] (#274): a read-only token for `GET
-//!   /api/mbc/stream-proof` only (camera-box's stream-test guard), so a
-//!   reader of the proof never gets the scenes' writes.
+//!   /api/scene`.
 //! - [`HAPPENING`] (#334): a read-only token for `GET /api/happening` only
-//!   (the program that mixes the stream).
+//!   (the program that mixes the stream), so a reader never gets the scenes'
+//!   writes.
 //! - [`mixer_key`] (#379) goes the other way: the key this hub shows a mixer
 //!   that is no Live, one for each of them, and shows nobody else.
 //!
@@ -46,14 +44,6 @@ pub const AUTOMATION: Kind = Kind {
     what: Cow::Borrowed("the automation token"),
     command: Cow::Borrowed("automation set-token"),
     without: "the hub takes no scene",
-};
-
-/// The stream proof's read-only token (#274).
-pub const STREAM_PROOF: Kind = Kind {
-    stem: Cow::Borrowed("stream_proof_token"),
-    what: Cow::Borrowed("the stream proof token"),
-    command: Cow::Borrowed("stream-proof set-token"),
-    without: "the stream proof takes the automation token only",
 };
 
 /// The read-only token of what goes on in the hall (#334).
@@ -207,7 +197,7 @@ pub fn usable(
 
 /// The tokens that others show this hub, so a new one is checked against
 /// them.
-pub const KINDS: [Kind; 3] = [AUTOMATION, STREAM_PROOF, HAPPENING];
+pub const KINDS: [Kind; 2] = [AUTOMATION, HAPPENING];
 
 /// Why `token`, about to be stored as `kind`, is refused: it equals the
 /// token stored as `other` (a read-only token would then write scenes).
@@ -304,7 +294,6 @@ mod tests {
     #[test]
     fn the_numbers_are_its_bounds() {
         assert_eq!(AUTOMATION.stem, "automation_token");
-        assert_eq!(STREAM_PROOF.stem, "stream_proof_token");
         assert_eq!(HAPPENING.stem, "happening_token");
         assert_eq!(HAPPENING.command, "happening set-token");
         let mixer = mixer_key("mbc");
@@ -494,7 +483,7 @@ mod tests {
             same_as_other(&AUTOMATION, &HAPPENING, Some(&a), &a).as_deref(),
             Some("the automation token equals the token of what goes on: set another")
         );
-        assert_eq!(KINDS, [AUTOMATION, STREAM_PROOF, HAPPENING]);
+        assert_eq!(KINDS, [AUTOMATION, HAPPENING]);
     }
 
     #[test]

@@ -59,7 +59,6 @@ mod smixer;
 mod songmap;
 mod stage_aut;
 mod stopping;
-mod stream_proof;
 mod takes;
 mod token_cli;
 mod trim;

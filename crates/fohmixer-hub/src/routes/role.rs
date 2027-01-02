@@ -31,8 +31,7 @@ pub enum RouteAccess {
     /// The engineer's login only: an MBC login gets 403 `ROLE`.
     EngineerOnly,
     /// No login: the handler checks the automation token itself (#207,
-    /// `POST /api/scene`; #267, `GET /api/mbc/stream-proof`; #334, `GET
-    /// /api/happening`).
+    /// `POST /api/scene`; #334, `GET /api/happening`).
     Automation,
 }
 
@@ -54,7 +53,6 @@ pub const API_PATHS: &[&str] = &[
     "/api/lufs/days",
     "/api/trim/days",
     "/api/scene",
-    "/api/mbc/stream-proof",
     happening::PATH,
     "/api/ui-usage",
     "/api/ui-usage/summary",
@@ -99,7 +97,7 @@ pub fn route_role(path: &str) -> Option<RouteAccess> {
         lock::LOCK => Some(RouteAccess::EngineerOnly),
         // The recording of the voices (#360).
         voice::VOICE => Some(RouteAccess::EngineerOnly),
-        "/api/scene" | "/api/mbc/stream-proof" | happening::PATH => Some(RouteAccess::Automation),
+        "/api/scene" | happening::PATH => Some(RouteAccess::Automation),
         _ => None,
     }
 }
@@ -223,8 +221,6 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
             voice: None,
             follow: None,
             silent_start: None,
-            // Whether a token is set, never a value: the MBC sees it too.
-            stream_proof: status.stream_proof,
             login: Default::default(),
         },
     }

@@ -435,11 +435,6 @@ pub(crate) fn scripted(name: &str) -> (LiveHandle, Script) {
 
 #[cfg(test)]
 impl LiveHandle {
-    /// Sets a [`scripted`] handle's state online or offline.
-    pub(crate) fn set_online(&self, online: bool) {
-        lock(&self.snapshot).online = online;
-    }
-
     /// Says its mixer is smixer (#314), or Live.
     pub(crate) fn set_smixer(&self, on: bool) {
         self.smixer.store(on, Ordering::SeqCst);

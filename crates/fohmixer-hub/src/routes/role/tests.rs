@@ -46,11 +46,6 @@ fn every_api_route_has_a_role_decision() {
     }
     // #207: the automation token, checked by the handler.
     assert_eq!(route_role("/api/scene"), Some(RouteAccess::Automation));
-    // #267: the stream proof, the same token.
-    assert_eq!(
-        route_role("/api/mbc/stream-proof"),
-        Some(RouteAccess::Automation)
-    );
     // #264: the Listen devices' select route is gone (the hub pushes the
     // select in its poll): a request there is refused, no decision.
     assert_eq!(route_role("/api/listen/select"), None);
@@ -89,7 +84,6 @@ fn the_mbc_status_holds_its_live_set_only() {
         "stage_aut": {"on": true, "writes": 3}, "clients": 4,
         "scenes": {"on": true, "strips": 3, "unknown": 1, "known": 4, "last": "intro",
                    "glides": 2, "writes": 9},
-        "stream_proof": {"automation": true, "read_only": true},
         "login": {"pins": ["engineer"], "error": "why"},
     }))
     .unwrap();
@@ -130,12 +124,4 @@ fn the_mbc_status_holds_its_live_set_only() {
     );
     // #321: whose PINs are set is the engineer's to see.
     assert_eq!(mbc.login, Default::default());
-    // #274: which tokens the stream proof takes are set, never a value.
-    assert_eq!(
-        mbc.stream_proof,
-        fohmixer_proto::client::StreamProofStatus {
-            automation: true,
-            read_only: true,
-        }
-    );
 }
