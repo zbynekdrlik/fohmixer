@@ -213,9 +213,16 @@ impl Mixer {
         lock(&self.played).clone()
     }
 
-    /// Ends it, and with it every connection.
+    /// Ends it, and with it every connection. Its port is free then: a mixer
+    /// that comes back is started there at once.
+    ///
+    /// # Panics
+    ///
+    /// Where a task of it did.
     pub fn stop(self) {
-        self.runs.shutdown_background();
+        // Of a thread of its own: a test that waits here is a task itself.
+        let ends = move || self.runs.shutdown_timeout(Duration::from_secs(5));
+        std::thread::spawn(ends).join().expect("its end");
     }
 
     /// Gives a tone at each strip that [`sings`], from now on, to whoever asks.
