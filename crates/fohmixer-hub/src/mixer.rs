@@ -21,8 +21,11 @@
 //!   writes ([`window`]).
 //! - **The sound of a strip** (#385) is asked for as long as somebody listens
 //!   to it ([`sound`]).
+//! - **A recording is played in the hall** (#385) by a strip of its own
+//!   ([`play`]).
 
 pub mod book;
+pub mod play;
 pub mod sound;
 pub mod table;
 pub mod window;
@@ -46,6 +49,7 @@ use crate::live::ConnectInfo;
 use crate::live::client::{Events, LiveEvent, LiveHandle, Request, Shared};
 use crate::rules::lufs::post_fader;
 use book::Book;
+use play::Plays;
 use sound::Sounds;
 use table::Table;
 use window::{Ask, Wanted, Windows};
@@ -287,12 +291,13 @@ struct Written {
 }
 
 /// What a mixer's task has of the hub: where its strips stand, who listens
-/// to them, and the way to its plug-ins' windows (none: it is on another
-/// computer).
+/// to them, the way to its plug-ins' windows (none: it is on another
+/// computer), and what plays in the hall (none: no strip of it does).
 pub struct Has {
     pub book: Arc<Book>,
     pub taps: Arc<Taps>,
     pub windows: Option<Windows>,
+    pub plays: Option<Plays>,
 }
 
 /// Starts to follow the mixer at `address`, as the instance `name`. The task
@@ -317,7 +322,11 @@ pub fn spawn(
         book,
         taps,
         windows,
+        plays,
     } = has;
+    if let Some(plays) = plays {
+        tokio::spawn(plays.attend(surface.clone()));
+    }
     let table = Table::with_windows(windows.is_some());
     let windows = windows.map(|windows| {
         let (asks, asked) = mpsc::unbounded_channel();

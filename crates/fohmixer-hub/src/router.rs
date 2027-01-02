@@ -1684,8 +1684,10 @@ impl Router {
                     };
                 }
                 self.subs.connected(instance);
-                // A mixer that is no Live has only its strips (#379).
+                // A mixer that is no Live has only its strips (#379), one of
+                // them may play in the hall (#385).
                 if self.live.get(instance).is_some_and(LiveHandle::is_mixer) {
+                    self.hall_connected(instance);
                     self.places_connected(instance);
                     self.broadcast_instance(instance);
                     return;

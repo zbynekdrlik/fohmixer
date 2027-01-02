@@ -245,6 +245,7 @@ async fn hub() -> Hub {
         book: Arc::default(),
         taps: Taps::none(),
         windows: Some(windows),
+        plays: None,
     };
     let (live, _) = spawn("mbc", address.trim_end_matches('/'), KEY, has, events).unwrap();
     while !matches!(tells.recv().await, Some(LiveEvent::Strips(_))) {}

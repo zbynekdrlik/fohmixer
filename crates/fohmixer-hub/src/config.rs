@@ -112,6 +112,9 @@
 //!                        # band comes in, and only the hub uses its first
 //!                        # slot; without it the review has no PA key; needs
 //!                        # [happening]
+//! hall_strip = "strip:review"  # the same while a mixer that is no Live
+//!                        # stands in the place of `instance` (#385): the id
+//!                        # of its strip that a surface plays into
 //!
 //! # dfb's modules on the microphones (#364), optional: where they write what
 //! # they do; without the table the folder their installer gives them
@@ -648,6 +651,10 @@ pub struct ReviewCfg {
     /// first slot the hub's own. None: the review's page has no PA key.
     #[serde(default)]
     pub hall: Option<String>,
+    /// The same at a mixer that stands in the place of `instance` (#385):
+    /// the id of its strip that a surface plays into.
+    #[serde(default)]
+    pub hall_strip: Option<String>,
     /// The strips of the songs' Live set that never reach the hall (the
     /// stream's own reverb), by their labels: the review's page has none of
     /// them, for nobody hears them on a recording (#344).
@@ -943,9 +950,11 @@ impl ReviewCfg {
         };
         let path: Vec<_> = self.path.iter().map(way).collect::<anyhow::Result<_>>()?;
         let mixer = |i: &InstanceCfg| i.name == self.instance && i.mixer.is_some();
+        let mixer = instances.iter().any(mixer);
         Ok(Self {
             path,
-            hall: (self.hall.clone()).filter(|_| !instances.iter().any(mixer)),
+            hall: self.hall.clone().filter(|_| !mixer),
+            hall_strip: self.hall_strip.clone().filter(|_| mixer),
             ..self.clone()
         })
     }
@@ -973,26 +982,34 @@ impl ReviewCfg {
         }
     }
 
-    /// The hall's track; `happening`: the hub knows whether the hall is
-    /// quiet.
+    /// The hall's track, and the strip of a mixer in its place; `happening`:
+    /// the hub knows whether the hall is quiet.
     fn validate_hall(&self, happening: bool) -> anyhow::Result<()> {
-        let Some(hall) = &self.hall else {
-            return Ok(());
-        };
-        if hall.trim().is_empty() {
-            bail!("[review] hall: a track's name is needed");
-        }
-        // Its clips are stopped and deleted.
-        let in_way = |way: &ReviewWayCfg| way.instance == self.instance && way.track == *hall;
-        if self.path.iter().any(in_way) {
-            bail!("[review] hall: {hall:?} is on the mix's own way, it needs a track of its own");
-        }
-        // Playing it starts its set's transport, and the band's ends it.
-        if self.instance == self.songs {
-            bail!("[review] hall: the songs' Live set cannot play it");
-        }
-        if !happening {
-            bail!("[review] hall needs [happening], which tells whether the hall is quiet");
+        type Named = fn(&ReviewWayCfg) -> Option<&String>;
+        let track: Named = |way| Some(&way.track);
+        let strip: Named = |way| way.strip.as_ref();
+        for (key, hall, what, named) in [
+            ("hall", &self.hall, "a track's name", track),
+            ("hall_strip", &self.hall_strip, "a strip's id", strip),
+        ] {
+            let Some(hall) = hall else { continue };
+            if hall.trim().is_empty() {
+                bail!("[review] {key}: {what} is needed");
+            }
+            // The track's clips are stopped and deleted; the mix's own strip
+            // is none to play into.
+            let in_way =
+                |way: &ReviewWayCfg| way.instance == self.instance && named(way) == Some(hall);
+            if self.path.iter().any(in_way) {
+                bail!("[review] {key}: {hall:?} is on the mix's own way, it needs one of its own");
+            }
+            // Playing it starts its set's transport, and the band's ends it.
+            if self.instance == self.songs {
+                bail!("[review] {key}: the songs' Live set cannot play it");
+            }
+            if !happening {
+                bail!("[review] {key} needs [happening], which tells whether the hall is quiet");
+            }
         }
         Ok(())
     }
@@ -1552,7 +1569,8 @@ impl Config {
 
     /// Whether a recording can be played in the hall (#344).
     pub fn hall(&self) -> bool {
-        self.review.as_ref().is_some_and(|r| r.hall.is_some())
+        let review = self.review.as_ref();
+        review.is_some_and(|r| r.hall.is_some() || r.hall_strip.is_some())
     }
 
     /// The Pro-Q 4 screen's backend (#71 PR E): `[eq]`'s, else the
@@ -2864,6 +2882,7 @@ folder = '{}'
             ],
             backing: None,
             hall: None,
+            hall_strip: None,
             unheard: Vec::new(),
         };
         assert_eq!(review(""), Some(plain.clone()));
@@ -3164,10 +3183,36 @@ silence = [
         assert_eq!(on.path[1].strip.as_deref(), Some("strip:band"));
         assert_eq!(on.path[1].track, "Band In", "the files keep its name");
         assert_eq!(on.hall, None, "no track of a Live plays there");
+        assert_eq!(on.hall_strip, None, "and it has no strip that does");
         assert_eq!(off.heard(), "Band In");
         assert_eq!(off.path[1].strip, None);
         assert_eq!(off.hall.as_deref(), Some("Hall Play"));
         assert_eq!(off, at(&format!("{live}{review}")));
+
+        // The strip that plays a recording in the hall.
+        let plays = |id: &str| {
+            let hall = format!("hall = \"Hall Play\"\nhall_strip = {id:?}");
+            let text = format!("{}{HAPPENING}", review_text(&hall));
+            strip(&text, "Band In", "strip:band")
+        };
+        let on = parse(format!("{mixer}{}", plays("strip:review"))).unwrap();
+        assert!(on.hall());
+        let on = on.review.unwrap();
+        assert_eq!(on.hall_strip.as_deref(), Some("strip:review"));
+        assert_eq!(on.hall, None);
+        assert_eq!(off, at(&format!("{live}{}", plays("strip:review"))));
+        let strip_alone = plays("strip:review").replace("hall = \"Hall Play\"\n", "");
+        assert!(parse(format!("{mixer}{strip_alone}")).unwrap().hall());
+        assert!(!parse(format!("{live}{strip_alone}")).unwrap().hall());
+        let quiet = strip_alone.replace(HAPPENING, "");
+        for (text, says) in [
+            (plays(" "), "[review] hall_strip: a strip's id is needed"),
+            (plays("strip:band"), "is on the mix's own way"),
+            (quiet, "[review] hall_strip needs [happening]"),
+        ] {
+            let error = format!("{:#}", parse(format!("{mixer}{text}")).unwrap_err());
+            assert!(error.contains(says), "{error}");
+        }
 
         let mute = "{ anchor = { kind = \"strip\", id = \"strip:pa\" } },\n";
         let mutes = format!("{mute}{mute}]");

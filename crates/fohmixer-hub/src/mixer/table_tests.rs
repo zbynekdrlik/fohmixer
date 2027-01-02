@@ -12,6 +12,7 @@ fn strips() -> Vec<Strip> {
         mute: Some(Muting {}),
         trim: None,
         pan: Some(Range::new(-1.0, 1.0)),
+        play: None,
     };
     let strip = |id: &str, channels, can: &Can| Strip {
         id: id.into(),

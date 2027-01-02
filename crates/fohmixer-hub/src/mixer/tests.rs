@@ -83,6 +83,7 @@ fn hub(address: SocketAddr) -> Hub {
         book: Arc::default(),
         taps,
         windows: None,
+        plays: None,
     };
     let (live, task) = spawn("mbc", &address, KEY, has, events).unwrap();
     Hub { live, told, task }
@@ -630,6 +631,7 @@ async fn an_address_that_is_none_is_refused() {
         book: Arc::default(),
         taps: Taps::none(),
         windows: None,
+        plays: None,
     };
     assert!(spawn("mbc", "nowhere", KEY, has, events).is_err());
 }

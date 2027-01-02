@@ -102,6 +102,7 @@ async fn hub(dir: &Path, review: bool) -> TestHub {
         services: vec![ServiceTime::try_from(format!("{day} 00:00")).unwrap()],
         backing: Some("BACKING".into()),
         hall: None,
+        hall_strip: None,
         unheard: vec!["AIR".into()],
     });
     let hub = TestHub::start_config(config).await;
