@@ -90,8 +90,9 @@ fohmixer-hub mixer set-key mbc, as the band user. A run without -MbcMixer
 keeps what is installed.
 A mixer that is no Live in the master Live's place (#385), only with
 -MasterMixer http://<address>:<port>; its key: fohmixer-hub mixer set-key
-master. -MasterMixer live puts the Live back; a run without it keeps what
-is installed.
+master. The Live stays set up beside it, and the hub goes to the one that
+the mixer says by itself (#390). -MasterMixer live leaves the Live alone
+there; a run without it keeps what is installed.
 The data folder gets a protected DACL: SYSTEM, Administrators and the band user.
 When a step after the stop fails, the hub and tray tasks that ran are started again.
 -NoTask (the self-test) leaves out steps 1, 6, 7 and the DACL.
@@ -116,8 +117,8 @@ param(
     # The instance mbc (#379): a mixer that is no Live, http://<address>:<port>;
     # without it what is installed is kept.
     [string]$MbcMixer = '',
-    # A mixer that is no Live in the master Live's place (#385),
-    # http://<address>:<port>; live: the Live again; without it what is
+    # A mixer that is no Live in turn with the master Live (#385, #390),
+    # http://<address>:<port>; live: the Live alone; without it what is
     # installed is kept.
     [string]$MasterMixer = '',
     [string]$DataDir = (Join-Path $env:ProgramData 'fohmixer'),
@@ -201,7 +202,7 @@ try {
     $voice = Resolve-FohVoice -DataDir $DataDir
     # The instance mbc, a mixer that is no Live (#379): checked before any change, kept when not given.
     $mbcTable = Resolve-FohMbcMixer -DataDir $DataDir -MbcMixer $MbcMixer
-    # A mixer in the master Live's place (#385): the same.
+    # A mixer in turn with the master Live (#385, #390): the same.
     $masterMixer = Resolve-FohMasterMixer -DataDir $DataDir -MasterMixer $MasterMixer
     $result = Invoke-FohInstall -BundleZip $BundleZip -BandUser $BandUser -MasterUser $MasterUser -DataDir $DataDir `
         -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Layout $Layout `

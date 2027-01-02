@@ -4,8 +4,8 @@
 # 5.1, ASCII only.
 # - The instance mbc, smixer on the mixing computer (Get-FohMbcMixerToml,
 #   Resolve-FohMbcMixer): written with -MbcMixer, kept by an update without it.
-# - A mixer in the master Live's place (Resolve-FohMasterMixer): the same way
-#   with -MasterMixer.
+# - A mixer in turn with the master Live (Resolve-FohMasterMixer): the same way
+#   with -MasterMixer, beside the Live's port (#390).
 # The hub checks an address (config check: config::is_mixer_url); here only
 # what could break the TOML line is refused. No site value lives here: the
 # addresses come as parameters.
@@ -55,18 +55,18 @@ function Resolve-FohMbcMixer {
 }
 
 function Get-FohInstalledMasterMixer {
-    # The address of the mixer in the master Live's place (#385) in an
-    # installed fohmixer-hub.toml's text, as New-FohHubToml wrote it; ''
-    # when the master is a Live.
+    # The address of the mixer in turn with the master Live (#385) in an
+    # installed fohmixer-hub.toml's text, as New-FohHubToml wrote it (up to
+    # 2.22 without the Live's port, #390); '' when the master is a Live alone.
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
-    $m = [regex]::Match($Text, '(?m)^name = "master"\r?\nmixer = "([^"\r\n]+)"')
+    $m = [regex]::Match($Text, '(?m)^name = "master"\r?\n(?:port = \d+\r?\n)?mixer = "([^"\r\n]+)"')
     if ($m.Success) { return $m.Groups[1].Value }
     return ''
 }
 
 function Resolve-FohMasterMixer {
-    # The mixer in the master Live's place (#385), checked before any change:
-    # -MasterMixer's address, '' for its word live (the Live again), else what
+    # The mixer in turn with the master Live (#385), checked before any change:
+    # -MasterMixer's address, '' for its word live (the Live alone), else what
     # the installed toml has (a routine update keeps it).
     param([Parameter(Mandatory)][string]$DataDir, [AllowEmptyString()][string]$MasterMixer = '')
     if ($MasterMixer -ceq 'live') { return '' }
