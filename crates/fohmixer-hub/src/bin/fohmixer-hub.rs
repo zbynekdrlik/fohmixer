@@ -57,7 +57,7 @@ use std::time::Duration;
 use anyhow::Context as _;
 use fohmixer_hub::automation::{mixer_key, names_a_key};
 use fohmixer_hub::config::Config;
-use fohmixer_hub::config::standing::{Settings, Standing};
+use fohmixer_hub::config::standing::{Settings, Standing, Stands};
 use fohmixer_hub::http_client::HttpClient;
 use fohmixer_hub::mixer::follow;
 use fohmixer_hub::provision::{self, ProvisionError};
@@ -355,7 +355,7 @@ fn serve(data: &Path) -> anyhow::Result<()> {
     while let Some(next) = round(data, &settings, standing, addr, within, stop.clone())? {
         (addr, standing) = next;
         within = BIND_WITHIN;
-        // Nor does a file that somebody is writing in just now end it.
+        // A file that somebody is writing in just now does not end the program.
         match Settings::load(data) {
             Ok(read) => settings = read,
             Err(why) => tracing::error!("the settings stay as they were: {why:#}"),
@@ -386,7 +386,9 @@ fn round(
     for of in &followed {
         tracing::info!(instance = %of.instance, stands = ?of.stands, mixer = %of.mixer,
             "a Live and a mixer stand there in turn");
-        if let Some(why) = follow::missing(data, &of.instance) {
+        if of.stands == Stands::Live
+            && let Some(why) = follow::missing(data, &of.instance)
+        {
             tracing::warn!(instance = %of.instance, "the mixer cannot be driven when it comes: {why}");
         }
     }

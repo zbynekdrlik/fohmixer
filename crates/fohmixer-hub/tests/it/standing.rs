@@ -386,7 +386,7 @@ fn what_a_mixer_needs_is_told_while_the_live_is_there() {
     let _serial = serial();
     let ports = [(); 3].map(|()| free_port());
     let toml = format!(
-        "[[instances]]\nname = \"master\"\nport = {}\nmixer = \"http://127.0.0.1:{}\"\n[lufs]\nport = 0\n[claps]\nport = 0\n",
+        "[[instances]]\nname = \"master\"\nport = {}\nmixer = \"http://127.0.0.1:{}\"\n[lufs]\nport = 0\n[listen]\nport = 0\n[claps]\nport = 0\n",
         ports[0], ports[1]
     );
     let dir = Arc::new(tempfile::tempdir().unwrap());
