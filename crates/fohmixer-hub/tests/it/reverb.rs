@@ -104,16 +104,20 @@ async fn set_hub(c: &mut Client, key: &str, value: bool) {
     .await;
 }
 
-/// Waits until the hub holds Live's value of track `index`'s volume. The
-/// rule's subscription is the same entry, so it had the value in the same
-/// flush.
-async fn heard(c: &mut Client, index: u32) {
+/// Waits until the hub holds a volume of Live's track `index` that is `ok`.
+/// The rule's subscription is the same entry, so it had the value in the same
+/// flush: before that a lowering leaves the fader out, or takes an old level
+/// for the song's.
+async fn heard(c: &mut Client, index: u32, ok: impl Fn(f64) -> bool) {
     let target = volume_target(index);
-    if let ServerMsg::Subbed { value: Some(_), .. } = c.sub("band", &target, "value", false).await {
+    let held = |value: &Option<Value>| value.as_ref().and_then(Value::as_f64).is_some_and(&ok);
+    if let ServerMsg::Subbed { value, .. } = c.sub("band", &target, "value", false).await
+        && held(&value)
+    {
         return;
     }
     let sub = hub_key("band", &target, "value", false);
-    c.value_until(&sub, SECS_5, |i| i.value.is_some()).await;
+    c.value_until(&sub, SECS_5, |i| held(&i.value)).await;
 }
 
 /// The hub's UTC clock now (the event records' `ts`).
@@ -195,6 +199,8 @@ fn reverb_aut_lowers_on_a_stop_returns_on_a_start_and_the_hand_wins() {
         reverb_until(&mut a, |s| s.faders.len() == 2).await;
         a.set("band", &volume_target(2), "value", json!(0.85)).await;
         a.set("band", &volume_target(3), "value", json!(0.6)).await;
+        heard(&mut a, 2, |v| v == 0.85).await;
+        heard(&mut a, 3, |v| v == 0.6).await;
         transport(&mut a, "start_playing").await;
         set_hub(&mut a, "reverb_aut", true).await;
         reverb_until(&mut a, |s| s.aut && s.playing == Some(true)).await;
@@ -246,6 +252,8 @@ fn the_lowered_state_survives_a_hub_restart_and_returns_exactly() {
         reverb_until(&mut a, |s| s.faders.len() == 2 && s.playing == Some(false)).await;
         a.set("band", &volume_target(2), "value", json!(0.85)).await;
         a.set("band", &volume_target(3), "value", json!(0.6)).await;
+        heard(&mut a, 2, |v| v == 0.85).await;
+        heard(&mut a, 3, |v| v == 0.6).await;
         // AUT on while Live stands starts the wait; a tap takes over: the
         // faders are low for the stop (they return at the start).
         set_hub(&mut a, "reverb_aut", true).await;
@@ -299,8 +307,8 @@ fn the_lowered_state_survives_a_hub_restart_and_returns_exactly() {
             state.faders.iter().map(|f| f.back).collect::<Vec<_>>(),
             vec![Some(0.85), Some(0.6)]
         );
-        heard(&mut a, 2).await;
-        heard(&mut a, 3).await;
+        heard(&mut a, 2, |_| true).await;
+        heard(&mut a, 3, |_| true).await;
         assert_eq!(
             volume(&mut a, 2).await,
             lowered(0.85),
