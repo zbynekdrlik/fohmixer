@@ -201,41 +201,20 @@ pub const SCRIPT_MISSING_HINT: &str =
 /// The hint while a Live answers with no set.
 pub const NO_SET_HINT: &str = "Open the set in Live.";
 
-/// The Lives the column's foot names (#184, spec C8, mockup v3): every
-/// Live this hub holds, and a mixer in the place of one of them (#385);
-/// another hub's (`linked`, the FOH hub's `mbc`), and smixer in its place,
-/// only when the hub holds none itself (an MBC login on the FOH hub). A
-/// linked Live that is down says so on its own strips.
+/// The Lives the column's foot names (#184, spec C8, mockup v3), and a
+/// mixer in the place of one of them (#385); never smixer, the instance
+/// `mbc`: that one says it is down on its own strips.
 pub fn foot_lives(instances: &BTreeMap<String, InstanceView>) -> Vec<String> {
-    let here =
-        |name: &str, view: &InstanceView| !view.linked || (view.smixer && name != MBC_INSTANCE);
-    let own: Vec<String> = instances
+    instances
         .iter()
-        .filter(|(name, view)| here(name, view))
+        .filter(|(name, view)| !view.smixer || name.as_str() != MBC_INSTANCE)
         .map(|(name, _)| name.clone())
-        .collect();
-    if own.is_empty() {
-        instances.keys().cloned().collect()
-    } else {
-        own
-    }
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn view(linked: bool) -> InstanceView {
-        InstanceView {
-            online: true,
-            busy: false,
-            set_name: String::new(),
-            linked,
-            script_missing: false,
-            smixer: false,
-            not_playing: None,
-        }
-    }
 
     /// As the hub reports an instance, its script missing or not.
     fn reported(online: bool, script_missing: bool) -> InstanceView {
@@ -275,32 +254,25 @@ mod tests {
     }
 
     #[test]
-    fn the_foot_names_this_hubs_lives_and_a_linked_one_only_alone() {
+    fn the_foot_names_the_lives_and_never_smixer() {
         let all: BTreeMap<String, InstanceView> = [
-            ("band".to_string(), view(false)),
-            ("master".to_string(), view(false)),
-            ("mbc".to_string(), view(true)),
+            ("band".to_string(), live()),
+            ("master".to_string(), live()),
+            ("mbc".to_string(), mixer()),
         ]
         .into();
         assert_eq!(foot_lives(&all), ["band", "master"]);
-        let alone: BTreeMap<String, InstanceView> = [("mbc".to_string(), view(true))].into();
-        assert_eq!(foot_lives(&alone), ["mbc"]);
-        let local: BTreeMap<String, InstanceView> = [("mbc".to_string(), view(false))].into();
-        assert_eq!(foot_lives(&local), ["mbc"]);
-        assert!(foot_lives(&BTreeMap::new()).is_empty());
-        // #385: a mixer in the master Live's place is this hall's own, smixer
-        // in the MBC Live's is not.
-        let linked = |view: InstanceView| InstanceView {
-            linked: true,
-            ..view
-        };
+        // #385: a mixer in the master Live's place is this hall's own.
         let mixers: BTreeMap<String, InstanceView> = [
             ("band".to_string(), live()),
-            ("master".to_string(), linked(mixer())),
-            ("mbc".to_string(), linked(mixer())),
+            ("master".to_string(), mixer()),
+            ("mbc".to_string(), mixer()),
         ]
         .into();
         assert_eq!(foot_lives(&mixers), ["band", "master"]);
+        let local: BTreeMap<String, InstanceView> = [("mbc".to_string(), live())].into();
+        assert_eq!(foot_lives(&local), ["mbc"]);
+        assert!(foot_lives(&BTreeMap::new()).is_empty());
     }
 
     const NONE: Seen = Seen {

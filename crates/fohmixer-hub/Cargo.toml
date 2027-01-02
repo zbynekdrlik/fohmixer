@@ -52,7 +52,7 @@ wstack-keep = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.39.0" }
 # levels and loudness; the mixer's own side is only in the tests
 wstack-mixer = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.39.0", features = ["follow"] }
 
-# JWT of the Access check and the instance link, random secrets
+# JWT of the Access check, random secrets
 jsonwebtoken = "9"
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"

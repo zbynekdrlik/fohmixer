@@ -76,7 +76,6 @@ pub mod events;
 pub mod http_client;
 pub mod https;
 pub mod layout;
-pub mod link;
 pub mod listen;
 pub mod live;
 pub mod lock;
@@ -240,8 +239,6 @@ pub struct HubInner {
     /// The per-control UI usage log (#291, `<data>/usage/`): the pages'
     /// uses, `POST /api/ui-usage`, and their summary.
     pub usage: usage::UsageLog,
-    /// The instance link this hub serves (#184, `[link]`).
-    pub link: Option<Arc<link::server::LinkState>>,
     /// Listen (#210, `[listen]`); none with `port = 0`.
     pub listen: Option<Arc<listen::Listen>>,
     /// The recording of the band's mix (#320, `[review]`) and its task, which ends
@@ -559,7 +556,6 @@ impl HubInner {
             mute_alarms: router.mute_alarms,
             mute_guards: router.mute_guards,
             scenes: router.scenes,
-            link: self.link.as_ref().map(|state| state.status()),
             listen: self
                 .listen
                 .as_ref()
@@ -635,26 +631,10 @@ impl Hub {
         // The router's beat (PR #146 review I1): the writers ping the
         // scripts only while the router's loop turns.
         let beat = live::client::Beat::router();
-        // The LUFS listener's counts (#151): a linked instance's datagrams
-        // (#184) are counted there too.
+        // The LUFS listener's counts (#151).
         let lufs = Arc::new(lufs_udp::Counters::default());
-        // The instance link's secret (#184): a linked instance signs its
-        // link tokens with it, `[link]` checks them.
-        let linked = config.linked_instances();
-        let link_secret = if linked.is_empty() && config.link.is_none() {
-            None
-        } else {
-            // A secret that cannot be read never stops the hub: band and
-            // master run on, the link is refused or fails with its reason.
-            let (secret, warning) =
-                link::usable(link::load(&config.data_dir.join(secrets::SECRETS_DIR)));
-            if let Some(warning) = warning {
-                tracing::warn!("{warning}");
-            }
-            secret
-        };
-        // smixer in the MBC Live's place (#314): where `mbc` is, for its
-        // client and the instance link.
+        let no_lives = config.mixers();
+        // smixer in the MBC Live's place (#314): where `mbc` is.
         let follow = smixer::follow::Follow::default();
         let switcher = smixer::switched(&config.instances)
             .map(|cfg| smixer::Switcher::open(&config.data_dir, cfg));
@@ -692,7 +672,7 @@ impl Hub {
         let mut live = BTreeMap::new();
         for instance in &config.instances {
             if let Some(address) = &instance.mixer {
-                let events = live_events(router_tx.clone(), None);
+                let events = live_events(router_tx.clone());
                 let key = read_token(&automation::mixer_key(&instance.name));
                 let key = key.as_ref().map(automation::AutomationToken::text);
                 let windows = config::is_here(address).then(remote_http).transpose()?;
@@ -710,21 +690,9 @@ impl Hub {
                 tasks.extend(task);
                 continue;
             }
-            let linked_lufs = instance.link.is_some().then(|| {
-                Arc::new(lufs_udp::LinkedLufs::new(
-                    Arc::clone(&lufs),
-                    events.clone(),
-                    router_tx.clone(),
-                ))
-            });
-            let events = live_events(router_tx.clone(), linked_lufs);
-            let (handle, task) = LiveHandle::spawn_dialing(
-                instance,
-                target_of(instance),
-                link_secret.clone(),
-                events,
-                beat.clone(),
-            );
+            let events = live_events(router_tx.clone());
+            let (handle, task) =
+                LiveHandle::spawn_dialing(instance, target_of(instance), events, beat.clone());
             live.insert(instance.name.clone(), handle);
             tasks.push(task);
         }
@@ -756,7 +724,7 @@ impl Hub {
         }
         let names: Vec<String> = config.instances.iter().map(|i| i.name.clone()).collect();
         let layout = Arc::new(
-            layout::store_in(&config.data_dir, &config.layout, names).with_linked(linked.clone()),
+            layout::store_in(&config.data_dir, &config.layout, names).with_mixers(no_lives.clone()),
         );
         let hub_state = rules::HubState::load(&config.data_dir);
         let policy = page_policy(&config);
@@ -867,25 +835,6 @@ impl Hub {
             router = router.with_voice();
         }
         tokio::spawn(router.run(router_rx));
-        // The instance link (#184, `[link]`): its LUFS tap and its server,
-        // which binds its LAN address again until it can (the address may
-        // come up after the hub); the hub runs meanwhile.
-        let link_tap = config.link.as_ref().map(|_| link::server::tap());
-        let link = match (&config.link, &link_tap) {
-            (Some(cfg), Some(tap)) => {
-                let target = config
-                    .instances
-                    .iter()
-                    .find(|i| i.name == cfg.instance)
-                    .map(&target_of)
-                    .context("[link] instance is none of the hub's")?;
-                let (state, task) =
-                    link::server::spawn(cfg, target, link_secret.clone(), tap, events.clone());
-                tasks.push(task);
-                Some(state)
-            }
-            _ => None,
-        };
         // The LUFS devices' listener (#151): 127.0.0.1 only; a port taken
         // is recorded and shown, and the hub runs on without it.
         // The devices' poll ports (#264): one table for every kind (they
@@ -897,7 +846,6 @@ impl Hub {
                 router_tx.clone(),
                 Arc::clone(&lufs),
                 events.clone(),
-                link_tap,
                 config.lufs.sweep.clone(),
                 Arc::clone(&poll_ports),
             )
@@ -980,7 +928,7 @@ impl Hub {
         if config.claps.device_port != 0 {
             tasks.push(tokio::spawn(claps_udp::ticks(router_tx.clone())));
         }
-        if lufs_ticks_due(config.lufs.port, &linked) {
+        if lufs_ticks_due(config.lufs.port, &no_lives) {
             tasks.push(tokio::spawn(router::lufs_ticks(
                 router_tx.clone(),
                 router::LUFS_TICK,
@@ -1040,7 +988,6 @@ impl Hub {
             pictures,
             eq,
             lufs,
-            link,
             listen,
             review,
             follow,
@@ -1061,26 +1008,13 @@ impl Hub {
     }
 }
 
-/// The event sink of one Live instance's task: everything to the router,
-/// but a linked instance's LUFS datagrams (#184), which go through the
-/// hub's LUFS parser and a bound of their own (`linked`) as the listener's
-/// do; without `linked` (a local instance) they are dropped.
-pub fn live_events(
-    tx: mpsc::UnboundedSender<RouterMsg>,
-    linked: Option<Arc<lufs_udp::LinkedLufs>>,
-) -> Events {
-    Arc::new(move |name: &str, event: LiveEvent| match event {
-        LiveEvent::Lufs { osc } => {
-            if let Some(linked) = &linked {
-                linked.take(&osc, std::time::Instant::now());
-            }
-        }
-        event => {
-            let _ = tx.send(RouterMsg::Live {
-                instance: name.to_string(),
-                event,
-            });
-        }
+/// The event sink of one instance's task: everything to the router.
+pub fn live_events(tx: mpsc::UnboundedSender<RouterMsg>) -> Events {
+    Arc::new(move |name: &str, event: LiveEvent| {
+        let _ = tx.send(RouterMsg::Live {
+            instance: name.to_string(),
+            event,
+        });
     })
 }
 
@@ -1092,10 +1026,10 @@ pub fn set_name_of(live: &BTreeMap<String, LiveHandle>, instance: &str) -> Optio
         .filter(|name| !name.is_empty())
 }
 
-/// Whether the LUFS rule's tick runs: a listener of its own, or a linked
-/// instance whose readings come over its link (#184).
-pub fn lufs_ticks_due(port: u16, linked: &std::collections::BTreeSet<String>) -> bool {
-    port != 0 || !linked.is_empty()
+/// Whether the LUFS rule's tick runs: a listener of its own, or a mixer
+/// that is no Live and says its readings itself (#379).
+pub fn lufs_ticks_due(port: u16, mixers: &std::collections::BTreeSet<String>) -> bool {
+    port != 0 || !mixers.is_empty()
 }
 
 /// The window backend of `[eq]` (#71 PR E): none when it is `off`; the
@@ -1674,62 +1608,8 @@ fn bind_https(hub: &Hub, at: SocketAddr) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn lufs_datagram() -> Vec<u8> {
-        use fohmixer_proto::lufs::wire::{DeviceKind, Reading, encode};
-        encode(&Reading {
-            kind: DeviceKind::Lufs,
-            device: 7,
-            version: "v1.42.0".to_string(),
-            parents: ["Ambience", "MBC", "-", "-"].map(str::to_string),
-            first: -230,
-            second: -230,
-            port: None,
-        })
-    }
-
     #[test]
-    fn a_lufs_event_reaches_the_router_as_a_reading() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let counters = Arc::new(lufs_udp::Counters::default());
-        let (events_log, _records) = EventLog::channel(8);
-        let linked = Arc::new(lufs_udp::LinkedLufs::new(
-            Arc::clone(&counters),
-            events_log,
-            tx.clone(),
-        ));
-        let events = live_events(tx.clone(), Some(linked));
-        events(
-            "mbc",
-            LiveEvent::Lufs {
-                osc: lufs_datagram(),
-            },
-        );
-        match rx.try_recv() {
-            Ok(RouterMsg::Lufs { reading }) => {
-                assert_eq!(reading.device, 7);
-                assert_eq!(reading.parents[0], "Ambience");
-            }
-            _ => panic!("no reading"),
-        }
-        assert_eq!(counters.status().taken, 1, "counted as the listener's");
-        events("mbc", LiveEvent::Disconnected);
-        assert!(matches!(
-            rx.try_recv(),
-            Ok(RouterMsg::Live { instance, event: LiveEvent::Disconnected }) if instance == "mbc"
-        ));
-        // A local instance has no link: a LUFS frame from it goes nowhere.
-        let local = live_events(tx, None);
-        local(
-            "band",
-            LiveEvent::Lufs {
-                osc: lufs_datagram(),
-            },
-        );
-        assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn the_lufs_tick_runs_for_a_listener_or_a_linked_instance() {
+    fn the_lufs_tick_runs_for_a_listener_or_a_mixer() {
         let none = std::collections::BTreeSet::new();
         let mbc = std::collections::BTreeSet::from(["mbc".to_string()]);
         assert!(lufs_ticks_due(39110, &none));
@@ -2047,7 +1927,6 @@ mod tests {
         config.instances = vec![config::InstanceCfg {
             name: "mbc".into(),
             port,
-            link: None,
             mixer: None,
         }];
         let hub = Hub::start(config).expect("a test hub");

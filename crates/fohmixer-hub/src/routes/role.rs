@@ -211,7 +211,6 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
                 glides: 0,
                 writes: 0,
             },
-            link: None,
             listen: Default::default(),
             claps: Default::default(),
             takes: None,

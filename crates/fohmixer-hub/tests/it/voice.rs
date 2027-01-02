@@ -259,7 +259,6 @@ fn a_tap_at_a_mixer_shuts_its_strips_and_gives_them_back() {
         let master = InstanceCfg {
             name: "master".into(),
             port: 0,
-            link: None,
             mixer: Some(format!("http://{}", mixer.address)),
         };
         let mic = MicCfg {

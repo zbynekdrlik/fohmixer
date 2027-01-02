@@ -8,7 +8,6 @@ fn online(set_name: &str) -> InstanceView {
         online: true,
         busy: false,
         set_name: set_name.to_string(),
-        linked: false,
         script_missing: false,
         smixer: false,
         not_playing: None,

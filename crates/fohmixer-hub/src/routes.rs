@@ -832,7 +832,6 @@ mod tests {
         config.instances = vec![crate::config::InstanceCfg {
             name: "band".into(),
             port,
-            link: None,
             mixer: None,
         }];
         let hub = crate::Hub::start(config).unwrap();
@@ -1013,7 +1012,6 @@ mod tests {
                 crate::config::InstanceCfg {
                     name: name.into(),
                     port,
-                    link: None,
                     mixer: None,
                 }
             })

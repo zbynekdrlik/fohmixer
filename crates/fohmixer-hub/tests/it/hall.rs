@@ -559,7 +559,6 @@ fn a_mixer_in_the_masters_place_plays_a_song_by_the_same_rule() {
         let master = InstanceCfg {
             name: "master".into(),
             port: 0,
-            link: None,
             mixer: Some(format!("http://{}", mixer.address)),
         };
         let mut config = config_over(dir.path(), vec![band.cfg(), master], 0);

@@ -17,7 +17,7 @@ pub(super) fn script_fields(instance: &str, missing: bool) -> Value {
 }
 
 /// The `smixer` record's fields (#314): the instance is smixer from now on
-/// (`on`) or Live, on `port` (0: through a link).
+/// (`on`) or Live, on `port`.
 pub(super) fn smixer_fields(instance: &str, on: bool, port: u16) -> Value {
     json!({"instance": instance, "on": on, "port": port})
 }
@@ -85,7 +85,6 @@ mod tests {
             online: false,
             busy: false,
             set_name: String::new(),
-            linked: false,
             script_missing,
             smixer: false,
             not_playing: None,
@@ -158,7 +157,6 @@ mod tests {
                 online: false,
                 busy: false,
                 set_name: String::new(),
-                linked: false,
                 script_missing: false,
                 smixer: true,
                 not_playing: None,
@@ -188,7 +186,6 @@ mod tests {
             online: false,
             busy: false,
             set_name: String::new(),
-            linked: false,
             script_missing: false,
             smixer: false,
             not_playing,

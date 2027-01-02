@@ -241,28 +241,12 @@ fn server_messages_round_trip() {
             online: true,
             busy: false,
             set_name: "Test Site".into(),
-            linked: false,
             script_missing: false,
             smixer: false,
             not_playing: None,
             layout: None,
         },
         json!({"type": "instance", "name": "band", "online": true, "busy": false, "set_name": "Test Site"}),
-    );
-    round_trip_server(
-        ServerMsg::Instance {
-            name: "mbc".into(),
-            online: true,
-            busy: false,
-            set_name: "MBC".into(),
-            linked: true,
-            script_missing: false,
-            smixer: false,
-            not_playing: None,
-            layout: None,
-        },
-        json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
-               "linked": true}),
     );
     // #184 PR D: Live runs without its script.
     round_trip_server(
@@ -271,7 +255,6 @@ fn server_messages_round_trip() {
             online: false,
             busy: false,
             set_name: String::new(),
-            linked: false,
             script_missing: true,
             smixer: false,
             not_playing: None,
@@ -287,7 +270,6 @@ fn server_messages_round_trip() {
             online: true,
             busy: false,
             set_name: "MBC".into(),
-            linked: false,
             script_missing: false,
             smixer: true,
             not_playing: None,
@@ -303,14 +285,13 @@ fn server_messages_round_trip() {
             online: false,
             busy: false,
             set_name: String::new(),
-            linked: true,
             script_missing: false,
             smixer: true,
             not_playing: Some("no sound card".into()),
             layout: None,
         },
         json!({"type": "instance", "name": "master", "online": false, "busy": false, "set_name": "",
-               "linked": true, "smixer": true, "not_playing": "no sound card"}),
+               "smixer": true, "not_playing": "no sound card"}),
     );
     round_trip_server(
         ServerMsg::Hub {
@@ -502,7 +483,6 @@ fn an_instance_names_the_layout_its_places_are_in_and_a_page_what_it_shows() {
         online: true,
         busy: false,
         set_name: "set".into(),
-        linked: false,
         script_missing: false,
         smixer: false,
         not_playing: None,
@@ -1053,17 +1033,6 @@ fn api_bodies_round_trip() {
             glides: 1,
             writes: 40,
         },
-        link: Some(LinkStatus {
-            listen: "10.0.0.5:39201".into(),
-            instance: "mbc".into(),
-            peer: Some("10.0.0.6:50000".into()),
-            connected_since_ms: Some(1_700_000_000_000),
-            links: 2,
-            refusals: 1,
-            last_refusal: Some("the token expired".into()),
-            lufs_dropped: 0,
-            error: None,
-        }),
         listen: crate::listen::ListenStatus {
             addr: Some("127.0.0.1:39111".into()),
             error: None,
@@ -1187,7 +1156,6 @@ fn api_bodies_round_trip() {
         },
     };
     let json = serde_json::to_value(&status).unwrap();
-    assert_eq!(json["link"]["listen"], "10.0.0.5:39201");
     // #314: the stream's source the hub follows.
     assert_eq!(
         json["follow"],
@@ -1284,9 +1252,7 @@ fn api_bodies_round_trip() {
             .scenes,
         ScenesStatus::default()
     );
-    assert_eq!(json["link"]["refusals"], 1);
     let back: HubStatus = serde_json::from_value(json.clone()).unwrap();
-    assert_eq!(back.link, status.link);
     // #184 PR D: `script_missing`, false in an older hub's answer.
     assert_eq!(json["instances"][0]["script_missing"], true);
     assert!(back.instances[0].script_missing);
@@ -2397,7 +2363,6 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         mute_alarms: MuteAlarmsStatus::default(),
         mute_guards: MuteGuardsStatus::default(),
         scenes: ScenesStatus::default(),
-        link: None,
         listen: crate::listen::ListenStatus::default(),
         claps: crate::claps::ClapsStatus::default(),
         takes: None,
@@ -2411,7 +2376,6 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         login: LoginStatus::default(),
     };
     let mut json = serde_json::to_value(&status).unwrap();
-    assert!(json.get("link").is_none(), "no [link]: no field");
     assert!(json.get("takes").is_none(), "no [takes]: no field");
     assert!(json.get("happening").is_none(), "no [happening]: no field");
     assert!(json.get("lock").is_none(), "no [lock]: no field");

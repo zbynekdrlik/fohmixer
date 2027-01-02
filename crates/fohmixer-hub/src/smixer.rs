@@ -7,14 +7,12 @@
 //! config again, never this file).
 //!
 //! `fohmixer-hub smixer on [port] | off` writes the file ([`run`]). Only a
-//! hub that holds the MBC Live itself has the switch ([`switched`]): the
-//! FOH hub's linked `mbc` hears it over the instance link. With `smixer
-//! follow <url>` the hub writes it itself, after the stream's source
+//! hub that holds the MBC Live itself has the switch ([`switched`]). With
+//! `smixer follow <url>` the hub writes it itself, after the stream's source
 //! ([`follow`]).
 //!
 //! [`Target`] is where a local instance is now, a `watch` its three users
-//! follow: the instance's client (`live::client`), the link server's own
-//! connection to the same mixer (`link::server`), and through the client's
+//! follow: the instance's client (`live::client`), and through the client's
 //! handle the script watch, the pages and `/api/status`.
 
 use std::path::Path;
@@ -269,7 +267,6 @@ mod tests {
         InstanceCfg {
             name: "mbc".into(),
             port: 39103,
-            link: None,
             mixer: None,
         }
     }
@@ -407,7 +404,7 @@ mod tests {
     fn only_a_hub_with_its_own_mbc_has_the_switch() {
         let foh = data(
             "[[instances]]\nname = \"band\"\nport = 39101\n\n\
-             [[instances]]\nname = \"mbc\"\nlink = \"ws://10.0.0.5:39201\"\n",
+             [[instances]]\nname = \"mbc\"\nmixer = \"http://10.0.0.5:8490\"\n",
         );
         let error = run(foh.path(), Ask::On(SMIXER_PORT)).unwrap_err();
         assert_eq!(error.to_string(), "this hub holds no MBC mixer of its own");

@@ -670,7 +670,6 @@ mod tests {
             online,
             busy: false,
             set_name: String::new(),
-            linked: false,
             script_missing: false,
             smixer: false,
             not_playing: None,

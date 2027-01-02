@@ -68,9 +68,9 @@ struct State {
     error: Option<String>,
     /// The file's (modified time, length) at the last check.
     seen: Option<(SystemTime, u64)>,
-    /// The linked Live sets (#184): each its own label domain, its tag
-    /// groups pool-only.
-    linked: BTreeSet<String>,
+    /// The mixers that are no Live (#379): each its own label domain, its
+    /// tag groups pool-only.
+    mixers: BTreeSet<String>,
     /// The backups were tried once (nothing served, the file unusable).
     fallback_tried: bool,
 }
@@ -242,10 +242,10 @@ impl LayoutStore {
         }
     }
 
-    /// The store whose compositions know the `linked` Live sets (#184,
-    /// `Config::linked_instances`).
-    pub fn with_linked(self, linked: BTreeSet<String>) -> Self {
-        self.lock().linked = linked;
+    /// The store whose compositions know the `mixers` that are no Live
+    /// (#379, `Config::mixers`).
+    pub fn with_mixers(self, mixers: BTreeSet<String>) -> Self {
+        self.lock().mixers = mixers;
         self
     }
 
@@ -566,7 +566,7 @@ fn serve(state: &mut State) {
         state.ctrls = Vec::new();
         return;
     };
-    let composed = compose_with(&frame, &state.markers, &state.linked);
+    let composed = compose_with(&frame, &state.markers, &state.mixers);
     state.problems = composed.problems;
     state.links = composed.links;
     state.ctrls = composed.ctrls;
@@ -1093,9 +1093,9 @@ mod tests {
     }
 
     #[test]
-    fn a_store_with_a_linked_live_composes_its_labels_apart() {
-        // #184: the FOH hub's linked `mbc` is a label domain of its own,
-        // its tag group a pool-only view.
+    fn a_store_with_a_mixer_composes_its_labels_apart() {
+        // #379: a mixer that is no Live is a label domain of its own, its
+        // tag group a pool-only view.
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("layout.json"),
@@ -1120,16 +1120,16 @@ mod tests {
             marker("mbc", r#""Vox 1" +G:MBC"#),
         ];
         let instances = vec!["band".to_string(), "mbc".to_string()];
-        let linked = LayoutStore::new(
+        let mixer = LayoutStore::new(
             dir.path().join("layout.json"),
             dir.path().join("backups"),
             instances.clone(),
         )
-        .with_linked(BTreeSet::from(["mbc".to_string()]));
-        linked.poll();
-        let _ = linked.set_markers(found.clone());
-        assert!(linked.markers_status().problems.is_empty());
-        let layout = linked.current().1.unwrap();
+        .with_mixers(BTreeSet::from(["mbc".to_string()]));
+        mixer.poll();
+        let _ = mixer.set_markers(found.clone());
+        assert!(mixer.markers_status().problems.is_empty());
+        let layout = mixer.current().1.unwrap();
         assert!(
             layout
                 .pages

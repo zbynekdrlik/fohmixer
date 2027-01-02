@@ -503,11 +503,6 @@ pub enum ServerMsg {
         online: bool,
         busy: bool,
         set_name: String,
-        /// Another hub holds this Live, reached through its instance link
-        /// (#184): the FOH page's foot leaves it out (spec C8, mockup v3);
-        /// absent (false) from an older hub.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        linked: bool,
         /// Live runs on the hub's PC, but its FohMixer script has not
         /// answered for [`SCRIPT_MISSING_AFTER_S`] (#184, spec §6.5: a Live
         /// update replaced the folder it was copied into); absent (false)
@@ -1797,10 +1792,6 @@ pub struct HubStatus {
     /// The scene automation (#207); the defaults in an older hub's answer.
     #[serde(default)]
     pub scenes: ScenesStatus,
-    /// The instance link this hub serves (#184, `[link]`); none without it
-    /// (and in an older hub's answer).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link: Option<LinkStatus>,
     /// Listen (#210): the devices heard, the track listened to, the counts;
     /// the defaults in an older hub's answer.
     #[serde(default)]
@@ -1873,32 +1864,6 @@ pub struct LoginStatus {
     /// The roles with a PIN, by name.
     pub pins: Vec<String>,
     /// Why nobody can log in as the engineer, when nobody can.
-    pub error: Option<String>,
-}
-
-/// `/api/status` `link` (#184): the instance link a hub serves: where it
-/// listens, which local instance it relays, the open link's peer and since
-/// when (Unix ms), how many links it took and refused, and the last
-/// refusal's words with its peer.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinkStatus {
-    pub listen: String,
-    pub instance: String,
-    #[serde(default)]
-    pub peer: Option<String>,
-    #[serde(default)]
-    pub connected_since_ms: Option<u64>,
-    #[serde(default)]
-    pub links: u64,
-    #[serde(default)]
-    pub refusals: u64,
-    #[serde(default)]
-    pub last_refusal: Option<String>,
-    /// LUFS datagrams the link dropped because it lagged behind.
-    #[serde(default)]
-    pub lufs_dropped: u64,
-    /// Why the listener is not bound yet (it is tried again every 2 s).
-    #[serde(default)]
     pub error: Option<String>,
 }
 

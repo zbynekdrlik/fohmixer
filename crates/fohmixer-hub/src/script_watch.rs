@@ -1,7 +1,7 @@
 //! `script missing` (#184 PR D, spec §6.5): a Live update may replace the
 //! folder the FohMixer script was copied into, and Live then runs without
-//! it. On a hub with exactly one LOCAL instance (one with a port, never a
-//! linked one: the MBC hub; [`watched`]), once that instance has been
+//! it. On a hub with exactly one Live (an instance with a port, never a
+//! mixer that is no Live; [`watched`]), once that instance has been
 //! offline for [`SCRIPT_MISSING_AFTER`] WHILE Live runs on this PC (Live's
 //! own start, which takes about a minute before its script answers, counts
 //! from Live's process, never from the outage before it), the hub says its
@@ -123,7 +123,7 @@ pub async fn watch<P>(
 ) where
     P: Fn() -> bool + Send + 'static,
 {
-    let local: Vec<LiveHandle> = live.into_iter().filter(|h| !h.linked()).collect();
+    let local: Vec<LiveHandle> = live.into_iter().filter(|h| !h.is_mixer()).collect();
     if !watched(local.len()) {
         return;
     }

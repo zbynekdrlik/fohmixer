@@ -11,8 +11,8 @@
 //!
 //! Each is its own secret, never the PIN or a login token: set with
 //! `fohmixer-hub <its command>` (one line on stdin, never argv), sealed for
-//! the hub's user in `<data>/secrets/<its stem>.<dpapi|test>` like the link
-//! secret (`link.rs`), never in the config and never logged; sent as
+//! the hub's user in `<data>/secrets/<its stem>.<dpapi|test>` like the
+//! other secrets, never in the config and never logged; sent as
 //! `Authorization: Bearer <token>`, compared in constant time
 //! ([`same_token`]). The hub reads them at its start. No automation token:
 //! the hub takes no scene (`POST /api/scene` answers 503) and its pages show

@@ -72,7 +72,7 @@ fn StatusCluster() -> impl IntoView {
     let badges = move || {
         let words = store.live.try_get().unwrap_or_default();
         let instances = store.instances.try_get().unwrap_or_default();
-        // Another hub's Live (#184) is left out while this hub holds its own.
+        // smixer (#184) says on its own strips that it is down.
         let shown = foot_lives(&instances);
         instances
             .into_iter()

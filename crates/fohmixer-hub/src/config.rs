@@ -52,18 +52,8 @@
 //! bitmap_px = 144        # 32..=512, the keys' image size
 //! title = "Stream Deck"  # 1..=24 characters, the tab's title
 //!
-//! # The instance link (#184), optional: the MBC hub serves its local
-//! # instance on a given LAN address (never every address), and another
-//! # hub reaches it as a linked instance (`link` instead of `port`):
-//! [link]
-//! listen = "10.0.0.5:39201"
-//! instance = "mbc"
-//! # [[instances]]
-//! # name = "mbc"
-//! # link = "ws://10.0.0.5:39201"
-//!
-//! # A mixer that is no Live (#379), in the place of a link: it speaks the
-//! # shared crate `wstack-mixer`. Its key: `mixer set-key <name>`;
+//! # A mixer that is no Live (#379), `mixer` instead of `port`: it speaks
+//! # the shared crate `wstack-mixer`. Its key: `mixer set-key <name>`;
 //! # where its strips stand: `mixer-strips.json` (`mixer/book.rs`).
 //! # [[instances]]
 //! # name = "mbc"
@@ -185,8 +175,7 @@ use crate::listen::slots::MICS;
 pub use crate::plugwin::capture::Capture;
 pub use crate::review::times::ServiceTime;
 
-mod link;
-pub use link::{LinkCfg, is_link_url, is_mixer_url};
+mod mixer;
 
 /// The configuration file inside the data folder.
 pub const CONFIG_FILE: &str = "fohmixer-hub.toml";
@@ -221,10 +210,9 @@ pub const DEFAULT_ABLESET_TITLE: &str = "AbleSet";
 pub const DEFAULT_IEM_TITLE: &str = "IEM MIXER";
 
 /// One Live instance: its name (the `instance` of every command and
-/// binding) and its one way: the localhost port of its FohMixer script, the
-/// instance link of another hub that holds it (`link`, #184;
-/// [`link::is_link_url`]), or the address of a mixer that is no Live
-/// (`mixer`, #379; [`link::is_mixer_url`]).
+/// binding) and its one way (`config/mixer.rs`): the localhost port of its
+/// FohMixer script, or the address of a mixer that is no Live (`mixer`,
+/// #379).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceCfg {
@@ -232,16 +220,14 @@ pub struct InstanceCfg {
     #[serde(default)]
     pub port: u16,
     #[serde(default)]
-    pub link: Option<String>,
-    #[serde(default)]
     pub mixer: Option<String>,
 }
 
 impl InstanceCfg {
     /// Whether it is a Live on this PC: one this hub asks for its own things
-    /// (its script, its sets' files), not one behind a link, no mixer.
+    /// (its script, its sets' files), no mixer.
     pub fn is_local(&self) -> bool {
-        self.link.is_none() && self.mixer.is_none()
+        self.mixer.is_none()
     }
 }
 
@@ -254,13 +240,11 @@ fn default_instances() -> Vec<InstanceCfg> {
         InstanceCfg {
             name: "band".to_string(),
             port: 39101,
-            link: None,
             mixer: None,
         },
         InstanceCfg {
             name: "master".to_string(),
             port: 39102,
-            link: None,
             mixer: None,
         },
     ]
@@ -1407,9 +1391,6 @@ pub struct Config {
     /// AUTOTUNE's wait at a play start (#190); none without the table.
     #[serde(default)]
     pub autotune: AutotuneCfg,
-    /// The instance link this hub serves (#184, `[link]`); none: no link.
-    #[serde(default)]
-    pub link: Option<LinkCfg>,
     /// The tray's app window (#280, `[tray]`); read by the tray only, checked
     /// here. None: the tray opens the default browser.
     #[serde(default)]
@@ -1447,7 +1428,6 @@ impl Config {
             lock: None,
             voice: None,
             autotune: AutotuneCfg::default(),
-            link: None,
             tray: None,
             data_dir: data_dir.to_path_buf(),
         }
@@ -1482,6 +1462,7 @@ impl Config {
 
     /// Parses and validates a config text for `data_dir`.
     pub fn parse(text: &str, data_dir: &Path) -> anyhow::Result<Self> {
+        mixer::refuse_a_link(&toml::from_str(text)?)?;
         let mut config: Self = toml::from_str(text)?;
         config.data_dir = data_dir.to_path_buf();
         config.validate()?;
@@ -1507,7 +1488,7 @@ impl Config {
             if !names.insert(name) {
                 bail!("instance {name:?} is listed twice");
             }
-            link::validate_instance(instance)?;
+            mixer::validate_instance(instance)?;
             if !instance.is_local() {
                 continue;
             }
@@ -1529,10 +1510,7 @@ impl Config {
                 self.layout_poll_ms
             );
         }
-        link::validate_links(&self.instances)?;
-        if let Some(cfg) = &self.link {
-            link::validate_listen(cfg, &self.instances)?;
-        }
+        mixer::validate_mixers(&self.instances)?;
         self.validate_companion()?;
         if let Some(tray) = &self.tray {
             tray.validate()?;
@@ -1798,10 +1776,10 @@ impl Config {
         self.instances.iter().any(|i| i.name == name)
     }
 
-    /// The instances reached through another hub's link (#184): each is a
-    /// label domain of its own (`fohmixer_proto::markers::compose`).
-    pub fn linked_instances(&self) -> std::collections::BTreeSet<String> {
-        link::linked(&self.instances)
+    /// The instances that are no Live (#379): each is a label domain of its
+    /// own (`fohmixer_proto::markers::compose_with`).
+    pub fn mixers(&self) -> std::collections::BTreeSet<String> {
+        mixer::mixers(&self.instances)
     }
 }
 
@@ -1824,13 +1802,11 @@ mod tests {
                 InstanceCfg {
                     name: "band".into(),
                     port: 39101,
-                    link: None,
                     mixer: None,
                 },
                 InstanceCfg {
                     name: "master".into(),
                     port: 39102,
-                    link: None,
                     mixer: None,
                 }
             ]
@@ -1871,7 +1847,7 @@ mod tests {
             ("[[instances]]\nname = \" a\"\nport = 1\n", "not empty"),
             (
                 "[[instances]]\nname = \"a\"\nport = 0\n",
-                "a port, a link or a mixer",
+                "a port or a mixer",
             ),
             (
                 "[[instances]]\nname = \"a\"\nport = 1\n[[instances]]\nname = \"b\"\nport = 1\n",

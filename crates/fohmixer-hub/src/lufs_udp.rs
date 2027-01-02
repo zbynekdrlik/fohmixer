@@ -73,7 +73,6 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::events::EventLog;
-use crate::link::server::Tap;
 use crate::poll_ports::{PortKey, PortTable, Shared, processes_on, shared_by_processes};
 use crate::router::RouterMsg;
 use crate::rules::lufs::bound::{Admit, Bound, Dropping, FORGET_MS, Key};
@@ -460,19 +459,16 @@ pub fn dropping_fields(key: &Key, change: Dropping) -> Value {
 
 /// Binds `127.0.0.1:<port>` and starts the listener (inside a tokio
 /// runtime): its address and task, or the bind's error (recorded and in
-/// the counters' status). With a `tap` (#184, the instance link) every
-/// datagram read is also handed to it as read, before it is parsed: the
-/// dialling hub parses and bounds it itself.
+/// the counters' status).
 pub fn spawn(
     port: u16,
     tx: mpsc::UnboundedSender<RouterMsg>,
     counters: Arc<Counters>,
     events: EventLog,
-    tap: Option<Tap>,
     sweep_ports: Option<std::ops::Range<u16>>,
 ) -> io::Result<(SocketAddr, JoinHandle<()>)> {
     let table = Arc::default();
-    spawn_with(port, tx, counters, events, tap, sweep_ports, table)
+    spawn_with(port, tx, counters, events, sweep_ports, table)
 }
 
 /// [`spawn`] with the hub's one port table (#264: shared with Listen).
@@ -481,7 +477,6 @@ pub fn spawn_with(
     tx: mpsc::UnboundedSender<RouterMsg>,
     counters: Arc<Counters>,
     events: EventLog,
-    tap: Option<Tap>,
     sweep_ports: Option<std::ops::Range<u16>>,
     table: Arc<PortTable>,
 ) -> io::Result<(SocketAddr, JoinHandle<()>)> {
@@ -513,7 +508,7 @@ pub fn spawn_with(
         sweep(&poller, ports, &counters);
     }
     let polls = Polls::with_table(table, os_range);
-    let task = tokio::spawn(listen(socket, poller, tx, counters, events, tap, polls));
+    let task = tokio::spawn(listen(socket, poller, tx, counters, events, polls));
     Ok((addr, task))
 }
 
@@ -653,13 +648,12 @@ pub(crate) fn grid_clock(every: Duration) -> tokio::time::Interval {
 
 /// One datagram's way: parsed, bounded, counted, to the router when taken.
 /// False once the router is gone.
-/// With `polls` (this hub's own listener, never a link's) a kept
-/// reading's port is polled from then on.
+/// A kept reading's port is polled from then on (`polls`).
 pub fn handle_datagram(
     data: &[u8],
     now: Instant,
     bound: &mut Bound,
-    polls: Option<&mut Polls>,
+    polls: &mut Polls,
     counters: &Counters,
     events: &EventLog,
     tx: &mpsc::UnboundedSender<RouterMsg>,
@@ -675,7 +669,6 @@ pub fn handle_datagram(
     let (admit, change) = bound.admit(&key, now);
     counters.admitted(admit);
     if admit != Admit::Full
-        && let Some(polls) = polls
         && let (Some(from), Some(to)) = (polls.heard(&key, reading.port, now), reading.port)
     {
         tracing::info!(device = key.device, parents = ?key.parents, from, to, "lufs: a device names a new poll port");
@@ -699,63 +692,6 @@ pub fn handle_datagram(
     tx.send(RouterMsg::Lufs { reading }).is_ok()
 }
 
-/// The LUFS datagrams an instance link passes on (#184, the dialling
-/// hub's side): each goes through [`handle_datagram`] with the hub's own
-/// counters and a bound of the link's own, as if this hub's listener had
-/// read it. One per linked instance.
-pub struct LinkedLufs {
-    bound: Mutex<(Bound, Instant)>,
-    counters: Arc<Counters>,
-    events: EventLog,
-    tx: mpsc::UnboundedSender<RouterMsg>,
-}
-
-impl LinkedLufs {
-    pub fn new(
-        counters: Arc<Counters>,
-        events: EventLog,
-        tx: mpsc::UnboundedSender<RouterMsg>,
-    ) -> Self {
-        Self {
-            bound: Mutex::new((Bound::new(), Instant::now())),
-            counters,
-            events,
-            tx,
-        }
-    }
-
-    /// One datagram from the link, at `now`: false once the router is gone.
-    pub fn take(&self, data: &[u8], now: Instant) -> bool {
-        let mut guard = self.bound.lock().unwrap_or_else(PoisonError::into_inner);
-        let (bound, swept) = &mut *guard;
-        let alive = handle_datagram(
-            data,
-            now,
-            bound,
-            None,
-            &self.counters,
-            &self.events,
-            &self.tx,
-        );
-        if sweep_due(*swept, now) {
-            *swept = now;
-            if let Some(cutoff) = now.checked_sub(Duration::from_millis(FORGET_MS)) {
-                bound.forget_before(cutoff);
-            }
-        }
-        alive
-    }
-
-    /// The keys its bound keeps.
-    pub fn keys(&self) -> usize {
-        self.bound
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .0
-            .len()
-    }
-}
-
 /// Whether the bound forgets its unheard keys at `now`: the last sweep
 /// (`swept`) is [`SWEEP`] or longer ago.
 pub fn sweep_due(swept: Instant, now: Instant) -> bool {
@@ -768,7 +704,6 @@ async fn listen(
     tx: mpsc::UnboundedSender<RouterMsg>,
     counters: Arc<Counters>,
     events: EventLog,
-    tap: Option<Tap>,
     mut polls: Polls,
 ) {
     let os_range = polls.os_range.clone();
@@ -809,16 +744,12 @@ async fn listen(
                 continue;
             }
         };
-        if let Some(tap) = &tap {
-            // No link open: nobody subscribed, nothing kept.
-            let _ = tap.send(Arc::from(&buf[..n]));
-        }
         let now = Instant::now();
         if !handle_datagram(
             &buf[..n],
             now,
             &mut bound,
-            Some(&mut polls),
+            &mut polls,
             &counters,
             &events,
             &tx,
