@@ -811,6 +811,19 @@ fn a_write_that_live_never_shows_is_forgotten() {
 }
 
 #[tokio::test]
+async fn a_module_with_another_number_in_its_tag_is_still_followed() {
+    let mut rig = rig();
+    rig.router.dfb_layout(vec![DfbTrack {
+        number: Some(4),
+        ..track(HAND)
+    }]);
+    rig.file("now-4.json", "knows", 3.2);
+    rig.amount(HAND, 0.0);
+    rig.read(1000).await;
+    assert_eq!(rig.told(), [(HAND.to_string(), DfbDoes::Off)]);
+}
+
+#[tokio::test]
 async fn at_a_mixer_the_number_is_the_tags_and_the_module_is_not_told_its_mute() {
     let mut rig = rig();
     let strip = at_mixer("strip:hand-4", Some(4));
