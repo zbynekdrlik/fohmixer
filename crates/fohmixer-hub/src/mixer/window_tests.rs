@@ -26,6 +26,8 @@ const SLOW: &str = "slow";
 const BROKEN: &str = "broken";
 /// The one whose window does not stay.
 const GOES: &str = "goes";
+/// The one that does not always answer.
+const BUSY: &str = "busy";
 /// The one whose window does not close when it is told to.
 const HANGS: &str = "hangs";
 
@@ -160,6 +162,7 @@ fn routes() -> (Router, Said) {
                     );
                 }
                 ("close", HANGS) => return (StatusCode::INTERNAL_SERVER_ERROR, "it hangs"),
+                ("keep", BUSY) => return (StatusCode::INTERNAL_SERVER_ERROR, "not now"),
                 ("keep", GOES) => return (StatusCode::GONE, "its window is not open any more"),
                 _ => {}
             }
@@ -173,6 +176,7 @@ fn routes() -> (Router, Said) {
 }
 
 struct Hub {
+    desk: Desk,
     live: LiveHandle,
     said: Said,
 }
@@ -230,7 +234,7 @@ async fn hub() -> Hub {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address: SocketAddr = listener.local_addr().unwrap();
     let (routes, said) = routes();
-    tokio::spawn(attend(desk, KEY, routes, listener));
+    tokio::spawn(attend(desk.clone(), KEY, routes, listener));
     let address = format!("http://{address}/");
     let _ = rustls::crypto::ring::default_provider().install_default();
     let windows = Windows {
@@ -249,7 +253,7 @@ async fn hub() -> Hub {
     };
     let (live, _) = spawn("mbc", address.trim_end_matches('/'), KEY, has, events).unwrap();
     while !matches!(tells.recv().await, Some(LiveEvent::Strips(_))) {}
-    Hub { live, said }
+    Hub { desk, live, said }
 }
 
 #[tokio::test]
@@ -302,4 +306,32 @@ async fn one_that_the_mixer_closed_is_not_kept_any_more() {
     hub.until("keep", GOES, 1).await;
     assert!(!hub.keeps(GOES).await);
     assert_eq!(hub.count("keep", GOES), 1);
+}
+
+#[tokio::test]
+async fn one_keep_that_fails_is_not_the_last() {
+    let hub = hub().await;
+    assert_eq!(hub.set(BUSY, true).await, None);
+    hub.until("keep", BUSY, 3).await;
+}
+
+#[tokio::test]
+async fn a_window_that_opens_when_nobody_waits_any_more_is_closed() {
+    let hub = hub().await;
+    let wait = Duration::from_millis(100);
+    let gone = tokio::time::timeout(wait, hub.set(SLOW, true)).await;
+    assert!(gone.is_err());
+    hub.until("close", SLOW, 1).await;
+    assert!(!hub.keeps(SLOW).await);
+    assert_eq!(hub.count("keep", SLOW), 0);
+}
+
+#[tokio::test]
+async fn a_window_does_not_outlive_the_connection() {
+    let hub = hub().await;
+    assert_eq!(hub.set("eq", true).await, None);
+    hub.until("keep", "eq", 1).await;
+    hub.desk.ready(Err("the card is gone".into()));
+    hub.until("close", "eq", 1).await;
+    assert!(!hub.keeps("eq").await);
 }

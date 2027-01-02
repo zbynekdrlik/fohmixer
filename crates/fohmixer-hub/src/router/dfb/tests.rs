@@ -764,6 +764,29 @@ async fn a_fourth_module_is_not_switched_on_in_one_live() {
 }
 
 #[tokio::test]
+async fn two_modules_at_once_do_not_make_four() {
+    let mut rig = rig();
+    let all: Vec<String> = (0..4).map(|n| format!("live_set tracks {n}")).collect();
+    rig.router
+        .dfb_layout(all.iter().map(|target| track(target)).collect());
+    let page = attach(&mut rig.router, 1);
+    for (n, target) in all.iter().enumerate() {
+        rig.amount(target, f64::from(u8::from(n < 2)));
+    }
+    // Live took the third, and has not said so yet.
+    assert_eq!(page_sets(&mut rig, &page, 1, (&all[2], 1.0)).await, Ok(()));
+    assert!(page_sets(&mut rig, &page, 2, (&all[3], 1.0)).await.is_err());
+    // Its own next write is no other module's.
+    assert_eq!(page_sets(&mut rig, &page, 3, (&all[2], 1.0)).await, Ok(()));
+    // Off again before Live said anything.
+    assert_eq!(page_sets(&mut rig, &page, 4, (&all[2], 0.0)).await, Ok(()));
+    assert_eq!(page_sets(&mut rig, &page, 5, (&all[3], 1.0)).await, Ok(()));
+    // What Live says counts from then on.
+    rig.amount(&all[3], 0.0);
+    assert_eq!(page_sets(&mut rig, &page, 6, (&all[2], 1.0)).await, Ok(()));
+}
+
+#[tokio::test]
 async fn at_a_mixer_the_number_is_the_tags_and_the_module_is_not_told_its_mute() {
     let mut rig = rig();
     let strip = at_mixer("strip:hand-4", Some(4));

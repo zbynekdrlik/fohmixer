@@ -224,6 +224,20 @@ fn a_scene_moves_a_mixers_strip_by_its_label() {
     });
 }
 
+/// Waits until the four devices of the strip are on or off as `wanted`.
+async fn until(mixer: &Mixer, wanted: [bool; 4]) {
+    let on = || {
+        let state = mixer.desk.state();
+        let now = &state.at["strip:vox"].devices;
+        ["d1", "d2", "d3", "d4"].map(|id| *now[id].on.get().unwrap())
+    };
+    let end = tokio::time::Instant::now() + LIMIT;
+    while on() != wanted {
+        assert!(tokio::time::Instant::now() < end, "{:?}", on());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[test]
 fn dfbs_module_is_switched_at_a_mixer_and_the_gates_the_other_way() {
     let _serial = serial();
@@ -235,33 +249,44 @@ fn dfbs_module_is_switched_at_a_mixer_and_the_gates_the_other_way() {
         std::fs::write(strips, book.to_string()).unwrap();
         let devices = ["Gate", "dfb", "Compressor", "Gate"];
         let vox = carries(strip("strip:vox", "Vox"), &devices);
-        let mixer = Mixer::start("127.0.0.1:0", KEY, vec![vox], &[("strip:vox", 0.0)]);
-        let hub = hub(dir.path(), mixer.address).await;
-        let mut page = hub.client().await;
+        // A port the OS gives to nobody else while this mixer is away.
+        let at = format!("127.0.0.1:{}", crate::support::free_port());
+        let start = || Mixer::start(&at, KEY, vec![vox.clone()], &[("strip:vox", 0.0)]);
+        let mixer = start();
+        let first = hub(dir.path(), mixer.address).await;
+        let mut page = first.client().await;
         page.instance_state("mbc", true, None, LIMIT).await;
         let amount = format!("{VOX} devices[name=dfb] parameters[name=Amount]");
         assert_eq!(shown(&mut page, &amount, "value").await, json!(1.0));
         let gate = format!("{VOX} devices[name=Gate] parameters[name=Device On]");
         assert_eq!(shown(&mut page, &gate, "value").await, json!(1.0));
-        let on = || {
-            let state = mixer.desk.state();
-            let now = &state.at["strip:vox"].devices;
-            ["d1", "d2", "d3", "d4"].map(|id| *now[id].on.get().unwrap())
-        };
         // The Gates follow the module, and nothing else on the strip does.
-        for (to, wanted) in [
-            (0.0, [true, false, true, true]),
-            (1.0, [false, true, true, false]),
-            (0.0, [true, false, true, true]),
-        ] {
+        const OFF: [bool; 4] = [true, false, true, true];
+        const ON: [bool; 4] = [false, true, true, false];
+        for (to, wanted) in [(0.0, OFF), (1.0, ON), (0.0, OFF)] {
             page.set("mbc", &amount, "value", json!(to)).await;
-            let end = tokio::time::Instant::now() + LIMIT;
-            while on() != wanted {
-                assert!(tokio::time::Instant::now() < end, "{to}: {:?}", on());
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+            until(&mixer, wanted).await;
         }
-        hub.stop().await;
+
+        // A mixer that was away: what was switched there meanwhile too.
+        mixer.stop();
+        page.instance_state("mbc", false, None, LIMIT).await;
+        let mixer = start();
+        page.clear();
+        page.instance_state("mbc", true, None, LIMIT).await;
+        until(&mixer, ON).await;
+        page.set("mbc", &amount, "value", json!(0.0)).await;
+        until(&mixer, OFF).await;
+
+        // The next hub knows the strips from the one before.
+        first.stop().await;
+        let second = hub(dir.path(), mixer.address).await;
+        let mut page = second.client().await;
+        page.instance_state("mbc", true, None, LIMIT).await;
+        assert_eq!(shown(&mut page, &amount, "value").await, json!(0.0));
+        page.set("mbc", &amount, "value", json!(1.0)).await;
+        until(&mixer, ON).await;
+        second.stop().await;
         mixer.stop();
     });
 }
