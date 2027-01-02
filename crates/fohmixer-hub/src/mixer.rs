@@ -23,8 +23,11 @@
 //!   to it ([`sound`]).
 //! - **A recording is played in the hall** (#385) by a strip of its own
 //!   ([`play`]).
+//! - **Whether it stands there at all** it says itself, for an instance that
+//!   has a Live too (#390, [`follow`]).
 
 pub mod book;
+pub mod follow;
 pub mod play;
 pub mod sound;
 pub mod table;

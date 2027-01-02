@@ -46,7 +46,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use axum::Router;
@@ -54,6 +54,7 @@ use axum::http::{HeaderName, HeaderValue};
 use fohmixer_proto::client::{HubStatus, InstanceStatus, LayoutStatus};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use hyper_util::server::conn::auto;
+use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -1321,7 +1322,7 @@ pub fn port_from(value: Option<&str>, default: u16) -> anyhow::Result<u16> {
 /// it, shows the certificate it keeps or gets the first one (`https.rs`), and
 /// stops with the HTTP listener. A port it cannot bind
 /// never stops plain HTTP (the emergency path): the error is in
-/// `/api/status` and the bind is tried again every [`HTTPS_BIND_RETRY`].
+/// `/api/status` and the bind is tried again ([`https_wait`]).
 pub async fn serve_until<F>(
     addr: SocketAddr,
     config: Config,
@@ -1331,13 +1332,46 @@ pub async fn serve_until<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    serve_bounded(addr, config, ready, stop, HEADER_READ).await
+    serve_on(bind_http(addr, Duration::ZERO).await?, config, ready, stop).await
 }
 
-/// [`serve_until`] with `header_read` as its listener's request-head bound
+/// How often a port that is still taken is tried again by [`bind_http`].
+const HTTP_BIND_AGAIN: Duration = Duration::from_millis(250);
+
+/// A listener on `addr`. One that is taken is tried again until `within` is
+/// over: a program that served there itself a moment ago (#390) has to wait
+/// for the system to let go of it.
+pub async fn bind_http(addr: SocketAddr, within: Duration) -> anyhow::Result<TcpListener> {
+    let until = Instant::now() + within;
+    loop {
+        match TcpListener::bind(addr).await {
+            Ok(listener) => return Ok(listener),
+            Err(why) if Instant::now() >= until => {
+                return Err(why).with_context(|| format!("binding {addr}"));
+            }
+            Err(why) => tracing::warn!(%addr, %why, "the port is still taken"),
+        }
+        tokio::time::sleep(HTTP_BIND_AGAIN).await;
+    }
+}
+
+/// [`serve_until`] on a `listener` that is there already ([`bind_http`]).
+pub async fn serve_on<F>(
+    listener: TcpListener,
+    config: Config,
+    ready: oneshot::Sender<SocketAddr>,
+    stop: F,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    serve_bounded(listener, config, ready, stop, HEADER_READ).await
+}
+
+/// [`serve_on`] with `header_read` as its listener's request-head bound
 /// (#90 follow-up 5: a test proves the listener applies it itself).
 pub(crate) async fn serve_bounded<F>(
-    addr: SocketAddr,
+    listener: TcpListener,
     config: Config,
     ready: oneshot::Sender<SocketAddr>,
     stop: F,
@@ -1346,14 +1380,11 @@ pub(crate) async fn serve_bounded<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("binding {addr}"))?;
     let local = listener.local_addr().context("reading the bound address")?;
     let https_at = config
         .tls
         .as_ref()
-        .map(|tls| SocketAddr::new(addr.ip(), tls.port));
+        .map(|tls| SocketAddr::new(local.ip(), tls.port));
     let hub = Hub::start(config).context("starting the hub")?;
     if let Some(at) = https_at {
         start_https(&hub, at, HTTPS_BIND_RETRY);
@@ -1505,23 +1536,32 @@ fn start_link(hub: &Hub, period: Duration) {
     hub.add_task(tokio::spawn(watch));
 }
 
-/// How often an HTTPS port that could not be bound is tried again.
+/// How often an HTTPS port that could not be bound is tried again in the end.
 pub const HTTPS_BIND_RETRY: Duration = Duration::from_secs(60);
 
+/// The wait after `tries` binds that did not work, `longest` at most: a
+/// second first, for a port that the hub itself had a moment ago (#390),
+/// and twice as long each time.
+fn https_wait(tries: u32, longest: Duration) -> Duration {
+    Duration::from_secs(1)
+        .saturating_mul(2_u32.saturating_pow(tries))
+        .min(longest)
+}
+
 /// The HTTPS listener on `at`: bound now when the port is free, else the bind
-/// error is recorded for `/api/status` and the bind is tried again every
-/// `retry` in the background, until it works or the hub stops.
-fn start_https(hub: &Hub, at: SocketAddr, retry: Duration) {
+/// error is recorded for `/api/status` and the bind is tried again in the
+/// background, in the end every `longest`, until it works or the hub stops.
+fn start_https(hub: &Hub, at: SocketAddr, longest: Duration) {
     if let Err(why) = bind_https(hub, at) {
         tracing::error!(
-            "{why}: plain HTTP serves; the bind is tried again every {} s",
-            retry.as_secs()
+            "{why}: plain HTTP serves; the bind is tried again, in the end every {} s",
+            longest.as_secs()
         );
         hub.remote.set_bind_error(Some(why));
         let hub_again = hub.clone();
         hub.add_task(tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(retry).await;
+            for tries in 0.. {
+                tokio::time::sleep(https_wait(tries, longest)).await;
                 match bind_https(&hub_again, at) {
                     Ok(()) => return,
                     Err(why) => hub_again.remote.set_bind_error(Some(why)),
@@ -1593,6 +1633,37 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
         let names = std::fs::read_dir(dir.path()).unwrap().count();
         assert_eq!(names, 1, "nothing is left beside it");
+    }
+
+    #[test]
+    fn a_taken_https_port_is_tried_again_soon_and_then_ever_less() {
+        let waits = |tries| https_wait(tries, HTTPS_BIND_RETRY).as_secs();
+        assert_eq!([0, 1, 2, 5, 6, 7, 99].map(waits), [1, 2, 4, 32, 60, 60, 60]);
+        let short = Duration::from_millis(50);
+        assert_eq!(https_wait(0, short), short);
+    }
+
+    #[tokio::test]
+    async fn a_taken_port_is_waited_for_only_as_long_as_said() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = taken.local_addr().unwrap();
+        let bounded = |within| {
+            let bind = bind_http(at, within);
+            async move { tokio::time::timeout(Duration::from_secs(5), bind).await }
+        };
+        for within in [Duration::ZERO, HTTP_BIND_AGAIN] {
+            let began = Instant::now();
+            let error = bounded(within).await.unwrap().unwrap_err();
+            assert_eq!(error.to_string(), format!("binding {at}"));
+            assert!(began.elapsed() >= within);
+        }
+        // Somebody lets go of it meanwhile.
+        let waits = tokio::spawn(bounded(Duration::from_secs(60)));
+        tokio::time::sleep(HTTP_BIND_AGAIN / 2).await;
+        assert!(!waits.is_finished());
+        drop(taken);
+        let bound = waits.await.unwrap().unwrap().unwrap();
+        assert_eq!(bound.local_addr().unwrap(), at);
     }
 
     #[tokio::test]
@@ -1809,7 +1880,8 @@ mod tests {
         let stop_on = async move {
             let _ = stopped.await;
         };
-        let served = tokio::spawn(serve_bounded(addr, config, ready, stop_on, bound));
+        let listener = bind_http(addr, Duration::ZERO).await.unwrap();
+        let served = tokio::spawn(serve_bounded(listener, config, ready, stop_on, bound));
         let at = at.await.unwrap();
         let page = tokio::net::TcpStream::connect(at).await.unwrap();
         closes_half_a_head(page, bound).await;

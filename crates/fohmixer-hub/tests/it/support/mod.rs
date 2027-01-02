@@ -33,6 +33,8 @@ pub use host::Host;
 #[cfg(unix)]
 mod locks;
 #[cfg(unix)]
+pub mod program;
+#[cfg(unix)]
 #[allow(unused_imports)]
 pub use locks::Locks;
 pub mod companion;

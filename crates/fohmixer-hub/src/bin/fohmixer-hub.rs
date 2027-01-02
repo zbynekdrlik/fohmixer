@@ -44,6 +44,10 @@
 //! `fohmixer_hub=debug`), else `fohmixer_hub::DEFAULT_LOG_FILTER`. SIGTERM or
 //! SIGINT (Windows: Ctrl-Break or Ctrl-C) stop it gracefully: open requests get up to 5 s, then it exits 0. Nothing is
 //! force-killed (spec I7).
+//!
+//! An instance with a port and a mixer changes between the two while the
+//! program runs (#390): the serving ends as at a stop and begins again in
+//! the same process, on the same port, with the other one in that place.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -53,8 +57,11 @@ use std::time::Duration;
 use anyhow::Context as _;
 use fohmixer_hub::automation::{mixer_key, names_a_key};
 use fohmixer_hub::config::Config;
+use fohmixer_hub::config::standing::{Settings, Standing, Stands};
+use fohmixer_hub::http_client::HttpClient;
+use fohmixer_hub::mixer::follow;
 use fohmixer_hub::provision::{self, ProvisionError};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 const USAGE: &str = "usage: fohmixer-hub [pin set-engineer | cloudflare set-token | automation set-token | happening set-token | mixer set-key <instance> | trim-day <day> <from> <to> | config check <file> | layout check <layout> <config> | markers plan <layout> | markers frame <layout> <out> | eq-probe --pid <pid> ...]   (the PIN or the token is read from stdin)";
 
@@ -318,25 +325,116 @@ fn run() -> anyhow::Result<()> {
     ended
 }
 
-/// The hub, until it is asked to stop.
+/// How long the port that the round before had is tried again.
+const BIND_WITHIN: Duration = Duration::from_secs(30);
+
+/// The hub, until it is asked to stop: round after round, each with who
+/// stands in its instances' places from then on (#390). A program without an
+/// instance that has a port and a mixer has one round.
 fn serve(data: &Path) -> anyhow::Result<()> {
-    let config = Config::load(data)?;
+    // Of a runtime of its own, and before the first bind: a stop is heard as
+    // long as the program runs, between two rounds too.
+    let program = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .context("creating the program's runtime")?;
+    let stop = program
+        .block_on(async { stop_asked() })
+        .context("registering the stop signals")?;
+    let mut settings = Settings::load(data)?;
     let port_env = std::env::var("PORT").ok();
-    let port = fohmixer_hub::port_from(port_env.as_deref(), config.http_port)?;
+    let port = fohmixer_hub::port_from(port_env.as_deref(), settings.http_port())?;
     tracing::info!(port, from_env = port_env.is_some(), data = %data.display(), "HTTP port resolved");
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let runtime = tokio::runtime::Runtime::new().context("creating the tokio runtime")?;
-    let served = runtime.block_on(async {
-        // Installed before the bind, so a stop that arrives while the server
-        // starts is not lost.
-        let stop = shutdown_signal().context("registering the stop signals")?;
-        let (ready, _) = oneshot::channel();
-        fohmixer_hub::serve_until(addr, config, ready, stop).await
-    });
-    runtime.shutdown_timeout(Duration::from_secs(1));
-    served?;
+    let (mut standing, unread) = Standing::read(data);
+    if let Some(warning) = unread {
+        tracing::warn!("{warning}");
+    }
+    let mut addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let mut within = Duration::ZERO;
+    while let Some(next) = round(data, &settings, standing, addr, within, stop.clone())? {
+        (addr, standing) = next;
+        within = BIND_WITHIN;
+        // A file that somebody is writing in just now does not end the program.
+        match Settings::load(data) {
+            Ok(read) => settings = read,
+            Err(why) => tracing::error!("the settings stay as they were: {why:#}"),
+        }
+    }
     tracing::info!("fohmixer-hub stopped");
     Ok(())
+}
+
+/// Serves with who stands there now, on `addr`, which a round before may
+/// have had `within` a moment ago. Where the next round serves and who
+/// stands there then; none: the program was asked to stop.
+///
+/// It has a runtime of its own: with it every task of this round ends, and
+/// with them their sockets, before the next one opens its own. What keeps
+/// any hub from starting (no thread, no event log) ends the program here
+/// too, and the PC's launcher starts it again.
+fn round(
+    data: &Path,
+    settings: &Settings,
+    mut standing: Standing,
+    addr: SocketAddr,
+    within: Duration,
+    stop: watch::Receiver<bool>,
+) -> anyhow::Result<Option<(SocketAddr, Standing)>> {
+    let config = settings.settled(&standing)?;
+    let followed = settings.followed(&standing);
+    for of in &followed {
+        tracing::info!(instance = %of.instance, stands = ?of.stands, mixer = %of.mixer,
+            "a Live and a mixer stand there in turn");
+        if of.stands == Stands::Live
+            && let Some(why) = follow::missing(data, &of.instance)
+        {
+            tracing::warn!(instance = %of.instance, "the mixer cannot be driven when it comes: {why}");
+        }
+    }
+    let data = data.to_path_buf();
+    let runtime = tokio::runtime::Runtime::new().context("creating the tokio runtime")?;
+    let served = runtime.block_on(async {
+        let listener = tokio::select! {
+            biased;
+            () = asked(stop.clone()) => return Ok(None),
+            listener = fohmixer_hub::bind_http(addr, within) => listener?,
+        };
+        let client = HttpClient::new()?.with_timeout(follow::EVERY);
+        let (ready, bound) = oneshot::channel();
+        let (tell, next) = oneshot::channel();
+        let until = async move {
+            tokio::select! {
+                biased;
+                () = asked(stop) => {}
+                change = follow::changed(&client, followed, follow::EVERY) => {
+                    change.take(&data, &mut standing);
+                    let _ = tell.send(standing);
+                }
+            }
+        };
+        fohmixer_hub::serve_on(listener, config, ready, until).await?;
+        anyhow::Ok(bound.await.ok().zip(next.await.ok()))
+    });
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    served
+}
+
+/// Ends once the program was asked to stop.
+async fn asked(mut stop: watch::Receiver<bool>) {
+    // An error is the end of who listens to the signals: no stop would come.
+    let _ = stop.wait_for(|asked| *asked).await;
+}
+
+/// Listens to the stop signals from now on: true once one came.
+fn stop_asked() -> std::io::Result<watch::Receiver<bool>> {
+    let signal = shutdown_signal()?;
+    let (ask, asked) = watch::channel(false);
+    tokio::spawn(async move {
+        signal.await;
+        ask.send_replace(true);
+    });
+    Ok(asked)
 }
 
 /// The graceful stop request: SIGTERM or SIGINT. The handlers are installed

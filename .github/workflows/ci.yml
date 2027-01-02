@@ -604,7 +604,7 @@ jobs:
           set -euo pipefail
           # band and master (the real FohMixer script on SimLive, meters at
           # 30 Hz), a small mixer that is no Live (#379, 39198: the hub's
-          # mbc), the hub on the import tool's synthetic layout, the impair
+          # mbc; 39199: in turn with the master, #390), the hub on the import tool's synthetic layout, the impair
           # proxy in front of the hub (#43, 127.0.0.1:8481: the surface opens
           # through it), the fake Companion (#52, 127.0.0.1:39192: the hub's
           # Stream Deck tab), the fake AbleSet (#90, 127.0.0.1:39193: the
@@ -630,7 +630,7 @@ jobs:
             --iem-cert "$E2E_REMOTE_DIR/iem-cert.pem" --iem-key "$E2E_REMOTE_DIR/iem-key.pem" \
             --iem-ancestors https://foh.e2e.test:8443 \
             --fake-presenter-port 39195 \
-            --mixer ./target/release/fohmixer-desk --mixer-port 39198 \
+            --mixer ./target/release/fohmixer-desk --mixer-port 39198 --master-mixer-port 39199 \
             --listen-port 39197 \
             --log-dir "$RUNNER_TEMP/e2e-logs" > "$RUNNER_TEMP/e2e-logs/harness.log" 2>&1 &
           for i in $(seq 1 60); do

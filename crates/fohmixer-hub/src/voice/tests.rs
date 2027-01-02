@@ -14,6 +14,8 @@ use crate::listen::rack;
 const HALL: &str = "live_set return_tracks[name=PA]";
 const CEILING: &str = "live_set tracks[name=Ceiling]";
 const LIMIT: Duration = Duration::from_secs(10);
+/// The file of a Live's mutes ([`mutes::file_of`]).
+const KEPT: &str = "voice.json";
 /// The microphones: each one's Live, its set, its track and its device.
 const MICS: [(&str, &str, &str, i32); 2] = [
     ("master", "Master", "Voice In", 5),

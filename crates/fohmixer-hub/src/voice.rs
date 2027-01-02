@@ -82,8 +82,6 @@ pub const AGAIN: Duration = Duration::from_secs(2);
 const CLOSED: Duration = Duration::from_secs(2);
 /// How long the hub's stop waits for the hall.
 pub const STOP_WAIT: Duration = Duration::from_secs(4);
-/// The file in the data folder that keeps the mutes ([`Kept`]).
-const KEPT: &str = "voice.json";
 
 /// How it stands, for a page that comes later too.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -183,7 +181,7 @@ pub fn spawn(cfg: VoiceCfg, data: &std::path::Path, rig: Rig) -> anyhow::Result<
     let (taps, tapped) = mpsc::unbounded_channel();
     let (stop, stopped) = oneshot::channel();
     let keeper = Keeper {
-        kept: data.join(KEPT),
+        kept: data.join(mutes::file_of(&mutes)),
         cfg,
         mutes,
         rig: Arc::new(rig),

@@ -146,6 +146,17 @@ pub fn is_silent(seen: &[Result<Seen, String>]) -> Option<bool> {
     seen.iter().all(Result::is_ok).then_some(true)
 }
 
+/// The file in the data folder that keeps them ([`Kept`]): a Live and a mixer
+/// that stand in one place in turn (#390) have one each, so that a recording
+/// with the one never loses what the other one still has to get back.
+pub fn file_of(mutes: &[Mute]) -> &'static str {
+    if mutes.iter().any(Mute::is_strip) {
+        "voice-mixer.json"
+    } else {
+        "voice.json"
+    }
+}
+
 /// The mutes the hub holds, open before: on the disk from before the first
 /// is written until the last is given back, so a hub that went while it
 /// recorded gives them back at its next start. One that was seen open again
@@ -374,6 +385,16 @@ mod tests {
         let gone = Err("no such track".to_string());
         let of_one = kept.still(&[gone, Ok(sees(true, false))]);
         assert_eq!(of_one, (mutes[1..].to_vec(), mutes[..1].to_vec()));
+    }
+
+    #[test]
+    fn a_mixers_mutes_have_a_file_of_their_own() {
+        let strip = SilenceCfg {
+            anchor: Anchor::Strip { id: "pa".into() },
+            path: None,
+        };
+        assert_eq!(file_of(&mutes_of(&[strip]).unwrap()), "voice-mixer.json");
+        assert_eq!(file_of(&both()), "voice.json");
     }
 
     #[test]

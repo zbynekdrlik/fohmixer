@@ -37,8 +37,10 @@ test-group = 'hub-ports'
 # a recording played in the hall (#344): two SimLive hosts, the hall quiet for 8 s;
 # the input trims (#319): a SimLive host opened twice;
 # another set in an instance's place (#329): a SimLive host opened twice;
+# a Live and a mixer in turn (#390): a SimLive host and the real program, up
+# to four starts of its serving;
 # layout
-filter = 'binary_id(fohmixer-hub::it) & (test(/^live_client::/) | test(/^fanout::/) | test(/^stage_aut::/) | test(/^layout::/) | test(/^auth::/) | test(/^names::/) | test(/^ping::/) | test(/^setter::/) | test(/^companion_client::/) | test(/^deck::/) | test(/^unfold::/) | test(/^markers::/) | test(/^eq::/) | test(/^reverb::/) | test(/^rec::/) | test(/^fader_link::/) | test(/^autotune::/) | test(/^autotune_keys::/) | test(/^autotune_safe::/) | test(/^autotune_switch::/) | test(/^songmap::/) | test(/^lufs::/) | test(/^lufs_listener::/) | test(/^lufs_ports::/) | test(/^sectors::/) | test(/^colors::/) | test(/^mute_alarms::/) | test(/^mute_guards::/) | test(/^scenes::/) | test(/^listen::/) | test(/^listen_wire::/) | test(/^claps::/) | test(/^takes::/) | test(/^review::/) | test(/^trim::a_mic/) | test(/^stopping::/) | test(/^happening::/) | test(/^hall::/) | test(/^places::/))'
+filter = 'binary_id(fohmixer-hub::it) & (test(/^live_client::/) | test(/^fanout::/) | test(/^stage_aut::/) | test(/^layout::/) | test(/^auth::/) | test(/^names::/) | test(/^ping::/) | test(/^setter::/) | test(/^companion_client::/) | test(/^deck::/) | test(/^unfold::/) | test(/^markers::/) | test(/^eq::/) | test(/^reverb::/) | test(/^rec::/) | test(/^fader_link::/) | test(/^autotune::/) | test(/^autotune_keys::/) | test(/^autotune_safe::/) | test(/^autotune_switch::/) | test(/^songmap::/) | test(/^lufs::/) | test(/^lufs_listener::/) | test(/^lufs_ports::/) | test(/^sectors::/) | test(/^colors::/) | test(/^mute_alarms::/) | test(/^mute_guards::/) | test(/^scenes::/) | test(/^listen::/) | test(/^listen_wire::/) | test(/^claps::/) | test(/^takes::/) | test(/^review::/) | test(/^trim::a_mic/) | test(/^stopping::/) | test(/^happening::/) | test(/^hall::/) | test(/^places::/) | test(/^standing::/))'
 test-group = 'hub-hosts'
 
 [profile.mutants]

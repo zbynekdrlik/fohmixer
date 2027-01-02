@@ -40,6 +40,43 @@ fn a_good_config_passes_and_a_bad_one_is_exit_2_with_why() {
 }
 
 #[test]
+fn what_a_mixer_in_turn_with_a_live_needs_is_asked_for_while_the_live_is_there() {
+    // #390: the installer finds it, not the change in the middle of a service.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("fohmixer-hub.toml.check");
+    let config = |strip: &str| {
+        format!(
+            r#"[[instances]]
+name = "band"
+port = 39101
+[[instances]]
+name = "master"
+port = 39102
+mixer = "http://10.0.0.5:8500"
+[review]
+instance = "master"
+track = "Band In"
+songs = "band"
+path = [{{ instance = "master", track = "Band In"{strip} }}]
+folder = '{}'
+"#,
+            dir.path().join("review").display()
+        )
+    };
+    std::fs::write(&file, config(", strip = \"strip:band\"")).unwrap();
+    let out = check(&file);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    std::fs::write(&file, config("")).unwrap();
+    let out = check(&file);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    for said in ["with the mixer in the place of", "its strip's id is needed"] {
+        assert!(stderr.contains(said), "{stderr}");
+    }
+}
+
+#[test]
 fn a_missing_file_or_argument_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let out = check(&dir.path().join("none.toml"));

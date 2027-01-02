@@ -294,7 +294,7 @@ fn a_tap_at_a_mixer_shuts_its_strips_and_gives_them_back() {
         let over = told(&mut page, |s| s.phase == VoicePhase::Off).await;
         assert_eq!(over.why, None);
         assert_eq!(is_muted(), [false, false]);
-        assert!(!dir.path().join("voice.json").exists());
+        assert!(!dir.path().join("voice-mixer.json").exists());
 
         let mut files = std::fs::read_dir(dir.path().join("voice")).unwrap();
         let (rate, samples) = samples_of(&files.next().unwrap().unwrap().path());
