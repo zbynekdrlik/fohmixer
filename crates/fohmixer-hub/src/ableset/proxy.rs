@@ -117,10 +117,8 @@ impl Failure {
     }
 }
 
-/// The client to AbleSet's web app (or a `[sites]` name's, #317).
+/// The client to AbleSet's web app.
 pub struct Proxy {
-    /// The app's name in the texts: `AbleSet`, or a site's name.
-    app: String,
     client: Client<HttpConnector, Body>,
     /// The authority of `upstream`: `<loopback>[:port]`.
     authority: Authority,
@@ -130,9 +128,8 @@ pub struct Proxy {
 
 impl Proxy {
     /// A client to `upstream` (`http://<loopback>[:port]`, as
-    /// `config::is_upstream` accepts it) with these bounds; `app` names it
-    /// in the texts.
-    pub fn new(app: &str, upstream: &str, head_timeout: Duration, max_body: u64) -> Self {
+    /// `config::is_upstream` accepts it) with these bounds.
+    pub fn new(upstream: &str, head_timeout: Duration, max_body: u64) -> Self {
         let authority = upstream
             .strip_prefix("http://")
             .and_then(|a| a.parse::<Authority>().ok())
@@ -144,7 +141,6 @@ impl Proxy {
             .pool_max_idle_per_host(POOL_IDLE)
             .build(connector);
         Self {
-            app: app.to_string(),
             client,
             authority,
             head_timeout,
@@ -180,8 +176,8 @@ impl Proxy {
         let (mut parts, body) = request.into_parts();
         if let Some(size) = super::too_large(&parts.headers, self.max_body) {
             return Err(Failure::TooLarge(format!(
-                "a request body of {size} bytes is over the {} bytes {} is sent",
-                self.max_body, self.app
+                "a request body of {size} bytes is over the {} bytes AbleSet is sent",
+                self.max_body
             )));
         }
         // The Host the dispatch matched: the first, else the target's
@@ -222,10 +218,9 @@ impl Proxy {
         let exchange = self.client.request(request);
         match tokio::time::timeout(self.head_timeout, exchange).await {
             Ok(Ok(response)) => Ok(response),
-            Ok(Err(e)) => Err(failure(&self.app, &e, upgrade, self.max_body)),
+            Ok(Err(e)) => Err(failure(&e, upgrade, self.max_body)),
             Err(_) => Err(Failure::Timeout(format!(
-                "{} did not answer within {} ms",
-                self.app,
+                "AbleSet did not answer within {} ms",
                 self.head_timeout.as_millis()
             ))),
         }
@@ -256,15 +251,10 @@ impl StdError for ClientBody {
 /// review 2: the client asked for a WebSocket AbleSet does not serve there,
 /// never an outage); else AbleSet down (a refused or failed connect always:
 /// it never read the request).
-pub fn failure(
-    app: &str,
-    error: &(dyn StdError + 'static),
-    upgrade: bool,
-    max_body: u64,
-) -> Failure {
+pub fn failure(error: &(dyn StdError + 'static), upgrade: bool, max_body: u64) -> Failure {
     if over_limit(error) {
         Failure::TooLarge(format!(
-            "a request body went over the {max_body} bytes {app} is sent"
+            "a request body went over the {max_body} bytes AbleSet is sent"
         ))
     } else if broke_off(error) {
         Failure::BrokenBody(format!(
@@ -273,11 +263,11 @@ pub fn failure(
         ))
     } else if upgrade && closed_unanswered(error) {
         Failure::Closed(format!(
-            "{app} closed the WebSocket request without an answer: {}",
+            "AbleSet closed the WebSocket request without an answer: {}",
             chain(error)
         ))
     } else {
-        Failure::Down(format!("{app} does not answer: {}", chain(error)))
+        Failure::Down(format!("AbleSet does not answer: {}", chain(error)))
     }
 }
 

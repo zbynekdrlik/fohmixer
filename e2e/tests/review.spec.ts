@@ -1,7 +1,6 @@
 import type { WebSocket, WebSocketRoute } from "@playwright/test";
 import { test, expect, type Page } from "./support/fixtures";
 import {
-  BASE,
   HUB_SOCKET,
   LiveClient,
   PIN,
@@ -9,7 +8,6 @@ import {
   harness,
   hubEvents,
   hubStatus,
-  loginOf,
   openSurface,
   pageEvents,
   ready,
@@ -47,7 +45,6 @@ import {
 // The recordings are e2e/harness/review_files.py's; the moments below are
 // `river`'s there.
 
-const MBC_PIN = process.env.E2E_MBC_PIN || "";
 const COLORS = {
   band: {
     "VOX 1": "orange",
@@ -304,18 +301,6 @@ test.describe("The way to the recordings", () => {
     const own = [...asked].filter((ask) => !/^POST \/api\/(client-report|ui-usage)$/.test(ask));
     expect(own.length).toBeGreaterThan(0);
     for (const ask of own) expect(ask).toMatch(/^GET \/api\/review\//);
-  });
-
-  test("the MBC operator comes to the mixer", async ({ page }) => {
-    expect(MBC_PIN, "E2E_MBC_PIN is set by the job").not.toBe("");
-    await page.goto("/review");
-    await typePin(page, MBC_PIN);
-    await expect(page.getByTestId("login-line")).toHaveText("logged in: MBC");
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByTestId("review-tab")).toHaveCount(0);
-    const cookie = await loginOf(page);
-    const refused = await fetch(`${BASE}/api/review/days`, { headers: { cookie } });
-    expect(refused.status).toBe(403);
   });
 });
 

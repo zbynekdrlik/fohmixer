@@ -1,9 +1,9 @@
 //! `/ws/audio` (#210): a page listens to one track. The upgrade is of the
-//! page's login (its cookie, #321; any role, which then reaches only its
-//! own Live instances), and the socket ends with it; the Access check guards
-//! the internet path as for every route. Text in: `AudioClientMsg` (`listen_start`, `listen_stop`);
-//! text out: `AudioServerMsg::AudioStatus`; binary out: one Opus packet per
-//! 20 ms frame.
+//! page's login (its cookie, #321), and the socket ends with it; the Access
+//! check guards the internet path as for every route. Text in:
+//! `AudioClientMsg` (`listen_start`, `listen_stop`); text out:
+//! `AudioServerMsg::AudioStatus`; binary out: one Opus packet per 20 ms
+//! frame.
 //!
 //! That no page hears it late or holds the track for good is the shared
 //! crate's (#325, `wstack_listen::send`): a page that is behind goes on with
@@ -27,10 +27,9 @@ use std::time::Duration;
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use bytes::Bytes;
 use fohmixer_proto::listen::{AudioClientMsg, AudioServerMsg, AudioState};
-use fohmixer_proto::roles::Role;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use serde_json::json;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
@@ -52,10 +51,6 @@ pub async fn ws_audio(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
-    let role = match hub.login.require(&headers) {
-        Ok(role) => role,
-        Err(refused) => return refused.into_response(),
-    };
     let Some(listen) = hub.listen.clone() else {
         return crate::routes::error_response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -68,8 +63,8 @@ pub async fn ws_audio(
         let client = hub.next_client();
         tracing::info!(client, peer = %who.peer, source = who.source, "listen: a page's audio socket opened");
         tokio::select! {
-            () = session(&mut socket, listen, role, client, &who) => {}
-            () = hub.login.over(&headers, role) => crate::ws::end(&mut socket).await,
+            () = session(&mut socket, listen, client, &who) => {}
+            () = hub.login.over(&headers) => crate::ws::end(&mut socket).await,
         }
         tracing::info!(peer = %who.peer, "listen: a page's audio socket closed");
     })
@@ -170,12 +165,11 @@ pub fn told_of(racked: Option<&Outcome>) -> AudioState {
 /// What a page's start gets: listening, or the state it is told.
 fn start(
     listen: &Arc<Listen>,
-    role: Role,
     who: (u64, &str),
     instance: &str,
     track: &str,
 ) -> Result<Listening, AudioState> {
-    if !names_ok(instance, track) || !role.reaches(instance) {
+    if !names_ok(instance, track) {
         return Err(AudioState::Refused);
     }
     let set = listen.set_name(instance).ok_or(AudioState::NoSource)?;
@@ -193,7 +187,7 @@ fn start(
 }
 
 /// The page at `socket`, number `client`, until it is gone.
-async fn session<S, E>(socket: &mut S, listen: Arc<Listen>, role: Role, client: u64, who: &Opener)
+async fn session<S, E>(socket: &mut S, listen: Arc<Listen>, client: u64, who: &Opener)
 where
     S: Stream<Item = Result<Message, E>> + Sink<Message, Error = E> + Unpin,
 {
@@ -223,7 +217,7 @@ where
                     Ok(AudioClientMsg::ListenStart { instance, track }) => {
                         listening = None;
                         line.silent(None);
-                        match start(&listen, role, (client, &who.peer), &instance, &track) {
+                        match start(&listen, (client, &who.peer), &instance, &track) {
                             Ok(l) => {
                                 listen.events.record("listen", json!({"what": "page", "on": true,
                                     "instance": instance, "track": track, "peer": who.peer}));

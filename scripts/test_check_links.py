@@ -26,8 +26,7 @@ def status(**changed: Any) -> dict[str, Any]:
         "presenter": {"online": True, "last_error": None},
         "companion": {"online": True, "last_error": None},
         "ableset": {"online": True, "last_error": None, "cert": UP},
-        "sites": [{"name": "app.example.org", "cert": UP}],
-        "login": {"pins": ["engineer"], "error": None},
+        "login": {"error": None},
         "remote": {"name": "foh.example.org", "https": {"port": 443, "bound": True, "bind_error": None, **UP},
                    "access": True, "tunnel": {"ready_connections": 4, "error": None}},
     }
@@ -35,7 +34,7 @@ def status(**changed: Any) -> dict[str, Any]:
 
 
 ALL = ["Live band", "Live master", "presenter", "companion", "ableset", "login", "https", "ableset's name",
-       "site app.example.org", "tunnel"]
+       "tunnel"]
 
 
 def down(**changed: Any) -> dict[str, str]:
@@ -61,19 +60,17 @@ class Links(unittest.TestCase):
         self.assertEqual(down(remote={**remote, "https": {"bind_error": None, **dead}}), {"https": "expired"})
         self.assertEqual(down(remote={**remote, "https": {"bind_error": "in use", **dead}}), {"https": "in use"})
         self.assertEqual(down(ableset={"online": True, "cert": dead}), {"ableset's name": "expired"})
-        self.assertEqual(down(sites=[{"name": "app.example.org", "cert": dead}]), {"site app.example.org": "expired"})
 
     def test_a_tunnel_without_a_connection_is_not_up(self) -> None:
         remote = {**status()["remote"], "tunnel": {"ready_connections": 0, "error": None}}
         self.assertEqual(down(remote=remote), {"tunnel": "not up"})
 
     def test_the_hubs_own_faults_count(self) -> None:
-        for key in ("follow", "link", "login"):
-            self.assertEqual(down(**{key: {"error": "no answer"}}), {key: "no answer"})
+        self.assertEqual(down(login={"error": "no answer"}), {"login": "no answer"})
 
     def test_a_hub_without_the_tables_has_its_lives_only(self) -> None:
-        # The MBC PC's: no name of its own, so `remote` is there with nulls.
-        bare = {"instances": [{"name": "mbc", "online": True}], "remote": NO_TLS, "sites": []}
+        # No name of its own, so `remote` is there with nulls.
+        bare = {"instances": [{"name": "mbc", "online": True}], "remote": NO_TLS}
         self.assertEqual(check.links(bare), {"Live mbc": None})
 
 

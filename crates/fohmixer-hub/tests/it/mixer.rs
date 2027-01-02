@@ -72,7 +72,6 @@ async fn hub(dir: &Path, address: SocketAddr) -> TestHub {
     let mixer = InstanceCfg {
         name: "mbc".into(),
         port: 0,
-        link: None,
         mixer: Some(format!("http://{address}")),
     };
     TestHub::start(vec![mixer], dir).await

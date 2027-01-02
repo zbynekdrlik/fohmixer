@@ -1,7 +1,7 @@
 //! The UI usage log's API (#291, the fleet rule of airuleset#1450):
 //!
 //! - `POST /api/ui-usage`: a page's batch of control uses
-//!   (`fohmixer_proto::usage::UsageBatch`), of any login (#291's
+//!   (`fohmixer_proto::usage::UsageBatch`) that is logged in (#291's
 //!   review: open, any device on the LAN could fill the files and pollute
 //!   the summary; the login page's uses wait in the page until its login
 //!   and go with it, so no open route is needed); 401 without one.
@@ -9,10 +9,10 @@
 //!   (`usage::USES_MAX`, counted in uses); the answer is 204 also over the
 //!   budget and for a body that does not read, counted `unreadable` (the
 //!   page puts a batch back only when its send failed: a 204 is taken).
-//! - `GET /api/ui-usage/summary?days=&automation=`: the engineer's login
-//!   (`routes/role.rs`); `UsageSummary` of the last `days` days (1 to 400,
-//!   default 400; 400 `BAD_DAYS` otherwise), automation's uses only with
-//!   `automation=1`. Reads the day files on the blocking pool.
+//! - `GET /api/ui-usage/summary?days=&automation=`: `UsageSummary` of the
+//!   last `days` days (1 to 400, default 400; 400 `BAD_DAYS` otherwise),
+//!   automation's uses only with `automation=1`. Reads the day files on the
+//!   blocking pool.
 
 use std::net::SocketAddr;
 use std::time::Instant;
@@ -20,7 +20,7 @@ use std::time::Instant;
 use axum::{
     Json,
     extract::{ConnectInfo, Query, State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
 };
 use fohmixer_proto::usage::{UsageBatch, UsageSummary};
 use serde::Deserialize;
@@ -40,10 +40,8 @@ pub struct SummaryQuery {
 pub async fn post_usage(
     State(hub): State<Hub>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
     body: Result<Json<UsageBatch>, JsonRejection>,
 ) -> Result<StatusCode, Rejection> {
-    hub.login.require(&headers)?;
     // A body that does not read is answered 204 too (nothing in it can be
     // sent again); its words go to the log, quoted.
     let batch = match body {
@@ -83,10 +81,8 @@ pub async fn post_usage(
 /// `GET /api/ui-usage/summary`.
 pub async fn get_summary(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     Query(query): Query<SummaryQuery>,
 ) -> Result<Json<UsageSummary>, Rejection> {
-    hub.login.require(&headers)?;
     let Some(days) = days_of(query.days) else {
         return Err(Rejection::from(error_response(
             StatusCode::BAD_REQUEST,

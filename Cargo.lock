@@ -1102,7 +1102,6 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing",
- "windows 0.62.2",
  "winresource",
  "wstack-log",
  "wstack-tray",

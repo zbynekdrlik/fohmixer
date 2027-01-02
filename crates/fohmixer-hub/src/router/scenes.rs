@@ -20,7 +20,6 @@ use std::sync::Arc;
 
 use fohmixer_proto::client::{ScenesStatus, ServerMsg, set_key};
 use fohmixer_proto::layout::Layout;
-use fohmixer_proto::roles;
 use fohmixer_proto::scenes::{self as model, SceneRule};
 use fohmixer_proto::sectors::{self as sectors_model, StripRef};
 use serde_json::{Value, json};
@@ -312,11 +311,6 @@ impl Router {
     ) {
         if !self.scenes.on {
             self.scenes_refuse(client, id, OFF.to_string());
-            return;
-        }
-        if !roles::reaches_strip(self.role_of(client), strip) {
-            tracing::info!(client, "a scene rule is refused: role");
-            self.scenes_refuse(client, id, crate::ws::role::REFUSED.to_string());
             return;
         }
         let served = self.scenes_layout();

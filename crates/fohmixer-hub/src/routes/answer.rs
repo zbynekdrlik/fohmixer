@@ -26,7 +26,7 @@ pub fn error_response(status: StatusCode, code: &str, message: &str) -> Response
 }
 
 /// The token of an `Authorization: Bearer …` header: the automation's
-/// (`scene.rs`, `stream_proof.rs`); the login is a cookie (`login.rs`).
+/// (`scene.rs`, `happening.rs`); the login is a cookie (`login.rs`).
 pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)

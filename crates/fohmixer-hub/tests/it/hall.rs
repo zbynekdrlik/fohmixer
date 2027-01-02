@@ -20,7 +20,6 @@ use fohmixer_hub::review::opus_file::{OpusFile, SILENCE};
 use fohmixer_proto::client::{ClientMsg, ServerMsg};
 use fohmixer_proto::review::hall::{HUSH, HallAsk, HallPhase, HallState, HallWhy};
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewSong};
-use fohmixer_proto::roles::Role;
 use serde_json::{Value, json};
 use wstack_mixer::PlayEnd;
 
@@ -388,7 +387,7 @@ fn a_song_whose_page_is_hidden_plays_on() {
         assert_eq!((state.phase, state.hold), (HallPhase::Playing, Some(hold)));
 
         // What makes silence comes with a request too, for a dead socket.
-        let login = rig.hub.login_as(Role::Engineer).await;
+        let login = rig.hub.new_login().await;
         let post = async |login: Option<&str>, body: Value| {
             let (code, _) = http(rig.hub.addr, "POST", HUSH, login, Some(&body)).await;
             code
@@ -411,7 +410,7 @@ fn a_song_whose_page_is_hidden_plays_on() {
         rig.silent(&mut again).await;
 
         // A page whose login ends has the hall no more, seen or not.
-        let ended = rig.hub.login_as(Role::Engineer).await;
+        let ended = rig.hub.new_login().await;
         let mut guest = Client::connect(&rig.hub.ws_url(), &ended).await;
         ask(&mut guest, open(SONG, 0)).await;
         sounds(&mut guest).await;
@@ -447,14 +446,7 @@ fn a_hall_in_use_starts_nothing() {
             .await;
         refused(&mut page, HallWhy::BandUnknown).await;
         assert_eq!(page.get("master", SLOT, "has_clip").await, false);
-        // An operator of another Live has no hall to play in.
-        let mut mbc = rig.hub.client_as(Role::Mbc).await;
-        ask(&mut mbc, open(SONG, 0)).await;
-        mbc.wait(SECS_5, |msg| {
-            matches!(msg, ServerMsg::Error { .. }).then_some(())
-        })
-        .await;
-        let login = rig.hub.login_as(Role::Engineer).await;
+        let login = rig.hub.new_login().await;
         let (code, days) = http(rig.hub.addr, "GET", "/api/review/days", Some(&login), None).await;
         assert_eq!((code, &days["hall"]), (200, &json!(true)));
         rig.hub.stop().await;
@@ -559,7 +551,6 @@ fn a_mixer_in_the_masters_place_plays_a_song_by_the_same_rule() {
         let master = InstanceCfg {
             name: "master".into(),
             port: 0,
-            link: None,
             mixer: Some(format!("http://{}", mixer.address)),
         };
         let mut config = config_over(dir.path(), vec![band.cfg(), master], 0);
@@ -574,7 +565,7 @@ fn a_mixer_in_the_masters_place_plays_a_song_by_the_same_rule() {
         let first = told(&mut page, |s| s.strip.is_some()).await;
         assert_eq!(first.strip.unwrap().label, "SPEAKERS");
         // The review's page shows its PA key.
-        let login = hub.login_as(Role::Engineer).await;
+        let login = hub.new_login().await;
         let (code, days) = http(hub.addr, "GET", "/api/review/days", Some(&login), None).await;
         assert_eq!((code, &days["hall"]), (200, &json!(true)));
         refused(&mut page, HallWhy::Unheard).await;

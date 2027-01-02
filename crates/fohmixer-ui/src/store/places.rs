@@ -1,7 +1,6 @@
 //! An instance that is back while the page still shows a layout from before
 //! (#329, pure): a layout names a strip by its track number, and after a
-//! Live opened another set (or smixer took its place) those numbers may be
-//! other strips'. The hub says with an online instance which layout its
+//! Live opened another set those numbers may be other strips'. The hub says with an online instance which layout its
 //! places are in; until the page shows that one the instance stays offline
 //! here, its values wait, and a write to it stays with the page. The page
 //! has the layout a request later, so this takes some tens of ms.

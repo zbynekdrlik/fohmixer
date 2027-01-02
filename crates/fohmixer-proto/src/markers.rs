@@ -1263,24 +1263,24 @@ fn fill(sections: &mut [Section], strips: &BTreeMap<String, Vec<Strip>>) {
 }
 
 /// The frame and the markers as the served layout, and every problem: no
-/// linked Live set ([`compose_with`]).
+/// mixer that is no Live ([`compose_with`]).
 pub fn compose(frame: &Layout, found: &[Found]) -> Composed {
     compose_with(frame, found, &BTreeSet::new())
 }
 
-/// The label domain of a Live set (#184): a linked one (another hub's, the
-/// FOH hub's `mbc`) is its own, every local one shares `""` (band and
-/// master: an equal label there is a conflict).
-pub fn label_domain<'a>(instance: &'a str, linked: &BTreeSet<String>) -> &'a str {
-    if linked.contains(instance) {
+/// The label domain of an instance (#184): a mixer that is no Live is its
+/// own, the Live sets share `""` (band and master: an equal label there is a
+/// conflict).
+pub fn label_domain<'a>(instance: &'a str, mixers: &BTreeSet<String>) -> &'a str {
+    if mixers.contains(instance) {
         instance
     } else {
         ""
     }
 }
 
-/// The name a linked tag group's pool-only view is known by (#184): its own,
-/// or `<instance>-<name>` when a local group has that name (both are views
+/// The name a mixer's tag group's pool-only view is known by (#184): its own,
+/// or `<instance>-<name>` when a Live's group has that name (both are views
 /// or one is placed: their page ids must differ).
 pub fn pool_view_name(name: &str, instance: &str, local: &BTreeMap<String, Vec<usize>>) -> String {
     if local.contains_key(name) {
@@ -1290,11 +1290,10 @@ pub fn pool_view_name(name: &str, instance: &str, local: &BTreeMap<String, Vec<u
     }
 }
 
-/// [`compose`] with the `linked` Live sets (#184): equal labels are
-/// conflicts within one label domain only ([`label_domain`]), and a tag
-/// group the frame does not show whose markers are all linked is a
-/// pool-only view.
-pub fn compose_with(frame: &Layout, found: &[Found], linked: &BTreeSet<String>) -> Composed {
+/// [`compose`] with the `mixers` that are no Live (#184, #379): equal labels
+/// are conflicts within one label domain only ([`label_domain`]), and a tag
+/// group of a mixer is a pool-only view.
+pub fn compose_with(frame: &Layout, found: &[Found], mixers: &BTreeSet<String>) -> Composed {
     let mut sorted: Vec<&Found> = found.iter().collect();
     sorted.sort_by(|a, b| a.key().cmp(&b.key()));
     let mut entries: Vec<Entry<'_>> = sorted
@@ -1320,12 +1319,12 @@ pub fn compose_with(frame: &Layout, found: &[Found], linked: &BTreeSet<String>) 
     let mut labels: BTreeMap<(String, String), usize> = BTreeMap::new();
     for entry in &entries {
         if let Some(label) = &entry.marker.label {
-            let domain = label_domain(&entry.found.instance, linked).to_string();
+            let domain = label_domain(&entry.found.instance, mixers).to_string();
             *labels.entry((domain, label.clone())).or_default() += 1;
         }
     }
     for entry in &mut entries {
-        let domain = label_domain(&entry.found.instance, linked).to_string();
+        let domain = label_domain(&entry.found.instance, mixers).to_string();
         if let Some(label) = &entry.marker.label
             && labels.get(&(domain, label.clone())).copied().unwrap_or(0) > 1
         {
@@ -1342,14 +1341,14 @@ pub fn compose_with(frame: &Layout, found: &[Found], linked: &BTreeSet<String>) 
     let ctrls = ctrl::carriers(&entries);
     ctrl::mark_duplicates(&mut entries, &ctrls);
     duplicate_claps(&mut entries);
-    // A linked Live's markers (#184) are a domain of their own: their tag
-    // groups never fill a frame group or a local view, and a local pin
-    // never joins them (nor theirs a local view).
-    let is_linked = |e: &Entry<'_>| linked.contains(&e.found.instance);
-    let groups = members(&entries, |e| !is_linked(e));
-    let linked_groups = members(&entries, is_linked);
+    // A mixer's markers (#184) are a domain of their own: their tag groups
+    // never fill a frame group or a Live's view, and a Live's pin never
+    // joins them (nor theirs a Live's view).
+    let of_mixer = |e: &Entry<'_>| mixers.contains(&e.found.instance);
+    let groups = members(&entries, |e| !of_mixer(e));
+    let mixer_groups = members(&entries, of_mixer);
     // Two strips on one place of a group: both marked.
-    for (name, list) in groups.iter().chain(&linked_groups) {
+    for (name, list) in groups.iter().chain(&mixer_groups) {
         let places: Vec<(usize, u32)> = list
             .iter()
             .filter_map(|&i| {
@@ -1414,12 +1413,12 @@ pub fn compose_with(frame: &Layout, found: &[Found], linked: &BTreeSet<String>) 
             strips: &strips,
             rail: &rail,
         };
-        layout.pages.push(view_page(&parts, false, linked));
+        layout.pages.push(view_page(&parts, false, mixers));
     }
-    // Every linked tag group is a pool-only view (#184), after the local
-    // ones, in the order of its first marker; named apart when a local
+    // Every tag group of a mixer is a pool-only view (#184), after the Lives'
+    // ones, in the order of its first marker; named apart when a Live's
     // group has its name (`view-<instance>-<name>`).
-    let mut pool: Vec<(usize, &String)> = linked_groups
+    let mut pool: Vec<(usize, &String)> = mixer_groups
         .iter()
         .map(|(name, list)| (list.iter().copied().min().unwrap_or(0), name))
         .collect();
@@ -1429,12 +1428,12 @@ pub fn compose_with(frame: &Layout, found: &[Found], linked: &BTreeSet<String>) 
         let parts = ViewParts {
             name,
             id_name: &id_name,
-            groups: &linked_groups,
+            groups: &mixer_groups,
             entries: &entries,
             strips: &strips,
             rail: &rail,
         };
-        layout.pages.push(view_page(&parts, true, linked));
+        layout.pages.push(view_page(&parts, true, mixers));
     }
     fill_links(&mut layout, &frame_links, &frame_partners);
     fill_autotune(&mut layout, &autotune_targets(&entries));
@@ -1496,8 +1495,8 @@ struct ViewParts<'a> {
 /// A view: its group's strips, then every pinned strip not in it, under
 /// the title of each one's first group (in the order of the markers). A
 /// pool-only view (#184) holds its own strips only: it is never shown as a
-/// page, only its faders join the pool; a local view takes no linked pin.
-fn view_page(parts: &ViewParts<'_>, pool_only: bool, linked: &BTreeSet<String>) -> Page {
+/// page, only its faders join the pool; a Live's view takes no mixer's pin.
+fn view_page(parts: &ViewParts<'_>, pool_only: bool, mixers: &BTreeSet<String>) -> Page {
     let ViewParts {
         name,
         id_name,
@@ -1525,7 +1524,7 @@ fn view_page(parts: &ViewParts<'_>, pool_only: bool, linked: &BTreeSet<String>) 
         if pool_only
             || !entry.marker.pin
             || own.contains(&i)
-            || linked.contains(&entry.found.instance)
+            || mixers.contains(&entry.found.instance)
         {
             continue;
         }

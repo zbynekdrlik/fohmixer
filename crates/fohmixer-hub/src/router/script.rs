@@ -16,12 +16,6 @@ pub(super) fn script_fields(instance: &str, missing: bool) -> Value {
     json!({"instance": instance, "missing": missing})
 }
 
-/// The `smixer` record's fields (#314): the instance is smixer from now on
-/// (`on`) or Live, on `port` (0: through a link).
-pub(super) fn smixer_fields(instance: &str, on: bool, port: u16) -> Value {
-    json!({"instance": instance, "on": on, "port": port})
-}
-
 /// The `mixer` record's fields (#385): why it does not play, none when it
 /// plays or is away.
 pub(super) fn mixer_fields(instance: &str, not_playing: Option<&str>) -> Value {
@@ -29,10 +23,9 @@ pub(super) fn mixer_fields(instance: &str, not_playing: Option<&str>) -> Value {
 }
 
 /// Whether an instance is told and shown `script_missing`: only while it
-/// is offline (the watch's verdict trails a connect by up to one look) and
-/// never while it is smixer (#314, a switch likewise).
-pub fn shown(online: bool, missing: bool, smixer: bool) -> bool {
-    !online && missing && !smixer
+/// is offline (the watch's verdict trails a connect by up to one look).
+pub fn shown(online: bool, missing: bool) -> bool {
+    !online && missing
 }
 
 impl Router {
@@ -74,10 +67,16 @@ impl Router {
 
 #[cfg(test)]
 mod tests {
-    use fohmixer_proto::client::ServerMsg;
+    use std::collections::BTreeMap;
 
-    use super::super::RouterMsg;
+    use fohmixer_proto::client::ServerMsg;
+    use tokio::sync::mpsc;
+
     use super::super::tests::{attach, offline_router, records, status};
+    use super::super::{Router, RouterIo, RouterMsg};
+    use crate::events::EventLog;
+    use crate::live::client::LiveHandle;
+    use crate::rules::HubState;
 
     fn instance(script_missing: bool) -> ServerMsg {
         ServerMsg::Instance {
@@ -85,7 +84,6 @@ mod tests {
             online: false,
             busy: false,
             set_name: String::new(),
-            linked: false,
             script_missing,
             smixer: false,
             not_playing: None,
@@ -136,42 +134,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_switch_to_smixer_is_recorded_and_told() {
-        // #314.
+    async fn a_page_is_told_that_a_mixer_is_no_live() {
+        // #379: it says to start Live only for a Live (`instance` above).
         let dir = tempfile::tempdir().unwrap();
-        let (mut router, _rx, events) = offline_router(dir.path());
-        let page = attach(&mut router, 1);
-        let _ = page.take();
-        let _ = records(&events);
-        router.live["band"].set_smixer(true);
-        assert!(router.handle(RouterMsg::Live {
-            instance: "band".into(),
-            event: crate::live::client::LiveEvent::Smixer {
-                on: true,
-                port: 39121,
-            },
-        }));
-        assert_eq!(
-            page.take().unwrap(),
-            vec![ServerMsg::Instance {
-                name: "band".into(),
-                online: false,
-                busy: false,
-                set_name: String::new(),
-                linked: false,
-                script_missing: false,
-                smixer: true,
-                not_playing: None,
-                layout: None,
-            }]
+        let (mixer, _requests, _shared) = LiveHandle::without_script("mbc");
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (events, _records) = EventLog::channel(16);
+        let mut router = Router::new(
+            BTreeMap::from([("mbc".to_string(), mixer)]),
+            HubState::default(),
+            dir.path().to_path_buf(),
+            RouterIo { tx, events },
         );
-        let written = records(&events);
-        assert_eq!(written.len(), 1);
-        assert_eq!(written[0]["ev"], "smixer");
-        assert_eq!(written[0]["instance"], "band");
-        assert_eq!(written[0]["on"], true);
-        assert_eq!(written[0]["port"], 39121);
-        assert!(crate::events::is_warn(&written[0]));
+        let told = attach(&mut router, 1).take().unwrap();
+        let told = told.iter().find_map(|msg| match msg {
+            ServerMsg::Instance { name, smixer, .. } => Some((name.as_str(), *smixer)),
+            _ => None,
+        });
+        assert_eq!(told, Some(("mbc", true)));
     }
 
     #[tokio::test]
@@ -188,7 +168,6 @@ mod tests {
             online: false,
             busy: false,
             set_name: String::new(),
-            linked: false,
             script_missing: false,
             smixer: false,
             not_playing,
@@ -213,11 +192,10 @@ mod tests {
 
     #[test]
     fn script_missing_is_shown_only_while_offline() {
-        assert!(super::shown(false, true, false));
-        assert!(!super::shown(true, true, false));
-        assert!(!super::shown(false, false, false));
-        assert!(!super::shown(true, false, false));
-        assert!(!super::shown(false, true, true), "smixer has none");
+        assert!(super::shown(false, true));
+        assert!(!super::shown(true, true));
+        assert!(!super::shown(false, false));
+        assert!(!super::shown(true, false));
     }
 
     #[tokio::test]

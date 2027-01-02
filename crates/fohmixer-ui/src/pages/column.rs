@@ -180,7 +180,7 @@ pub type PageEntry = (usize, String, String);
 
 /// The column's page tabs and its VIEWS (#68), each `(index, id, title)`
 /// in the layout's order: a page is a tab, a view a VIEWS button, and a
-/// pool-only view (#184: a linked Live's tag group, its faders only in
+/// pool-only view (#184: a mixer's tag group, its faders only in
 /// ARRANGE's pool) neither.
 pub fn column_pages(layout: &Layout) -> (Vec<PageEntry>, Vec<PageEntry>) {
     let entry = |(i, p): (usize, &Page)| (i, p.id.clone(), p.title.clone());
@@ -571,8 +571,8 @@ mod tests {
 
     #[test]
     fn a_pool_only_page_is_neither_a_tab_nor_a_view() {
-        // #184: a linked Live's tag group (the FOH hub's MBC faders) is in
-        // ARRANGE's pool only.
+        // #184: a mixer's tag group (the MBC faders) is in ARRANGE's pool
+        // only.
         let layout: Layout = serde_json::from_value(json!({
             "schema": 2, "default_page": "foh",
             "pages": [

@@ -52,18 +52,8 @@
 //! bitmap_px = 144        # 32..=512, the keys' image size
 //! title = "Stream Deck"  # 1..=24 characters, the tab's title
 //!
-//! # The instance link (#184), optional: the MBC hub serves its local
-//! # instance on a given LAN address (never every address), and another
-//! # hub reaches it as a linked instance (`link` instead of `port`):
-//! [link]
-//! listen = "10.0.0.5:39201"
-//! instance = "mbc"
-//! # [[instances]]
-//! # name = "mbc"
-//! # link = "ws://10.0.0.5:39201"
-//!
-//! # A mixer that is no Live (#379), in the place of a link: it speaks the
-//! # shared crate `wstack-mixer`. Its key: `mixer set-key <name>`;
+//! # A mixer that is no Live (#379), `mixer` instead of `port`: it speaks
+//! # the shared crate `wstack-mixer`. Its key: `mixer set-key <name>`;
 //! # where its strips stand: `mixer-strips.json` (`mixer/book.rs`).
 //! # [[instances]]
 //! # name = "mbc"
@@ -172,7 +162,6 @@
 //! layout, its backups and `hub-state.json`. A file that does not parse or
 //! does not validate stops the start, naming the file.
 
-use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -185,8 +174,7 @@ use crate::listen::slots::MICS;
 pub use crate::plugwin::capture::Capture;
 pub use crate::review::times::ServiceTime;
 
-mod link;
-pub use link::{LinkCfg, is_link_url, is_mixer_url};
+mod mixer;
 
 /// The configuration file inside the data folder.
 pub const CONFIG_FILE: &str = "fohmixer-hub.toml";
@@ -221,10 +209,9 @@ pub const DEFAULT_ABLESET_TITLE: &str = "AbleSet";
 pub const DEFAULT_IEM_TITLE: &str = "IEM MIXER";
 
 /// One Live instance: its name (the `instance` of every command and
-/// binding) and its one way: the localhost port of its FohMixer script, the
-/// instance link of another hub that holds it (`link`, #184;
-/// [`link::is_link_url`]), or the address of a mixer that is no Live
-/// (`mixer`, #379; [`link::is_mixer_url`]).
+/// binding) and its one way (`config/mixer.rs`): the localhost port of its
+/// FohMixer script, or the address of a mixer that is no Live (`mixer`,
+/// #379).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceCfg {
@@ -232,16 +219,14 @@ pub struct InstanceCfg {
     #[serde(default)]
     pub port: u16,
     #[serde(default)]
-    pub link: Option<String>,
-    #[serde(default)]
     pub mixer: Option<String>,
 }
 
 impl InstanceCfg {
     /// Whether it is a Live on this PC: one this hub asks for its own things
-    /// (its script, its sets' files), not one behind a link, no mixer.
+    /// (its script, its sets' files), no mixer.
     pub fn is_local(&self) -> bool {
-        self.link.is_none() && self.mixer.is_none()
+        self.mixer.is_none()
     }
 }
 
@@ -254,13 +239,11 @@ fn default_instances() -> Vec<InstanceCfg> {
         InstanceCfg {
             name: "band".to_string(),
             port: 39101,
-            link: None,
             mixer: None,
         },
         InstanceCfg {
             name: "master".to_string(),
             port: 39102,
-            link: None,
             mixer: None,
         },
     ]
@@ -1151,26 +1134,6 @@ pub struct AutotuneCfg {
     pub engage_delay_ms: u64,
 }
 
-/// `[tray]` (#280): the command the tray's Open runs when no app window is
-/// open (`app`: the program, then its arguments; the MBC install writes a
-/// Brave app window on the local hub). The hub runs nothing of it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TrayCfg {
-    pub app: Vec<String>,
-}
-
-impl TrayCfg {
-    /// A program and no empty word (`fohmixer_proto::tray::app_problem`, the
-    /// tray's check too).
-    fn validate(&self) -> anyhow::Result<()> {
-        match fohmixer_proto::tray::app_problem(&self.app) {
-            Some(problem) => bail!("{problem}"),
-            None => Ok(()),
-        }
-    }
-}
-
 /// `[eq]` (#71 PR E): the Pro-Q 4 screen's backend, and how the Windows
 /// backend grabs an editor (#215).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1279,12 +1242,6 @@ pub fn is_upstream(url: &str) -> bool {
     port_ok(&authority) && url_allowed(url)
 }
 
-/// The port of an address [`is_upstream`] accepts: 80 without one.
-fn upstream_port(url: &str) -> u16 {
-    let uri = url.parse::<axum::http::Uri>().ok();
-    uri.and_then(|uri| uri.port_u16()).unwrap_or(80)
-}
-
 /// Whether only `:<port>`, a port in 1..=65535, or nothing follows
 /// `authority`'s host (an authority without credentials).
 fn port_ok(authority: &axum::http::uri::Authority) -> bool {
@@ -1358,11 +1315,6 @@ pub struct Config {
     /// AbleSet's page (#90); none: the hub knows of no AbleSet.
     #[serde(default)]
     pub ableset: Option<AbleSetCfg>,
-    /// Further names on the HTTPS listener, each with the web app on this PC
-    /// it goes to (#317, `sites.rs`): `"mixer.example.org" =
-    /// "http://127.0.0.1:8490"`. Empty: none.
-    #[serde(default)]
-    pub sites: BTreeMap<String, String>,
     /// iemmixer's page (#166); none: no IEM tab.
     #[serde(default)]
     pub iem: Option<IemCfg>,
@@ -1407,13 +1359,6 @@ pub struct Config {
     /// AUTOTUNE's wait at a play start (#190); none without the table.
     #[serde(default)]
     pub autotune: AutotuneCfg,
-    /// The instance link this hub serves (#184, `[link]`); none: no link.
-    #[serde(default)]
-    pub link: Option<LinkCfg>,
-    /// The tray's app window (#280, `[tray]`); read by the tray only, checked
-    /// here. None: the tray opens the default browser.
-    #[serde(default)]
-    pub tray: Option<TrayCfg>,
     /// The data folder (where the file was read from).
     #[serde(skip)]
     pub data_dir: PathBuf,
@@ -1432,7 +1377,6 @@ impl Config {
             access: None,
             tunnel: None,
             ableset: None,
-            sites: BTreeMap::new(),
             iem: None,
             presenter: None,
             companion: None,
@@ -1447,8 +1391,6 @@ impl Config {
             lock: None,
             voice: None,
             autotune: AutotuneCfg::default(),
-            link: None,
-            tray: None,
             data_dir: data_dir.to_path_buf(),
         }
     }
@@ -1482,6 +1424,7 @@ impl Config {
 
     /// Parses and validates a config text for `data_dir`.
     pub fn parse(text: &str, data_dir: &Path) -> anyhow::Result<Self> {
+        mixer::refuse_a_link(&toml::from_str(text)?)?;
         let mut config: Self = toml::from_str(text)?;
         config.data_dir = data_dir.to_path_buf();
         config.validate()?;
@@ -1507,7 +1450,7 @@ impl Config {
             if !names.insert(name) {
                 bail!("instance {name:?} is listed twice");
             }
-            link::validate_instance(instance)?;
+            mixer::validate_instance(instance)?;
             if !instance.is_local() {
                 continue;
             }
@@ -1529,14 +1472,8 @@ impl Config {
                 self.layout_poll_ms
             );
         }
-        link::validate_links(&self.instances)?;
-        if let Some(cfg) = &self.link {
-            link::validate_listen(cfg, &self.instances)?;
-        }
+        mixer::validate_mixers(&self.instances)?;
         self.validate_companion()?;
-        if let Some(tray) = &self.tray {
-            tray.validate()?;
-        }
         self.claps.validate()?;
         if let Some(takes) = &self.takes {
             takes.validate(&self.instances)?;
@@ -1696,7 +1633,6 @@ impl Config {
                 bail!("[ableset] title {:?}: 1..=24 characters", ableset.title);
             }
         }
-        self.validate_sites()?;
         if let Some(iem) = &self.iem {
             if !is_iem_url(&iem.url) {
                 bail!(
@@ -1715,44 +1651,6 @@ impl Config {
                 "[presenter] url {:?}: http://, a LAN address or name with an optional port and nothing after it, like http://presenter.example.org:8080",
                 presenter.url
             );
-        }
-        Ok(())
-    }
-
-    /// `[sites]` (#317): each name one of its own beside or under the `[tls]`
-    /// name, each address a web app on this PC and never the hub itself (a
-    /// request would go round for good).
-    fn validate_sites(&self) -> anyhow::Result<()> {
-        let mut seen = Vec::new();
-        for (name, upstream) in &self.sites {
-            let Some(tls) = &self.tls else {
-                bail!("[sites] needs [tls]: its names are served on that listener");
-            };
-            if !is_dns_name(name) {
-                bail!("[sites] {name:?}: a DNS name like mixer.example.org");
-            }
-            let lower = name.to_ascii_lowercase();
-            let ableset = self.ableset.iter().map(|a| &a.name);
-            let mut taken = self.trusted_hosts();
-            taken.extend(ableset.cloned());
-            if seen.contains(&lower) || taken.iter().any(|t| t.eq_ignore_ascii_case(name)) {
-                bail!("[sites] {name:?} is already a name of this hub");
-            }
-            if !same_site_name(&tls.name, name) {
-                bail!(
-                    "[sites] {name:?}: one label beside or under the [tls] name {:?} (the same site)",
-                    tls.name
-                );
-            }
-            if !is_upstream(upstream) {
-                bail!(
-                    "[sites] {name:?} = {upstream:?}: http:// and a loopback address with an optional port, like http://127.0.0.1:8490"
-                );
-            }
-            if [self.http_port, tls.port].contains(&upstream_port(upstream)) {
-                bail!("[sites] {name:?} = {upstream:?} is this hub itself");
-            }
-            seen.push(lower);
         }
         Ok(())
     }
@@ -1798,10 +1696,10 @@ impl Config {
         self.instances.iter().any(|i| i.name == name)
     }
 
-    /// The instances reached through another hub's link (#184): each is a
-    /// label domain of its own (`fohmixer_proto::markers::compose`).
-    pub fn linked_instances(&self) -> std::collections::BTreeSet<String> {
-        link::linked(&self.instances)
+    /// The instances that are no Live (#379): each is a label domain of its
+    /// own (`fohmixer_proto::markers::compose_with`).
+    pub fn mixers(&self) -> std::collections::BTreeSet<String> {
+        mixer::mixers(&self.instances)
     }
 }
 
@@ -1824,13 +1722,11 @@ mod tests {
                 InstanceCfg {
                     name: "band".into(),
                     port: 39101,
-                    link: None,
                     mixer: None,
                 },
                 InstanceCfg {
                     name: "master".into(),
                     port: 39102,
-                    link: None,
                     mixer: None,
                 }
             ]
@@ -1871,7 +1767,7 @@ mod tests {
             ("[[instances]]\nname = \" a\"\nport = 1\n", "not empty"),
             (
                 "[[instances]]\nname = \"a\"\nport = 0\n",
-                "a port, a link or a mixer",
+                "a port or a mixer",
             ),
             (
                 "[[instances]]\nname = \"a\"\nport = 1\n[[instances]]\nname = \"b\"\nport = 1\n",
@@ -1990,57 +1886,6 @@ mod tests {
             ),
         ] {
             let error = format!("{:#}", Config::parse(text, &data()).unwrap_err());
-            assert!(error.contains(message), "{text}: {error}");
-        }
-    }
-
-    #[test]
-    fn a_sites_name_goes_to_an_app_on_this_pc_and_is_one_of_its_own() {
-        let tls = "http_port = 8480\n[tls]\nname = \"foh.example.org\"\nport = 8443\n";
-        let ableset = "[ableset]\nname = \"ableset.example.org\"\n";
-        let table = |rows: &str| format!("{tls}{ableset}[sites]\n{rows}\n");
-        let row = "\"mixer.example.org\" = \"http://127.0.0.1:8490\"";
-        let config = Config::parse(&table(row), &data()).unwrap();
-        let sites: Vec<_> = config.sites.iter().collect();
-        let (name, upstream) = ("mixer.example.org", "http://127.0.0.1:8490");
-        assert_eq!(sites, [(&name.to_string(), &upstream.to_string())]);
-        assert_eq!(config.trusted_hosts(), ["foh.example.org"]);
-        assert!(Config::parse(tls, &data()).unwrap().sites.is_empty());
-        let to = |name: &str, upstream: &str| format!("\"{name}\" = \"{upstream}\"");
-        assert!(Config::parse(&table(&to(name, "http://127.0.0.1")), &data()).is_ok());
-        let taken = "is already a name of this hub";
-        for (text, message) in [
-            (format!("[sites]\n{row}\n"), "[sites] needs [tls]"),
-            (table(&to("mixer", upstream)), "a DNS name like"),
-            (table(&to("FOH.example.org", upstream)), taken),
-            (table(&to("AbleSet.example.org", upstream)), taken),
-            (
-                table(&format!("{row}\n{}", to("Mixer.example.org", upstream))),
-                taken,
-            ),
-            (
-                format!("allowed_hosts = [\"mixer.example.org\"]\n{}", table(row)),
-                taken,
-            ),
-            (table(&to("mixer.example.net", upstream)), "(the same site)"),
-            (
-                table(&to(name, "http://10.0.0.7:8490")),
-                "a loopback address",
-            ),
-            (
-                table(&to(name, "http://127.0.0.1:8480")),
-                "is this hub itself",
-            ),
-            (
-                table(&to(name, "http://127.0.0.1:8443")),
-                "is this hub itself",
-            ),
-            (
-                table(&to(name, "http://127.0.0.1")).replace("8480", "80"),
-                "is this hub itself",
-            ),
-        ] {
-            let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());
             assert!(error.contains(message), "{text}: {error}");
         }
     }
@@ -3375,24 +3220,6 @@ silence = [
         assert!(refused("[autotune]\nengage_delay_ms = -1\n").contains("engage_delay_ms"));
         assert!(refused("[autotune]\ndelay = 1000\n").contains("unknown field"));
         assert!(refused("engage_delay_ms = 1000\n").contains("unknown field"));
-    }
-
-    /// `[tray] app` (#280): the tray's app window command, accepted and
-    /// checked here (the tray reads it); a program and no empty word.
-    #[test]
-    fn the_tray_table_takes_an_app_command() {
-        let text = "[tray]\napp = ['C:\\Brave\\brave.exe', '--profile-directory=Profile 1', \
-            '--app=http://localhost:8480/']\n";
-        assert!(Config::parse(text, &data()).is_ok());
-        assert!(Config::parse("[tray]\napp = ['brave.exe']\n", &data()).is_ok());
-        let refused = |text: &str| format!("{:#}", Config::parse(text, &data()).unwrap_err());
-        assert!(refused("[tray]\napp = []\n").contains("[tray] app names no program"));
-        assert!(refused("[tray]\napp = ['']\n").contains("[tray] app holds an empty word"));
-        assert!(
-            refused("[tray]\napp = ['a.exe', '']\n").contains("[tray] app holds an empty word")
-        );
-        assert!(refused("[tray]\n").contains("missing field `app`"));
-        assert!(refused("[tray]\napp = ['a.exe']\nlabel = 'x'\n").contains("unknown field"));
     }
 
     /// The scene read from Companion is gone (#207: Companion pushes the

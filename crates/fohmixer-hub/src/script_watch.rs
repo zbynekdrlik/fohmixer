@@ -1,15 +1,13 @@
 //! `script missing` (#184 PR D, spec §6.5): a Live update may replace the
 //! folder the FohMixer script was copied into, and Live then runs without
-//! it. On a hub with exactly one LOCAL instance (one with a port, never a
-//! linked one: the MBC hub; [`watched`]), once that instance has been
+//! it. On a hub with exactly one Live (an instance with a port, never a
+//! mixer that is no Live; [`watched`]), once that instance has been
 //! offline for [`SCRIPT_MISSING_AFTER`] WHILE Live runs on this PC (Live's
 //! own start, which takes about a minute before its script answers, counts
 //! from Live's process, never from the outage before it), the hub says its
 //! script is missing. A hub with two local Lives (the FOH PC's band and
 //! master, two users) is not watched: one process probe cannot tell whose
 //! Live runs, and a closed master Live would read `no script`.
-//! Nor is an instance that is smixer (#314): it has no script to miss,
-//! whether Live runs beside it or not.
 //! The hub says it so: the router tells the pages
 //! (`ServerMsg::Instance.script_missing`), `/api/status` shows it and the
 //! event log gets one `script` record per change. The install copies the
@@ -123,7 +121,7 @@ pub async fn watch<P>(
 ) where
     P: Fn() -> bool + Send + 'static,
 {
-    let local: Vec<LiveHandle> = live.into_iter().filter(|h| !h.linked()).collect();
+    let local: Vec<LiveHandle> = live.into_iter().filter(|h| !h.is_mixer()).collect();
     if !watched(local.len()) {
         return;
     }
@@ -136,8 +134,7 @@ pub async fn watch<P>(
         let running = probe();
         for handle in &local {
             let online = handle.snapshot().online;
-            if let Some(missing) =
-                state.look(handle.name(), online, running && !handle.smixer(), now)
+            if let Some(missing) = state.look(handle.name(), online, running, now)
                 && router.send(change_msg(handle.name(), missing)).is_err()
             {
                 return;

@@ -170,7 +170,6 @@ fn server_messages_round_trip() {
             build: "0.1.0".into(),
             min_client_proto: MIN_CLIENT_PROTO,
             policy: Some("0123456789abcdef".into()),
-            role: None,
             review: false,
         },
         json!({"type": "hello", "proto": 2, "build": "0.1.0", "min_client_proto": 2,
@@ -182,23 +181,10 @@ fn server_messages_round_trip() {
             build: "0.1.0".into(),
             min_client_proto: MIN_CLIENT_PROTO,
             policy: None,
-            role: Some(crate::roles::Role::Mbc),
-            review: false,
-        },
-        json!({"type": "hello", "proto": 2, "build": "0.1.0", "min_client_proto": 2,
-            "role": "mbc"}),
-    );
-    round_trip_server(
-        ServerMsg::Hello {
-            proto: UI_PROTO,
-            build: "0.1.0".into(),
-            min_client_proto: MIN_CLIENT_PROTO,
-            policy: None,
-            role: Some(crate::roles::Role::Engineer),
             review: true,
         },
         json!({"type": "hello", "proto": 2, "build": "0.1.0", "min_client_proto": 2,
-            "role": "engineer", "review": true}),
+            "review": true}),
     );
     round_trip_server(
         ServerMsg::Result {
@@ -241,28 +227,12 @@ fn server_messages_round_trip() {
             online: true,
             busy: false,
             set_name: "Test Site".into(),
-            linked: false,
             script_missing: false,
             smixer: false,
             not_playing: None,
             layout: None,
         },
         json!({"type": "instance", "name": "band", "online": true, "busy": false, "set_name": "Test Site"}),
-    );
-    round_trip_server(
-        ServerMsg::Instance {
-            name: "mbc".into(),
-            online: true,
-            busy: false,
-            set_name: "MBC".into(),
-            linked: true,
-            script_missing: false,
-            smixer: false,
-            not_playing: None,
-            layout: None,
-        },
-        json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
-               "linked": true}),
     );
     // #184 PR D: Live runs without its script.
     round_trip_server(
@@ -271,7 +241,6 @@ fn server_messages_round_trip() {
             online: false,
             busy: false,
             set_name: String::new(),
-            linked: false,
             script_missing: true,
             smixer: false,
             not_playing: None,
@@ -280,14 +249,13 @@ fn server_messages_round_trip() {
         json!({"type": "instance", "name": "mbc", "online": false, "busy": false, "set_name": "",
                "script_missing": true}),
     );
-    // #314: smixer in the MBC Live's place.
+    // #379: a mixer that is no Live.
     round_trip_server(
         ServerMsg::Instance {
             name: "mbc".into(),
             online: true,
             busy: false,
             set_name: "MBC".into(),
-            linked: false,
             script_missing: false,
             smixer: true,
             not_playing: None,
@@ -303,14 +271,13 @@ fn server_messages_round_trip() {
             online: false,
             busy: false,
             set_name: String::new(),
-            linked: true,
             script_missing: false,
             smixer: true,
             not_playing: Some("no sound card".into()),
             layout: None,
         },
         json!({"type": "instance", "name": "master", "online": false, "busy": false, "set_name": "",
-               "linked": true, "smixer": true, "not_playing": "no sound card"}),
+               "smixer": true, "not_playing": "no sound card"}),
     );
     round_trip_server(
         ServerMsg::Hub {
@@ -472,7 +439,6 @@ fn the_hellos_page_policy_is_optional_both_ways() {
             build: "1.0.8".into(),
             min_client_proto: 2,
             policy: None,
-            role: None,
             review: false,
         }
     );
@@ -502,7 +468,6 @@ fn an_instance_names_the_layout_its_places_are_in_and_a_page_what_it_shows() {
         online: true,
         busy: false,
         set_name: "set".into(),
-        linked: false,
         script_missing: false,
         smixer: false,
         not_playing: None,
@@ -863,12 +828,6 @@ fn api_bodies_round_trip() {
             },
             sockets: 2,
         }),
-        sites: vec![SiteStatus {
-            name: "mixer.example.org".into(),
-            upstream: "http://127.0.0.1:8490".into(),
-            cert: CertStatus::default(),
-            sockets: 2,
-        }],
         presenter: Some(PresenterStatus {
             url: "http://10.0.0.9:8080".into(),
             online: Some(true),
@@ -1053,17 +1012,6 @@ fn api_bodies_round_trip() {
             glides: 1,
             writes: 40,
         },
-        link: Some(LinkStatus {
-            listen: "10.0.0.5:39201".into(),
-            instance: "mbc".into(),
-            peer: Some("10.0.0.6:50000".into()),
-            connected_since_ms: Some(1_700_000_000_000),
-            links: 2,
-            refusals: 1,
-            last_refusal: Some("the token expired".into()),
-            lufs_dropped: 0,
-            error: None,
-        }),
         listen: crate::listen::ListenStatus {
             addr: Some("127.0.0.1:39111".into()),
             error: None,
@@ -1142,11 +1090,6 @@ fn api_bodies_round_trip() {
             instance: "band".into(),
             waits: Some("plays".into()),
         }),
-        follow: Some(FollowStatus {
-            url: "https://desk.example.org/last".into(),
-            scene: Some("stream mix smixer".into()),
-            error: None,
-        }),
         lock: Some(crate::lock::LockView {
             sets: Vec::new(),
             error: Some("no answer".into()),
@@ -1181,40 +1124,13 @@ fn api_bodies_round_trip() {
             }],
             spare: Vec::new(),
         }),
-        stream_proof: StreamProofStatus {
-            automation: false,
-            read_only: true,
-        },
         login: LoginStatus {
-            pins: vec!["mbc".into()],
             error: Some("no engineer PIN".into()),
         },
     };
     let json = serde_json::to_value(&status).unwrap();
-    assert_eq!(json["link"]["listen"], "10.0.0.5:39201");
-    // #314: the stream's source the hub follows.
-    assert_eq!(
-        json["follow"],
-        json!({"url": "https://desk.example.org/last", "scene": "stream mix smixer", "error": null})
-    );
-    // #274: which tokens the stream proof takes, the defaults for an older hub.
-    assert_eq!(
-        json["stream_proof"],
-        json!({"automation": false, "read_only": true})
-    );
-    let mut no_tokens = json.clone();
-    no_tokens.as_object_mut().unwrap().remove("stream_proof");
-    assert_eq!(
-        serde_json::from_value::<HubStatus>(no_tokens)
-            .unwrap()
-            .stream_proof,
-        StreamProofStatus::default()
-    );
-    // #321: who can log in, the defaults for an older hub.
-    assert_eq!(
-        json["login"],
-        json!({"pins": ["mbc"], "error": "no engineer PIN"})
-    );
+    // #321: why nobody can log in, the defaults for an older hub.
+    assert_eq!(json["login"], json!({"error": "no engineer PIN"}));
     let mut no_login = json.clone();
     no_login.as_object_mut().unwrap().remove("login");
     assert_eq!(
@@ -1301,9 +1217,7 @@ fn api_bodies_round_trip() {
             .scenes,
         ScenesStatus::default()
     );
-    assert_eq!(json["link"]["refusals"], 1);
     let back: HubStatus = serde_json::from_value(json.clone()).unwrap();
-    assert_eq!(back.link, status.link);
     // #184 PR D: `script_missing`, false in an older hub's answer.
     assert_eq!(json["instances"][0]["script_missing"], true);
     assert!(back.instances[0].script_missing);
@@ -1609,8 +1523,8 @@ fn api_bodies_round_trip() {
     );
     assert_eq!(serde_json::from_value::<HubStatus>(json).unwrap(), status);
     assert_eq!(
-        serde_json::to_value(ApiError::new("ROLE", "Not allowed")).unwrap(),
-        json!({"code": "ROLE", "message": "Not allowed"})
+        serde_json::to_value(ApiError::new("ORIGIN", "Not allowed")).unwrap(),
+        json!({"code": "ORIGIN", "message": "Not allowed"})
     );
 }
 
@@ -2396,7 +2310,6 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         client_reports: vec![],
         companion: None,
         ableset: None,
-        sites: vec![],
         presenter: None,
         reverb: ReverbStatus::default(),
         fader_links: vec![],
@@ -2414,7 +2327,6 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         mute_alarms: MuteAlarmsStatus::default(),
         mute_guards: MuteGuardsStatus::default(),
         scenes: ScenesStatus::default(),
-        link: None,
         listen: crate::listen::ListenStatus::default(),
         claps: crate::claps::ClapsStatus::default(),
         takes: None,
@@ -2423,18 +2335,14 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         voice: None,
         happening: None,
         lock: None,
-        follow: None,
         silent_start: None,
-        stream_proof: StreamProofStatus::default(),
         login: LoginStatus::default(),
     };
     let mut json = serde_json::to_value(&status).unwrap();
-    assert!(json.get("link").is_none(), "no [link]: no field");
     assert!(json.get("takes").is_none(), "no [takes]: no field");
     assert!(json.get("happening").is_none(), "no [happening]: no field");
     assert!(json.get("lock").is_none(), "no [lock]: no field");
     assert!(json.get("review").is_none(), "no [review]: no field");
-    assert!(json.get("follow").is_none(), "follows nobody: no field");
     assert_eq!(
         json["sectors"],
         json!({"rev": 9, "layouts": 1, "strips": 1, "unknown": 0,

@@ -1596,7 +1596,7 @@ fn the_seed_counts_a_wide_strip_and_carries_a_full_right_side_into_more_layouts(
 
 #[test]
 fn the_pool_holds_a_pool_only_pages_faders() {
-    // #184: a linked Live set's tag group is a pool-only view; its faders
+    // #184, #379: a mixer's tag group is a pool-only view; its faders
     // are in ARRANGE's pool, beside the frame's.
     let frame: Layout = serde_json::from_value(json!({
         "schema": 2, "default_page": "foh",

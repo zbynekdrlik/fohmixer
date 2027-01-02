@@ -290,11 +290,8 @@ pub struct LiveStore {
     /// The hub's last answer to an undo of this page's open editor (#71 PR
     /// P2b): its number and result (none since the screen opened).
     pub eq_undone: RwSignal<Option<(u32, String)>>,
-    /// The login's role as the hub's last hello named it (#184): none
-    /// before a hello (and from an older hub).
-    pub role: RwSignal<Option<fohmixer_proto::roles::Role>>,
-    /// The hub keeps recordings this login may look over (#320): the REVIEW
-    /// tab, kept through a reconnect until the hub's next hello.
+    /// The hub keeps recordings to look over (#320): the REVIEW tab, kept
+    /// through a reconnect until the hub's next hello.
     pub review: RwSignal<bool>,
 }
 
@@ -341,7 +338,6 @@ impl LiveStore {
             eq_locks: RwSignal::new(Vec::new()),
             eq: RwSignal::new(None),
             eq_undone: RwSignal::new(None),
-            role: RwSignal::new(None),
             review: RwSignal::new(false),
         }
     }
@@ -390,21 +386,6 @@ impl LiveStore {
     /// the login page (once).
     fn logout(self) {
         dom::log("nobody is logged in here: back to the login");
-        self.end_session();
-    }
-
-    /// LOG OUT (#184): the hub ends the login, then back to the login page.
-    /// False when it did not: the device is still logged in and stays.
-    pub async fn log_out(self) -> bool {
-        let out = wstack_login::page::leave().await;
-        dom::log(&format!("LOG OUT: {out}"));
-        if out {
-            self.end_session();
-        }
-        out
-    }
-
-    fn end_session(self) {
         self.stop();
         let _ = self.session.try_set(Session::Out);
     }
@@ -729,13 +710,12 @@ impl LiveStore {
                 build,
                 min_client_proto,
                 policy,
-                role,
                 review,
             } => {
                 if self.review.try_get_untracked() != Some(review) {
                     let _ = self.review.try_set(review);
                 }
-                self.on_hello(proto, &build, min_client_proto, policy.as_deref(), role);
+                self.on_hello(proto, &build, min_client_proto, policy.as_deref());
             }
             ServerMsg::Subbed {
                 sub,
@@ -780,7 +760,6 @@ impl LiveStore {
                 online,
                 busy,
                 set_name,
-                linked,
                 script_missing,
                 smixer,
                 not_playing,
@@ -792,7 +771,6 @@ impl LiveStore {
                     online,
                     busy,
                     set_name,
-                    linked,
                     script_missing,
                     smixer,
                     not_playing,
@@ -991,14 +969,7 @@ impl LiveStore {
         let _ = self.voice.try_set(Some((state, dom::now())));
     }
 
-    fn on_hello(
-        self,
-        proto: u32,
-        build: &str,
-        min_client_proto: u32,
-        policy: Option<&str>,
-        role: Option<fohmixer_proto::roles::Role>,
-    ) {
+    fn on_hello(self, proto: u32, build: &str, min_client_proto: u32, policy: Option<&str>) {
         let now = dom::wall_now();
         // The page policy this page loaded with (#90): the hub wrote its
         // revision into the page.
@@ -1022,9 +993,6 @@ impl LiveStore {
                 ),
             );
             return;
-        }
-        if self.role.try_get_untracked() != Some(role) {
-            let _ = self.role.try_set(role);
         }
         let epoch = dom::epoch_now();
         let Some(hello) = self.inner.try_update_value(|i| {

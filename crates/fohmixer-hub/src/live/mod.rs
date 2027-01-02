@@ -166,11 +166,6 @@ pub enum Frame {
         uuid: Option<String>,
         message: String,
     },
-    /// A LUFS datagram an instance link passed on (#184): its bytes.
-    Lufs(Vec<u8>),
-    /// An instance link says which mixer it leads to (#314): smixer, or
-    /// Live.
-    Smixer(bool),
 }
 
 fn text_of(value: Option<&Value>) -> String {
@@ -252,22 +247,6 @@ pub fn parse_frame(text: &str) -> Result<Frame, String> {
                 .map(str::to_string),
             message: data.and_then(Value::as_str).unwrap_or("error").to_string(),
         }),
-        "lufs" => {
-            use base64::Engine as _;
-            let osc = message
-                .get("osc")
-                .and_then(Value::as_str)
-                .ok_or("lufs without osc")?;
-            base64::engine::general_purpose::STANDARD
-                .decode(osc)
-                .map(Frame::Lufs)
-                .map_err(|e| format!("lufs osc is no base64: {e}"))
-        }
-        "smixer" => message
-            .get("on")
-            .and_then(Value::as_bool)
-            .map(Frame::Smixer)
-            .ok_or_else(|| "smixer without on".to_string()),
         other => Err(format!("unknown event {other:?}")),
     }
 }
@@ -276,40 +255,6 @@ pub fn parse_frame(text: &str) -> Result<Frame, String> {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn a_lufs_frame_carries_its_datagram() {
-        assert_eq!(
-            parse_frame(r#"{"event":"lufs","osc":"AAEC/w=="}"#),
-            Ok(Frame::Lufs(vec![0, 1, 2, 255]))
-        );
-    }
-
-    #[test]
-    fn a_smixer_frame_says_which_mixer() {
-        assert_eq!(
-            parse_frame(r#"{"event":"smixer","on":true}"#),
-            Ok(Frame::Smixer(true))
-        );
-        assert_eq!(
-            parse_frame(r#"{"event":"smixer","on":false}"#),
-            Ok(Frame::Smixer(false))
-        );
-        assert_eq!(
-            parse_frame(r#"{"event":"smixer"}"#),
-            Err("smixer without on".to_string())
-        );
-    }
-
-    #[test]
-    fn a_lufs_frame_with_bad_base64_is_unreadable() {
-        let bad = parse_frame(r#"{"event":"lufs","osc":"not base64!"}"#).unwrap_err();
-        assert!(bad.starts_with("lufs osc is no base64"), "{bad}");
-        assert_eq!(
-            parse_frame(r#"{"event":"lufs"}"#),
-            Err("lufs without osc".to_string())
-        );
-    }
 
     #[test]
     fn busy_is_a_late_tick_or_an_overdue_heartbeat() {

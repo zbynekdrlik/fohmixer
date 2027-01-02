@@ -6,7 +6,6 @@
 
 use std::f64::consts::PI;
 
-use fohmixer_proto::roles::MBC_INSTANCE;
 use serde_json::{Value, json};
 
 pub const LABEL: &str = "HALL";
@@ -228,12 +227,6 @@ impl Mic {
     }
 }
 
-/// Whether a page is the hall's, by the `lives` its hub told it of: the MBC
-/// operator's page has the stream's alone, and stands in another room.
-pub fn in_hall<'a>(mut lives: impl Iterator<Item = &'a str>) -> bool {
-    lives.any(|live| live != MBC_INSTANCE)
-}
-
 /// Why the microphone measures no more, the recorder's word: its track
 /// `ended`, it is `muted`, or its echo correction is no longer as it was at the
 /// start (`echo`: then and now). iOS has one microphone unit for the whole
@@ -396,14 +389,6 @@ mod tests {
         }
         level.read(&kept, 1.0, 1.0, 4.0);
         assert_eq!(level, Level::default());
-    }
-
-    #[test]
-    fn the_mbc_operators_page_is_not_in_the_hall() {
-        assert!(!in_hall([].into_iter()));
-        assert!(!in_hall(["mbc"].into_iter()));
-        assert!(in_hall(["band"].into_iter()));
-        assert!(in_hall(["band", "master", "mbc"].into_iter()));
     }
 
     #[test]

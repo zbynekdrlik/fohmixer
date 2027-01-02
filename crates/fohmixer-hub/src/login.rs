@@ -1,20 +1,20 @@
-//! The login (#321): the shared crate `wstack-login` with one name for each
-//! role (`fohmixer_proto::roles::Role`). The PIN alone says who somebody is,
-//! so no two roles have the same one (`provision.rs`); the browser then keeps
-//! a cookie, and the hub the PINs' hashes and the logins, in `<data>/login/`.
+//! The login (#321): the shared crate `wstack-login` with the one name
+//! [`ENGINEER`], which nobody types: the PIN is enough. The browser then
+//! keeps a cookie, and the hub the PIN's hash and the logins, in
+//! `<data>/login/`.
 //!
 //! - [`HubLogin::open`] never stops the hub: a login that cannot be opened is
 //!   shut and says why ([`HubLogin::status`], every 401, the log). The hub
 //!   tries it again by itself ([`HubLogin::keep_opening`]); meanwhile nobody
 //!   is told that he is out, so an open page waits and is in again after it.
-//! - A request, and the WebSocket it opens, is of the role of its cookie
+//! - A request, and the WebSocket it opens, is in by its cookie
 //!   ([`HubLogin::require`], [`HubLogin::over`]).
 //! - Every login, refusal and logout is a `login` record of the event log,
 //!   the refusals rationed ([`REFUSALS`]).
-//! - A page of another program behind the hub (`ableset.rs`, `presenter.rs`,
-//!   `sites.rs`) is on the hub's name or beside it, so the browser may send
-//!   the cookie along with its requests too: such a program neither gets it
-//!   ([`is_cookie`]) nor sets one of its name ([`keep_out`]).
+//! - A page of another program behind the hub (`ableset.rs`,
+//!   `presenter.rs`) is on the hub's name or beside it, so the browser may
+//!   send the cookie along with its requests too: such a program neither gets
+//!   it ([`is_cookie`]) nor sets one of its name ([`keep_out`]).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,8 +26,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::any;
-use fohmixer_proto::client::LoginStatus;
-use fohmixer_proto::roles::Role;
+use fohmixer_proto::client::{ENGINEER, LoginStatus};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use wstack_login::{Door, Event, LOGIN, LOGOUT, Login, Refusal, SESSION, What};
@@ -44,7 +43,7 @@ pub const COOKIE: &str = "fohmixer";
 /// Its folder in the data folder.
 pub const LOGIN_DIR: &str = "login";
 
-/// The PINs' hashes in it, by the roles' names.
+/// The PINs' hashes in it, by name.
 pub const PINS_FILE: &str = "pins.json";
 
 /// At most this many refusals in a [`crate::ration::GAP`] are recorded.
@@ -103,7 +102,7 @@ impl HubLogin {
                 drop(self.open.set(open));
                 tracing::info!("the login is open");
                 if let Some(error) = self.status().error {
-                    tracing::warn!("nobody can log in as the engineer: {error}");
+                    tracing::warn!("nobody can log in: {error}");
                 }
             }
             Err((what, error)) => {
@@ -132,70 +131,46 @@ impl HubLogin {
         self.shut.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `/api/status` `login`: whose PINs are set, and why nobody can log in
-    /// as the engineer when nobody can. It names no file: whoever is not in
-    /// is told the same.
+    /// `/api/status` `login`: why nobody can log in, when nobody can. It
+    /// names no file: whoever is not in is told the same.
     pub fn status(&self) -> LoginStatus {
-        let Some(open) = self.open.get() else {
-            let error = Some(self.shut().told.clone());
-            return LoginStatus {
-                pins: Vec::new(),
-                error,
-            };
-        };
-        match open.login.pins().names() {
-            Ok(pins) => {
-                let is_set = pins.iter().any(|name| name == Role::Engineer.as_str());
-                LoginStatus {
-                    pins,
-                    error: (!is_set).then(|| NO_ENGINEER.to_string()),
-                }
-            }
-            Err(error) => LoginStatus {
-                pins: Vec::new(),
-                error: Some(format!("the PINs cannot be read ({})", error.kind())),
+        let error = match self.open.get() {
+            None => Some(self.shut().told.clone()),
+            Some(open) => match open.login.pins().names() {
+                Ok(names) if names.iter().any(|name| name == ENGINEER) => None,
+                Ok(_) => Some(NO_ENGINEER.to_string()),
+                Err(error) => Some(format!("the PINs cannot be read ({})", error.kind())),
             },
-        }
+        };
+        LoginStatus { error }
     }
 
-    /// The role of a request, or of the WebSocket it opens: its cookie's.
+    /// Whether the cookie of a request, or of the WebSocket it opens, is a
+    /// login's.
     ///
     /// # Errors
     ///
-    /// What to answer: 403 to another site's page, else 401.
-    fn who(&self, headers: &HeaderMap) -> Result<Role, StatusCode> {
-        let open = self.open.get().ok_or(StatusCode::UNAUTHORIZED)?;
-        let name = open.door.who(headers)?;
-        Role::named(&name).ok_or(StatusCode::UNAUTHORIZED)
+    /// The answer to one that is not in: 403 to another site's page, else 401.
+    pub fn require(&self, headers: &HeaderMap) -> Result<(), Rejection> {
+        let status = match self.open.get().map(|open| open.door.who(headers)) {
+            Some(Ok(name)) if name == ENGINEER => return Ok(()),
+            Some(Err(StatusCode::FORBIDDEN)) => {
+                let why = "This page is not the hub's";
+                let refused = error_response(StatusCode::FORBIDDEN, "ORIGIN", why);
+                return Err(Rejection::from(refused));
+            }
+            _ => self.status(),
+        };
+        let why = status.error.as_deref().unwrap_or("Log in with the PIN");
+        let refused = error_response(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", why);
+        Err(Rejection::from(refused))
     }
 
-    /// The role of a request that is in.
-    pub fn role(&self, headers: &HeaderMap) -> Option<Role> {
-        self.who(headers).ok()
-    }
-
-    /// The role of a request that has to be in.
-    ///
-    /// # Errors
-    ///
-    /// The answer to one that is not.
-    pub fn require(&self, headers: &HeaderMap) -> Result<Role, Rejection> {
-        self.who(headers).map_err(|status| {
-            Rejection::from(if status == StatusCode::FORBIDDEN {
-                error_response(status, "ORIGIN", "This page is not the hub's")
-            } else {
-                let fault = self.status().error;
-                let message = fault.as_deref().unwrap_or("Log in with the PIN");
-                error_response(status, "UNAUTHORIZED", message)
-            })
-        })
-    }
-
-    /// Waits until the login that made the request `role`'s is over: another
-    /// one that the browser has, of another role, does not count.
-    pub async fn over(&self, headers: &HeaderMap, role: Role) {
+    /// Waits until no login of the engineer's is left in the request's
+    /// cookies: plain HTTP and HTTPS have one each.
+    pub async fn over(&self, headers: &HeaderMap) {
         if let Some(open) = self.open.get() {
-            open.door.over(headers, role.as_str()).await;
+            open.door.over(headers, ENGINEER).await;
         }
     }
 }
@@ -210,7 +185,7 @@ fn open(data_dir: &Path, events: &EventLog) -> Result<Open, Shut> {
         .map_err(because("the PINs' secret is not there"))?;
     let login = Login::open(&folder, Some(pepper)).map_err(because("the PINs cannot be read"))?;
     let login = Arc::new(login);
-    let names = |_: Option<&str>| Role::ALL.map(|role| role.as_str().to_string()).to_vec();
+    let names = |_: Option<&str>| vec![ENGINEER.to_string()];
     let (events, refusals) = (events.clone(), Mutex::<Ration>::default());
     let door = Door::new(Arc::clone(&login), COOKIE, names).telling(move |event| {
         let skipped =
@@ -234,17 +209,17 @@ fn open(data_dir: &Path, events: &EventLog) -> Result<Open, Shut> {
 /// out before this one). What somebody typed is not among them: a PIN may
 /// stand there.
 pub fn record(event: &Event<'_>, skipped: Option<u64>) -> Value {
-    let (what, role, why) = match event.what {
-        What::In { name, .. } => ("in", Some(name), None),
-        What::Out(name) => ("out", Some(name), None),
-        What::Refused { why, .. } => ("refused", None, Some(reason(why))),
-        What::Unknown { .. } => ("refused", None, Some("unknown name")),
+    let (what, why) = match event.what {
+        What::In { .. } => ("in", None),
+        What::Out(_) => ("out", None),
+        What::Refused { why, .. } => ("refused", Some(reason(why))),
+        What::Unknown { .. } => ("refused", Some("unknown name")),
     };
     let class = access::classify(Some((event.address, 0).into()), event.headers);
     let device = event.headers.get(header::USER_AGENT);
     let device = device.map(|d| clean(&String::from_utf8_lossy(d.as_bytes()), TEXT_MAX_CHARS));
     json!({
-        "what": what, "role": role, "why": why, "peer": event.address.to_string(),
+        "what": what, "why": why, "peer": event.address.to_string(),
         "source": client_report::source(class), "device": device, "skipped": skipped,
     })
 }

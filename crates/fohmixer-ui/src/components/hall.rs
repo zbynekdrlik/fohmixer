@@ -1,7 +1,7 @@
 //! The key HALL in the column under LOCK (#366): how loud it is where the
 //! tablet lies, the mean of the last ten seconds, or in a word why there is
 //! no level. It stands there on and off (#367: a key that hides when it is
-//! off is gone), on every page but the MBC operator's. A tap at its lift switches the tablet's microphone: a
+//! off is gone). A tap at its lift switches the tablet's microphone: a
 //! browser lets a page's audio start only in a user's gesture, and on a touch
 //! screen the lift is one. The decisions are `behave::hall`, the microphone
 //! `crate::hall::Hall`; `hall.css` the look.
@@ -9,27 +9,13 @@
 use leptos::prelude::*;
 
 use super::{owns_touches, trace_touch};
-use crate::behave::hall::{LABEL, in_hall, says};
+use crate::behave::hall::{LABEL, says};
 use crate::behave::label::word_room;
 use crate::hall::Hall;
-use crate::store::LiveStore;
 
 #[component]
 pub fn HallKey() -> impl IntoView {
-    let store = expect_context::<LiveStore>();
-    let here = Memo::new(move |_| {
-        store
-            .instances
-            .try_with(|lives| in_hall(lives.keys().map(String::as_str)))
-            .unwrap_or(false)
-    });
-    use_context::<Hall>().map(|hall| {
-        view! {
-            <Show when=move || here.try_get().unwrap_or(false)>
-                <Key hall=hall />
-            </Show>
-        }
-    })
+    use_context::<Hall>().map(|hall| view! { <Key hall=hall /> })
 }
 
 #[component]

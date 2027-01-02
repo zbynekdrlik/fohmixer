@@ -10,6 +10,7 @@ import {
   hostLine,
   hubEvents,
   hubStatus,
+  markerProblems,
   openDetail,
   openSurface,
   ready,
@@ -210,7 +211,7 @@ test.describe("A linked mute", () => {
       // `/api/status` lists the problems: the id on both strips, the mute
       // naming no strip with its own track's marker.
       const problems = await until(
-        async () => (await hubStatus()).layout.markers.problems,
+        markerProblems,
         (p: any[]) => p.length === 3,
         "the three markers' problems",
         10_000,

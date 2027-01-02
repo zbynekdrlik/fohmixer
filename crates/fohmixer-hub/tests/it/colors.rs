@@ -23,13 +23,11 @@ fn instances() -> Vec<InstanceCfg> {
         InstanceCfg {
             name: "band".into(),
             port: 1,
-            link: None,
             mixer: None,
         },
         InstanceCfg {
             name: "master".into(),
             port: 2,
-            link: None,
             mixer: None,
         },
     ]

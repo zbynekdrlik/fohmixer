@@ -11,6 +11,7 @@ import {
   hostLine,
   hubEvents,
   hubStatus,
+  markerProblems,
   openDetail,
   openSurface,
   ready,
@@ -153,7 +154,7 @@ test.describe("A fader link", () => {
     expect(await hostLine("band", `tuner track 3 set '"Rev PA" +ID:REV'`)).toBe("TUNER 1");
     expect(await hostLine("band", `tuner track 2 set '"Rev ST" +G:REVERBS +FADER:REV'`)).toBe("TUNER 1");
     await until(
-      async () => (await hubStatus()).layout.markers.problems,
+      markerProblems,
       (p: any[]) => p.length === 1 && p[0].index === 3 && p[0].problems.some((x: any) => x.code === "no_group"),
       "Rev PA shown nowhere, Rev ST no orphan",
       10_000,
@@ -406,7 +407,7 @@ test.describe("Podklady All on Tuner tags", () => {
     await expect(podklady.getByTestId("param-groove")).toHaveCount(2, { timeout: 10_000 });
     await expect(podklady).toHaveClass(/\bvca\b/);
     await ready(fader);
-    expect((await hubStatus()).layout.markers.problems).toEqual([]);
+    expect(await markerProblems()).toEqual([]);
     expect((await hubStatus()).layout.markers.links).toEqual([{ instance: "band", id: "PODKLADY", leader: "frame", partners: 2 }]);
 
     // A drag: both by the same dB, each frame's writes in one batch; back to the start: exact.
@@ -433,7 +434,7 @@ test.describe("Podklady All on Tuner tags", () => {
     await expect(podklady.getByTestId("param-groove")).toHaveCount(1, { timeout: 10_000 });
     await expect(podklady).toHaveClass(/\bvca\b/);
     await until(
-      async () => (await hubStatus()).layout.markers.problems,
+      markerProblems,
       (p: any[]) => p.some((r) => r.instance === "master" && r.problems.some((x: any) => x.code === "orphan_fader")),
       "the orphan reported",
     );

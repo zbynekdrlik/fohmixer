@@ -225,20 +225,6 @@ impl ScenesDoc {
         self.rules.values().map(BTreeMap::len).sum()
     }
 
-    /// The rules of the Live set `instance` only, every name known kept
-    /// (an MBC login's view, #184).
-    pub fn only(&self, instance: &str) -> Self {
-        Self {
-            known: self.known.clone(),
-            rules: self
-                .rules
-                .iter()
-                .filter(|(set, _)| set.as_str() == instance)
-                .map(|(set, labels)| (set.clone(), labels.clone()))
-                .collect(),
-        }
-    }
-
     /// Every problem of the document (empty: valid): a known name that is
     /// no scene name or twice, an empty Live set or label, a rule for a
     /// name that is no scene name, a rule with a problem

@@ -3,14 +3,10 @@ use crate::test_certs::{TestCa, connect, shown};
 
 const NAME: &str = "foh.example.org";
 const ABLESET: &str = "ableset.example.org";
-const SITE: &str = "mixer.example.org";
 
 /// A hub's configuration with a name of each kind.
 fn config(dir: &Path) -> Config {
-    let text = format!(
-        "[tls]\nname = \"{NAME}\"\n[ableset]\nname = \"{ABLESET}\"\n\
-         [sites]\n\"{SITE}\" = \"http://127.0.0.1:8490\"\n"
-    );
+    let text = format!("[tls]\nname = \"{NAME}\"\n[ableset]\nname = \"{ABLESET}\"\n");
     Config::parse(&text, dir).unwrap()
 }
 
@@ -27,13 +23,9 @@ fn every_name_has_a_place_of_its_own_and_the_tls_one_is_the_first() {
     let config = config(dir.path());
     let ca = TestCa::new();
     let names: Vec<String> = stores(&config).into_iter().map(|(name, _)| name).collect();
-    assert_eq!(names, [NAME, ABLESET, SITE]);
+    assert_eq!(names, [NAME, ABLESET]);
     let tls = dir.path().join(TLS_DIR);
-    for (name, folder) in [
-        (NAME, tls.clone()),
-        (ABLESET, tls.join(ABLESET)),
-        (SITE, tls.join(SITE)),
-    ] {
+    for (name, folder) in [(NAME, tls.clone()), (ABLESET, tls.join(ABLESET))] {
         ca.keep(&config, name);
         assert!(folder.join("certificate.sealed").is_file(), "{name}");
     }
@@ -62,8 +54,7 @@ async fn a_connection_gets_the_certificate_of_the_name_it_asks_for() {
     let dir = tempfile::tempdir().unwrap();
     let config = config(dir.path());
     let state = Arc::default();
-    // Each of a CA of its own, so whoever connects sees whose it got; the
-    // site has none yet.
+    // Each of a CA of its own, so whoever connects sees whose it got.
     let (ours, ablesets) = (TestCa::new(), TestCa::new());
     ours.keep(&config, NAME);
     ablesets.keep(&config, ABLESET);
@@ -74,13 +65,28 @@ async fn a_connection_gets_the_certificate_of_the_name_it_asks_for() {
     assert!(connect(at, NAME, &ours, true).await.is_ok());
     assert!(connect(at, ABLESET, &ablesets, true).await.is_ok());
     assert!(connect(at, ABLESET, &ours, true).await.is_err());
-    // Whoever asks for no name gets the first one's; the name without a
-    // certificate gets nobody's.
+    // Whoever asks for no name gets the first one's.
     assert!(connect(at, NAME, &ours, false).await.is_ok());
-    assert!(connect(at, SITE, &ours, true).await.is_err());
     let now = crate::events::now_secs() as i64;
-    let has = [NAME, ABLESET, SITE].map(|name| state.serves(name, now));
-    assert_eq!(has, [true, true, false]);
+    assert!(state.serves(NAME, now) && state.serves(ABLESET, now));
+    https.stop(Duration::from_millis(100));
+    assert!(https.stopped(Duration::from_secs(5)).await);
+}
+
+#[tokio::test]
+async fn a_name_without_a_certificate_gets_nobodys_and_holds_back_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(dir.path());
+    let state = Arc::default();
+    let ours = TestCa::new();
+    ours.keep(&config, NAME);
+    let https = listener(&config, &state, crate::HEADER_READ);
+    shown(&state, NAME).await;
+    let at = https.addr();
+    assert!(connect(at, NAME, &ours, true).await.is_ok());
+    assert!(connect(at, ABLESET, &ours, true).await.is_err());
+    let now = crate::events::now_secs() as i64;
+    assert!(state.serves(NAME, now) && !state.serves(ABLESET, now));
     https.stop(Duration::from_millis(100));
     assert!(https.stopped(Duration::from_secs(5)).await);
 }

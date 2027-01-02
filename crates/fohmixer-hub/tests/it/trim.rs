@@ -12,7 +12,6 @@ use fohmixer_hub::config::Config;
 use fohmixer_hub::day_files;
 use fohmixer_hub::rules::lufs::verdict::{Judge, Mic};
 use fohmixer_proto::client::{ClientMsg, ServerMsg};
-use fohmixer_proto::roles::Role;
 use fohmixer_proto::trim::{ChangeBy, KeptLine, MicLine, TrimDays, TrimItem, value_of};
 use serde_json::{Value, json};
 
@@ -224,7 +223,7 @@ fn line(instance: &str, day: &str) -> String {
 }
 
 #[tokio::test]
-async fn the_kept_days_are_never_deleted_and_an_mbc_login_reaches_its_own() {
+async fn the_kept_days_are_never_deleted_and_the_newest_are_read() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("trim");
     std::fs::create_dir(&folder).unwrap();
@@ -243,12 +242,12 @@ async fn the_kept_days_are_never_deleted_and_an_mbc_login_reaches_its_own() {
     let (code, body) = hub.get("/api/trim/days").await;
     assert_eq!(code, 200, "{body}");
     assert_eq!(read(body).len(), 6);
-    let mbc = hub.login_as(Role::Mbc).await;
     let path = "/api/trim/days?days=2";
-    let (code, body) = http(hub.addr, "GET", path, Some(&mbc), None).await;
+    let (code, body) = hub.get(path).await;
     assert_eq!(code, 200, "{body}");
-    let own = ["2026-12-20", "2026-12-13"].map(|d| ("mbc".to_string(), d.to_string()));
-    assert_eq!(read(body), own);
+    let newest = ["2026-12-20", "2026-12-13"];
+    let newest = newest.map(|day| ["band", "mbc"].map(|live| (live.to_string(), day.to_string())));
+    assert_eq!(read(body), newest.concat());
     let (code, _) = http(hub.addr, "GET", path, None, None).await;
     assert_eq!(code, 401);
     hub.stop().await;

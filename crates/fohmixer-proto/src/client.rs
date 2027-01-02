@@ -469,12 +469,8 @@ pub enum ServerMsg {
         /// reloads. None from a hub before it; a page before it ignores it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         policy: Option<String>,
-        /// The role of the socket's login (#184): the page shows `logged
-        /// in: MBC`. None from a hub before it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        role: Option<crate::roles::Role>,
-        /// The hub keeps recordings of the band's mix (`[review]`) and this
-        /// login may look them over (#320): the page shows its REVIEW tab.
+        /// The hub keeps recordings of the band's mix (`[review]`, #320): the
+        /// page shows its REVIEW tab.
         /// False from a hub before it; a page before it ignores it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         review: bool,
@@ -503,19 +499,14 @@ pub enum ServerMsg {
         online: bool,
         busy: bool,
         set_name: String,
-        /// Another hub holds this Live, reached through its instance link
-        /// (#184): the FOH page's foot leaves it out (spec C8, mockup v3);
-        /// absent (false) from an older hub.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        linked: bool,
         /// Live runs on the hub's PC, but its FohMixer script has not
         /// answered for [`SCRIPT_MISSING_AFTER_S`] (#184, spec §6.5: a Live
         /// update replaced the folder it was copied into); absent (false)
         /// from an older hub and while the instance is online.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         script_missing: bool,
-        /// The instance is smixer, not Live (#314): a page never says to
-        /// start Live for it; absent (false) from an older hub.
+        /// The instance is a mixer that is no Live (#379), as smixer: a page
+        /// never says to start Live for it; absent (false) from an older hub.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         smixer: bool,
         /// A mixer that is no Live is there and does not play: why not, in
@@ -1497,8 +1488,8 @@ pub struct InstanceStatus {
     /// (#184, `script missing`); absent (false) in an older hub's answer.
     #[serde(default)]
     pub script_missing: bool,
-    /// The instance is smixer, not Live (#314); absent (false) in an older
-    /// hub's answer.
+    /// The instance is a mixer that is no Live (#379), as smixer; absent
+    /// (false) in an older hub's answer.
     #[serde(default)]
     pub smixer: bool,
 }
@@ -1570,8 +1561,8 @@ pub struct HttpsStatus {
     pub cert: CertStatus,
 }
 
-/// One name's certificate in `GET /api/status` (#90): the `[tls]` name's,
-/// AbleSet's and each `[sites]` name's.
+/// One name's certificate in `GET /api/status` (#90): the `[tls]` name's
+/// or AbleSet's.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CertStatus {
     /// Whether the HTTPS listener has one that is still good.
@@ -1609,17 +1600,6 @@ pub struct AbleSetStatus {
     /// two ends, and an upgrade's non-101 answer still streaming; absent in
     /// an older hub's answer.
     #[serde(default)]
-    pub sockets: usize,
-}
-
-/// A `[sites]` name (#317) in `GET /api/status`: a web app on the hub's PC
-/// served under a name of its own, its certificate and its open WebSockets.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SiteStatus {
-    pub name: String,
-    /// The app's address on this PC.
-    pub upstream: String,
-    pub cert: CertStatus,
     pub sockets: usize,
 }
 
@@ -1755,9 +1735,6 @@ pub struct HubStatus {
     /// hub's answer).
     #[serde(default)]
     pub ableset: Option<AbleSetStatus>,
-    /// The `[sites]` names (#317); empty in an older hub's answer.
-    #[serde(default)]
-    pub sites: Vec<SiteStatus>,
     /// Presenter's stage display (#90); none without `[presenter]` (and in
     /// an older hub's answer).
     #[serde(default)]
@@ -1797,10 +1774,6 @@ pub struct HubStatus {
     /// The scene automation (#207); the defaults in an older hub's answer.
     #[serde(default)]
     pub scenes: ScenesStatus,
-    /// The instance link this hub serves (#184, `[link]`); none without it
-    /// (and in an older hub's answer).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link: Option<LinkStatus>,
     /// Listen (#210): the devices heard, the track listened to, the counts;
     /// the defaults in an older hub's answer.
     #[serde(default)]
@@ -1817,10 +1790,6 @@ pub struct HubStatus {
     /// older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<crate::review::ReviewStatus>,
-    /// The stream's source the hub follows (#314); none when it follows
-    /// nobody (and in an older hub's answer).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub follow: Option<FollowStatus>,
     /// What goes on in the hall, as last told (#334); none without
     /// `[happening]` (and in an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1842,10 +1811,6 @@ pub struct HubStatus {
     /// an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silent_start: Option<SilentStartStatus>,
-    /// Which tokens `GET /api/mbc/stream-proof` takes are set (#274); the
-    /// defaults in an older hub's answer.
-    #[serde(default)]
-    pub stream_proof: StreamProofStatus,
     /// Who can log in (#321); the defaults in an older hub's answer.
     #[serde(default)]
     pub login: LoginStatus,
@@ -1860,57 +1825,14 @@ pub struct SilentStartStatus {
     pub waits: Option<String>,
 }
 
-/// `/api/status` `follow` (#314).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FollowStatus {
-    /// The address that names the last scene.
-    pub url: String,
-    /// The last scene it named.
-    pub scene: Option<String>,
-    /// Why the last look brought none.
-    pub error: Option<String>,
-}
+/// The one login's name: what its PIN is kept under, and what
+/// `/api/session` answers to a page that is in.
+pub const ENGINEER: &str = "engineer";
 
 /// `/api/status` `login` (#321).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginStatus {
-    /// The roles with a PIN, by name.
-    pub pins: Vec<String>,
-    /// Why nobody can log in as the engineer, when nobody can.
-    pub error: Option<String>,
-}
-
-/// `/api/status` `stream_proof` (#274): whether the automation token (#207)
-/// and the stream proof's read-only token are set, never a value.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StreamProofStatus {
-    pub automation: bool,
-    pub read_only: bool,
-}
-
-/// `/api/status` `link` (#184): the instance link a hub serves: where it
-/// listens, which local instance it relays, the open link's peer and since
-/// when (Unix ms), how many links it took and refused, and the last
-/// refusal's words with its peer.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinkStatus {
-    pub listen: String,
-    pub instance: String,
-    #[serde(default)]
-    pub peer: Option<String>,
-    #[serde(default)]
-    pub connected_since_ms: Option<u64>,
-    #[serde(default)]
-    pub links: u64,
-    #[serde(default)]
-    pub refusals: u64,
-    #[serde(default)]
-    pub last_refusal: Option<String>,
-    /// LUFS datagrams the link dropped because it lagged behind.
-    #[serde(default)]
-    pub lufs_dropped: u64,
-    /// Why the listener is not bound yet (it is tried again every 2 s).
-    #[serde(default)]
+    /// Why nobody can log in, when nobody can.
     pub error: Option<String>,
 }
 

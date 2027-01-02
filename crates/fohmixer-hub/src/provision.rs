@@ -1,13 +1,12 @@
-//! PIN provisioning for `fohmixer-hub pin set-<role>` (`Role::as_str`): the
-//! PIN is read from stdin, never from argv (process listings, shell history),
-//! and only its argon2id hash is stored (`login.rs`), peppered with the
-//! installation's pepper. No two roles have the same PIN: the login tells
-//! the role by the PIN alone.
+//! PIN provisioning for `fohmixer-hub pin set-engineer`: the PIN is read
+//! from stdin, never from argv (process listings, shell history), and only
+//! its argon2id hash is stored (`login.rs`), peppered with the
+//! installation's pepper.
 
 use std::io::BufRead;
 use std::path::Path;
 
-use fohmixer_proto::roles::Role;
+use fohmixer_proto::client::ENGINEER;
 use wstack_login::{PinError, Pins};
 
 use crate::login::LOGIN_DIR;
@@ -39,30 +38,21 @@ pub fn read_pin(mut input: impl BufRead) -> Result<String, ProvisionError> {
     }
 }
 
-/// Makes `pin` the PIN of `role`, which ends the logins made with the one
-/// before; refused (nothing written) when it is another role's.
-pub fn store_pin(data_dir: &Path, pin: &str, role: Role) -> Result<(), ProvisionError> {
+/// Makes `pin` the login's PIN, which ends the logins made with the one
+/// before.
+pub fn store_pin(data_dir: &Path, pin: &str) -> Result<(), ProvisionError> {
     let folder = data_dir.join(LOGIN_DIR);
     let pins = Pins::new(&folder, Some(pepper::load_or_create(data_dir)?));
-    for other in Role::ALL.into_iter().filter(|other| *other != role) {
-        if pins.is_of(other.as_str(), pin)? {
-            return Err(ProvisionError::Invalid(format!(
-                "the {} and {} PINs must differ",
-                role.as_str(),
-                other.as_str()
-            )));
-        }
-    }
-    pins.set(role.as_str(), pin).map_err(|error| match error {
+    pins.set(ENGINEER, pin).map_err(|error| match error {
         PinError::File(error) => ProvisionError::Io(error),
         error => ProvisionError::Invalid(error.to_string()),
     })
 }
 
-/// The whole `pin set-<role>` command.
-pub fn run(data_dir: &Path, input: impl BufRead, role: Role) -> Result<(), ProvisionError> {
+/// The whole `pin set-engineer` command.
+pub fn run(data_dir: &Path, input: impl BufRead) -> Result<(), ProvisionError> {
     let pin = read_pin(input)?;
-    store_pin(data_dir, &pin, role)
+    store_pin(data_dir, &pin)
 }
 
 #[cfg(test)]

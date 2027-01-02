@@ -378,8 +378,9 @@ pub fn back_online(old: Option<&InstanceView>, new: &InstanceView) -> bool {
     new.online && old.is_none_or(|o| !o.online)
 }
 
-/// Whether `new` says its instance is another mixer than `old` (#314):
-/// smixer in Live's place, or Live again.
+/// Whether `new` says its instance is another mixer than `old` (#314): a
+/// hub that came back with other settings has a mixer in Live's place, or
+/// Live again.
 pub fn other_mixer(old: Option<&InstanceView>, new: &InstanceView) -> bool {
     old.is_some_and(|o| o.smixer != new.smixer)
 }

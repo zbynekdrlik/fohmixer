@@ -1,10 +1,5 @@
 //! One reconnecting client per Live instance (spec §2.4): a task that holds
-//! the WebSocket to the FohMixer script on `127.0.0.1:<port>`, or (#184) to
-//! the instance link of the hub that holds a linked instance: its `link`
-//! URL with a fresh link token per attempt ([`instance_request`]). The
-//! link relays a script connection of its own, so everything below holds
-//! for both; the link also carries the MBC hub's LUFS datagrams
-//! ([`LiveEvent::Lufs`]).
+//! the WebSocket to the FohMixer script on `127.0.0.1:<port>`.
 //!
 //! - It reconnects with a backoff of 250 ms doubling to 2 s, and never gives
 //!   up. A connection is a session only once the script's `connect` names
@@ -40,7 +35,7 @@
 //!   Live's last main-thread tick (#43: the clients' `link`).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -48,7 +43,7 @@ use fohmixer_proto::markers::Found;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -59,9 +54,7 @@ use super::{
     tick_age_now, wall_ms,
 };
 use crate::config::InstanceCfg;
-use crate::link::{LinkSecret, link_token};
 use crate::mixer::Heard;
-use crate::smixer::{self, Target};
 
 /// How long a caller waits for a result.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -167,20 +160,9 @@ pub enum LiveEvent {
     /// The script owes a silent start (#373), or owes none any more; told at
     /// each change, none owed at a connect.
     StartOwed(bool),
-    /// Another mixer from now on (#314): smixer, or Live (`port`: a local
-    /// instance's, 0 for a linked one). Told before the next connection.
-    Smixer {
-        on: bool,
-        port: u16,
-    },
     /// A mixer that is no Live is there and does not play, and why, in its
     /// own words (#385); none: it plays, or it is away.
     NotPlaying(Option<String>),
-    /// A LUFS device's datagram the instance link passed on (#184): for the
-    /// hub's LUFS parser, as if its own listener had read it.
-    Lufs {
-        osc: Vec<u8>,
-    },
     /// The strips of a mixer that is no Live, with their markers (#379):
     /// after its connect, and when its list or a name in it changes.
     Strips(Vec<Found>),
@@ -259,12 +241,6 @@ pub struct Snapshot {
 #[derive(Clone)]
 pub struct LiveHandle {
     name: String,
-    /// Where a local instance is now (#314).
-    target: watch::Receiver<Target>,
-    /// Whether the mixer is smixer (#314), as [`LiveEvent::Smixer`] told.
-    smixer: Arc<AtomicBool>,
-    /// Reached through another hub's instance link (#184), or no Live.
-    linked: bool,
     /// A mixer that is no Live (#379).
     mixer: bool,
     tx: mpsc::UnboundedSender<Request>,
@@ -287,42 +263,16 @@ impl LiveHandle {
     /// [`LiveHandle::spawn`] whose writer pings only while `beat` is fresh
     /// (the hub's: its router's).
     pub fn spawn_with(cfg: &InstanceCfg, events: Events, beat: Beat) -> (Self, JoinHandle<()>) {
-        Self::spawn_dialing(cfg, smixer::fixed(cfg), None, events, beat)
-    }
-
-    /// [`LiveHandle::spawn_with`] for an instance that may be linked
-    /// (#184): `secret` signs its link tokens (none: a linked instance's
-    /// every attempt fails with the reason). A local instance is dialled
-    /// where `target` says and follows it (#314).
-    pub fn spawn_dialing(
-        cfg: &InstanceCfg,
-        target: watch::Receiver<Target>,
-        secret: Option<LinkSecret>,
-        events: Events,
-        beat: Beat,
-    ) -> (Self, JoinHandle<()>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
-        let smixer = Arc::new(AtomicBool::new(false));
         let handle = Self {
             name: cfg.name.clone(),
-            target: target.clone(),
-            smixer: Arc::clone(&smixer),
-            linked: cfg.link.is_some(),
             mixer: false,
             tx,
             snapshot: Arc::clone(&snapshot),
             requests: Arc::new(AtomicU64::new(0)),
         };
-        let task = tokio::spawn(run(
-            cfg.clone(),
-            target,
-            secret,
-            rx,
-            events,
-            Shared { snapshot, smixer },
-            beat,
-        ));
+        let task = tokio::spawn(run(cfg.clone(), rx, events, snapshot, beat));
         (handle, task)
     }
 
@@ -330,47 +280,19 @@ impl LiveHandle {
     /// requests and says how it is.
     pub(crate) fn without_script(name: &str) -> (Self, mpsc::UnboundedReceiver<Request>, Shared) {
         let (tx, rx) = mpsc::unbounded_channel();
-        let shared = Shared {
-            snapshot: Arc::new(Mutex::new(Snapshot::default())),
-            // While it is away a page says to start smixer, not Live.
-            smixer: Arc::new(AtomicBool::new(true)),
-        };
+        let snapshot = Arc::new(Mutex::new(Snapshot::default()));
         let handle = Self {
             name: name.to_string(),
-            target: smixer::fixed(&InstanceCfg {
-                name: name.to_string(),
-                port: 0,
-                link: None,
-                mixer: None,
-            }),
-            smixer: Arc::clone(&shared.smixer),
-            linked: true,
             mixer: true,
             tx,
-            snapshot: Arc::clone(&shared.snapshot),
+            snapshot: Arc::clone(&snapshot),
             requests: Arc::new(AtomicU64::new(0)),
         };
-        (handle, rx, shared)
+        (handle, rx, Shared(snapshot))
     }
 
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    /// The local port its mixer is on now (a linked one's: 0).
-    pub fn port(&self) -> u16 {
-        self.target.borrow().port
-    }
-
-    /// Whether the mixer is smixer, not Live (#314).
-    pub fn smixer(&self) -> bool {
-        self.smixer.load(Ordering::SeqCst)
-    }
-
-    /// Whether this hub has no script of its own there: another hub holds
-    /// the Live (its instance link, #184), or it is a mixer that is no Live.
-    pub fn linked(&self) -> bool {
-        self.linked
     }
 
     /// Whether it is a mixer that is no Live (#379): it has strips and no
@@ -428,22 +350,8 @@ impl LiveHandle {
 #[cfg(test)]
 pub(crate) fn scripted(name: &str) -> (LiveHandle, Script) {
     let (mut handle, rx, _) = LiveHandle::without_script(name);
-    (handle.linked, handle.mixer) = (false, false);
-    handle.set_smixer(false);
+    handle.mixer = false;
     (handle, Script { rx })
-}
-
-#[cfg(test)]
-impl LiveHandle {
-    /// Sets a [`scripted`] handle's state online or offline.
-    pub(crate) fn set_online(&self, online: bool) {
-        lock(&self.snapshot).online = online;
-    }
-
-    /// Says its mixer is smixer (#314), or Live.
-    pub(crate) fn set_smixer(&self, on: bool) {
-        self.smixer.store(on, Ordering::SeqCst);
-    }
 }
 
 /// The test's side of a [`scripted`] handle.
@@ -528,8 +436,6 @@ enum End {
     /// The connection never became a session: it closed before the script's
     /// `connect`, or the port answers as another instance.
     Failed(String),
-    /// The instance is another mixer now (#314): dial it at once.
-    Moved,
     /// Every handle is gone: the task ends.
     Stop,
 }
@@ -566,62 +472,19 @@ pub(crate) fn close_words(frame: Option<&CloseFrame>) -> Option<String> {
     })
 }
 
-/// The words of a linked instance's attempt with no link secret.
-pub const NO_LINK_SECRET: &str = "no link secret: run fohmixer-hub link set-secret";
-
-/// The request one connection attempt of `cfg` makes at the Unix time
-/// `now` (pure): a local instance's `ws://127.0.0.1:<port>` with no header;
-/// a linked one's `link` with `Authorization: Bearer <a new link token>`;
-/// a linked one with no `secret` is an error, a failed attempt like any
-/// other.
-pub fn instance_request(
-    cfg: &InstanceCfg,
-    secret: Option<&LinkSecret>,
-    now: u64,
-) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, String> {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
-    let Some(link) = &cfg.link else {
-        return format!("ws://127.0.0.1:{}", cfg.port)
-            .into_client_request()
-            .map_err(|e| e.to_string());
-    };
-    let secret = secret.ok_or_else(|| NO_LINK_SECRET.to_string())?;
-    let mut request = link
-        .as_str()
-        .into_client_request()
-        .map_err(|e| e.to_string())?;
-    let bearer = format!("Bearer {}", link_token(secret, now));
-    let value = bearer
-        .parse()
-        .map_err(|_| "a link token that is no header".to_string())?;
-    request.headers_mut().insert("authorization", value);
-    Ok(request)
-}
-
-/// Where an instance's script is, for the log lines: its port, or its link.
-pub fn place(cfg: &InstanceCfg) -> String {
-    match &cfg.link {
-        Some(link) => format!("link {link}"),
-        None => format!("port {}", cfg.port),
-    }
-}
-
 /// Whether a failed attempt is the first of an outage (a warning; the
 /// retries are debug lines).
 pub(crate) fn first_of_outage(failures: u64) -> bool {
     failures == 1
 }
 
-/// What a handle reads of its task.
-pub(crate) struct Shared {
-    snapshot: Arc<Mutex<Snapshot>>,
-    smixer: Arc<AtomicBool>,
-}
+/// What the handle of a mixer that is no Live reads of its task.
+pub(crate) struct Shared(Arc<Mutex<Snapshot>>);
 
 impl Shared {
     /// A mixer that is no Live is there.
     pub(crate) fn connected(&self, info: &ConnectInfo) {
-        *lock(&self.snapshot) = Snapshot {
+        *lock(&self.0) = Snapshot {
             online: true,
             info: info.clone(),
             ..Snapshot::default()
@@ -630,7 +493,7 @@ impl Shared {
 
     /// It is not there, for this reason; whether that is news.
     pub(crate) fn failed(&self, why: &str) -> bool {
-        let mut snap = lock(&self.snapshot);
+        let mut snap = lock(&self.0);
         let news = snap.last_error.as_deref() != Some(why);
         snap.online = false;
         snap.connect_failures += u64::from(news);
@@ -639,74 +502,36 @@ impl Shared {
     }
 }
 
-/// Keeps which mixer it is and tells it, only when it changes.
-fn tell_smixer(name: &str, smixer: &AtomicBool, events: &Events, on: bool, port: u16) {
-    if smixer.swap(on, Ordering::SeqCst) != on {
-        events(name, LiveEvent::Smixer { on, port });
-    }
-}
-
 async fn run(
-    mut cfg: InstanceCfg,
-    mut target: watch::Receiver<Target>,
-    secret: Option<LinkSecret>,
+    cfg: InstanceCfg,
     mut rx: mpsc::UnboundedReceiver<Request>,
     events: Events,
-    shared: Shared,
+    snapshot: Arc<Mutex<Snapshot>>,
     beat: Beat,
 ) {
-    let Shared { snapshot, smixer } = shared;
+    let port = cfg.port;
     let mut backoff = Backoff::default();
     let mut failures: u64 = 0;
     loop {
-        if cfg.link.is_none() {
-            let now = *target.borrow_and_update();
-            cfg.port = now.port;
-            tell_smixer(&cfg.name, &smixer, &events, now.smixer, now.port);
-        }
-        let place = place(&cfg);
-        let attempt = match instance_request(&cfg, secret.as_ref(), crate::events::now_secs()) {
-            Ok(request) => {
-                let connect = tokio::time::timeout(
-                    CONNECT_TIMEOUT,
-                    tokio_tungstenite::connect_async(request),
-                );
-                // None: the mixer moved meanwhile.
-                let connect = async {
-                    tokio::select! {
-                        attempt = connect => Some(attempt),
-                        () = smixer::moved(&mut target) => None,
-                    }
-                };
-                let Some(attempt) = refusing(&mut rx, connect).await else {
-                    return;
-                };
-                let Some(attempt) = attempt else {
-                    fresh(&snapshot, &mut backoff, &mut failures);
-                    continue;
-                };
-                attempt.map(|r| r.map_err(|e| e.to_string()))
-            }
-            Err(why) => Ok(Err(why)),
+        let connect = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}")),
+        );
+        let Some(attempt) = refusing(&mut rx, connect).await else {
+            return;
         };
         let failure = match attempt {
             Ok(Ok((socket, _))) => {
-                tracing::debug!(instance = %cfg.name, at = %place, "WebSocket open: waiting for the script's connect");
+                tracing::debug!(instance = %cfg.name, port, "WebSocket open: waiting for the script's connect");
                 let session = Session {
                     name: &cfg.name,
-                    place: &place,
+                    port,
                     events: &events,
                     snapshot: &snapshot,
-                    smixer: &smixer,
-                    linked: cfg.link.is_some(),
                     beat: &beat,
                 };
-                match session.run(socket, &mut rx, &mut target).await {
+                match session.run(socket, &mut rx).await {
                     End::Stop => return,
-                    End::Moved => {
-                        fresh(&snapshot, &mut backoff, &mut failures);
-                        continue;
-                    }
                     End::Lost => {
                         backoff.reset();
                         failures = 0;
@@ -715,7 +540,7 @@ async fn run(
                     End::Failed(why) => Some(why),
                 }
             }
-            Ok(Err(error)) => Some(error),
+            Ok(Err(error)) => Some(error.to_string()),
             Err(_) => Some("connection attempt timed out".to_string()),
         };
         if let Some(why) = failure {
@@ -726,54 +551,31 @@ async fn run(
                 snap.last_error = Some(why.clone());
             }
             if first_of_outage(failures) {
-                tracing::warn!(instance = %cfg.name, at = %place, error = %why, "no usable FohMixer script: retrying every 2 s at most");
+                tracing::warn!(instance = %cfg.name, port, error = %why, "no usable FohMixer script: retrying every 2 s at most");
             } else {
-                tracing::debug!(instance = %cfg.name, at = %place, failures, error = %why, "still no usable FohMixer script");
+                tracing::debug!(instance = %cfg.name, port, failures, error = %why, "still no usable FohMixer script");
             }
         }
         let wait = tokio::time::sleep(backoff.next_delay());
-        // True: the mixer moved meanwhile.
-        let wait = async {
-            tokio::select! {
-                () = wait => false,
-                () = smixer::moved(&mut target) => true,
-            }
-        };
-        match refusing(&mut rx, wait).await {
-            None => return,
-            Some(true) => fresh(&snapshot, &mut backoff, &mut failures),
-            Some(false) => {}
+        if refusing(&mut rx, wait).await.is_none() {
+            return;
         }
     }
-}
-
-/// Another mixer (#314): the last one's failures say nothing of it.
-fn fresh(snapshot: &Mutex<Snapshot>, backoff: &mut Backoff, failures: &mut u64) {
-    backoff.reset();
-    *failures = 0;
-    let mut snap = lock(snapshot);
-    snap.connect_failures = 0;
-    snap.last_error = None;
 }
 
 /// One connection's state.
 struct Session<'a> {
     name: &'a str,
-    /// Its port or its link, for the words of a refusal.
-    place: &'a str,
+    /// For the words of a refusal.
+    port: u16,
     events: &'a Events,
     snapshot: &'a Mutex<Snapshot>,
-    smixer: &'a AtomicBool,
-    /// Reached through a link, which says its mixer itself (#314).
-    linked: bool,
     beat: &'a Beat,
 }
 
 /// The busy state of one connection.
 struct Health {
     connected: bool,
-    /// The link said which mixer it leads to (#314).
-    told: bool,
     /// The script owes a silent start (#373).
     start_owed: bool,
     busy: bool,
@@ -821,12 +623,7 @@ impl Session<'_> {
         }
     }
 
-    async fn run(
-        &self,
-        socket: Socket,
-        rx: &mut mpsc::UnboundedReceiver<Request>,
-        target: &mut watch::Receiver<Target>,
-    ) -> End {
+    async fn run(&self, socket: Socket, rx: &mut mpsc::UnboundedReceiver<Request>) -> End {
         let (sink, mut stream) = socket.split();
         // Requests go out through their own task, so this loop never waits
         // for a write and keeps reading the script's frames.
@@ -835,7 +632,6 @@ impl Session<'_> {
         let mut pending: HashMap<String, Reply> = HashMap::new();
         let mut health = Health {
             connected: false,
-            told: false,
             start_owed: false,
             busy: false,
             age_ms: 0.0,
@@ -868,8 +664,8 @@ impl Session<'_> {
                             // A swapped port: commands and STAGE AUT writes
                             // would go to the wrong Live.
                             break End::Failed(format!(
-                                "{} answers as instance {:?}, not {:?}",
-                                self.place, info.instance, self.name
+                                "port {} answers as instance {:?}, not {:?}",
+                                self.port, info.instance, self.name
                             ));
                         }
                         Ok(frame) => self.on_frame(frame, &mut health, &mut pending),
@@ -896,7 +692,6 @@ impl Session<'_> {
                 }
                 // A write failed: the connection is gone.
                 _ = &mut writer => break End::Lost,
-                () = smixer::moved(target) => break End::Moved,
                 _ = tick.tick() => {
                     if health.connected {
                         self.check_busy(&mut health, None);
@@ -936,10 +731,6 @@ impl Session<'_> {
                     script_version = %info.script_version,
                     "script connected"
                 );
-                // A link of an older hub says nothing: it leads to Live.
-                if self.linked && !health.told {
-                    tell_smixer(self.name, self.smixer, self.events, false, 0);
-                }
                 health.connected = true;
                 health.busy = false;
                 health.last_heartbeat = Instant::now();
@@ -990,13 +781,6 @@ impl Session<'_> {
                 None => self.emit(LiveEvent::Result { uuid, data }),
             },
             Frame::Values(items) => self.emit(LiveEvent::Values(items)),
-            Frame::Smixer(on) if self.linked => {
-                health.told = true;
-                tell_smixer(self.name, self.smixer, self.events, on, 0);
-            }
-            // Only a link says it: a script's own word moves nothing.
-            Frame::Smixer(_) => {}
-            Frame::Lufs(osc) => self.emit(LiveEvent::Lufs { osc }),
             Frame::Error { uuid, message } => {
                 tracing::warn!(instance = self.name, uuid = ?uuid, message, "the script refused a request");
                 let Some(uuid) = uuid else { return };
@@ -1019,85 +803,6 @@ impl Session<'_> {
 mod tests {
     use super::*;
 
-    fn linked(link: Option<&str>, port: u16) -> InstanceCfg {
-        InstanceCfg {
-            name: "mbc".into(),
-            port,
-            link: link.map(str::to_string),
-            mixer: None,
-        }
-    }
-
-    #[test]
-    fn a_local_instance_dials_loopback_without_a_header() {
-        let request = instance_request(&linked(None, 39103), None, 1_000).unwrap();
-        assert_eq!(request.uri().to_string(), "ws://127.0.0.1:39103/");
-        assert!(request.headers().get("authorization").is_none());
-        assert_eq!(place(&linked(None, 39103)), "port 39103");
-    }
-
-    #[test]
-    fn a_linked_instance_dials_its_link_with_a_fresh_token() {
-        let secret = LinkSecret::from_bytes([8; 32]);
-        let cfg = linked(Some("ws://10.0.0.5:39201"), 0);
-        let request = instance_request(&cfg, Some(&secret), 1_000).unwrap();
-        assert_eq!(request.uri().to_string(), "ws://10.0.0.5:39201/");
-        let header = request
-            .headers()
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string);
-        assert_eq!(
-            crate::link::link_claims_ok(header.as_deref(), &secret, 1_060),
-            Ok(()),
-            "a hub token of the secret, valid 60 s"
-        );
-        assert_eq!(
-            crate::link::link_claims_ok(header.as_deref(), &secret, 1_061),
-            Err(crate::link::LinkRefusal::Expired)
-        );
-        let later = instance_request(&cfg, Some(&secret), 2_000).unwrap();
-        assert_ne!(
-            later.headers().get("authorization"),
-            request.headers().get("authorization"),
-            "a new token per attempt"
-        );
-        assert_eq!(place(&cfg), "link ws://10.0.0.5:39201");
-    }
-
-    #[test]
-    fn a_linked_instance_without_a_secret_fails_with_a_reason() {
-        let cfg = linked(Some("ws://10.0.0.5:39201"), 0);
-        assert_eq!(
-            instance_request(&cfg, None, 1_000).err().as_deref(),
-            Some(NO_LINK_SECRET)
-        );
-    }
-
-    #[tokio::test]
-    async fn a_linked_instance_without_a_secret_counts_its_failed_attempts() {
-        let events: Events = Arc::new(|_: &str, _: LiveEvent| {});
-        let (handle, task) = LiveHandle::spawn_dialing(
-            &linked(Some("ws://127.0.0.1:9"), 0),
-            smixer::fixed(&linked(Some("ws://127.0.0.1:9"), 0)),
-            None,
-            events,
-            Beat::steady(),
-        );
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let snap = handle.snapshot();
-            if snap.connect_failures >= 1 {
-                assert_eq!(snap.last_error.as_deref(), Some(NO_LINK_SECRET));
-                assert!(!snap.online);
-                break;
-            }
-            assert!(Instant::now() < deadline, "{snap:?}");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        task.abort();
-    }
-
     #[test]
     fn only_the_first_failure_of_an_outage_warns() {
         assert!(first_of_outage(1));
@@ -1116,7 +821,6 @@ mod tests {
             &InstanceCfg {
                 name: "band".into(),
                 port,
-                link: None,
                 mixer: None,
             },
             events,
@@ -1349,13 +1053,11 @@ mod tests {
             &InstanceCfg {
                 name: "band".into(),
                 port,
-                link: None,
                 mixer: None,
             },
             events,
         );
         assert_eq!(handle.name(), "band");
-        assert_eq!(handle.port(), port);
         let started = Instant::now();
         assert_eq!(
             handle
@@ -1390,156 +1092,5 @@ mod tests {
             .await
             .expect("the task ends without handles")
             .unwrap();
-    }
-
-    // #314: smixer in Live's place.
-
-    fn told() -> (Events, mpsc::UnboundedReceiver<LiveEvent>) {
-        let (tx, rx) = mpsc::unbounded_channel();
-        let events: Events = Arc::new(move |_: &str, event: LiveEvent| {
-            let _ = tx.send(event);
-        });
-        (events, rx)
-    }
-
-    fn dial(cfg: &InstanceCfg, target: watch::Receiver<Target>, events: Events) -> LiveHandle {
-        let secret = LinkSecret::from_bytes([1; 32]);
-        LiveHandle::spawn_dialing(cfg, target, Some(secret), events, Beat::steady()).0
-    }
-
-    /// One WebSocket connection on `listener`, `frames` sent on it.
-    async fn talk(listener: &tokio::net::TcpListener, frames: &[&str]) -> impl Sized + use<> {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
-        for frame in frames {
-            ws.send(Message::Text((*frame).to_string().into()))
-                .await
-                .unwrap();
-        }
-        ws
-    }
-
-    const HELLO: &str = r#"{"event":"connect","data":{"instance":"mbc"}}"#;
-
-    async fn next(rx: &mut mpsc::UnboundedReceiver<LiveEvent>) -> LiveEvent {
-        tokio::time::timeout(Duration::from_secs(5), rx.recv())
-            .await
-            .expect("an event")
-            .unwrap()
-    }
-
-    #[tokio::test]
-    async fn a_switch_does_not_wait_for_the_old_mixers_attempt_or_retry() {
-        let hangs = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = |l: &tokio::net::TcpListener| l.local_addr().unwrap().port();
-        let dead = {
-            let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            port(&gone)
-        };
-        let cfg = linked(None, port(&hangs));
-        let (switch, target) = watch::channel(Target::live(&cfg));
-        let (events, mut heard) = told();
-        let handle = dial(&cfg, target, events);
-        // It takes the connection and never answers: an attempt of 3 s.
-        let _open = hangs.accept().await.unwrap();
-        let to = |port, smixer| Target { port, smixer };
-        switch.send(to(port(&other), true)).unwrap();
-        let soon = Duration::from_secs(1);
-        let taken = tokio::time::timeout(soon, other.accept()).await;
-        assert!(taken.is_ok(), "the attempt in flight was given up");
-        assert_eq!(
-            next(&mut heard).await,
-            LiveEvent::Smixer {
-                on: true,
-                port: port(&other)
-            }
-        );
-        assert!(handle.smixer());
-        assert_eq!(handle.port(), port(&other));
-        // Nothing listens: the retries come to wait 2 s.
-        switch.send(to(dead, true)).unwrap();
-        let retried = async {
-            while handle.snapshot().connect_failures < 4 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(10), retried)
-            .await
-            .expect("four attempts");
-        switch.send(to(port(&other), false)).unwrap();
-        let taken = tokio::time::timeout(soon, other.accept()).await;
-        assert!(taken.is_ok(), "the wait was given up");
-        // smixer moved to another port of its own: no news. Live is.
-        assert_eq!(
-            next(&mut heard).await,
-            LiveEvent::Smixer {
-                on: false,
-                port: port(&other)
-            }
-        );
-    }
-
-    #[test]
-    fn another_mixer_starts_with_no_failures() {
-        let snapshot = Mutex::new(Snapshot {
-            connect_failures: 7,
-            last_error: Some("refused".into()),
-            ..Snapshot::default()
-        });
-        let mut backoff = Backoff::default();
-        let first = backoff.next_delay();
-        backoff.next_delay();
-        let mut failures = 7;
-        fresh(&snapshot, &mut backoff, &mut failures);
-        assert_eq!(failures, 0);
-        assert_eq!(backoff.next_delay(), first);
-        assert_eq!(*lock(&snapshot), Snapshot::default());
-    }
-
-    #[tokio::test]
-    async fn a_link_says_its_mixer_and_a_link_that_says_nothing_is_live() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cfg = linked(Some(&format!("ws://{}", listener.local_addr().unwrap())), 0);
-        let (events, mut heard) = told();
-        let handle = dial(&cfg, smixer::fixed(&cfg), events);
-        let link = talk(&listener, &[r#"{"event":"smixer","on":true}"#, HELLO]).await;
-        assert_eq!(
-            next(&mut heard).await,
-            LiveEvent::Smixer { on: true, port: 0 }
-        );
-        assert!(matches!(next(&mut heard).await, LiveEvent::Connected(_)));
-        assert!(handle.smixer());
-        drop(link);
-        assert_eq!(next(&mut heard).await, LiveEvent::Disconnected);
-        assert!(handle.smixer(), "still smixer while it is down");
-        let _link = talk(&listener, &[HELLO]).await;
-        assert_eq!(
-            next(&mut heard).await,
-            LiveEvent::Smixer { on: false, port: 0 }
-        );
-        assert!(matches!(next(&mut heard).await, LiveEvent::Connected(_)));
-        assert!(!handle.smixer());
-    }
-
-    #[tokio::test]
-    async fn a_local_mixers_own_word_moves_nothing() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cfg = linked(None, listener.local_addr().unwrap().port());
-        let on = Target {
-            smixer: true,
-            ..Target::live(&cfg)
-        };
-        let (_switch, target) = watch::channel(on);
-        let (events, mut heard) = told();
-        let handle = dial(&cfg, target, events);
-        let word = r#"{"event":"smixer","on":false}"#;
-        let _ws = talk(&listener, &[word, HELLO]).await;
-        assert!(matches!(
-            next(&mut heard).await,
-            LiveEvent::Smixer { on: true, .. }
-        ));
-        assert!(matches!(next(&mut heard).await, LiveEvent::Connected(_)));
-        assert!(handle.smixer());
     }
 }

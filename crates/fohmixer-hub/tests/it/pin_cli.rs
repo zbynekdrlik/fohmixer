@@ -6,10 +6,10 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
 fn run_pin(dir: &std::path::Path, stdin: &str) -> Output {
-    run_pin_as(dir, "set-engineer", stdin)
+    run(dir, "set-engineer", stdin)
 }
 
-fn run_pin_as(dir: &std::path::Path, command: &str, stdin: &str) -> Output {
+fn run(dir: &std::path::Path, command: &str, stdin: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_fohmixer-hub"))
         .args(["pin", command])
         .env("FOHMIXER_DATA", dir)
@@ -29,13 +29,9 @@ fn run_pin_as(dir: &std::path::Path, command: &str, stdin: &str) -> Output {
 }
 
 fn stored(dir: &std::path::Path) -> Option<String> {
-    stored_as(dir, "engineer")
-}
-
-fn stored_as(dir: &std::path::Path, role: &str) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("login").join("pins.json")).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    json[role].as_str().map(str::to_string)
+    json["engineer"].as_str().map(str::to_string)
 }
 
 #[test]
@@ -93,41 +89,14 @@ fn a_lost_pepper_next_to_a_hash_is_an_error_with_exit_1() {
 }
 
 #[test]
-fn the_usage_names_a_command_for_every_role() {
+fn a_pin_of_no_login_is_refused_with_the_usage() {
     let dir = tempfile::tempdir().unwrap();
-    let out = run_pin_as(dir.path(), "set-nobody", "");
-    let usage = String::from_utf8_lossy(&out.stderr);
-    for role in fohmixer_proto::roles::Role::ALL {
-        let command = format!("pin set-{}", role.as_str());
-        assert!(usage.contains(&command), "{command}: {usage}");
+    for command in ["set-nobody", "set-mbc"] {
+        let out = run(dir.path(), command, "1357\n");
+        assert_eq!(out.status.code(), Some(2), "{command}");
+        let usage = String::from_utf8_lossy(&out.stderr);
+        assert!(usage.contains("pin set-engineer |"), "{usage}");
+        assert!(!usage.contains("set-mbc"), "{usage}");
     }
-}
-
-#[test]
-fn pin_set_mbc_stores_a_hash_and_exits_0() {
-    let dir = tempfile::tempdir().unwrap();
-    assert!(run_pin(dir.path(), "2468\n").status.success());
-    let out = run_pin_as(dir.path(), "set-mbc", "1357\n");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "{stderr}");
-    assert!(stderr.contains("stored the mbc PIN hash"), "{stderr}");
-    let hash = stored_as(dir.path(), "mbc").expect("an MBC hash");
-    assert!(hash.starts_with("$argon2id$"), "{hash}");
-    assert_ne!(Some(hash), stored(dir.path()));
-    let text = std::fs::read_to_string(dir.path().join("login").join("pins.json")).unwrap();
-    assert!(!text.contains("\"1357\""));
-}
-
-#[test]
-fn pin_set_mbc_with_the_engineer_pin_exits_2() {
-    let dir = tempfile::tempdir().unwrap();
-    assert!(run_pin(dir.path(), "2468\n").status.success());
-    let out = run_pin_as(dir.path(), "set-mbc", "2468\n");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(
-        stderr.contains("the mbc and engineer PINs must differ"),
-        "{stderr}"
-    );
-    assert!(stored_as(dir.path(), "mbc").is_none());
+    assert!(!dir.path().join("login").exists(), "nothing is stored");
 }

@@ -35,7 +35,7 @@ class RoutingTest(unittest.TestCase):
     objects read as ``display_name``, from a fixture's ``output``."""
 
     def setUp(self):
-        path = os.path.join(os.path.dirname(_simpath.FIXTURE), "mbc-stream-site.json")
+        path = os.path.join(os.path.dirname(_simpath.FIXTURE), "routing-site.json")
         self.song = site_builder.build(path)
 
     def test_a_fixture_output_sets_type_and_channel(self):

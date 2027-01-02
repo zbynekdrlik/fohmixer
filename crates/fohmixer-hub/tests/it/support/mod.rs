@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 
 use fohmixer_hub::config::{Config, InstanceCfg};
 use fohmixer_proto::client::{AckItem, ClientMsg, HubStatus, LiveCommand, ServerMsg, ValueItem};
-use fohmixer_proto::roles::Role;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -165,7 +164,7 @@ impl TestHub {
             .await
             .expect("the hub is ready within 10 s")
             .expect("the hub reports its address");
-        let login = log_in_as(addr, &dir, Role::Engineer).await;
+        let login = first_login(addr, &dir).await;
         Self {
             addr,
             dir,
@@ -180,9 +179,9 @@ impl TestHub {
         format!("ws://{}/ws?proto=2", self.addr)
     }
 
-    /// The `Cookie` header of a new login of `role`.
-    pub async fn login_as(&self, role: Role) -> String {
-        log_in_as(self.addr, &self.dir, role).await
+    /// The `Cookie` header of a new login.
+    pub async fn new_login(&self) -> String {
+        log_in(self.addr, PIN).await
     }
 
     /// Every event-log record written so far (#43), oldest day first.
@@ -215,17 +214,12 @@ impl TestHub {
         Client::connect(&self.ws_url(), &self.login).await
     }
 
-    /// A connected client of a login of `role` (#184), past its hello.
-    pub async fn client_as(&self, role: Role) -> Client {
-        Client::connect(&self.ws_url(), &self.login_as(role).await).await
-    }
-
-    /// `GET path` as the engineer: the status code and the body.
+    /// `GET path` with its login: the status code and the body.
     pub async fn get(&self, path: &str) -> (u16, Value) {
         http(self.addr, "GET", path, Some(&self.login), None).await
     }
 
-    /// `POST path` as the engineer with no body: the status code and the body.
+    /// `POST path` with its login and no body: the status code and the body.
     pub async fn post(&self, path: &str) -> (u16, Value) {
         http(self.addr, "POST", path, Some(&self.login), None).await
     }
@@ -272,13 +266,8 @@ impl TestHub {
     }
 }
 
-/// The PIN of a role's logins.
-pub fn pin(role: Role) -> &'static str {
-    match role {
-        Role::Engineer => "2468",
-        Role::Mbc => "1357",
-    }
-}
+/// The PIN of the tests' logins.
+pub const PIN: &str = "2468";
 
 /// Logs in with `pin` at the hub at `addr`: the `Cookie` header from then on.
 pub async fn log_in(addr: SocketAddr, pin: &str) -> String {
@@ -289,14 +278,13 @@ pub async fn log_in(addr: SocketAddr, pin: &str) -> String {
     cookie.split(';').next().unwrap().to_string()
 }
 
-/// A login of `role` at the hub of the data folder `dir`, whose PIN is set
-/// first when it has none.
-async fn log_in_as(addr: SocketAddr, dir: &Path, role: Role) -> String {
-    let pins = std::fs::read_to_string(dir.join("login").join("pins.json")).unwrap_or_default();
-    if !pins.contains(&format!("\"{}\"", role.as_str())) {
-        fohmixer_hub::provision::store_pin(dir, pin(role), role).unwrap();
+/// A login at the hub of the data folder `dir`, whose PIN is set first when
+/// it has none.
+async fn first_login(addr: SocketAddr, dir: &Path) -> String {
+    if !dir.join("login").join("pins.json").exists() {
+        fohmixer_hub::provision::store_pin(dir, PIN).unwrap();
     }
-    log_in(addr, pin(role)).await
+    log_in(addr, PIN).await
 }
 
 /// A request for the WebSocket at `url` with the `Cookie` header `login`.

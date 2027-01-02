@@ -31,14 +31,20 @@ fn a_datagram_is_taken_bounded_or_refused_and_counted() {
             &datagram(1),
             t0,
             &mut bound,
-            None,
+            &mut Polls::default(),
             &counters,
             &events,
             &tx
         ));
     }
     assert!(handle_datagram(
-        b"junk", t0, &mut bound, None, &counters, &events, &tx
+        b"junk",
+        t0,
+        &mut bound,
+        &mut Polls::default(),
+        &counters,
+        &events,
+        &tx
     ));
     let status = counters.status();
     assert_eq!((status.taken, status.dropped, status.full), (10, 1, 0));
@@ -59,76 +65,13 @@ fn a_datagram_is_taken_bounded_or_refused_and_counted() {
             &datagram(1),
             t0 + Duration::from_secs(2),
             &mut bound,
-            None,
+            &mut Polls::default(),
             &counters,
             &events,
             &tx
         ),
         "the router is gone"
     );
-}
-
-#[test]
-fn a_linked_datagram_is_parsed_bounded_and_counted_as_the_listeners() {
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    let counters = Arc::new(Counters::default());
-    let (events, _records) = EventLog::channel(16);
-    let linked = LinkedLufs::new(Arc::clone(&counters), events, tx);
-    let t0 = Instant::now();
-    assert_eq!(linked.keys(), 0, "nothing heard yet");
-    for _ in 0..11 {
-        assert!(linked.take(&datagram(2), t0));
-    }
-    assert!(linked.take(b"junk", t0));
-    let status = counters.status();
-    assert_eq!((status.taken, status.dropped), (10, 1), "its own bound");
-    assert_eq!(status.refused.get("truncated"), Some(&1));
-    let mut got = 0;
-    while let Ok(RouterMsg::Lufs { reading }) = rx.try_recv() {
-        assert_eq!(reading.device, 2);
-        got += 1;
-    }
-    assert_eq!(got, 10);
-    // After the sweep's second the key's window is new again.
-    assert!(linked.take(&datagram(2), t0 + Duration::from_millis(1500)));
-    assert_eq!(counters.status().taken, 11);
-    assert_eq!(linked.keys(), 1);
-    assert!(linked.take(&datagram(4), t0 + Duration::from_millis(1500)));
-    assert_eq!(linked.keys(), 2, "a second device is a second key");
-    // A key unheard for FORGET_MS is forgotten at the next sweep.
-    let later = t0 + Duration::from_millis(1500 + FORGET_MS + 1);
-    assert!(linked.take(&datagram(3), later));
-    assert_eq!(linked.keys(), 1, "devices 2 and 4 forgotten, device 3 kept");
-    drop(rx);
-    assert!(!linked.take(&datagram(2), later + Duration::from_secs(3)));
-}
-
-#[tokio::test]
-async fn the_tap_gets_every_datagram_as_read() {
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    let counters = Arc::new(Counters::default());
-    let (events, _records) = EventLog::channel(16);
-    let tap = crate::link::server::tap();
-    let mut heard = tap.subscribe();
-    let (addr, task) = spawn(0, tx, counters, events, Some(tap.clone()), None).unwrap();
-    let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    sender.send_to(&datagram(4), addr).unwrap();
-    sender.send_to(b"junk", addr).unwrap();
-    let first = tokio::time::timeout(Duration::from_secs(5), heard.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(&*first, datagram(4).as_slice());
-    let second = tokio::time::timeout(Duration::from_secs(5), heard.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(&*second, b"junk", "before it is parsed");
-    let reading = tokio::time::timeout(Duration::from_secs(5), rx.recv())
-        .await
-        .unwrap();
-    assert!(matches!(reading, Some(RouterMsg::Lufs { .. })));
-    task.abort();
 }
 
 #[test]
@@ -305,7 +248,7 @@ async fn the_poll_socket_is_named_in_the_status() {
     let (tx, _rx) = mpsc::unbounded_channel();
     let counters = Arc::new(Counters::default());
     let (events, _records) = EventLog::channel(16);
-    let (_, task) = spawn(0, tx, Arc::clone(&counters), events, None, None).unwrap();
+    let (_, task) = spawn(0, tx, Arc::clone(&counters), events, None).unwrap();
     let from = counters.status().poll_from.expect("the poll socket");
     assert!(from.starts_with("127.0.0.1:"), "{from}");
     assert_eq!(counters.status().swept, 0, "no sweep asked");
@@ -355,7 +298,7 @@ fn a_kept_datagram_teaches_its_port_and_a_full_table_teaches_none() {
         &polled_datagram(1, 41_001),
         t0,
         &mut bound,
-        Some(&mut polls),
+        &mut polls,
         &counters,
         &events,
         &tx
@@ -367,7 +310,7 @@ fn a_kept_datagram_teaches_its_port_and_a_full_table_teaches_none() {
             &polled_datagram(1, 41_001),
             t0,
             &mut bound,
-            Some(&mut polls),
+            &mut polls,
             &counters,
             &events,
             &tx,
@@ -381,7 +324,7 @@ fn a_kept_datagram_teaches_its_port_and_a_full_table_teaches_none() {
             &datagram(device),
             t0,
             &mut bound,
-            Some(&mut polls),
+            &mut polls,
             &counters,
             &events,
             &tx,
@@ -391,23 +334,13 @@ fn a_kept_datagram_teaches_its_port_and_a_full_table_teaches_none() {
         &polled_datagram(99, 41_099),
         t0,
         &mut bound,
-        Some(&mut polls),
+        &mut polls,
         &counters,
         &events,
         &tx,
     );
     assert_eq!(counters.status().full, 1);
     assert_eq!(polls.due(t0, DeviceKind::Lufs), BTreeSet::from([41_001]));
-    // A link's datagram (no polls) teaches nothing and still goes on.
-    assert!(handle_datagram(
-        &polled_datagram(1, 41_002),
-        t0 + Duration::from_secs(2),
-        &mut bound,
-        None,
-        &counters,
-        &events,
-        &tx
-    ));
 }
 
 #[test]
@@ -619,7 +552,7 @@ fn a_kept_datagram_on_a_new_port_is_one_moved_record() {
             &polled_datagram(1, port),
             t0 + Duration::from_millis(at),
             &mut bound,
-            Some(&mut polls),
+            &mut polls,
             &counters,
             &events,
             &tx,

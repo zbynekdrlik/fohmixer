@@ -30,9 +30,9 @@
 //! (a browser keeps at most 64 KiB of keepalive bodies in flight, every
 //! request of the page together; each field is [`cut`] to the hub's 64
 //! characters), and aborted after [`SEND_DEADLINE_MS`]; when the page is
-//! hidden or left at most one batch goes. Each use says whether the band Live set played then (the FOH
-//! hub's `ServerMsg::Rec` `playing`, the store calls [`note_live`]; the MBC
-//! hub's pages hear none, so their uses carry none); a page under
+//! hidden or left at most one batch goes. Each use says whether the band Live set
+//! played then (the hub's `ServerMsg::Rec` `playing`, the store calls
+//! [`note_live`]; a page that heard none says none); a page under
 //! automation (`navigator.webdriver`) marks its batches, which the hub
 //! keeps and leaves out of its summary unless asked.
 

@@ -22,7 +22,6 @@ fn view(online: bool, set_name: &str) -> InstanceView {
         online,
         busy: false,
         set_name: set_name.to_string(),
-        linked: false,
         script_missing: false,
         smixer: false,
         not_playing: None,
@@ -377,7 +376,7 @@ fn an_instance_back_online_gets_its_writes_again() {
 }
 
 #[test]
-fn a_switch_between_live_and_smixer_is_another_mixer() {
+fn a_mixer_in_lives_place_and_live_again_are_another_mixer() {
     // #314.
     let live = view(false, "Show");
     let mut smixer = view(false, "Show");

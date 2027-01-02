@@ -30,7 +30,7 @@ import { openRules } from "./support/column";
 const HAND2 = track("Hand2 #");
 const UNITY = 0.85;
 
-/** The FOH hub's automation token (the harness stored it at its start). */
+/** The hub's automation token (the harness stored it at its start). */
 async function automationToken(): Promise<string> {
   const answer = await (await fetch(`${HARNESS}/hub/automation`)).json();
   if (!answer.token) throw new Error("the harness has no automation token (no hub?)");

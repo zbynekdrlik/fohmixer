@@ -12,8 +12,7 @@
 //! the tablet ([`colors`], #164), the faders marked for the mute alarm
 //! ([`mute_alarms`], #188) and for the hold-guarded mute ([`mute_guards`],
 //! #203), both sets of marks one logic ([`strip_marks`]), and the scene
-//! automation's rules ([`scenes`], #207), and the proof of the MBC stream
-//! mix ([`stream_proof`], #267), and the per-control UI usage log
+//! automation's rules ([`scenes`], #207), and the per-control UI usage log
 //! ([`usage`], #291), and who works in the Ableton sets ([`lock`], #346).
 
 use serde::{Deserialize, Serialize};
@@ -34,14 +33,11 @@ pub mod mute_alarms;
 pub mod mute_guards;
 pub mod path;
 pub mod review;
-pub mod roles;
 pub mod scenes;
 pub mod sectors;
 pub mod songmap;
-pub mod stream_proof;
 pub mod strip_marks;
 pub mod takes;
-pub mod tray;
 pub mod trim;
 pub mod usage;
 pub mod voice;

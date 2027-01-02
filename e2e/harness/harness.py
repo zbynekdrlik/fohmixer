@@ -10,9 +10,7 @@
          --ableset-key FILE [--ableset-aud AUD]]
         [--fake-iem-port N --iem-url URL --iem-cert FILE --iem-key FILE
          [--iem-ancestors ORIGIN]] [--fake-presenter-port N]
-        [--mbc-hub-port N [--mbc-port 39103] [--mbc-link-port 39196]
-         [--mbc-lufs-port 39111] [--mixer BINARY [--mixer-port 39198]]]
-        [--listen-port N]
+        [--mixer BINARY [--mixer-port 39198]] [--listen-port N]
 
 It starts ``sim/host.py`` for ``band`` and ``master`` (the real FohMixer script on
 SimLive), writes the hub's config and layout into the data folder, starts the hub
@@ -37,9 +35,9 @@ what only the harness can do:
                                          the vocal takes' set (#299),
                                          ``"hall"``: a master set with a track
                                          for the hall (#344), or
-                                         ``"mbc"`` and ``"mbc-swapped"``: the
-                                         MBC set, and that set with its first
-                                         two tracks the other way round (#329);
+                                         ``"pair"`` and ``"pair-swapped"``: two
+                                         marked tracks, and those two the other
+                                         way round (#329);
                                          a running host is restarted with it
     POST /hub/restart {"forget_logins"}  the hub stopped and started; with
                                          ``forget_logins`` it knows no login any
@@ -55,7 +53,7 @@ what only the harness can do:
     POST /hub/mute_guards {"doc": {...}} a new mute_guards.json (#203; the hub polls it)
     POST /hub/mute_guards/reset          the empty mute_guards.json back (no strip guarded)
     POST /hub/scenes/reset               the empty scenes.json back (#207: no scene heard, no rule)
-    GET  /hub/automation                 {"token": ...}: the FOH hub's automation token
+    GET  /hub/automation                 {"token": ...}: the hub's automation token
                                          (#207, generated at start, stored with
                                          ``automation set-token``) for ``POST /api/scene``
     GET  /hub/events                     {"events": [...]}: every record of the
@@ -209,35 +207,11 @@ browser reaches directly: the hub proxies nothing of it.
 The Pro-Q 4 screen (#71 PR E): the hub's config gets ``[eq] backend = "sim"``,
 the simulated window backend, whose records the tests read through ``/sim/eq``.
 
-The MBC hub (#184): with ``--mbc-hub-port`` (and ``--hub``) a third SimLive
-host ``mbc`` (the MBC set, ``sim/fixtures/mbc-site.json``, its devices sending
-to ``--mbc-lufs-port``) and a second hub on it (``<data>-mbc``: its own
-config with ``[link]`` on ``127.0.0.1:<--mbc-link-port>``, its frame
-``scripts/fohmixer-pc/mbc-frame.json``, the FOH hub's PIN store and pepper
-copied, so the same engineer and MBC PINs log in; no ``sectors.json``, so it
-seeds LU 6 + RU 6). The FOH hub's config gets ``mbc`` as a linked instance,
-and one generated link secret goes to both with ``link set-secret``.
-
-    POST /mbc-hub/stop                   the MBC hub stopped, left stopped
-    POST /mbc-hub/start                  the MBC hub started again (a running
-                                         one is left alone)
-    POST /mbc-hub/smixer {"on": bool}    smixer in the MBC Live's place (#314),
-                                         by the hub's own command, on a port
-                                         where nothing answers; and Live again
-    POST /mbc-hub/sectors {"doc": {...}} the MBC hub's sectors.json replaced (its
-                                         page without sectors); the document it
-                                         seeded is kept the first time
-    POST /mbc-hub/sectors/restore        that kept document back
-
 A mixer that is no Live (#379): with ``--mixer`` (the program of
-``crates/fohmixer-desk``) and ``--mbc-hub-port`` the FOH hub can have ``mbc``
-straight from it in the link's place, with its key and its strips' tags
-(``mixer-strips.json``, the first two strips of the MBC set).
+``crates/fohmixer-desk``, and ``--hub``) the hub has it as ``mbc``, with its
+key and its strips' tags (``mixer-strips.json``), and its layout the stream's
+loudness.
 
-    POST /hub/mixer {"on": bool}         ``mbc`` from the mixer, which is started,
-                                         or from the link again, the mixer
-                                         stopped; the hub restarted; {"mixer":
-                                         what it now has}
     POST /mixer/stop                     the mixer stopped, left stopped
     POST /mixer/start                    the mixer started again, as it was first
     GET  /mixer                          how its strips stand, by their ids
@@ -294,19 +268,14 @@ ACCESS_KID = "e2e-kid"
 CERTS_PATH = "/cdn-cgi/access/certs"
 HOST = os.path.join(REPO, "sim", "host.py")
 SITE = os.path.join(REPO, "sim", "fixtures", "test-site.json")
-# The MBC set (#184) and the MBC hub's frame.
-MBC_SITE = os.path.join(REPO, "sim", "fixtures", "mbc-site.json")
-MBC_FRAME = os.path.join(REPO, "scripts", "fohmixer-pc", "mbc-frame.json")
-# The stream's loudness readout (#184 PR C): the MBC frame's own, which the
-# FOH hub's layout gets too while the MBC hub runs.
+# The stream's loudness readout (#184 PR C), in the layout while there is a
+# mixer.
 STREAM_READOUT = {
     "kind": "lufs_readout",
     "label": "STREAM LUFS",
     "target": -14,
     "binding": {"instance": "mbc", "anchor": {"kind": "ctrl", "id": "stream"}},
 }
-# What the MBC hub's data folder takes from the FOH hub's (#184): the PINs.
-PIN_FILES = ("login/pins.json", "secrets/pepper.test", "secrets/pepper.dpapi")
 # The sets a stopped host can start with again (#178): the test site, or a
 # Live with a new, empty set (none of the layout's names resolve).
 SITES = {
@@ -314,24 +283,33 @@ SITES = {
     "empty": os.path.join(REPO, "sim", "fixtures", "empty-set.json"),
     "takes": os.path.join(REPO, "sim", "fixtures", "takes-site.json"),
     "hall": os.path.join(REPO, "sim", "fixtures", "hall-site.json"),
-    "mbc": MBC_SITE,
 }
-# The MBC set with its first two tracks the other way round (#329), each with
-# a volume of its own; written beside the logs when the MBC host starts.
-MBC_SWAPPED = "mbc-swapped"
 
 
-def swapped_site(folder):
-    """The path of the set ``MBC_SWAPPED``, written into ``folder``."""
-    with open(MBC_SITE, encoding="utf-8") as f:
+def pair_site(folder, name, volumes, swapped):
+    """A set of its own, written into ``folder``: the test site, its first two
+    tracks marked ``Solo 1`` and ``Solo 2`` (#329) at these volumes, the two in
+    each other's places when ``swapped``."""
+    with open(SITE, encoding="utf-8") as f:
         site = json.load(f)
-    first, second = site["tracks"][:2]
-    first["volume"], second["volume"] = 0.6, 0.3
-    site["tracks"][:2] = [second, first]
-    path = os.path.join(folder, f"{MBC_SWAPPED}.json")
+    pair = site["tracks"][:2]
+    for number, (track, volume) in enumerate(zip(pair, volumes, strict=True), 1):
+        track["volume"] = volume
+        tuner = {"template": "plain", "class_name": "Tuner"}
+        track["devices"] = [dict(tuner, name=f'"Solo {number}" +G:PAIR:{number}')]
+    site["tracks"][:2] = reversed(pair) if swapped else pair
+    path = os.path.join(folder, f"{name}.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(site, f)
     return path
+
+
+def pair_sites(folder):
+    """The two sets of a Live whose tracks change places (#329)."""
+    return {
+        "pair": pair_site(folder, "pair", (0.85, 0.85), False),
+        "pair-swapped": pair_site(folder, "pair-swapped", (0.6, 0.3), True),
+    }
 
 
 # The vocal takes' tracks on the site ``takes`` (#299).
@@ -483,7 +461,6 @@ def hub_config(
     lufs_port=None,
     iem=None,
     presenter=None,
-    mbc_link=None,
     listen=None,
     takes=False,
     review=None,
@@ -502,17 +479,16 @@ def hub_config(
     ``[tls]`` name (#90), ``[lufs]`` on ``lufs_port`` when given (#151:
     the LUFS devices' UDP port, where both hosts' SimLive devices send), and
     ``[iem]`` of ``iem``, its page's address, when given (#166), and
-    ``[presenter]`` of ``presenter``, its server's address (#90), and the
-    linked instance ``mbc`` at ``mbc_link`` (``ws://host:port``) when given
-    (#184), and ``[listen]`` on ``listen`` (its port) when given (#210: the
+    ``[presenter]`` of ``presenter``, its server's address (#90), and
+    ``[listen]`` on ``listen`` (its port) when given (#210: the
     band host's SimLive Listen devices; they ask this hub's ``http_port``
     whether they are selected), and ``[takes]`` for the site ``takes`` when
     asked (#299), and ``review``, the text of ``[review]`` (#320), and
     ``[happening]`` when asked (#334), and ``[lock]`` of ``lock``, its
     server's address (#346), and ``[voice]`` with its recordings in the folder
     ``voice`` (#360; an event runs as the locks' server says), and ``[dfb]``
-    with the modules' files in the folder ``dfb`` (#364); ``mbc`` is the mixer at
-    ``mbc_mixer`` (``http://host:port``) when given, no linked Live (#379)."""
+    with the modules' files in the folder ``dfb`` (#364), and ``mbc``, the mixer
+    at ``mbc_mixer`` (``http://host:port``), when given (#379)."""
     text = (
         f"http_port = {http_port}\n"
         'layout = "layout.json"\n'
@@ -526,8 +502,6 @@ def hub_config(
     )
     if mbc_mixer:
         text += f'[[instances]]\nname = "mbc"\nmixer = "{mbc_mixer}"\n'
-    elif mbc_link:
-        text += f'[[instances]]\nname = "mbc"\nlink = "{mbc_link}"\n'
     text += '[eq]\nbackend = "sim"\n'
     if dfb:
         text += f"[dfb]\nfolder = {json.dumps(dfb)}\n"
@@ -570,31 +544,10 @@ def hub_config(
 
 def with_stream_readout(layout):
     """``layout`` with the stream's readout (``STREAM_READOUT``) appended to
-    its ``global`` (#184 PR C: the FOH hub's layout while the MBC hub runs,
-    as the deploy adds it to the FOH frame)."""
+    its ``global`` (#184 PR C), as the hall's own layout has it."""
     out = dict(layout)
     out["global"] = [*layout.get("global", []), STREAM_READOUT]
     return out
-
-
-def mbc_hub_config(http_port, mbc_port, link_port, lufs_port):
-    """The MBC hub's ``fohmixer-hub.toml`` (#184): its one local instance
-    ``mbc``, the instance link on ``127.0.0.1:<link_port>``, its own LUFS
-    listener, the layout polled fast, and Listen off (#210: its default port
-    is the FOH hub's and, here, the MBC hub's own LUFS port), and claps off
-    (#220: its ports are the FOH hub's)."""
-    return (
-        f"http_port = {http_port}\n"
-        'layout = "layout.json"\n'
-        "layout_poll_ms = 200\n"
-        "[[instances]]\n"
-        'name = "mbc"\n'
-        f"port = {mbc_port}\n"
-        f"[lufs]\nport = {lufs_port}\n"
-        "[listen]\nport = 0\n"
-        "[claps]\nport = 0\ndevice_port = 0\n"
-        f'[link]\nlisten = "127.0.0.1:{link_port}"\ninstance = "mbc"\n'
-    )
 
 
 def automation_token():
@@ -618,11 +571,6 @@ def store_automation_token(binary, data, token):
         raise RuntimeError(f"automation set-token: exit {done.returncode}: {done.stderr.strip()}")
 
 
-def link_secret_line():
-    """One new link secret (#184): 32 random bytes, a line of base64."""
-    return base64.b64encode(os.urandom(32)).decode() + "\n"
-
-
 def store_mixer_key(binary, data, instance, key):
     """``fohmixer-hub mixer set-key <instance>`` into the data folder ``data``
     (#379); the key only on its stdin (never argv, never printed)."""
@@ -637,46 +585,6 @@ def store_mixer_key(binary, data, instance, key):
     )
     if done.returncode != 0:
         raise RuntimeError(f"mixer set-key: exit {done.returncode}: {done.stderr.strip()}")
-
-
-def store_link_secret(binary, data, line):
-    """``fohmixer-hub link set-secret`` into the data folder ``data``; the
-    secret only on its stdin (never argv, never printed)."""
-    env = dict(os.environ, FOHMIXER_DATA=data)
-    done = subprocess.run(
-        [binary, "link", "set-secret"],
-        input=line,
-        env=env,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    if done.returncode != 0:
-        raise RuntimeError(f"link set-secret: exit {done.returncode}: {done.stderr.strip()}")
-
-
-def replace_doc(path, doc, kept):
-    """Writes ``doc`` to ``path`` whole (a hand edit the hub polls, as
-    ``write_sectors``) and returns the document to restore later: ``kept``
-    when there is one, else the file as it was (#184: the MBC hub's seeded
-    sectors)."""
-    if kept is None:
-        with open(path, encoding="utf-8") as f:
-            kept = json.load(f)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=1)
-    os.replace(path + ".tmp", path)
-    return kept
-
-
-def copy_pins(src, dst):
-    """The PIN files of the FOH hub's data folder into the MBC hub's (#184):
-    the same engineer and MBC PINs on both; the ones that exist only."""
-    for name in PIN_FILES:
-        path, to = os.path.join(src, name), os.path.join(dst, name)
-        if os.path.exists(path):
-            os.makedirs(os.path.dirname(to), exist_ok=True)
-            shutil.copyfile(path, to)
 
 
 def b64url(data):
@@ -920,7 +828,7 @@ def keep_cert(cert, key, folder):
 class Host:
     """One ``sim/host.py`` process with its stdin and stdout lines."""
 
-    def __init__(self, name, port, meters_hz, log_dir, lufs_port=None, site=SITE, listen=None):
+    def __init__(self, name, port, meters_hz, log_dir, lufs_port=None, listen=None):
         self.name = name
         self.port = port
         self.meters_hz = meters_hz
@@ -933,7 +841,7 @@ class Host:
         self.lock = threading.Lock()
         self.proc = None
         self.lines = None
-        self.site = site
+        self.site = SITE
         self.start()
 
     def start(self):
@@ -1005,13 +913,14 @@ class Host:
             self.stop()
 
     def resume(self, site):
-        """Starts the host again on ``site`` (a key of ``SITES``), stopping it
-        first when it runs."""
-        if site not in SITES:
-            raise BadRequest(f"/host/<name>/start wants a site of {sorted(SITES)}, not {site!r}")
+        """Starts the host again on ``site`` (a key of ``SITES`` or of
+        ``pair_sites``), stopping it first when it runs."""
+        sites = {**SITES, **pair_sites(self.log_dir)}
+        if site not in sites:
+            raise BadRequest(f"/host/<name>/start wants a site of {sorted(sites)}, not {site!r}")
         with self.lock:
             self.stop()
-            self.site = SITES[site]
+            self.site = sites[site]
             self.start()
 
     def stop(self):
@@ -1023,11 +932,11 @@ class Host:
 class Hub:
     """The hub binary on the data folder, its output in a log file."""
 
-    def __init__(self, binary, data, http_port, log_dir, log_name="hub.log"):
+    def __init__(self, binary, data, http_port, log_dir):
         self.binary = binary
         self.data = data
         self.http_port = http_port
-        self.log = os.path.join(log_dir, log_name)
+        self.log = os.path.join(log_dir, "hub.log")
         self.proc = None
         self.start()
 
@@ -1065,8 +974,8 @@ class Hub:
         stop_process(self.proc, "the hub")
 
 
-# The tags of the mixer's strips (#379): the first two of the MBC set, the
-# second with dfb's module (#385), and the sound as sent for STREAM LUFS.
+# The tags of the mixer's strips (#379): two with faders, the second with dfb's
+# module (#385), and the sound as sent for STREAM LUFS.
 MIXER_STRIPS = {
     "mbc": {
         "strip:hand-1": '"Hand 1" +G:MBC:1 +LUFS',
@@ -1175,7 +1084,7 @@ class Harness:
         os.makedirs(log_dir, exist_ok=True)
         self.hosts = {}
         self.lufs_port = args.lufs_port
-        # #210: Listen's port, the band host's devices only (they ask the FOH
+        # #210: Listen's port, the band host's devices only (they ask the
         # hub's HTTP port whether they are selected); none when not given.
         self.listen = args.listen_port or None
         self.hosts["band"] = Host(
@@ -1189,23 +1098,10 @@ class Harness:
         self.hosts["master"] = Host(
             "master", args.master_port, args.meters_hz, log_dir, args.lufs_port
         )
-        # The MBC hub (#184): its host on the MBC set, its data folder and
-        # its link.
-        self.mbc = args.mbc_hub_port is not None and args.hub is not None
-        self.mbc_link_port = args.mbc_link_port
-        self.mbc_hub = None
-        self.mbc_data = None
-        self.mbc_sectors_kept = None
-        # #379: a mixer that is no Live, in the link's place while it is on.
+        # #379: a mixer that is no Live, the hub's ``mbc``.
         self.mixer = (
-            Mixer(args.mixer, args.mixer_port, log_dir) if self.mbc and args.mixer else None
+            Mixer(args.mixer, args.mixer_port, log_dir) if args.mixer and args.hub else None
         )
-        self.mixer_on = False
-        if self.mbc:
-            SITES[MBC_SWAPPED] = swapped_site(log_dir)
-            self.hosts["mbc"] = Host(
-                "mbc", args.mbc_port, args.meters_hz, log_dir, args.mbc_lufs_port, MBC_SITE
-            )
         self.jwks = access_jwks(args.access_key) if args.access_key else None
         remote = {
             "name": args.public_name,
@@ -1263,8 +1159,8 @@ class Harness:
         self.reset_mute_alarms()
         self.reset_mute_guards()
         self.reset_scenes()
-        # The scene API's token (#207): the FOH hub's only (the MBC hub takes
-        # no scene), stored before the hub starts, which reads it then.
+        # The scene API's token (#207), stored before the hub starts, which
+        # reads it then.
         self.automation = automation_token() if args.hub else None
         if self.automation:
             store_automation_token(args.hub, self.data, self.automation)
@@ -1273,35 +1169,12 @@ class Harness:
         # interpreter's lock, and a GET /hub/events held every page's link.
         self.link = impair.Child(args.link_port, args.http_port)
         self.link.start()
-        if self.mbc:
-            self.start_mbc(args, log_dir)
         if self.mixer is not None:
             store_mixer_key(args.hub, self.data, "mbc", self.mixer.key)
             with open(os.path.join(self.data, "mixer-strips.json"), "w", encoding="utf-8") as f:
                 json.dump(MIXER_STRIPS, f)
+            self.mixer.start()
         self.hub = Hub(args.hub, self.data, args.http_port, log_dir) if args.hub else None
-
-    def start_mbc(self, args, log_dir):
-        """The MBC hub's data folder and the hub itself (#184), before the
-        FOH hub so its link is up when the FOH hub dials it."""
-        data = self.data.rstrip(os.sep) + "-mbc"
-        os.makedirs(data, exist_ok=True)
-        copy_pins(self.data, data)
-        line = link_secret_line()
-        store_link_secret(args.hub, self.data, line)
-        store_link_secret(args.hub, data, line)
-        with open(os.path.join(data, "fohmixer-hub.toml"), "w", encoding="utf-8") as f:
-            f.write(
-                mbc_hub_config(
-                    args.mbc_hub_port,
-                    self.hosts["mbc"].port,
-                    args.mbc_link_port,
-                    args.mbc_lufs_port,
-                )
-            )
-        shutil.copyfile(MBC_FRAME, os.path.join(data, "layout.json"))
-        self.mbc_data = data
-        self.mbc_hub = Hub(args.hub, data, args.mbc_hub_port, log_dir, "hub-mbc.log")
 
     def write_config(self):
         """The hub's config, with ``[companion]``, ``[ableset]`` and ``[iem]`` while
@@ -1318,7 +1191,6 @@ class Harness:
                     self.lufs_port,
                     self.iem if self.iem_on else None,
                     self.presenter_url(),
-                    f"ws://127.0.0.1:{self.mbc_link_port}" if self.mbc else None,
                     self.listen,
                     self.takes_on,
                     review_files.config(self.data, self.hall_on) if self.review_on else None,
@@ -1326,7 +1198,7 @@ class Harness:
                     self.locks.url if self.locks else None,
                     self.voice_folder() if self.voice_on else None,
                     self.dfb.folder,
-                    self.mixer.url if self.mixer_on else None,
+                    self.mixer.url if self.mixer else None,
                 )
             )
 
@@ -1366,18 +1238,6 @@ class Harness:
         if self.hub is not None:
             self.hub.restart(False)
         return self.iem_on
-
-    def set_mixer(self, on):
-        """The hub's ``mbc`` from the mixer (#379), which runs then, or from the
-        link again; the hub restarted; answers what it now has."""
-        self.mixer_on = bool(on)
-        if self.mixer_on:
-            self.mixer.start()
-        self.write_config()
-        self.hub.restart(False)
-        if not self.mixer_on:
-            self.mixer.stop()
-        return self.mixer_on
 
     def set_takes(self, on):
         """The hub's config with or without ``[takes]`` (#299), the hub
@@ -1461,9 +1321,9 @@ class Harness:
         os.replace(path + ".tmp", path)
 
     def reset_layout(self):
-        """The original layout file back; while the MBC hub runs, with the
-        stream's readout in its ``global`` (#184 PR C)."""
-        if self.mbc:
+        """The original layout file back; with a mixer, with the stream's
+        readout in its ``global`` (#184 PR C)."""
+        if self.mixer is not None:
             with open(self.layout, encoding="utf-8") as f:
                 self.write_layout(with_stream_readout(json.load(f)))
             return
@@ -1571,37 +1431,6 @@ class Harness:
             if parts[2] == "start":
                 host.resume(body.get("site", "test"))
                 return 200, {"port": host.port}
-        if parts == ["mbc-hub", "stop"] and self.mbc_hub is not None:
-            self.mbc_hub.stop()
-            return 200, {"ok": True}
-        if parts == ["mbc-hub", "start"] and self.mbc_hub is not None:
-            # A running hub is left alone: a page open on it keeps its link.
-            if self.mbc_hub.proc.poll() is not None:
-                self.mbc_hub.start()
-            return 200, {"ok": True}
-        if parts == ["mbc-hub", "smixer"] and self.mbc_data is not None:
-            # Port 1: no smixer answers.
-            words = ["on", "1"] if on_of(body, "/mbc-hub/smixer") else ["off"]
-            env = dict(os.environ, FOHMIXER_DATA=self.mbc_data)
-            done = subprocess.run(
-                [self.mbc_hub.binary, "smixer", *words],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=ANSWER_S,
-                check=True,
-            )
-            return 200, {"answer": done.stdout.strip()}
-        if parts == ["mbc-hub", "sectors"] and self.mbc_data is not None:
-            path = os.path.join(self.mbc_data, "sectors.json")
-            self.mbc_sectors_kept = replace_doc(path, body["doc"], self.mbc_sectors_kept)
-            return 200, {"ok": True}
-        if parts == ["mbc-hub", "sectors", "restore"] and self.mbc_data is not None:
-            if self.mbc_sectors_kept is not None:
-                path = os.path.join(self.mbc_data, "sectors.json")
-                replace_doc(path, self.mbc_sectors_kept, self.mbc_sectors_kept)
-                self.mbc_sectors_kept = None
-            return 200, {"ok": True}
         if parts == ["hub", "restart"] and self.hub is not None:
             self.hub.restart(bool(body.get("forget_logins")))
             return 200, {"ok": True}
@@ -1645,8 +1474,6 @@ class Harness:
             return 200, {"companion": self.set_companion(on_of(body, "/hub/companion"))}
         if parts == ["hub", "ableset"] and self.hub is not None:
             return 200, {"ableset": self.set_ableset(on_of(body, "/hub/ableset"))}
-        if parts == ["hub", "mixer"] and self.mixer is not None:
-            return 200, {"mixer": self.set_mixer(on_of(body, "/hub/mixer"))}
         if parts == ["mixer", "stop"] and self.mixer is not None:
             self.mixer.stop()
             return 200, {"ok": True}
@@ -1740,8 +1567,6 @@ class Harness:
         # The hub before the fakes: its graceful REMOVE-DEVICE then reaches the fake.
         if self.hub is not None:
             parts.append(("the hub", self.hub))
-        if self.mbc_hub is not None:
-            parts.append(("the MBC hub", self.mbc_hub))
         if self.fake is not None:
             parts.append(("the fake Companion", self.fake))
         if self.ableset_fake is not None:
@@ -1841,11 +1666,6 @@ def fixed_ports(args):
         args.fake_iem_port,
         args.fake_presenter_port,
         args.listen_port,
-        *(
-            [args.mbc_hub_port, args.mbc_port, args.mbc_link_port, args.mbc_lufs_port]
-            if args.mbc_hub_port is not None
-            else []
-        ),
         *([args.mixer_port] if args.mixer else []),
     ]
 
@@ -1912,13 +1732,7 @@ def parse_args(argv):
     parser.add_argument("--iem-ancestors", default="*")
     # Presenter's stage (#90): a fake Presenter on this port (0: any) and [presenter].
     parser.add_argument("--fake-presenter-port", type=int, default=None)
-    # The MBC hub (#184): its HTTP port turns it on; its SimLive host, its
-    # instance link and its LUFS listener.
-    parser.add_argument("--mbc-hub-port", type=int, default=None)
-    parser.add_argument("--mbc-port", type=int, default=39103)
-    parser.add_argument("--mbc-link-port", type=int, default=39196)
-    parser.add_argument("--mbc-lufs-port", type=int, default=39111)
-    # #379: the program of crates/fohmixer-desk, with the MBC hub only.
+    # #379: the program of crates/fohmixer-desk.
     parser.add_argument("--mixer", default=None)
     parser.add_argument("--mixer-port", type=int, default=39198)
     return parser.parse_args(argv)

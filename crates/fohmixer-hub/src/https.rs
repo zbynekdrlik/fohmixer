@@ -1,8 +1,8 @@
-//! The HTTPS listener of the hub's public names (#17): the `[tls]` name,
-//! AbleSet's (#90) and each `[sites]` one (#317), each with a certificate of
-//! its own that the shared crate `wstack-https` keeps good (#321: Let's
-//! Encrypt, by a DNS record at Cloudflare) and that a connection gets by the
-//! name it asks for. A name without a certificate holds back no other.
+//! The HTTPS listener of the hub's public names (#17): the `[tls]` name and
+//! AbleSet's (#90), each with a certificate of its own that the shared crate
+//! `wstack-https` keeps good (#321: Let's Encrypt, by a DNS record at
+//! Cloudflare) and that a connection gets by the name it asks for. A name
+//! without a certificate holds back no other.
 //!
 //! It is bound at the start next to the plain-HTTP listener, on the port of
 //! `[tls]` (a taken one costs HTTPS only: `lib.rs` `start_https` tries it
@@ -26,8 +26,8 @@ use crate::provision::ProvisionError;
 use crate::remote::RemoteState;
 
 /// The folder of the certificates in the data folder: the `[tls]` name's
-/// and the Cloudflare token in it, each further name's in a folder of its
-/// own there.
+/// and the Cloudflare token in it, AbleSet's name's in a folder of its own
+/// there.
 pub const TLS_DIR: &str = "tls";
 
 /// Why there is no new certificate without a token.
@@ -41,13 +41,11 @@ pub fn stores(config: &Config) -> Vec<(String, Store)> {
         return Vec::new();
     };
     let first = Store::new(&config.data_dir.join(TLS_DIR));
-    let further = config.ableset.iter().map(|ableset| &ableset.name);
-    let mut stores: Vec<_> = further
-        .chain(config.sites.keys())
-        .map(|name| (name.clone(), first.also(name)))
-        .collect();
-    stores.insert(0, (tls.name.clone(), first));
-    stores
+    let ableset = config.ableset.as_ref();
+    let ableset = ableset.map(|a| (a.name.clone(), first.also(&a.name)));
+    std::iter::once((tls.name.clone(), first))
+        .chain(ableset)
+        .collect()
 }
 
 /// `cloudflare set-token`: keeps the Cloudflare API token of `input`'s first

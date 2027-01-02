@@ -1,10 +1,10 @@
 //! `PUT /api/voice` (#360): the tap on the page's key `REC VOICE`
-//! (`crate::voice`), for the engineer's login.
+//! (`crate::voice`).
 
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use fohmixer_proto::voice::{VoiceAnswer, VoicePress};
 
 use super::{Rejection, error_response};
@@ -14,10 +14,8 @@ pub use fohmixer_proto::voice::VOICE;
 
 pub async fn put_voice(
     State(hub): State<Hub>,
-    headers: HeaderMap,
     body: Result<Json<VoicePress>, JsonRejection>,
 ) -> Result<Json<VoiceAnswer>, Rejection> {
-    hub.login.require(&headers)?;
     let refused =
         |status, code: &str, why: &str| Rejection::from(error_response(status, code, why));
     let gone = |code, why| refused(StatusCode::SERVICE_UNAVAILABLE, code, why);
