@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use axum::extract::ConnectInfo;
 use axum::routing::get;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -99,13 +101,20 @@ async fn the_stop_waits_for_an_open_connection_up_to_its_drain() {
     let config = config(dir.path());
     let (state, ca) = (Arc::default(), TestCa::new());
     ca.keep(&config, NAME);
-    let https = listener(&config, &state, crate::HEADER_READ);
+    // A request that is never answered holds the server in its drain.
+    let came = Arc::new(AtomicBool::new(false));
+    let asked = Arc::clone(&came);
+    let page = get(|| async move {
+        asked.store(true, Ordering::Relaxed);
+        std::future::pending::<()>().await;
+    });
+    let app = Router::new().route("/", page);
+    let https = Https::open(free(), &config, &state, app, crate::HEADER_READ).unwrap();
     shown(&state, NAME).await;
-    // A client that never ends its request holds the server in its drain.
     let mut client = connect(https.addr(), NAME, &ca, true).await.unwrap();
-    client.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
-    until("the connection", || https.handle.connection_count() > 0).await;
-    assert_eq!(https.handle.connection_count(), 1);
+    let request = format!("GET / HTTP/1.1\r\nHost: {NAME}\r\n\r\n");
+    client.write_all(request.as_bytes()).await.unwrap();
+    until("the request", || came.load(Ordering::Relaxed)).await;
     https.stop(Duration::from_millis(1500));
     assert!(
         !https.stopped(Duration::from_millis(100)).await,

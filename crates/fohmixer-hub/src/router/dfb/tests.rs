@@ -839,11 +839,11 @@ async fn at_a_mixer_the_number_is_the_tags_and_the_module_is_not_told_its_mute()
     let amount = |track: &DfbTrack| param(&track.target, AMOUNT);
     let does = |track: &DfbTrack| format!("{} devices[name=dfb]", track.target);
     let asks = [
-        hub_key("master", &does(&other), "does", false),
         hub_key("master", &amount(&other), "value", false),
         hub_key("master", &param(&other.target, MICROPHONE), "value", true),
-        hub_key("master", &does(&strip), "does", false),
+        hub_key("master", &does(&other), "does", false),
         hub_key("master", &amount(&strip), "value", false),
+        hub_key("master", &does(&strip), "does", false),
     ];
     assert_eq!(keys, asks);
     rig.does(&strip, Value::Null);
