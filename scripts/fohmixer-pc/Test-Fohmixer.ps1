@@ -640,14 +640,16 @@ try {
     Assert ((ErrorOf { Test-FohCloudflared -Exe $cloudflared }) -ceq '') 'cloudflared-with-token-file-accepted'
     Assert ((ErrorOf { Test-FohCloudflared -Exe $oldCloudflared }) -like '*too old*') 'cloudflared-without-token-file-refused'
     Assert ((ErrorOf { Test-FohCloudflared -Exe (Join-Path $base 'none.exe') }) -like '*cloudflared not found*') 'cloudflared-missing-refused'
-    # The HTTPS port: free, or taken by another program.
+    # The HTTPS port: free, or taken by another program, which may share it
+    # (#392): that one is named, and the install goes on.
     $taken = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Any, 0)
     $taken.Start()
     try {
         $takenPort = ([Net.IPEndPoint]$taken.LocalEndpoint).Port
-        Assert ((ErrorOf { Test-FohPortFree -Port $takenPort -DataDir $data }) -like "*port $takenPort is in use by powershell*") 'https-port-taken-is-refused'
+        $said = @(Show-FohPortHolder -Port $takenPort -DataDir $data 3>&1 | ForEach-Object { "$_" }) -join ' '
+        Assert ($said -like "port $takenPort is in use by powershell (pid $PID;*") 'https-port-taken-is-said-with-its-program'
     } finally { $taken.Stop() }
-    Assert ((ErrorOf { Test-FohPortFree -Port $takenPort -DataDir $data }) -ceq '') 'https-port-free-is-accepted'
+    Assert (@(Show-FohPortHolder -Port $takenPort -DataDir $data 3>&1).Count -eq 0) 'https-port-free-is-not-warned-of'
     # The tunnel service under a test name: created, never started, restarted
     # on failure, its command line corrected, read back (removed at the end).
     $svcBin = Get-FohTunnelCommand -Exe $cloudflared -TokenFile (Join-Path $tunnelTest 'tunnel-token') -MetricsPort 20241
@@ -1044,15 +1046,6 @@ try {
         Assert ($res.code -ne 0 -and $res.out -like $r.says) "install-refuses-$($r.what)"
         Assert (-not (Test-Path -LiteralPath $noneR) -and -not (Test-Path -LiteralPath $tunnelR)) "install-refused-$($r.what)-before-any-change"
     }
-    $taken = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Any, 0)
-    $taken.Start()
-    try {
-        $o = $remoteOver.Clone()
-        $o['DataDir'] = $noneR
-        $o['HttpsPort'] = ([Net.IPEndPoint]$taken.LocalEndpoint).Port
-        $res = Invoke-PsInput $install ((Get-InstallArgs $o) + '-SetTunnelToken') $fakeToken
-        Assert ($res.code -ne 0 -and $res.out -like '*is in use by*' -and -not (Test-Path -LiteralPath $noneR)) 'install-refuses-a-taken-https-port-before-any-change'
-    } finally { $taken.Stop() }
     $res = Invoke-PsInput $install ($argsR + '-SetTunnelToken') 'not-a-token'
     Assert ($res.code -ne 0 -and $res.out -like '*tunnel token refused*' -and -not (Test-Path -LiteralPath $dataR)) 'install-refuses-a-bad-tunnel-token-before-any-change'
     foreach ($o in @(@{ AccessTeam = 'team.cloudflareaccess.com' }, @{ HttpsPort = 8443 }, @{ HostsFile = $hostsR },

@@ -1,4 +1,4 @@
-//! Both listeners' sockets (#90 B3h, follow-up 3): axum-server's accept
+//! Both listeners' connections (#90 B3h, follow-up 3): axum-server's accept
 //! loop tries a failed accept again every 50 ms and logs nothing, so a
 //! listener that keeps failing (out of file handles, …) was silent.
 //! [`Logged`] wraps the bound socket: a failed accept is logged at warn at
@@ -6,6 +6,10 @@
 //! handed back (axum-server's retry is unchanged). [`Peer`] is the address
 //! that names it to axum-server; a request still sees its peer as a
 //! `ConnectInfo<SocketAddr>`, so the Access check is unchanged.
+//!
+//! The HTTPS listener's connections come from the port that the programs of
+//! this computer share (#392): [`Door`], and [`Guest`] for its peers. Who
+//! did not come in there, the shared crate says itself.
 
 use std::io;
 use std::net::SocketAddr;
@@ -15,6 +19,7 @@ use std::time::{Duration, Instant};
 use axum::extract::connect_info::Connected;
 use axum_server::{AddrListener, Address, Server};
 use tokio::net::{TcpListener, TcpStream};
+use wstack_https::{Shared, Visitor};
 
 use crate::ration::Ration;
 
@@ -85,13 +90,71 @@ impl AddrListener<TcpStream, Peer> for Logged {
     }
 }
 
-/// The server of a bound socket, as both listeners run it: its failed
-/// accepts logged ([`Logged`]), a request head within `header_read`
+/// Somebody who came to the shared port: their own address, also when another
+/// program of this computer has passed them on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Guest(pub SocketAddr);
+
+impl Address for Guest {
+    type Stream = Visitor;
+    type Listener = Door;
+}
+
+/// The application sees a guest as it sees a [`Peer`].
+impl Connected<Guest> for SocketAddr {
+    fn connect_info(guest: Guest) -> Self {
+        guest.0
+    }
+}
+
+/// The port that the programs of this computer share, for axum-server.
+pub struct Door {
+    at: SocketAddr,
+    shared: tokio::sync::Mutex<Shared>,
+}
+
+impl Door {
+    /// `shared`, which was opened at `at`.
+    pub fn new(at: SocketAddr, shared: Shared) -> Self {
+        Self {
+            at,
+            shared: tokio::sync::Mutex::new(shared),
+        }
+    }
+}
+
+impl AddrListener<Visitor, Guest> for Door {
+    /// Nobody asks for it: a door needs the names of its pages too.
+    async fn bind_to(_: Guest) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    async fn accept_stream(&self) -> io::Result<(Visitor, Guest)> {
+        let visit = self.shared.lock().await.accept().await;
+        Ok((visit.stream, Guest(visit.from)))
+    }
+
+    fn get_local_addr(&self) -> io::Result<Guest> {
+        Ok(Guest(self.at))
+    }
+}
+
+/// A server as both listeners run it: a request head within `header_read`
 /// (`crate::http1_limits`).
-pub fn server(listener: TcpListener, header_read: Duration) -> Server<Peer> {
-    let mut server = Server::from_listener(Logged::new(listener));
+fn bounded<A: Address>(listener: A::Listener, header_read: Duration) -> Server<A> {
+    let mut server = Server::from_listener(listener);
     crate::http1_limits(server.http_builder(), header_read);
     server
+}
+
+/// The server of a bound socket, its failed accepts logged ([`Logged`]).
+pub fn server(listener: TcpListener, header_read: Duration) -> Server<Peer> {
+    bounded(Logged::new(listener), header_read)
+}
+
+/// The server of whoever comes in at the shared port.
+pub fn at_door(door: Door, header_read: Duration) -> Server<Guest> {
+    bounded(door, header_read)
 }
 
 #[cfg(test)]
@@ -129,5 +192,14 @@ mod tests {
         let (_, peer) = socket.accept_stream().await.unwrap();
         assert_eq!(peer, Peer(client.local_addr().unwrap()));
         assert_eq!(<SocketAddr as Connected<Peer>>::connect_info(peer), peer.0);
+    }
+    #[tokio::test]
+    async fn a_door_is_opened_with_the_names_of_its_pages_and_no_other_way() {
+        let at = Guest("127.0.0.1:443".parse().unwrap());
+        let refused = Door::bind_to(at).await.err().unwrap();
+        assert_eq!(refused.kind(), io::ErrorKind::Unsupported);
+        let shared = Shared::open(crate::test_certs::free(), Vec::new(), |_, _| true, |_| {});
+        let door = Door::new(at.0, shared);
+        assert_eq!(door.get_local_addr().unwrap(), at);
     }
 }

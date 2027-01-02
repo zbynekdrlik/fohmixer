@@ -9,13 +9,14 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
-use fohmixer_desk::{Mixer, carries, output, strip};
+use fohmixer_desk::{Mixer, carries, output, strip, with_own_dfb};
 use fohmixer_hub::automation::{AutomationToken, mixer_key, store};
 use fohmixer_hub::config::InstanceCfg;
 use fohmixer_proto::client::{LufsItem, ServerMsg};
+use fohmixer_proto::dfb::{DfbDoes, DfbItem};
 use fohmixer_proto::volume::{value2db, volume_at};
 use serde_json::{Value, json};
-use wstack_mixer::{Level, Value as Known};
+use wstack_mixer::{DeviceState, Level, Value as Known};
 
 use crate::scenes::{scene, with_token};
 use crate::support::{Client, TestHub, runtime, serial};
@@ -286,6 +287,60 @@ fn dfbs_module_is_switched_at_a_mixer_and_the_gates_the_other_way() {
         page.set("mbc", &amount, "value", json!(1.0)).await;
         until(&mixer, ON).await;
         second.stop().await;
+        mixer.stop();
+    });
+}
+
+/// Waits until the page is told anew that the strip's module does this.
+async fn told(page: &mut Client, wanted: DfbDoes) {
+    page.wait(LIMIT, |msg| match msg {
+        ServerMsg::Dfb { items } => {
+            let is = |item: &DfbItem| item.target == VOX && item.does == wanted;
+            items.iter().any(is).then_some(())
+        }
+        _ => None,
+    })
+    .await;
+    page.clear();
+}
+
+/// #393: a mixer that is updated has dfb itself, where a plug-in was before.
+#[test]
+fn what_dfb_does_is_told_by_its_file_or_by_the_mixer_that_has_it_itself() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        files(dir.path(), Some(KEY));
+        let strips = dir.path().join("mixer-strips.json");
+        let book = json!({"mbc": {"strip:vox": "\"Hand1\" +G:MBC:1 +DFB:4"}});
+        std::fs::write(strips, book.to_string()).unwrap();
+        let at = format!("127.0.0.1:{}", crate::support::free_port());
+        let start = |vox| Mixer::start(&at, KEY, vec![vox], &[("strip:vox", 0.0)]);
+        let plug_in = carries(strip("strip:vox", "Vox"), &["dfb", "Gate"]);
+        let mixer = start(plug_in.clone());
+        let hub = hub(dir.path(), mixer.address).await;
+        let mut page = hub.client().await;
+        // No plug-in has written its file here.
+        told(&mut page, DfbDoes::Fails).await;
+        mixer.stop();
+
+        let mixer = start(with_own_dfb(plug_in));
+        let does = |state: DeviceState, does: Option<&str>, takes: f64| {
+            mixer.desk.now("strip:vox", |now| {
+                let dfb = now.devices.get_mut("d1").unwrap();
+                dfb.state = state.clone();
+                dfb.does = does.map(str::to_string);
+                dfb.values.insert("takes_db".into(), Known::is(takes));
+            })
+        };
+        assert!(does(DeviceState::Runs, Some("waits"), 0.0));
+        told(&mut page, DfbDoes::Waits).await;
+        assert!(does(DeviceState::Runs, Some("knows"), 3.2));
+        told(&mut page, DfbDoes::Knows { tenths: 32 }).await;
+        let why = DeviceState::PassedBy("it takes too long".into());
+        assert!(does(why, None, 0.0));
+        told(&mut page, DfbDoes::Fails).await;
+        hub.stop().await;
         mixer.stop();
     });
 }

@@ -4,6 +4,7 @@ paths:
   - "crates/fohmixer-proto/src/dfb/**"
   - "crates/fohmixer-hub/src/router/dfb.rs"
   - "crates/fohmixer-hub/src/router/dfb/**"
+  - "crates/fohmixer-hub/src/mixer/table.rs"
   - "crates/fohmixer-ui/src/behave/dfb.rs"
   - "crates/fohmixer-ui/src/components/dfb.rs"
   - "crates/fohmixer-ui/src/components/detail_dfb.rs"
@@ -25,4 +26,5 @@ dfb is the project that takes the ringing out of a microphone; its module is a p
 - **In the band's Ableton six singers' modules at once lose sound** (measured in a copy of its set, 2.1.2027, #372, comment 8306858823): none lost up to three, but the first one alone costs 22 points of Live's load. Judge by the lost blocks the card counts, not by Live's peak: that is over 100 % long before a block is lost. In such a trial move the song first and launch the voices' clips after it: a jump back leaves a launched clip silent, and a module without a voice rests and costs nothing.
 - **A module that is switched off as a device still makes its track later**: 1.33 ms at the master's 128 samples, and 2.67 ms when it is on, with any `Amount` (same trial). So a module that nobody uses stands in no microphone of a saved set.
 - **At a mixer that is no Live (#385)** `Amount` is the device's own switch (`mixer/words.rs`): the module works on while the mixer lets the sound past it, so its file never says `off`. The mixer says no values of a plug-in, so the number of the file stands in the strip's tag, `+DFB:4` in `mixer-strips.json`. The Gates are the strip's devices named `Gate`.
-- **In the tests** nothing has to ring: SimLive's `dfbdev <track> add <amount> <microphone>` puts a module and a Gate on a track, and the harness's `POST /dfb` writes what the modules say.
+- **A dfb that is a part of the mixer (#393, master-mixer from 0.4.0)** writes no file: the mixer says what it does, and the hub takes its word at once (no number in the tag needed). The hub tells it from a plug-in by the value `takes_db` in the strip's list, which stands there also while the mixer starts; without it the key would read the file of a plug-in that is not there and say `FAIL`. A word the hub does not know, none yet, or `off` while it is on is `—`, never one that means it works.
+- **In the tests** nothing has to ring: SimLive's `dfbdev <track> add <amount> <microphone>` puts a module and a Gate on a track, and the harness's `POST /dfb` writes what the modules say. At the tests' mixer `POST /mixer/strip` with `{"does": …, "takes_db": …}` makes the strip's dfb the mixer's own.

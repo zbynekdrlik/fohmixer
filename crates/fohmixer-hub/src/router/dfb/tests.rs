@@ -121,6 +121,12 @@ impl Rig {
         self.delivered(track, "mute", Ok(json!(on)));
     }
 
+    /// What its mixer says of a module: nothing of a plug-in.
+    fn does(&mut self, track: &DfbTrack, said: Value) {
+        let target = format!("{} devices[name=dfb]", track.target);
+        self.delivered(&target, "does", Ok(said));
+    }
+
     /// The module's own `Muted`, as Live says it.
     fn sleeps(&mut self, track: &str, on: bool) {
         let value = f64::from(u8::from(on));
@@ -811,6 +817,19 @@ fn a_write_that_live_never_shows_is_forgotten() {
 }
 
 #[tokio::test]
+async fn a_module_with_another_number_in_its_tag_is_still_followed() {
+    let mut rig = rig();
+    rig.router.dfb_layout(vec![DfbTrack {
+        number: Some(4),
+        ..track(HAND)
+    }]);
+    rig.file("now-4.json", "knows", 3.2);
+    rig.amount(HAND, 0.0);
+    rig.read(1000).await;
+    assert_eq!(rig.told(), [(HAND.to_string(), DfbDoes::Off)]);
+}
+
+#[tokio::test]
 async fn at_a_mixer_the_number_is_the_tags_and_the_module_is_not_told_its_mute() {
     let mut rig = rig();
     let strip = at_mixer("strip:hand-4", Some(4));
@@ -818,12 +837,16 @@ async fn at_a_mixer_the_number_is_the_tags_and_the_module_is_not_told_its_mute()
     rig.router.dfb_layout(vec![strip.clone(), other.clone()]);
     let keys: Vec<_> = rig.router.dfb.subs.keys().cloned().collect();
     let amount = |track: &DfbTrack| param(&track.target, AMOUNT);
+    let does = |track: &DfbTrack| format!("{} devices[name=dfb]", track.target);
     let asks = [
         hub_key("master", &amount(&other), "value", false),
         hub_key("master", &param(&other.target, MICROPHONE), "value", true),
+        hub_key("master", &does(&other), "does", false),
         hub_key("master", &amount(&strip), "value", false),
+        hub_key("master", &does(&strip), "does", false),
     ];
     assert_eq!(keys, asks);
+    rig.does(&strip, Value::Null);
     // Its file goes on saying what it would do while it is off.
     rig.file("now-4.json", "knows", 3.2);
     let said = |does| vec![(strip.target.clone(), does)];
@@ -843,8 +866,9 @@ async fn at_a_mixer_the_number_is_the_tags_and_the_module_is_not_told_its_mute()
     assert_eq!(rig.told(), said(DfbDoes::Looks));
     // Another number in the tag is another file.
     rig.file("now-7.json", "waits", 0.0);
-    rig.router
-        .dfb_layout(vec![at_mixer("strip:hand-4", Some(7))]);
+    let strip = at_mixer("strip:hand-4", Some(7));
+    rig.router.dfb_layout(vec![strip.clone()]);
+    rig.does(&strip, Value::Null);
     rig.read(5000).await;
     assert_eq!(rig.told(), said(DfbDoes::Waits));
 }
@@ -896,4 +920,124 @@ async fn at_a_mixer_any_number_of_modules_may_be_on() {
     }
     let last = param(&strips[3].target, AMOUNT);
     assert_eq!(rig.router.dfb_refuses("master", &last, &json!(1.0)), None);
+}
+
+fn in_mixer(does: &str, takes_db: f64) -> Value {
+    json!({"does": does, "takes_db": takes_db, "passed_by": null})
+}
+
+#[tokio::test]
+async fn a_module_that_is_a_part_of_its_mixer_does_what_the_mixer_says() {
+    let mut rig = rig();
+    let strip = at_mixer("strip:hand-4", Some(4));
+    rig.router.dfb_layout(vec![strip.clone()]);
+    // A file that a plug-in left there counts for nothing, and neither
+    // before the mixer is heard.
+    rig.file("now-4.json", "looks", 0.0);
+    rig.read(1000).await;
+    assert_eq!(rig.told(), []);
+    let page = attach(&mut rig.router, 1);
+    page.take();
+    let said = |does| vec![(strip.target.clone(), does)];
+    rig.does(&strip, in_mixer("waits", 0.0));
+    assert_eq!(rig.told(), said(DfbDoes::Waits));
+    assert_eq!(page_told(&page).len(), 1, "the pages hear it at once");
+    rig.read(2000).await;
+    assert_eq!(rig.told(), said(DfbDoes::Waits));
+    rig.does(&strip, in_mixer("knows", 3.2));
+    rig.does(&strip, in_mixer("knows", 4.1));
+    assert_eq!(rig.told(), said(DfbDoes::Knows { tenths: 41 }));
+    rig.does(&strip, in_mixer("off", 0.0));
+    assert_eq!(rig.told(), said(DfbDoes::Off));
+    // One that is on and says `off` is none that works or waits.
+    rig.amount(&strip.target, 1.0);
+    assert_eq!(rig.told(), []);
+    rig.amount(&strip.target, 0.0);
+    assert_eq!(rig.told(), said(DfbDoes::Off));
+    // While it starts nothing is known of it.
+    let starts = json!({"does": null, "takes_db": null, "passed_by": null});
+    rig.does(&strip, starts);
+    assert_eq!(rig.told(), []);
+    let record = |r: Value| (r["what"] == json!("does")).then(|| r["state"].clone());
+    let states: Vec<Value> = records(&rig.records)
+        .into_iter()
+        .filter_map(record)
+        .collect();
+    let words = ["waits", "knows", "off", "off"].map(|word| json!(word));
+    assert_eq!(states, words);
+}
+
+#[tokio::test]
+async fn a_file_that_was_read_meanwhile_does_not_take_the_mixers_word() {
+    let mut rig = rig();
+    let strip = at_mixer("strip:hand-4", Some(4));
+    rig.router.dfb_layout(vec![strip.clone()]);
+    rig.does(&strip, Value::Null);
+    rig.router.dfb_tick(1000);
+    rig.does(&strip, in_mixer("waits", 0.0));
+    rig.turn().await;
+    assert_eq!(rig.told(), [(strip.target.clone(), DfbDoes::Waits)]);
+}
+
+#[tokio::test]
+async fn why_a_mixer_passes_a_module_by_is_in_the_record() {
+    let mut rig = rig();
+    let strip = at_mixer("strip:hand-4", None);
+    rig.router.dfb_layout(vec![strip.clone()]);
+    let passed = |why: &str| json!({"does": null, "takes_db": null, "passed_by": why});
+    for why in ["it takes too long", "it takes too long", "it stopped"] {
+        rig.does(&strip, passed(why));
+        assert_eq!(rig.told(), [(strip.target.clone(), DfbDoes::Fails)]);
+    }
+    rig.does(&strip, in_mixer("waits", 0.0));
+    let told = |r: &Value| (r["state"].clone(), r["why"].clone());
+    let told: Vec<_> = records(&rig.records).iter().map(told).collect();
+    let fails = |why: &str| (json!("fails"), json!(why));
+    let asked = [
+        fails("it takes too long"),
+        fails("it stopped"),
+        (json!("waits"), Value::Null),
+    ];
+    assert_eq!(told, asked);
+}
+
+#[tokio::test]
+async fn an_updated_mixer_has_the_module_itself_and_the_one_before_a_plug_in() {
+    let mut rig = rig();
+    let strip = at_mixer("strip:hand-4", Some(4));
+    rig.router.dfb_layout(vec![strip.clone()]);
+    let said = |does| vec![(strip.target.clone(), does)];
+    let again = |rig: &mut Rig| {
+        for online in [false, true] {
+            rig.router.states.get_mut("master").unwrap().online = online;
+            if online {
+                rig.router.dfb_connected("master");
+            } else {
+                rig.router.dfb_offline("master");
+            }
+        }
+    };
+    rig.file("now-4.json", "looks", 0.0);
+    rig.does(&strip, Value::Null);
+    rig.read(1000).await;
+    assert_eq!(rig.told(), said(DfbDoes::Looks));
+    again(&mut rig);
+    rig.does(&strip, in_mixer("knows", 3.2));
+    assert_eq!(rig.told(), said(DfbDoes::Knows { tenths: 32 }));
+    // The mixer's word goes with the connection.
+    again(&mut rig);
+    assert_eq!(rig.told(), []);
+    rig.read(2000).await;
+    assert_eq!(rig.told(), []);
+    rig.does(&strip, Value::Null);
+    rig.file("now-4.json", "waits", 0.0);
+    rig.read(3000).await;
+    assert_eq!(rig.told(), said(DfbDoes::Waits));
+    // Where no module is, as its tag says there is one, no file is either.
+    rig.does(&strip, in_mixer("waits", 0.0));
+    std::fs::remove_file(rig.dir.path().join("now-4.json")).unwrap();
+    let target = format!("{} devices[name=dfb]", strip.target);
+    rig.delivered(&target, "does", Err("the strip has no device \"dfb\""));
+    rig.read(4000).await;
+    assert_eq!(rig.told(), said(DfbDoes::Fails));
 }

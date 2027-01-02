@@ -193,17 +193,19 @@ function Test-FohCloudflared {
     }
 }
 
-function Test-FohPortFree {
-    # Nothing but this data folder's hubs listens on TCP $Port (any address):
-    # the HTTPS listener binds it at the hub's start. Throws naming the program.
+function Show-FohPortHolder {
+    # Warns of a program besides this data folder's hubs that listens on TCP
+    # $Port. The hub shares its HTTPS port with the programs that know how
+    # (master-mixer, #392); whether this one does, it finds out at its start
+    # and says in /api/status (remote.https).
     param([Parameter(Mandatory)][int]$Port, [Parameter(Mandatory)][string]$DataDir)
     $hubs = @(Get-FohHubProcess -DataDir $DataDir | ForEach-Object { [int]$_.pid })
     foreach ($c in @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
         $owner = [int]$c.OwningProcess
         if ($hubs -contains $owner) { continue }
         $name = (Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName
-        throw ("port $Port is in use by $name (pid $owner; pid 4 is Windows' HTTP.sys, e.g. an IIS site): " +
-            'free it or pass another -HttpsPort')
+        Write-Warning ("port $Port is in use by $name (pid $owner; pid 4 is Windows' HTTP.sys, e.g. an IIS site). " +
+            'HTTPS works only when that program shares the port: /api/status says so once the hub runs')
     }
 }
 
@@ -380,7 +382,7 @@ function Resolve-FohRemote {
         throw '-AbleSetAccessAud needs -AccessTeam (and -AccessAud): the AbleSet Access application is in the same team'
     }
     if ($IemTitle -and -not $IemUrl) { throw 'give -IemUrl with -IemTitle (iemmixer''s page, #166)' }
-    Test-FohPortFree -Port $HttpsPort -DataDir $DataDir
+    Show-FohPortHolder -Port $HttpsPort -DataDir $DataDir
     if (-not $TunnelDir) { $TunnelDir = Join-Path $env:ProgramData 'fohmixer-tunnel' }
     $TunnelDir = Resolve-FohPath $TunnelDir
     if (-not $CloudflaredExe) { $CloudflaredExe = Join-Path ${env:ProgramFiles(x86)} 'cloudflared\cloudflared.exe' }

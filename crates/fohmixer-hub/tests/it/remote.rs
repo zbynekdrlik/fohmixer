@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::support::{TestHub, upgrade};
+use crate::support::{TestHub, free_port, upgrade};
 use fohmixer_hub::ableset::{CLOSE_BOUND, STOPPED};
 use fohmixer_hub::config::{AbleSetCfg, Config, PresenterCfg, TlsCfg};
 use fohmixer_proto::client::{HubStatus, ServerMsg};
@@ -60,7 +60,8 @@ async fn shown(hub: &TestHub, names: usize) -> HubStatus {
     let all = |status: &HubStatus| {
         let tls = status.remote.https.iter().map(|https| &https.cert);
         let certs = tls.chain(status.ableset.iter().map(|ableset| &ableset.cert));
-        certs.filter(|cert| cert.serving).count() >= names
+        let is_open = status.remote.https.iter().all(|https| https.bound);
+        is_open && certs.filter(|cert| cert.serving).count() >= names
     };
     hub.status_until(Duration::from_secs(5), all).await
 }
@@ -70,7 +71,7 @@ async fn https_port(hub: &TestHub) -> u16 {
     shown(hub, 1).await.remote.https.unwrap().port
 }
 
-/// A hub with `[tls]` NAME on an ephemeral port, and the certificate
+/// A hub with `[tls]` NAME on a free port, and the certificate
 /// `stored` (chain, key) kept by it when given; with `ableset`, also
 /// `[ableset]` ABLESET and that certificate (#90).
 async fn hub(
@@ -99,7 +100,7 @@ async fn hub_to(
     config.instances.clear();
     config.tls = Some(TlsCfg {
         name: NAME.into(),
-        port: 0,
+        port: free_port(),
         redirect_http: true,
     });
     config.ableset = ableset.map(|_| AbleSetCfg {
@@ -258,7 +259,7 @@ async fn presenters_stage_page_is_served_over_https_and_its_name_redirected_on_p
     config.instances.clear();
     config.tls = Some(TlsCfg {
         name: NAME.into(),
-        port: 0,
+        port: free_port(),
         redirect_http: true,
     });
     config.presenter = Some(PresenterCfg { url: fake.url() });
@@ -295,7 +296,7 @@ async fn the_stop_waits_for_a_presenter_stage_socket_to_close_and_record_it() {
     config.instances.clear();
     config.tls = Some(TlsCfg {
         name: NAME.into(),
-        port: 0,
+        port: free_port(),
         redirect_http: true,
     });
     config.presenter = Some(PresenterCfg { url: fake.url() });
@@ -516,8 +517,15 @@ async fn a_taken_https_port_leaves_plain_http_serving_and_says_why() {
     // The emergency path never depends on :443: another program on the
     // HTTPS port costs HTTPS only, and the status names the reason.
     let dir = tempfile::tempdir().unwrap();
-    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = taken.local_addr().unwrap().port();
+    let port = free_port();
+    let taken = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .unwrap();
+    // It does not share the port: it hangs up on whoever asks.
+    let other = tokio::spawn(async move { while taken.accept().await.is_ok() {} });
+    // Its certificate is there and helps nobody.
+    let (_, chain, key) = certificate();
+    keep(&dir.path().join("tls"), (&chain, &key));
     let mut config = Config::defaults(dir.path());
     config.instances.clear();
     config.tls = Some(TlsCfg {
@@ -526,27 +534,31 @@ async fn a_taken_https_port_leaves_plain_http_serving_and_says_why() {
         redirect_http: true,
     });
     let hub = TestHub::start_config(config).await;
-    let https = hub.status().await.remote.https.unwrap();
+    let says_why = |status: &HubStatus| {
+        let https = status.remote.https.as_ref().unwrap();
+        https.bind_error.is_some() && https.cert.not_after.is_some()
+    };
+    let status = hub.status_until(Duration::from_secs(5), says_why).await;
+    let https = status.remote.https.unwrap();
     assert!(!https.bound && !https.cert.serving, "{https:?}");
     assert_eq!(https.port, port);
     let why = https.bind_error.unwrap();
     assert!(
-        why.starts_with(&format!("binding HTTPS 127.0.0.1:{port}: ")),
+        why.starts_with(&format!("HTTPS at 127.0.0.1:{port}: ")),
         "{why}"
     );
-    let (code, _, body) = get(
-        TcpStream::connect(hub.addr).await.unwrap(),
-        &hub.addr.to_string(),
-        "/api/version",
-        &[],
-    )
-    .await;
-    assert_eq!(
-        (code, body["version"].as_str()),
-        (200, Some(fohmixer_proto::VERSION))
-    );
+    // By the name too: nobody is sent to a port where nobody gets in.
+    for host in [hub.addr.to_string(), format!("{NAME}:{}", hub.addr.port())] {
+        let plain = TcpStream::connect(hub.addr).await.unwrap();
+        let (code, _, body) = get(plain, &host, "/api/version", &[]).await;
+        assert_eq!(
+            (code, body["version"].as_str()),
+            (200, Some(fohmixer_proto::VERSION)),
+            "{host}"
+        );
+    }
     hub.stop().await;
-    drop(taken);
+    other.abort();
 }
 
 /// A fake AbleSet for the stop's test: on 127.0.0.1, it sends every

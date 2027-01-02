@@ -3,7 +3,8 @@
 //! meters have the paths and properties a Live track's have, so the pages,
 //! the subscription table and the setter need no second language. So have
 //! dfb's module on it (#385), whose `Amount` is the device's own switch
-//! here, and its Gates. Anything else a mixer that is no Live does not have.
+//! here, and its Gates. What the module does (#393) a Live has no word for:
+//! it is the module's `does`. Anything else a mixer that is no Live does not have.
 
 use fohmixer_proto::dfb::{AMOUNT, DEVICE, DEVICE_ON, GATE};
 use fohmixer_proto::path::LomPath;
@@ -25,6 +26,8 @@ pub enum Part {
     Devices,
     /// The switch of dfb's module.
     Dfb,
+    /// What that module does, where it is a part of the mixer.
+    Does,
     /// The switch of all its Gates.
     Gates,
 }
@@ -73,6 +76,7 @@ impl Word {
             ([], "devices") => Part::Devices,
             ([("mixer_device", None), ("volume", None)], "value") => Part::Fader,
             ([("mixer_device", None), ("panning", None)], "value") => Part::Pan,
+            ([("devices", Some(DEVICE))], "does") => Part::Does,
             ([("devices", Some(device)), ("parameters", Some(parameter))], "value") => {
                 match (*device, *parameter) {
                     (DEVICE, AMOUNT) => Part::Dfb,
@@ -108,6 +112,7 @@ impl Word {
                     Part::Loudest => ("strip", "output_meter_level"),
                     Part::Devices => ("strip", "devices"),
                     Part::Dfb => ("dfb", "value"),
+                    Part::Does => ("dfb", "does"),
                     Part::Gates => ("gates", "value"),
                 };
                 format!("{object} {id}.{prop}")

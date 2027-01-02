@@ -16,8 +16,8 @@ use axum::Router;
 use axum::serve::ListenerExt;
 use tokio::runtime::Runtime;
 use wstack_mixer::{
-    Can, Device, DeviceNow, DeviceState, Kind, Level, Loudness, Muting, Place, Range, Strip, Takes,
-    Value,
+    Can, Device, DeviceNow, DeviceState, Kind, Level, Loudness, Muting, Place, Range, Setting,
+    Strip, Takes, Value,
 };
 
 pub use played::Played;
@@ -97,6 +97,25 @@ pub fn carries(strip: Strip, names: &[&str]) -> Strip {
         devices: names.iter().enumerate().map(device).collect(),
         ..strip
     }
+}
+
+/// The same with dfb's module as a part of the mixer and not a plug-in
+/// (#393): its list has the value that says how much it takes away. What it
+/// does stands in the strip's state.
+#[must_use]
+pub fn with_own_dfb(mut strip: Strip) -> Strip {
+    let takes = Setting {
+        id: "takes_db".into(),
+        name: "Takes".into(),
+        unit: "dB".into(),
+        min: None,
+        max: None,
+        writable: false,
+    };
+    for dfb in strip.devices.iter_mut().filter(|d| d.name == "dfb") {
+        dfb.values = vec![takes.clone()];
+    }
+    strip
 }
 
 /// What goes out: no fader, only its loudness.

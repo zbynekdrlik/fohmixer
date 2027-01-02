@@ -1549,9 +1549,10 @@ pub struct StageAutStatus {
 /// The HTTPS listener of the public name in `GET /api/status` (#17).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HttpsStatus {
-    /// The bound port (the configured one while it is not bound).
+    /// The configured port.
     pub port: u16,
-    /// Whether the port is bound; when not, why (it is tried again).
+    /// Whether visitors get in there, also past another program of the
+    /// computer that has the port (#392); when not, why (it is tried again).
     #[serde(default)]
     pub bound: bool,
     #[serde(default)]
@@ -1565,7 +1566,8 @@ pub struct HttpsStatus {
 /// or AbleSet's.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CertStatus {
-    /// Whether the HTTPS listener has one that is still good.
+    /// Whether the name's page opens: visitors get in at the port, and the
+    /// certificate is still good.
     pub serving: bool,
     /// Its end (Unix seconds), and the whole days until then.
     pub not_after: Option<i64>,

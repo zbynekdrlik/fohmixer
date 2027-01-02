@@ -24,6 +24,7 @@ fn a_strips_values_have_the_paths_of_a_tracks() {
             "value",
             Part::Dfb,
         ),
+        (" devices[name=dfb]", "does", Part::Does),
         (
             " devices[name=Gate] parameters[name=Device On]",
             "value",
@@ -61,6 +62,9 @@ fn what_only_a_live_has_is_no_word() {
         ("live_set strips[name=a] devices 1", "name"),
         ("live_set strips[name=a] devices 1", "mute"),
         ("live_set strips[name=a] devices[name=dfb]", "value"),
+        ("live_set strips[name=a] devices[name=Gate]", "does"),
+        ("live_set strips[name=a] devices 0", "does"),
+        ("live_set strips[name=a]", "does"),
         (
             "live_set strips[name=a] devices[name=dfb] parameters[name=Muted]",
             "value",
@@ -100,6 +104,7 @@ fn a_key_is_an_object_and_a_property() {
         (Part::Loudest, "strip strip:vox.output_meter_level"),
         (Part::Devices, "strip strip:vox.devices"),
         (Part::Dfb, "dfb strip:vox.value"),
+        (Part::Does, "dfb strip:vox.does"),
         (Part::Gates, "gates strip:vox.value"),
     ] {
         let word = of(part).unwrap();
@@ -110,7 +115,7 @@ fn a_key_is_an_object_and_a_property() {
     keys.insert(Word::Strips.key());
     keys.insert(Word::At(0).key());
     keys.insert(Word::At(1).key());
-    assert_eq!(keys.len(), 14);
+    assert_eq!(keys.len(), 15);
     assert_eq!(Word::Strips.key(), "set.strips");
     assert_eq!(Word::At(1).key(), "place 1.name");
 }
