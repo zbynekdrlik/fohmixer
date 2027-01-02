@@ -1727,12 +1727,6 @@ impl Router {
                 self.markers_known(instance, first, actions);
             }
             LiveEvent::Loudness(heard) => self.lufs_told(instance, heard),
-            LiveEvent::Smixer { on, port } => {
-                self.io
-                    .events
-                    .record("smixer", script::smixer_fields(instance, on, port));
-                self.broadcast_instance(instance);
-            }
             LiveEvent::NotPlaying(why) => self.mixer_plays(instance, why),
             LiveEvent::Closed { why } => {
                 // The script's reason (PR #146 review M5), before its
@@ -1831,9 +1825,7 @@ impl Router {
     /// are being read (#329).
     fn send_instance(&self, outbox: &Outbox, name: &str) {
         let known = self.states.get(name).cloned().unwrap_or_default();
-        let smixer = self.live.get(name).is_some_and(LiveHandle::smixer);
-        let script_missing =
-            script::shown(known.online, self.script_missing.contains(name), smixer);
+        let script_missing = script::shown(known.online, self.script_missing.contains(name));
         let not_playing = self.not_playing.get(name).cloned();
         let state = if self.places.held(name) {
             InstanceState::default()
@@ -1849,7 +1841,7 @@ impl Router {
                 busy: state.busy,
                 set_name: state.set_name,
                 script_missing,
-                smixer,
+                smixer: self.live.get(name).is_some_and(LiveHandle::is_mixer),
                 not_playing,
                 layout: (state.online && self.layout_rev > 0).then_some(self.layout_rev),
             },

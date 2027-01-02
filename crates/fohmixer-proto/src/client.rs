@@ -509,8 +509,8 @@ pub enum ServerMsg {
         /// from an older hub and while the instance is online.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         script_missing: bool,
-        /// The instance is smixer, not Live (#314): a page never says to
-        /// start Live for it; absent (false) from an older hub.
+        /// The instance is a mixer that is no Live (#379), as smixer: a page
+        /// never says to start Live for it; absent (false) from an older hub.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         smixer: bool,
         /// A mixer that is no Live is there and does not play: why not, in
@@ -1492,8 +1492,8 @@ pub struct InstanceStatus {
     /// (#184, `script missing`); absent (false) in an older hub's answer.
     #[serde(default)]
     pub script_missing: bool,
-    /// The instance is smixer, not Live (#314); absent (false) in an older
-    /// hub's answer.
+    /// The instance is a mixer that is no Live (#379), as smixer; absent
+    /// (false) in an older hub's answer.
     #[serde(default)]
     pub smixer: bool,
 }
@@ -1808,10 +1808,6 @@ pub struct HubStatus {
     /// older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<crate::review::ReviewStatus>,
-    /// The stream's source the hub follows (#314); none when it follows
-    /// nobody (and in an older hub's answer).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub follow: Option<FollowStatus>,
     /// What goes on in the hall, as last told (#334); none without
     /// `[happening]` (and in an older hub's answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1845,17 +1841,6 @@ pub struct SilentStartStatus {
     /// What it waits for (`lock`, `person`, `program`, `voice`, `plays` or
     /// `sounds`); none when it was just asked for.
     pub waits: Option<String>,
-}
-
-/// `/api/status` `follow` (#314).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FollowStatus {
-    /// The address that names the last scene.
-    pub url: String,
-    /// The last scene it named.
-    pub scene: Option<String>,
-    /// Why the last look brought none.
-    pub error: Option<String>,
 }
 
 /// `/api/status` `login` (#321).

@@ -1,7 +1,6 @@
 //! An instance is online for the pages only once its strips' places are
 //! known (#329). A served layout names a strip by its track number. After a
-//! connect those numbers may be other strips': smixer took Live's place, or
-//! Live opened another set. The marker keeper reads where the strips are and
+//! connect those numbers may be other strips': Live opened another set. The marker keeper reads where the strips are and
 //! the layout follows, about a second later; until then the pages are told
 //! that the instance is offline, get none of its values, and their writes to
 //! it are refused, and after it until the page says it shows that layout

@@ -104,7 +104,6 @@ pub mod secrets;
 pub mod sectors;
 pub mod setter;
 pub mod sites;
-pub mod smixer;
 #[cfg(test)]
 pub(crate) mod test_certs;
 #[cfg(test)]
@@ -244,8 +243,6 @@ pub struct HubInner {
     /// The recording of the band's mix (#320, `[review]`) and its task, which ends
     /// after the router and closes the last file.
     pub review: Option<Arc<review::Review>>,
-    /// How the hub follows the stream's source (#314).
-    pub follow: smixer::follow::Follow,
     review_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The automation token of `POST /api/scene` (#207); none: the hub
     /// takes no scene.
@@ -494,7 +491,6 @@ impl HubInner {
             .instances
             .iter()
             .map(|cfg| {
-                let smixer = self.live.get(&cfg.name).is_some_and(LiveHandle::smixer);
                 let snap = self
                     .live
                     .get(&cfg.name)
@@ -502,7 +498,7 @@ impl HubInner {
                     .unwrap_or_default();
                 InstanceStatus {
                     name: cfg.name.clone(),
-                    port: self.live.get(&cfg.name).map_or(cfg.port, LiveHandle::port),
+                    port: cfg.port,
                     online: snap.online,
                     busy: snap.busy,
                     set_name: snap.info.set_name,
@@ -518,9 +514,8 @@ impl HubInner {
                     script_missing: router::script_shown(
                         snap.online,
                         router.script_missing.contains(&cfg.name),
-                        smixer,
                     ),
-                    smixer,
+                    smixer: cfg.mixer.is_some(),
                 }
             })
             .collect();
@@ -564,7 +559,6 @@ impl HubInner {
             claps: router.claps,
             takes: router.takes,
             review: self.review.as_ref().map(|r| r.status()),
-            follow: self.follow.status(),
             lock: self.lock.as_ref().map(|lock| lock.view()),
             hall: router.hall,
             voice: router.voice,
@@ -634,14 +628,6 @@ impl Hub {
         // The LUFS listener's counts (#151).
         let lufs = Arc::new(lufs_udp::Counters::default());
         let no_lives = config.mixers();
-        // smixer in the MBC Live's place (#314): where `mbc` is.
-        let follow = smixer::follow::Follow::default();
-        let switcher = smixer::switched(&config.instances)
-            .map(|cfg| smixer::Switcher::open(&config.data_dir, cfg));
-        let target_of = |cfg: &config::InstanceCfg| match &switcher {
-            Some(switcher) if smixer::switched(&config.instances) == Some(cfg) => switcher.target(),
-            _ => smixer::fixed(cfg),
-        };
         // The mixers that are no Live (#379): their keys and where their
         // strips stand.
         let secrets_dir = config.data_dir.join(secrets::SECRETS_DIR);
@@ -691,8 +677,7 @@ impl Hub {
                 continue;
             }
             let events = live_events(router_tx.clone());
-            let (handle, task) =
-                LiveHandle::spawn_dialing(instance, target_of(instance), events, beat.clone());
+            let (handle, task) = LiveHandle::spawn_with(instance, events, beat.clone());
             live.insert(instance.name.clone(), handle);
             tasks.push(task);
         }
@@ -934,16 +919,6 @@ impl Hub {
                 router::LUFS_TICK,
             )));
         }
-        if let Some(switcher) = switcher {
-            tasks.push(tokio::spawn(switcher.run(smixer::CHECK_EVERY)));
-            tasks.push(tokio::spawn(smixer::follow::watch(
-                config.data_dir.clone(),
-                remote_http()?.with_timeout(smixer::follow::LIMIT),
-                follow.clone(),
-                events.clone(),
-                smixer::follow::EVERY,
-            )));
-        }
         // `script missing` (#184 PR D): Live running without its script.
         tasks.push(tokio::spawn(script_watch::watch(
             live.values().cloned().collect(),
@@ -990,7 +965,6 @@ impl Hub {
             lufs,
             listen,
             review,
-            follow,
             review_task: Mutex::new(review_task),
             plugwin,
             live,

@@ -218,7 +218,6 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
             happening: None,
             lock: None,
             voice: None,
-            follow: None,
             silent_start: None,
             login: Default::default(),
         },

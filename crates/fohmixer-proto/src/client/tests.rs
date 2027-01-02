@@ -263,7 +263,7 @@ fn server_messages_round_trip() {
         json!({"type": "instance", "name": "mbc", "online": false, "busy": false, "set_name": "",
                "script_missing": true}),
     );
-    // #314: smixer in the MBC Live's place.
+    // #379: a mixer that is no Live.
     round_trip_server(
         ServerMsg::Instance {
             name: "mbc".into(),
@@ -1111,11 +1111,6 @@ fn api_bodies_round_trip() {
             instance: "band".into(),
             waits: Some("plays".into()),
         }),
-        follow: Some(FollowStatus {
-            url: "https://desk.example.org/last".into(),
-            scene: Some("stream mix smixer".into()),
-            error: None,
-        }),
         lock: Some(crate::lock::LockView {
             sets: Vec::new(),
             error: Some("no answer".into()),
@@ -1156,11 +1151,6 @@ fn api_bodies_round_trip() {
         },
     };
     let json = serde_json::to_value(&status).unwrap();
-    // #314: the stream's source the hub follows.
-    assert_eq!(
-        json["follow"],
-        json!({"url": "https://desk.example.org/last", "scene": "stream mix smixer", "error": null})
-    );
     // #321: who can log in, the defaults for an older hub.
     assert_eq!(
         json["login"],
@@ -2371,7 +2361,6 @@ fn an_older_hubs_status_reads_with_default_sectors() {
         voice: None,
         happening: None,
         lock: None,
-        follow: None,
         silent_start: None,
         login: LoginStatus::default(),
     };
@@ -2380,7 +2369,6 @@ fn an_older_hubs_status_reads_with_default_sectors() {
     assert!(json.get("happening").is_none(), "no [happening]: no field");
     assert!(json.get("lock").is_none(), "no [lock]: no field");
     assert!(json.get("review").is_none(), "no [review]: no field");
-    assert!(json.get("follow").is_none(), "follows nobody: no field");
     assert_eq!(
         json["sectors"],
         json!({"rev": 9, "layouts": 1, "strips": 1, "unknown": 0,

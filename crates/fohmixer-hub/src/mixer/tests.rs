@@ -191,7 +191,7 @@ async fn it_is_connected_once_it_is_ready_and_then_its_strips_are_told() {
     let snapshot = hub.live.snapshot();
     assert!(snapshot.online);
     assert_eq!((snapshot.info, snapshot.last_error), (info, None));
-    assert!(hub.live.is_mixer() && hub.live.smixer());
+    assert!(hub.live.is_mixer());
 }
 
 #[tokio::test]
