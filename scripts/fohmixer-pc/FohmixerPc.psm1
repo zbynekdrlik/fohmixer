@@ -369,7 +369,7 @@ function New-FohHubToml {
     # port, the two instances and the layout file (relative to the data folder;
     # with $MasterMixer, the address of a mixer that is no Live, that one
     # stands in the place of the master Live's port, #385),
-    # then $MbcMixer (Resolve-FohMbcMixer: the table of the instance mbc, a
+    # then $MbcMixerToml (Resolve-FohMbcMixer: the table of the instance mbc, a
     # mixer that is no Live, #379), then $Eq (Get-FohInstalledEqToml: the Pro-Q 4 screen's table, #71, kept
     # from the installed file, never written by the install itself), then
     # $Companion (Get-FohCompanionToml: the Stream Deck tab, #52), then
@@ -386,7 +386,7 @@ function New-FohHubToml {
     # There is no data_dir key: the hub's data folder is FOHMIXER_DATA.
     param([Parameter(Mandatory)][int]$HttpPort, [Parameter(Mandatory)][int]$BandPort, [Parameter(Mandatory)][int]$MasterPort,
           [AllowEmptyString()][string]$Eq = '', [AllowEmptyString()][string]$Companion = '', [AllowEmptyString()][string]$Remote = '',
-          [AllowEmptyString()][string]$Presenter = '', [AllowEmptyString()][string]$MbcMixer = '',
+          [AllowEmptyString()][string]$Presenter = '', [AllowEmptyString()][string]$MbcMixerToml = '',
           [AllowEmptyString()][string]$Claps = '', [AllowEmptyString()][string]$Takes = '',
           [AllowEmptyString()][string]$Review = '', [AllowEmptyString()][string]$Happening = '',
           [AllowEmptyString()][string]$Lock = '', [AllowEmptyString()][string]$Voice = '',
@@ -404,7 +404,7 @@ function New-FohHubToml {
         '[[instances]]',
         'name = "master"',
         $master)
-    return (($lines -join "`r`n") + "`r`n" + $MbcMixer + $Eq + $Companion + $Presenter + $Claps + $Takes + $Review + $Happening + $Lock + $Voice + $Remote)
+    return (($lines -join "`r`n") + "`r`n" + $MbcMixerToml + $Eq + $Companion + $Presenter + $Claps + $Takes + $Review + $Happening + $Lock + $Voice + $Remote)
 }
 
 function Test-FohHubToml {
@@ -706,7 +706,7 @@ function Invoke-FohInstall {
     # [review] table kept (#320, Resolve-FohReview); $Happening the installed
     # [happening] table kept (#334, Resolve-FohHappening); $Lock the installed
     # [lock] table kept (#346, Resolve-FohLock); $Voice the installed
-    # [voice] table kept (#360, Resolve-FohVoice); $MbcMixer the table of the
+    # [voice] table kept (#360, Resolve-FohVoice); $MbcMixerToml the table of the
     # instance mbc, a mixer that is no Live (#379, Resolve-FohMbcMixer);
     # $MasterMixer a mixer in the master Live's place (#385,
     # Resolve-FohMasterMixer).
@@ -735,7 +735,7 @@ function Invoke-FohInstall {
         [AllowEmptyString()][string]$Happening = '',
         [AllowEmptyString()][string]$Lock = '',
         [AllowEmptyString()][string]$Voice = '',
-        [AllowEmptyString()][string]$MbcMixer = '',
+        [AllowEmptyString()][string]$MbcMixerToml = '',
         [AllowEmptyString()][string]$MasterMixer = '',
         $Remote = $null
     )
@@ -771,7 +771,7 @@ function Invoke-FohInstall {
     $trayWasRunning = $false
     try {
         # The new config, checked by the new hub before anything else changes.
-        $tomlText = New-FohHubToml -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -MbcMixer $MbcMixer -Eq $Eq -Companion $Companion -Presenter $Presenter -Claps $Claps -Takes $Takes -Review $Review -Happening $Happening -Lock $Lock -Voice $Voice -Remote $remoteToml -MasterMixer $MasterMixer
+        $tomlText = New-FohHubToml -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -MbcMixerToml $MbcMixerToml -Eq $Eq -Companion $Companion -Presenter $Presenter -Claps $Claps -Takes $Takes -Review $Review -Happening $Happening -Lock $Lock -Voice $Voice -Remote $remoteToml -MasterMixer $MasterMixer
         $accepted = Test-FohHubToml -Exe (Join-Path $unpacked.dir $script:HubExe) -Text $tomlText -Dir (Split-Path -Parent $unpacked.dir)
         Write-Host "fohmixer install: the new hub accepts the config ($accepted)"
         # The layout it will serve (the new one, else the one in place), checked by
@@ -897,6 +897,6 @@ function Invoke-FohInstall {
     return [pscustomobject]@{
         version = $unpacked.version; app = $app.dir; app_changed = $app.changed; config_changed = $toml
         layout_changed = $layoutChanged; copies = $copies; hub = $answer; tray = $trayPid; remote = $remoteResult; companion = [bool]$Companion; presenter = [bool]$Presenter
-        eq = [bool]$Eq; claps = [bool]$Claps; takes = [bool]$Takes; review = [bool]$Review; happening = [bool]$Happening; lock = [bool]$Lock; voice = [bool]$Voice; mbc_mixer = [bool]$MbcMixer; master_mixer = [bool]$MasterMixer
+        eq = [bool]$Eq; claps = [bool]$Claps; takes = [bool]$Takes; review = [bool]$Review; happening = [bool]$Happening; lock = [bool]$Lock; voice = [bool]$Voice; mbc_mixer = [bool]$MbcMixerToml; master_mixer = [bool]$MasterMixer
     }
 }

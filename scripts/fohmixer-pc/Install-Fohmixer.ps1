@@ -208,7 +208,7 @@ try {
         -BandUserLibrary $BandUserLibrary -MasterUserLibrary $MasterUserLibrary `
         -BandAbletonPrefs $BandAbletonPrefs -MasterAbletonPrefs $MasterAbletonPrefs -NoTask:$NoTask -Companion $companion `
         -Eq $eq -Presenter $presenter -Claps $claps -Takes $takes -Review $review -Happening $happening -Lock $lock -Voice $voice `
-        -Remote $remote -MbcMixer $mbcTable -MasterMixer $masterMixer
+        -Remote $remote -MbcMixerToml $mbcTable -MasterMixer $masterMixer
     ConvertTo-Json -InputObject $result -Depth 5
 } catch {
     # One unwrapped line (a 5.1 error record wraps at the console width), then where it failed.

@@ -20,17 +20,17 @@ Assert ((Get-FohMbcMixerToml -Mixer $mixer) -ceq $wantMixer) 'mbc-mixer-toml'
 foreach ($bad in @('ws://10.0.0.5:39201', 'https://10.0.0.5:8490', 'http://10.0.0.5 :8490', 'http://"x":1', 'http://a\b:1', '10.0.0.5:8490')) {
     Assert ((ErrorOf { Get-FohMbcMixerToml -Mixer $bad }) -like '*MBC mixer refused*(http://<address>:<port>)*') "mbc-mixer-toml-refuses-[$bad]"
 }
-$withMixer = New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3 -MbcMixer $wantMixer -Eq "`r`n[eq]`r`nbackend = `"windows`"`r`n"
+$withMixer = New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3 -MbcMixerToml $wantMixer -Eq "`r`n[eq]`r`nbackend = `"windows`"`r`n"
 Assert ($withMixer.Contains("port = 3`r`n" + $wantMixer + "`r`n[eq]")) 'mbc-mixer-after-the-local-instances-before-eq'
 Assert ((Get-FohInstalledMbcMixerToml -Text $withMixer) -ceq $wantMixer) 'mbc-installed-mixer-read-back'
 Assert ((Get-FohInstalledMbcMixerToml -Text (New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3)) -ceq '') 'mbc-installed-mixer-none-without-one'
 Assert ((Get-FohInstalledMbcMixerToml -Text ((New-FohHubToml -HttpPort 1 -BandPort 2 -MasterPort 3) + "`r`n[tls]`r`nname = `"x`"`r`n" + $wantMixer)) -ceq '') 'mbc-installed-mixer-never-after-tls'
-$fohMixer = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -MbcMixer $wantMixer
+$fohMixer = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -MbcMixerToml $wantMixer
 Assert ((Test-FohHubToml -Exe $HubExe -Text $fohMixer -Dir $checkDir) -like '*: OK*') 'mbc-hub-toml-check-accepts-the-mixer'
 
 # ---- a mixer in the master Live's place (#385) ----
 $hall = 'http://127.0.0.1:8500'
-$fohHall = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -MbcMixer $wantMixer -MasterMixer $hall
+$fohHall = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -MbcMixerToml $wantMixer -MasterMixer $hall
 Assert ($fohHall -ceq $fohMixer.Replace("port = 39182`r`n", "mixer = `"$hall`"`r`n") -and $fohHall -cne $fohMixer) 'master-mixer-stands-in-the-ports-place'
 Assert ((Test-FohHubToml -Exe $HubExe -Text $fohHall -Dir $checkDir) -like '*: OK*') 'master-mixer-hub-toml-check-accepts-it'
 Assert ((Get-FohInstalledMasterMixer -Text $fohHall) -ceq $hall) 'master-mixer-read-back'
