@@ -158,7 +158,7 @@ fn logins(records: &Receiver<Value>) -> Vec<Value> {
 #[tokio::test]
 async fn every_login_refusal_and_logout_is_recorded_without_what_was_typed() {
     let dir = tempfile::tempdir().unwrap();
-    crate::provision::store_pin(dir.path(), pin(Role::Mbc), Role::Mbc).unwrap();
+    crate::provision::store_pin(dir.path(), pin(Role::Engineer), Role::Engineer).unwrap();
     let (events, records) = EventLog::channel(64);
     let login = HubLogin::open(dir.path(), &events);
     let peer = ConnectInfo(SocketAddr::from((LAN, 40000)));
@@ -174,7 +174,7 @@ async fn every_login_refusal_and_logout_is_recorded_without_what_was_typed() {
     let device = ("user-agent", "Mozilla/5.0 (iPad)");
     let typed = json!({"who": "4711", "pin": "1111"});
     send(LOGIN, &[device], typed).await;
-    let entered = send(LOGIN, &[device], json!({"pin": "1357"})).await;
+    let entered = send(LOGIN, &[device], json!({"pin": "2468"})).await;
     let cookie = entered.headers()[header::SET_COOKIE].to_str().unwrap();
     let cookie = cookie.split(';').next().unwrap();
     // Through the tunnel: the whole address, as Cloudflare names it.
@@ -187,12 +187,12 @@ async fn every_login_refusal_and_logout_is_recorded_without_what_was_typed() {
     let lan = json!({"ev": "login", "what": "refused", "role": null, "why": "wrong PIN",
         "peer": "10.0.0.5", "source": "lan", "device": "Mozilla/5.0 (iPad)", "skipped": 0});
     assert_eq!(rows[0], lan);
-    let entered = json!({"ev": "login", "what": "in", "role": "mbc", "why": null,
+    let entered = json!({"ev": "login", "what": "in", "role": "engineer", "why": null,
         "peer": "10.0.0.5", "source": "lan", "device": "Mozilla/5.0 (iPad)", "skipped": null});
     assert_eq!(rows[1], entered);
     assert_eq!(
         (&rows[2]["what"], &rows[2]["role"]),
-        (&json!("out"), &json!("mbc"))
+        (&json!("out"), &json!("engineer"))
     );
     assert_eq!(rows[2]["source"], "internet");
     assert_eq!(rows.len(), 3);
@@ -330,7 +330,7 @@ fn the_log_says_each_reason_once_and_when_it_is_over() {
     std::fs::create_dir(pepper.parent().unwrap()).unwrap();
     std::fs::create_dir(&login).unwrap();
     std::fs::write(&pepper, "too short").unwrap();
-    let hash = r#"{"mbc": "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"}"#;
+    let hash = r#"{"engineer": "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo"}"#;
     std::fs::write(login.join(PINS_FILE), hash).unwrap();
     let (events, _records) = EventLog::channel(8);
     let mut opened = None;

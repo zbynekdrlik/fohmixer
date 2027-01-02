@@ -76,8 +76,8 @@ mod tests {
 
     #[test]
     fn a_try_opens_a_page_or_says_why_not() {
-        let mbc = Tried::In("mbc".into());
-        assert_eq!(entered(&mbc), Ok(Session::In(Role::Mbc)));
+        let engineer = Tried::In("engineer".into());
+        assert_eq!(entered(&engineer), Ok(Session::In(Role::Engineer)));
         let newer = Tried::In("a role of a newer hub".into());
         let old = "This page is older than the hub, reload it";
         assert_eq!(entered(&newer), Err((old.into(), 0)));

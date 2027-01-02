@@ -98,7 +98,7 @@ fn both_sockets_close_when_their_login_is_over() {
         config.claps.device_port = 0;
         config.listen.port = crate::support::free_port();
         let hub = TestHub::start_config(config).await;
-        let ended = hub.login_as(Role::Engineer).await;
+        let ended = hub.new_login().await;
         let kept = hub.client().await;
         let page = Client::connect(&hub.ws_url(), &ended).await;
         let audio = upgrade(&format!("ws://{}/ws/audio", hub.addr), &ended);
@@ -136,7 +136,7 @@ fn both_sockets_close_with_the_login_they_were_opened_with() {
         config.listen.port = crate::support::free_port();
         let hub = TestHub::start_config(config).await;
         let mbc = hub.login_as(Role::Mbc).await;
-        let engineer = format!("__Host-{}", hub.login_as(Role::Engineer).await);
+        let engineer = format!("__Host-{}", hub.new_login().await);
         let both = format!("{mbc}; {engineer}");
         let page = Client::connect(&hub.ws_url(), &both).await;
         assert!(matches!(
@@ -172,7 +172,7 @@ fn a_page_slower_than_the_end_of_its_login_is_not_cut_off() {
     runtime().block_on(async {
         let dir = tempfile::tempdir().unwrap();
         let hub = TestHub::start(vec![], dir.path()).await;
-        let ended = hub.login_as(Role::Engineer).await;
+        let ended = hub.new_login().await;
         let mut page = Client::connect(&hub.ws_url(), &ended).await.into_socket();
         let (code, head, _) = exchange(hub.addr, "POST", "/api/logout", Some(&ended), None).await;
         assert_eq!(code, 204, "{head}");

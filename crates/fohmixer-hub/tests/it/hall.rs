@@ -388,7 +388,7 @@ fn a_song_whose_page_is_hidden_plays_on() {
         assert_eq!((state.phase, state.hold), (HallPhase::Playing, Some(hold)));
 
         // What makes silence comes with a request too, for a dead socket.
-        let login = rig.hub.login_as(Role::Engineer).await;
+        let login = rig.hub.new_login().await;
         let post = async |login: Option<&str>, body: Value| {
             let (code, _) = http(rig.hub.addr, "POST", HUSH, login, Some(&body)).await;
             code
@@ -411,7 +411,7 @@ fn a_song_whose_page_is_hidden_plays_on() {
         rig.silent(&mut again).await;
 
         // A page whose login ends has the hall no more, seen or not.
-        let ended = rig.hub.login_as(Role::Engineer).await;
+        let ended = rig.hub.new_login().await;
         let mut guest = Client::connect(&rig.hub.ws_url(), &ended).await;
         ask(&mut guest, open(SONG, 0)).await;
         sounds(&mut guest).await;
@@ -454,7 +454,7 @@ fn a_hall_in_use_starts_nothing() {
             matches!(msg, ServerMsg::Error { .. }).then_some(())
         })
         .await;
-        let login = rig.hub.login_as(Role::Engineer).await;
+        let login = rig.hub.new_login().await;
         let (code, days) = http(rig.hub.addr, "GET", "/api/review/days", Some(&login), None).await;
         assert_eq!((code, &days["hall"]), (200, &json!(true)));
         rig.hub.stop().await;
@@ -573,7 +573,7 @@ fn a_mixer_in_the_masters_place_plays_a_song_by_the_same_rule() {
         let first = told(&mut page, |s| s.strip.is_some()).await;
         assert_eq!(first.strip.unwrap().label, "SPEAKERS");
         // The review's page shows its PA key.
-        let login = hub.login_as(Role::Engineer).await;
+        let login = hub.new_login().await;
         let (code, days) = http(hub.addr, "GET", "/api/review/days", Some(&login), None).await;
         assert_eq!((code, &days["hall"]), (200, &json!(true)));
         refused(&mut page, HallWhy::Unheard).await;

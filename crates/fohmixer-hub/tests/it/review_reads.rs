@@ -181,7 +181,7 @@ async fn the_engineers_login_reads_the_day_its_songs_and_a_recording() {
     .unwrap();
 
     let hub = hub(dir.path(), true).await;
-    let login = hub.login_as(Role::Engineer).await;
+    let login = hub.new_login().await;
     let get = |path: String| {
         let (addr, login) = (hub.addr, login.clone());
         async move { http(addr, "GET", &path, Some(&login), None).await }
@@ -315,7 +315,7 @@ async fn a_hub_that_records_nothing_has_no_days() {
 async fn what_the_page_leaves_out_is_one_choice_and_outlives_the_hub() {
     let dir = tempfile::tempdir().unwrap();
     let first = hub(dir.path(), true).await;
-    let login = first.login_as(Role::Engineer).await;
+    let login = first.new_login().await;
     let ask = |method: &'static str, login: Option<String>, body: Option<Value>| {
         let addr = first.addr;
         async move { http(addr, method, VIEW, login.as_deref(), body.as_ref()).await }

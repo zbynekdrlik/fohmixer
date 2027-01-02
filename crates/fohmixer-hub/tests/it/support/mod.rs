@@ -180,6 +180,11 @@ impl TestHub {
         format!("ws://{}/ws?proto=2", self.addr)
     }
 
+    /// The `Cookie` header of a new login of the engineer's.
+    pub async fn new_login(&self) -> String {
+        self.login_as(Role::Engineer).await
+    }
+
     /// The `Cookie` header of a new login of `role`.
     pub async fn login_as(&self, role: Role) -> String {
         log_in_as(self.addr, &self.dir, role).await
