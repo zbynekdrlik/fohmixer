@@ -410,25 +410,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let secrets = dir.path().join(SECRETS_DIR);
         std::fs::create_dir_all(&secrets).unwrap();
-        wstack_https::sealed::write(&token_path(&STREAM_PROOF, &secrets), b"short").unwrap();
+        wstack_https::sealed::write(&token_path(&HAPPENING, &secrets), b"short").unwrap();
         assert!(
             load(&AUTOMATION, &secrets).unwrap().is_none(),
             "its own file"
         );
-        let err = load(&STREAM_PROOF, &secrets).unwrap_err();
+        let err = load(&HAPPENING, &secrets).unwrap_err();
         assert!(
             err.to_string()
-                .contains("does not hold the stream proof token: set it again with `fohmixer-hub stream-proof set-token`"),
+                .contains("does not hold the token of what goes on: set it again with `fohmixer-hub happening set-token`"),
             "{err}"
         );
-        let (token, warning) = usable(&STREAM_PROOF, Err(err));
+        let (token, warning) = usable(&HAPPENING, Err(err));
         assert!(token.is_none());
         assert!(warning.unwrap().starts_with(
-            "the stream proof token cannot be read, the stream proof takes the automation token only: "
+            "the token of what goes on cannot be read, nobody can read what goes on: "
         ));
-        let refused = read_token(&STREAM_PROOF, "short\n".as_bytes());
+        let refused = read_token(&HAPPENING, "short\n".as_bytes());
         assert!(
-            matches!(refused, Err(ProvisionError::Invalid(ref m)) if m == "the stream proof token is 32 to 256 characters"),
+            matches!(refused, Err(ProvisionError::Invalid(ref m)) if m == "the token of what goes on is 32 to 256 characters"),
             "{refused:?}"
         );
     }
@@ -438,24 +438,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let secrets = dir.path().join(SECRETS_DIR);
         run(&AUTOMATION, dir.path(), format!("{GOOD}\n").as_bytes()).unwrap();
-        let refused = run(&STREAM_PROOF, dir.path(), format!("{GOOD}\n").as_bytes());
+        let refused = run(&HAPPENING, dir.path(), format!("{GOOD}\n").as_bytes());
         assert!(
             matches!(refused, Err(ProvisionError::Invalid(ref m))
-                if m == "the stream proof token equals the automation token: set another"),
+                if m == "the token of what goes on equals the automation token: set another"),
             "{refused:?}"
         );
-        assert_eq!(load(&STREAM_PROOF, &secrets).unwrap(), None);
+        assert_eq!(load(&HAPPENING, &secrets).unwrap(), None);
         // Another value is taken; then the automation token cannot be set to it.
         let other = "x".repeat(32);
-        run(&STREAM_PROOF, dir.path(), format!("{other}\n").as_bytes()).unwrap();
+        run(&HAPPENING, dir.path(), format!("{other}\n").as_bytes()).unwrap();
         assert_eq!(
-            load(&STREAM_PROOF, &secrets).unwrap(),
+            load(&HAPPENING, &secrets).unwrap(),
             AutomationToken::of(&other)
         );
         let refused = run(&AUTOMATION, dir.path(), format!("{other}\n").as_bytes());
         assert!(
             matches!(refused, Err(ProvisionError::Invalid(ref m))
-                if m == "the automation token equals the stream proof token: set another"),
+                if m == "the automation token equals the token of what goes on: set another"),
             "{refused:?}"
         );
         assert_eq!(
@@ -488,14 +488,11 @@ mod tests {
         let a = AutomationToken::of(GOOD).unwrap();
         let b = AutomationToken::of(&"y".repeat(32)).unwrap();
         assert_eq!(same_as_other(&AUTOMATION, &AUTOMATION, Some(&a), &a), None);
+        assert_eq!(same_as_other(&AUTOMATION, &HAPPENING, Some(&b), &a), None);
+        assert_eq!(same_as_other(&AUTOMATION, &HAPPENING, None, &a), None);
         assert_eq!(
-            same_as_other(&AUTOMATION, &STREAM_PROOF, Some(&b), &a),
-            None
-        );
-        assert_eq!(same_as_other(&AUTOMATION, &STREAM_PROOF, None, &a), None);
-        assert_eq!(
-            same_as_other(&AUTOMATION, &STREAM_PROOF, Some(&a), &a).as_deref(),
-            Some("the automation token equals the stream proof token: set another")
+            same_as_other(&AUTOMATION, &HAPPENING, Some(&a), &a).as_deref(),
+            Some("the automation token equals the token of what goes on: set another")
         );
         assert_eq!(KINDS, [AUTOMATION, STREAM_PROOF, HAPPENING]);
     }
@@ -505,21 +502,21 @@ mod tests {
         let a = AutomationToken::of(GOOD).unwrap();
         let b = AutomationToken::of(&"y".repeat(32)).unwrap();
         assert_eq!(
-            read_only_apart(&STREAM_PROOF, Some(&a), Some(b.clone())),
+            read_only_apart(&HAPPENING, Some(&a), Some(b.clone())),
             (Some(b.clone()), None)
         );
         assert_eq!(
-            read_only_apart(&STREAM_PROOF, None, Some(b.clone())),
+            read_only_apart(&HAPPENING, None, Some(b.clone())),
             (Some(b), None)
         );
-        assert_eq!(read_only_apart(&STREAM_PROOF, Some(&a), None), (None, None));
-        let (token, warning) = read_only_apart(&STREAM_PROOF, Some(&a), Some(a.clone()));
+        assert_eq!(read_only_apart(&HAPPENING, Some(&a), None), (None, None));
+        let (token, warning) = read_only_apart(&HAPPENING, Some(&a), Some(a.clone()));
         assert_eq!(token, None);
         assert_eq!(
             warning.as_deref(),
             Some(
-                "the stream proof token equals the automation token, the hub takes it for nothing: \
-                 set another with `fohmixer-hub stream-proof set-token`"
+                "the token of what goes on equals the automation token, the hub takes it for nothing: \
+                 set another with `fohmixer-hub happening set-token`"
             )
         );
     }
