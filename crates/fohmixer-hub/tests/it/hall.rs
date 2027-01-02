@@ -573,6 +573,10 @@ fn a_mixer_in_the_masters_place_plays_a_song_by_the_same_rule() {
         let mut page = hub.client().await;
         let first = told(&mut page, |s| s.strip.is_some()).await;
         assert_eq!(first.strip.unwrap().label, "SPEAKERS");
+        // The review's page shows its PA key.
+        let login = hub.login_as(Role::Engineer).await;
+        let (code, days) = http(hub.addr, "GET", "/api/review/days", Some(&login), None).await;
+        assert_eq!((code, &days["hall"]), (200, &json!(true)));
         refused(&mut page, HallWhy::Unheard).await;
         let quiet = tokio::time::sleep(Duration::from_millis(8_300));
         mixer.loud_until(&[-70.0; 3], quiet).await;
