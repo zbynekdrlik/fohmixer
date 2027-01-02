@@ -402,7 +402,10 @@ async fn run(mut me: Keeper, mut input: Input) {
                 "voice: the kept mutes are of a mixer or a Live that is not there any more; they stay as they are"
             );
             me.record_step("not here", json!({"open": kept.open.len()}));
-            Kept::forget(&me.kept);
+            // It may be there again soon (#390): its hub finds them then.
+            if kept.is_old(now_ms()) {
+                Kept::forget(&me.kept);
+            }
             me.tell(VoicePhase::Off, None);
         }
     }
