@@ -6,11 +6,14 @@ import {
   clipped,
   dispatchPointer,
   frames,
+  harness,
   hubEvents,
   hubStatus,
   openDetail,
   pageEvents,
+  resetLayout,
   resetSectors,
+  servedLayout,
   setSectors,
   until,
   type SectorsDoc,
@@ -29,6 +32,7 @@ import {
   stripsOf,
   watchConsole,
 } from "./support/sectors";
+import { reviewedLayout } from "./support/review";
 
 // The channel detail with the fader sectors on (#148; split from
 // sectors.spec.ts): its LAYOUTS block (#208, the owner's approved mockup
@@ -550,6 +554,15 @@ test.describe("The channel detail with the sectors on", () => {
     );
     expect(opens.length, JSON.stringify(opens)).toBe(1);
   });
+});
+
+test.describe("With more channels than a phone on its side has room for, as in the hall", () => {
+  test.beforeEach(async () => {
+    await harness("/hub/layout", { layout: reviewedLayout() });
+    await until(servedLayout, (l) => JSON.stringify(l).includes("REVIEWED"), "the hub serving more channels");
+  });
+
+  test.afterEach(resetLayout);
 
   test("the channel list scrolls under a dragged finger and a drag opens nothing", async ({ page }) => {
     await setSectors(DOC);
