@@ -950,8 +950,7 @@ impl ReviewCfg {
         let path: Vec<_> = self.path.iter().map(way).collect::<anyhow::Result<_>>()?;
         let mixer = |i: &InstanceCfg| i.name == self.instance && i.mixer.is_some();
         let mixer = instances.iter().any(mixer);
-        let without = self.hall.is_some() && self.hall_strip.is_none();
-        if mixer && without {
+        if let (true, Some(_), None) = (mixer, &self.hall, &self.hall_strip) {
             tracing::warn!(
                 instance = %self.instance,
                 "[review] hall is a Live's track, and a mixer stands there: no PA key without hall_strip"

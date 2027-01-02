@@ -868,8 +868,8 @@ async fn at_a_mixer_all_gates_of_a_strip_are_switched_by_one_word() {
             json!({"target": gates, "name": "set_prop", "args": {"prop": "value", "value": 0.0}}),
         ]
     );
-    let devices = json!([{"name": "dfb"}, {"name": "Gate"}, {"name": "Gate"}, {"name": "EQ"}]);
-    asked.answer(vec![ok(devices), ok(Value::Null)]);
+    let devices = ["dfb", "Gate", "Gate", "EQ", "Compressor"].map(|name| json!({"name": name}));
+    asked.answer(vec![ok(json!(devices)), ok(Value::Null)]);
     rig.turn().await;
     let record = records(&rig.records).pop().unwrap();
     let told = (&record["what"], &record["on"], &record["devices"]);
