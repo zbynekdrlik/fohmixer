@@ -874,12 +874,14 @@ class EphemeralPorts(unittest.TestCase):
         self.assertFalse(hasattr(args, "listen_select_port"))
         self.assertEqual(harness.ports_at_risk([39197], "32768 60999", "39100-39199"), [])
 
-    def test_the_mixers_port_is_fixed_only_with_a_mixer(self):
+    def test_the_mixers_ports_are_fixed_only_with_a_mixer(self):
         off = ["--data", "d", "--layout", "l"]
-        self.assertNotIn(39198, harness.fixed_ports(harness.parse_args(off)))
+        mixers = [39198, 39199]
+        for port in mixers:
+            self.assertNotIn(port, harness.fixed_ports(harness.parse_args(off)))
         on = harness.fixed_ports(harness.parse_args([*off, *("--mixer", "a-mixer")]))
-        self.assertIn(39198, on)
-        self.assertEqual(harness.ports_at_risk([39198], "32768 60999", "39100-39199"), [])
+        self.assertEqual(on[-2:], mixers)
+        self.assertEqual(harness.ports_at_risk(mixers, "32768 60999", "39100-39199"), [])
 
 
 class MixerConfig(unittest.TestCase):
@@ -893,6 +895,17 @@ class MixerConfig(unittest.TestCase):
             '[eq]\nbackend = "sim"\n',
         )
         self.assertNotIn("mbc", harness.hub_config(8480, 1, 2))
+
+    def test_a_mixer_in_turn_with_the_master_live_stands_beside_its_port(self):
+        # #390: both words, so the hub follows what the mixer says.
+        here = "http://127.0.0.1:39199"
+        self.assertEqual(
+            harness.hub_config(8480, 1, 2, master_mixer=here),
+            harness.hub_config(8480, 1, 2).replace(
+                'name = "master"\nport = 2\n', f'name = "master"\nport = 2\nmixer = "{here}"\n'
+            ),
+        )
+        self.assertIn(here, harness.hub_config(8480, 1, 2, master_mixer=here))
 
     def test_the_layout_gets_the_stream_readout_after_its_own(self):
         layout = {"schema": 2, "pages": [], "global": [{"kind": "alert"}]}
