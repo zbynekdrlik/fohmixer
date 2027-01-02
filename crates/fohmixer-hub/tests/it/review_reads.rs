@@ -92,6 +92,7 @@ async fn hub(dir: &Path, review: bool) -> TestHub {
         path: vec![ReviewWayCfg {
             instance: "band".into(),
             track: "Band In".into(),
+            strip: None,
         }],
         songs: "band".into(),
         folder: folder(dir),

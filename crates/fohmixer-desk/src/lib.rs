@@ -6,18 +6,26 @@
 mod page;
 
 use std::net::{SocketAddr, TcpListener};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use axum::Router;
 use axum::serve::ListenerExt;
 use tokio::runtime::Runtime;
-use wstack_mixer::{Can, Kind, Level, Loudness, Muting, Range, Strip, Value};
+use wstack_mixer::{Can, Kind, Level, Loudness, Muting, Place, Range, Strip, Value};
 
 pub use wstack_mixer::serve;
-use wstack_mixer::serve::{Desk, Job, Keys};
+use wstack_mixer::serve::{Block, Desk, Job, Keys};
 
 /// How often it gives its loudness.
 const LOUDNESS: Duration = Duration::from_millis(50);
+/// Where a strip that [`sings`] can be heard: as it comes in, and before its
+/// fader.
+const PLACES: [&str; 2] = ["in", "before"];
+/// Its sound: samples a second, and those of a piece of 10 ms.
+const RATE: u32 = 48_000;
+const PIECE: u32 = RATE / 100;
+/// A tone of 1 kHz at −12 dBFS.
+const TONE: (f64, f64) = (1000.0, 0.25);
 
 /// A strip with a fader, a mute and a pan, whose loudness is that before its fader.
 #[must_use]
@@ -34,6 +42,19 @@ pub fn strip(id: &str, name: &str) -> Strip {
         },
         loudness: vec!["before".into()],
         ..Strip::default()
+    }
+}
+
+/// The same, which can be heard: [`Mixer::sing`] gives its sound.
+#[must_use]
+pub fn sings(strip: Strip) -> Strip {
+    let place = |id: &str| Place {
+        id: id.into(),
+        ..Place::default()
+    };
+    Strip {
+        sound: PLACES.map(place).into(),
+        ..strip
     }
 }
 
@@ -117,6 +138,36 @@ impl Mixer {
     /// Ends it, and with it every connection.
     pub fn stop(self) {
         self.runs.shutdown_background();
+    }
+
+    /// Gives a tone at each strip that [`sings`], from now on, to whoever asks.
+    pub fn sing(&self) {
+        let desk = self.desk.clone();
+        self.runs.spawn(async move {
+            let began = SystemTime::now();
+            let mut every = tokio::time::interval(Duration::from_millis(10));
+            for first in (0..).step_by(PIECE as usize) {
+                every.tick().await;
+                let tone = |n: u64| {
+                    let at = n as f64 / f64::from(RATE);
+                    (TONE.1 * (std::f64::consts::TAU * TONE.0 * at).sin()) as f32
+                };
+                let piece = first..first + u64::from(PIECE);
+                let samples: Vec<f32> = piece.flat_map(|n| [tone(n); 2]).collect();
+                let block = Block {
+                    first,
+                    at: began + Duration::from_millis(first / u64::from(RATE / 1000)),
+                    rate: RATE,
+                    channels: 2,
+                    samples: &samples,
+                };
+                for strip in desk.state().strips.iter() {
+                    for place in &strip.sound {
+                        desk.sound(&strip.id, &place.id, &block);
+                    }
+                }
+            }
+        });
     }
 
     /// Gives these loudnesses, one a strip, until `done`.

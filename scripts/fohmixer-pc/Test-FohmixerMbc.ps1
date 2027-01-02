@@ -4,6 +4,8 @@
 # helpers and variables: Assert, ErrorOf, Invoke-Ps, Get-InstallArgs,
 # Get-StampedFiles, Set-Stamps, Get-ChangedFiles, $install, $b1, $base,
 # $HubExe, $checkDir, $dataR, $old). Covered:
+# - a mixer in the master Live's place (-MasterMixer, #385): written in its
+#   port's place, kept by an update, the Live back with `live`;
 # - the linked instance's table (-MbcLink) on the FOH install: written after
 #   the band and master instances, read back from an installed toml (never
 #   after [tls]), checked by the hub, kept by an update without -MbcLink, and
@@ -45,6 +47,18 @@ Assert ((Test-FohHubToml -Exe $HubExe -Text $fohLinked -Dir $checkDir) -like '*:
 $fohMixer = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Linked $wantMixer
 Assert ((Get-FohInstalledLinkedToml -Text $fohMixer) -ceq $wantMixer) 'mbc-installed-mixer-read-back'
 Assert ((Test-FohHubToml -Exe $HubExe -Text $fohMixer -Dir $checkDir) -like '*: OK*') 'mbc-hub-toml-check-accepts-the-mixer'
+
+# ---- a mixer in the master Live's place (#385) ----
+$hall = 'http://127.0.0.1:8500'
+$fohHall = New-FohHubToml -HttpPort 18481 -BandPort 39181 -MasterPort 39182 -Linked $wantMixer -MasterMixer $hall
+Assert ($fohHall -ceq $fohMixer.Replace("port = 39182`r`n", "mixer = `"$hall`"`r`n") -and $fohHall -cne $fohMixer) 'master-mixer-stands-in-the-ports-place'
+Assert ((Test-FohHubToml -Exe $HubExe -Text $fohHall -Dir $checkDir) -like '*: OK*') 'master-mixer-hub-toml-check-accepts-it'
+Assert ((Get-FohInstalledMasterMixer -Text $fohHall) -ceq $hall) 'master-mixer-read-back'
+Assert ((Get-FohInstalledLinkedToml -Text $fohHall) -ceq $wantMixer) 'master-mixer-is-no-linked-instance'
+Assert ((Get-FohInstalledMasterMixer -Text $fohMixer) -ceq '') 'master-mixer-none-with-a-live'
+foreach ($bad in @('https://127.0.0.1:8500', 'http://a b:1', 'http://"x":1', 'http://a\b:1', 'Live', '127.0.0.1:8500')) {
+    Assert ((ErrorOf { Resolve-FohMasterMixer -DataDir $checkDir -MasterMixer $bad }) -like '*master mixer refused*') "master-mixer-refuses-[$bad]"
+}
 
 # ---- the MBC hub's toml (#184) ----
 $wantMbc = (@(
@@ -236,6 +250,15 @@ $m7 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR })
 Assert ($m7.code -eq 0 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR6) 'mbc-install-7-keeps-the-mixer'
 $m8 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR; MbcLink = $link })
 Assert ($m8.code -eq 0 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR4) 'mbc-install-8-has-the-link-again'
+# A mixer in the master Live's place (#385), kept by an update, and the Live back.
+$m9 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR; MasterMixer = $hall })
+Assert ($m9.code -eq 0) "mbc-install-9-foh-with-a-master-mixer-exits-0 ($($m9.out))"
+$wantR9 = $wantR4.Replace("port = 39182`r`n", "mixer = `"$hall`"`r`n")
+Assert ($wantR9 -cne $wantR4 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR9) 'mbc-install-9-toml-has-the-mixer-in-the-masters-place'
+$m10 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR })
+Assert ($m10.code -eq 0 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR9) 'mbc-install-10-keeps-the-master-mixer'
+$m11 = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR; MasterMixer = 'live' })
+Assert ($m11.code -eq 0 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR4) 'mbc-install-11-has-the-master-live-again'
 $res = Invoke-Ps $install (Get-InstallArgs @{ DataDir = $dataR; MbcLink = 'ws://10.0.0.5:0' })
 Assert ($res.code -ne 0 -and [IO.File]::ReadAllText($tomlR) -ceq $wantR4) 'mbc-install-refuses-a-link-the-hub-refuses-before-any-change'
 foreach ($o in @(@{ MbcUser = 'mbc-user' }, @{ LinkListen = '10.0.0.5:39201' }, @{ ScriptFolder = $scripts })) {

@@ -36,9 +36,9 @@ fn layout(dir: &Path) {
 }
 
 /// The automation token stored as the CLI stores it.
-fn with_token(dir: &Path) {
+pub fn with_token(dir: &Path) {
     let token = fohmixer_hub::automation::AutomationToken::of(TOKEN).unwrap();
-    fohmixer_hub::automation::store(fohmixer_hub::automation::AUTOMATION, dir, &token).unwrap();
+    fohmixer_hub::automation::store(&fohmixer_hub::automation::AUTOMATION, dir, &token).unwrap();
 }
 
 /// `POST /api/scene` with `body`, `bearer` and the `extra` headers: the
@@ -81,7 +81,7 @@ async fn post_scene(
     (code, json)
 }
 
-async fn scene(addr: SocketAddr, name: &str) -> (u16, Value) {
+pub async fn scene(addr: SocketAddr, name: &str) -> (u16, Value) {
     post_scene(addr, Some(TOKEN), &json!({"scene": name}).to_string(), &[]).await
 }
 

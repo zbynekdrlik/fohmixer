@@ -63,7 +63,7 @@
 //! # link = "ws://10.0.0.5:39201"
 //!
 //! # A mixer that is no Live (#379), in the place of a link: it speaks the
-//! # shared crate `wstack-mixer`. Its key: `fohmixer-hub mixer set-key`;
+//! # shared crate `wstack-mixer`. Its key: `mixer set-key <name>`;
 //! # where its strips stand: `mixer-strips.json` (`mixer/book.rs`).
 //! # [[instances]]
 //! # name = "mbc"
@@ -152,6 +152,10 @@
 //! silence = [
 //!     { anchor = { kind = "return", name = "PA" } },
 //!     { anchor = { kind = "track", name = "Ceiling" }, path = "devices[name=Utility] parameters[name=Mute]" },
+//!     # The same of a mixer that is no Live (#385), by its strips' ids: only
+//!     # those of what stands in the instance's place count, so the file may
+//!     # have both and a change there and back needs nothing here.
+//!     { anchor = { kind = "strip", id = "strip:pa" } },
 //! ]
 //! ```
 //!
@@ -657,6 +661,10 @@ pub struct ReviewCfg {
 pub struct ReviewWayCfg {
     pub instance: String,
     pub track: String,
+    /// The same at a mixer that stands in the instance's place (#385): its
+    /// strip's id. Not read while a Live stands there.
+    #[serde(default)]
+    pub strip: Option<String>,
 }
 
 /// `[happening]` (#334): what tells whether somebody speaks or the band
@@ -750,10 +758,40 @@ pub struct VoiceCfg {
 pub struct MicCfg {
     pub instance: String,
     pub track: String,
+    /// The same microphone at a mixer that stands in the instance's place
+    /// (#385): its strip's id. Not read while a Live stands there.
+    #[serde(default)]
+    pub strip: Option<String>,
 }
 
-/// A mute of `[voice]` `silence`: that of a track or a return, or the
-/// parameter at `path` on it (1: muted, 0: open).
+impl MicCfg {
+    /// What is listened to for it: the mixer's strip, else the Live's track.
+    pub fn heard(&self) -> &str {
+        self.strip.as_deref().unwrap_or(&self.track)
+    }
+}
+
+/// The strip `strip` of `[table]` for what `track` names, when a mixer
+/// stands in the place of `instance` (#385): none while a Live does. A mixer
+/// has no such track: without the strip's id it is an error.
+fn strip_at(
+    instances: &[InstanceCfg],
+    table: &str,
+    (instance, track, strip): (&str, &str, &Option<String>),
+) -> anyhow::Result<Option<String>> {
+    let mixer = |i: &InstanceCfg| i.name == instance && i.mixer.is_some();
+    if !instances.iter().any(mixer) {
+        return Ok(None);
+    }
+    match strip {
+        Some(id) if !id.trim().is_empty() => Ok(Some(id.clone())),
+        _ => bail!("[{table}] {track:?}: {instance:?} is a mixer, its strip's id is needed"),
+    }
+}
+
+/// A mute of `[voice]` `silence`: that of a track, a return or a strip of a
+/// mixer that is no Live, or the parameter at `path` on it (1: muted, 0:
+/// open).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SilenceCfg {
@@ -768,6 +806,38 @@ fn default_voice_free_gb() -> u32 {
 }
 
 impl VoiceCfg {
+    /// The table for what stands in its instances' places (#385): of a
+    /// mixer the strips, of a Live the tracks.
+    pub fn at(&self, instances: &[InstanceCfg]) -> anyhow::Result<Self> {
+        let mic = |mic: &MicCfg| {
+            let strip = strip_at(instances, "voice", (&mic.instance, &mic.track, &mic.strip))?;
+            Ok(MicCfg {
+                strip,
+                ..mic.clone()
+            })
+        };
+        Ok(Self {
+            mics: self.mics.iter().map(mic).collect::<anyhow::Result<_>>()?,
+            silence: self.silence_at(instances),
+            ..self.clone()
+        })
+    }
+
+    /// Whether a mixer stands in the place of its instance's Live.
+    fn has_mixer(&self, instances: &[InstanceCfg]) -> bool {
+        instances
+            .iter()
+            .any(|i| i.name == self.instance && i.mixer.is_some())
+    }
+
+    /// The mutes of what stands in its instance's place (#385): a mixer's
+    /// strips, or a Live's tracks.
+    fn silence_at(&self, instances: &[InstanceCfg]) -> Vec<SilenceCfg> {
+        let mixer = self.has_mixer(instances);
+        let fits = |of: &&SilenceCfg| matches!(of.anchor, Anchor::Strip { .. }) == mixer;
+        self.silence.iter().filter(fits).cloned().collect()
+    }
+
     fn validate(&self, instances: &[InstanceCfg], listen: &ListenCfg) -> anyhow::Result<()> {
         let live = self.mics.iter().map(|mic| &mic.instance);
         for name in live.chain([&self.instance]) {
@@ -795,10 +865,22 @@ impl VoiceCfg {
         if !url_allowed(&self.events) {
             bail!("[voice] events {:?}: an https URL", self.events);
         }
-        if self.silence.is_empty() {
-            bail!("[voice] silence: at least one mute is needed");
-        }
         crate::voice::mutes::mutes_of(&self.silence).context("[voice] silence")?;
+        let (here, all) = (self.silence_at(instances).len(), self.silence.len());
+        if here == 0 {
+            bail!(
+                "[voice] silence: at least one mute of {:?} is needed",
+                self.instance
+            );
+        }
+        // A way of the hall that only the Live's half names would stay open.
+        if self.has_mixer(instances) && here < all - here {
+            bail!(
+                "[voice] silence: {here} mute of the mixer {:?}, {} of the Live",
+                self.instance,
+                all - here
+            );
+        }
         if listen.port == 0 {
             bail!("[voice] needs Listen: [listen] port is 0");
         }
@@ -848,6 +930,32 @@ fn default_review_services() -> Vec<ServiceTime> {
 }
 
 impl ReviewCfg {
+    /// The table for what stands in its instances' places (#385): of a
+    /// mixer the strips, of a Live the tracks. A mixer's track that plays a
+    /// recording in the hall is not there yet: no PA key then.
+    pub fn at(&self, instances: &[InstanceCfg]) -> anyhow::Result<Self> {
+        let way = |way: &ReviewWayCfg| {
+            let strip = strip_at(instances, "review", (&way.instance, &way.track, &way.strip))?;
+            Ok(ReviewWayCfg {
+                strip,
+                ..way.clone()
+            })
+        };
+        let path: Vec<_> = self.path.iter().map(way).collect::<anyhow::Result<_>>()?;
+        let mixer = |i: &InstanceCfg| i.name == self.instance && i.mixer.is_some();
+        Ok(Self {
+            path,
+            hall: (self.hall.clone()).filter(|_| !instances.iter().any(mixer)),
+            ..self.clone()
+        })
+    }
+
+    /// What is listened to: the mixer's strip, else the Live's track.
+    pub fn heard(&self) -> &str {
+        let way = self.tap().and_then(|at| self.path[at].strip.as_deref());
+        way.unwrap_or(&self.track)
+    }
+
     /// The place in `path` of the track recorded; none: it is not in it.
     pub fn tap(&self) -> Option<usize> {
         self.path
@@ -1350,6 +1458,14 @@ impl Config {
         let mut config: Self = toml::from_str(text)?;
         config.data_dir = data_dir.to_path_buf();
         config.validate()?;
+        // From here on the recordings' tables say what stands in their
+        // instances' places (#385), a Live or a mixer.
+        if let Some(review) = &config.review {
+            config.review = Some(review.at(&config.instances)?);
+        }
+        if let Some(voice) = &config.voice {
+            config.voice = Some(voice.at(&config.instances)?);
+        }
         Ok(config)
     }
 
@@ -2726,6 +2842,7 @@ folder = '{}'
         let way = |instance: &str, track: &str| ReviewWayCfg {
             instance: instance.into(),
             track: track.into(),
+            strip: None,
         };
         let plain = ReviewCfg {
             instance: "master".into(),
@@ -2945,7 +3062,7 @@ silence = [
             ),
             (
                 with(mutes, "silence = []\n"),
-                "[voice] silence: at least one mute",
+                "[voice] silence: at least one mute of \"master\"",
             ),
             (
                 with("devices[name=Utility]", "devices -1"),
@@ -2965,6 +3082,117 @@ silence = [
         ] {
             let error = format!("{:#}", Config::parse(&text, &data()).unwrap_err());
             assert!(error.contains(says), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_halls_mutes_are_those_of_what_stands_in_its_place() {
+        // #385: both in one file, so a change of the mixer needs none here.
+        let strip = |id: &str| format!("{{ anchor = {{ kind = \"strip\", id = {id:?} }} }}");
+        let strips = format!("{}, {}", strip("strip:pa"), strip("strip:ceiling"));
+        let lives = &VOICE[VOICE.find("silence = [").unwrap() + 11..VOICE.len() - 2];
+        let text = |mutes: &str, instance: &str| {
+            let band = "[[instances]]\nname = \"band\"\nport = 39101\n";
+            let strip = "track = \"Voice In\", strip = \"strip:hand\"";
+            let voice = VOICE
+                .replace(lives, mutes)
+                .replace("track = \"Voice In\"", strip);
+            format!("{band}[[instances]]\nname = \"master\"\n{instance}\n{voice}{LOCK}{HAPPENING}")
+        };
+        let both = format!("{lives}    {strips},\n");
+        let (live, mixer) = ("port = 39102", "mixer = \"http://127.0.0.1:8500\"");
+        let at = |mutes: &str, instance: &str| {
+            let config = Config::parse(&text(mutes, instance), &data())?;
+            anyhow::Ok(config.voice.unwrap().silence)
+        };
+        let tracks = at(&both, live).unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks, at(lives, live).unwrap());
+        let mute = |id: &str| SilenceCfg {
+            anchor: Anchor::Strip { id: id.into() },
+            path: None,
+        };
+        let named = [mute("strip:pa"), mute("strip:ceiling")];
+        assert_eq!(at(&both, mixer).unwrap(), named);
+        assert_eq!(at(&strips, mixer).unwrap(), named);
+        // One way of the hall would stay open.
+        let half = format!("{lives}    {},\n", strip("strip:pa"));
+        assert_eq!(at(&half, live).unwrap(), tracks);
+        // One of each is a whole hall too.
+        let first = lives.split_inclusive("},\n").next().unwrap();
+        let single = format!("{first}    {},\n", strip("strip:pa"));
+        assert_eq!(at(&single, mixer).unwrap(), named[..1]);
+        let at_least = "at least one mute of \"master\"";
+        let fewer = "1 mute of the mixer \"master\", 2 of the Live";
+        for (mutes, instance, says) in [
+            (lives, mixer, at_least),
+            (&strips, live, at_least),
+            (&half, mixer, fewer),
+        ] {
+            let error = at(mutes, instance).unwrap_err().to_string();
+            assert!(error.contains(says), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_recorded_track_is_a_strip_while_a_mixer_stands_in_its_place() {
+        // #385: the tables hold both names, so a change of the mixer needs
+        // none here.
+        let lives = "[[instances]]\nname = \"band\"\nport = 39101\n";
+        let master = |way: &str| format!("{lives}[[instances]]\nname = \"master\"\n{way}\n");
+        let live = master("port = 39102");
+        let mixer = master("mixer = \"http://127.0.0.1:8500\"");
+        let strip = |text: &str, track: &str, id: &str| {
+            let track = format!("track = {track:?} }}");
+            let with = track.replace(" }", &format!(", strip = {id:?} }}"));
+            assert!(text.contains(&track), "{text}");
+            text.replace(&track, &with)
+        };
+        let parse = |text: String| Config::parse(&text, &data());
+
+        let review = format!("{}{HAPPENING}", review_text("hall = \"Hall Play\""));
+        let both = strip(&review, "Band In", "strip:band");
+        let at = |text: &str| parse(text.to_string()).unwrap().review.unwrap();
+        let (on, off) = (at(&format!("{mixer}{both}")), at(&format!("{live}{both}")));
+        assert_eq!(on.heard(), "strip:band");
+        assert_eq!(on.path[0].strip, None, "the band's Live stays a Live");
+        assert_eq!(on.path[1].strip.as_deref(), Some("strip:band"));
+        assert_eq!(on.path[1].track, "Band In", "the files keep its name");
+        assert_eq!(on.hall, None, "no track of a Live plays there");
+        assert_eq!(off.heard(), "Band In");
+        assert_eq!(off.path[1].strip, None);
+        assert_eq!(off.hall.as_deref(), Some("Hall Play"));
+        assert_eq!(off, at(&format!("{live}{review}")));
+
+        let mute = "{ anchor = { kind = \"strip\", id = \"strip:pa\" } },\n";
+        let mutes = format!("{mute}{mute}]");
+        let voice = format!("{VOICE}{LOCK}{HAPPENING}").replace("\n]", &format!("\n{mutes}"));
+        let both = strip(&voice, "Voice In", "strip:hand");
+        let heard = |text: String| {
+            let voice = parse(text).unwrap().voice.unwrap();
+            voice
+                .mics
+                .iter()
+                .map(|mic| mic.heard().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            heard(format!("{mixer}{both}")),
+            ["strip:hand", "Vox 1 REC take"]
+        );
+        assert_eq!(
+            heard(format!("{live}{both}")),
+            ["Voice In", "Vox 1 REC take"]
+        );
+
+        let empty = strip(&voice, "Voice In", " ");
+        for (table, text) in [("review", &review), ("voice", &voice), ("voice", &empty)] {
+            let error = parse(format!("{mixer}{text}")).unwrap_err().to_string();
+            let why = "\"master\" is a mixer, its strip's id is needed";
+            assert!(
+                error.starts_with(&format!("[{table}] ")) && error.ends_with(why),
+                "{error}"
+            );
         }
     }
 

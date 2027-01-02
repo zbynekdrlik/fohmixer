@@ -6,12 +6,15 @@ use std::time::Duration;
 
 use fohmixer_desk::serve::{Desk, Job, No};
 use fohmixer_desk::{attend, output, strip};
+use fohmixer_proto::layout::Anchor;
 use tokio::sync::mpsc::UnboundedReceiver;
 use wstack_mixer::{Reason, Strip, Value as Known, What};
 
 use super::*;
+use crate::config::SilenceCfg;
 use crate::live::LiveValue;
 use crate::live::client::LiveError;
+use crate::voice::mutes::{Seen as Shut, is_set, look, mutes_of, seen, set as mute_all};
 
 const KEY: &str = "a-key-of-the-tests-of-the-hub";
 const VOX: &str = "live_set strips[name=strip:vox]";
@@ -75,8 +78,8 @@ fn hub(address: SocketAddr) -> Hub {
         let _ = tx.send(event);
     });
     let address = format!("http://{address}");
-    let book = Arc::new(Book::default());
-    let (live, task) = spawn("mbc", &address, KEY, book, events).unwrap();
+    let (taps, _) = Taps::new(["mbc".to_string()]);
+    let (live, task) = spawn("mbc", &address, KEY, (Arc::default(), taps), events).unwrap();
     Hub { live, told, task }
 }
 
@@ -160,6 +163,8 @@ async fn it_is_connected_once_it_is_ready_and_then_its_strips_are_told() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(!hub.live.snapshot().online);
+    let silent = LiveEvent::NotPlaying(Some("no sound card".into()));
+    assert_eq!(hub.next().await, silent);
     assert!(hub.told.try_recv().is_err());
     assert_eq!(hub.ask(Vec::new()).await, Err(LiveError::Offline));
 
@@ -170,6 +175,7 @@ async fn it_is_connected_once_it_is_ready_and_then_its_strips_are_told() {
         script_version: "1.2.3".into(),
         live_version: "Test mixer".into(),
     };
+    assert_eq!(hub.next().await, LiveEvent::NotPlaying(None));
     assert_eq!(hub.next().await, LiveEvent::Connected(info.clone()));
     let LiveEvent::Strips(strips) = hub.next().await else {
         panic!("its strips come next");
@@ -216,6 +222,44 @@ async fn each_command_of_a_request_gets_its_answer() {
     assert!((db + 6.0).abs() < 0.01, "{db}");
 }
 
+/// The strip as the hall's way, which `REC VOICE` shuts (#360).
+fn hall() -> [SilenceCfg; 1] {
+    let id = "strip:vox".to_string();
+    let anchor = Anchor::Strip { id };
+    [SilenceCfg { anchor, path: None }]
+}
+
+#[tokio::test]
+async fn what_is_read_behind_a_write_is_what_the_write_did() {
+    let (desk, address) = desk().await;
+    desk.now("strip:vox", |now| now.mute = Some(Known::is(false)));
+    desk.ready(Ok(()));
+    let mut hub = hub(address);
+    hub.there().await;
+    let hall = mutes_of(&hall()).unwrap();
+    for muted in [true, false, true] {
+        let slots = hub.ask(mute_all(&hall, muted)).await.unwrap();
+        assert_eq!(is_set(&slots, 1, muted), [Ok(())]);
+        // And so it is for the next who asks.
+        let slots = hub.ask(vec![command("get_prop", VOX, "mute")]).await;
+        assert_eq!(slots, Ok(vec![done(json!(muted))]));
+    }
+    // Read before the write it is what it was.
+    let both = vec![command("get_prop", VOX, "mute"), set(VOX, "mute", false)];
+    let slots = hub.ask(both).await.unwrap();
+    assert_eq!(slots, [done(json!(true)), done(Value::Null)]);
+    // A mixer that went meanwhile says nothing of it.
+    let asked = vec![
+        set(&fader(), "value", volume(NO_WORD)),
+        command("get_prop", VOX, "mute"),
+    ];
+    let slots = hub.ask(asked).await.unwrap();
+    assert_eq!(
+        (&slots[0]["ok"], &slots[1]["ok"]),
+        (&json!(false), &json!(false))
+    );
+}
+
 #[tokio::test]
 async fn what_is_listened_to_is_told_when_it_changes() {
     let (desk, address) = desk().await;
@@ -253,6 +297,8 @@ async fn a_mixer_that_goes_says_why_and_forgets_its_listeners() {
         .await
         .unwrap();
     desk.ready(Err("no sound card".into()));
+    let silent = LiveEvent::NotPlaying(Some("no sound card".into()));
+    assert_eq!(hub.next().await, silent);
     let LiveEvent::Closed { why } = hub.next().await else {
         panic!("the reason comes first");
     };
@@ -265,6 +311,7 @@ async fn a_mixer_that_goes_says_why_and_forgets_its_listeners() {
         (Some(why), 1)
     );
     desk.ready(Ok(()));
+    assert_eq!(hub.next().await, LiveEvent::NotPlaying(None));
     assert_eq!(hub.there().await.len(), 1);
     hub.ask(vec![set(VOX, "mute", true)]).await.unwrap();
     hub.nothing_but_an_answer().await;
@@ -400,10 +447,31 @@ async fn its_peaks_and_its_loudness_are_told() {
 /// The task fed by hand: what the crate saw, and what only counts while it
 /// is new.
 fn fed() -> (Hub, watch::Sender<Seen>, mpsc::Sender<Live>) {
+    let (taps, _) = Taps::new(["mbc".to_string()]);
+    let (hub, see, frames, _) = fed_for(taps);
+    (hub, see, frames)
+}
+
+type Fed = (
+    Hub,
+    watch::Sender<Seen>,
+    mpsc::Sender<Live>,
+    UnboundedReceiver<Vec<Wish>>,
+);
+
+/// The same for those who listen by `taps`, and what sound it asks for.
+fn fed_for(taps: Arc<Taps>) -> Fed {
+    let (wishes, wished) = mpsc::unbounded_channel();
     let (tx, told) = mpsc::unbounded_channel();
     let (live, requests, shared) = LiveHandle::without_script("mbc");
     let (going, _) = mpsc::unbounded_channel();
     let follower = Follower {
+        wish: Box::new(move |wanted| {
+            let _ = wishes.send(wanted);
+        }),
+        taps,
+        tapped: Vec::new(),
+        sounds: Sounds::default(),
         name: "mbc".into(),
         events: Arc::new(move |_: &str, event| {
             let _ = tx.send(event);
@@ -412,6 +480,7 @@ fn fed() -> (Hub, watch::Sender<Seen>, mpsc::Sender<Live>) {
         book: Arc::new(Book::default()),
         table: Table::default(),
         found: None,
+        not_playing: None,
         peaks_until: None,
         going,
     };
@@ -426,8 +495,9 @@ fn fed() -> (Hub, watch::Sender<Seen>, mpsc::Sender<Live>) {
         away: None,
     });
     let (frames, heard) = mpsc::channel(8);
-    let task = tokio::spawn(follower.run(seen, heard, requests));
-    (Hub { live, told, task }, see, frames)
+    let (_, written) = mpsc::unbounded_channel();
+    let task = tokio::spawn(follower.run(seen, heard, requests, written));
+    (Hub { live, told, task }, see, frames, wished)
 }
 
 fn peaks(db: f32) -> Live {
@@ -466,6 +536,44 @@ async fn its_meters_fall_when_no_peaks_come_or_their_connection_is_gone() {
     frames.send(Live::Lost).await.unwrap();
     assert_eq!(level(&mut hub).await, 0.0);
     assert!(heard.elapsed() < QUIET);
+}
+
+#[tokio::test]
+async fn nobody_can_say_that_a_strip_whose_peaks_are_not_heard_is_silent() {
+    let (mut hub, see, frames) = fed();
+    see.send_modify(|now| {
+        let mut state = State::clone(now.state.as_ref().unwrap());
+        let open = wstack_mixer::Now {
+            mute: Some(Known::is(false)),
+            ..Default::default()
+        };
+        state.at.insert("strip:vox".into(), open);
+        now.state = Some(Arc::new(state));
+    });
+    hub.there().await;
+    let hall = mutes_of(&hall()).unwrap();
+    let sounds = async |hub: &Hub| {
+        let slots = hub.ask(look(&hall)).await.unwrap();
+        seen(&slots, 1)[0].clone().unwrap()
+    };
+    let is = |sounds| Shut {
+        muted: false,
+        sounds,
+    };
+    assert_eq!(sounds(&hub).await, is(true));
+    hub.ask(vec![command("add_listener", VOX, "output_meter_level")])
+        .await
+        .unwrap();
+    frames.send(peaks(-90.0)).await.unwrap();
+    while sounds(&hub).await != is(false) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    frames.send(Live::Lost).await.unwrap();
+    while sounds(&hub).await != is(true) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // The page's meter is down all the same.
+    drop((see, frames));
 }
 
 #[tokio::test]
@@ -512,8 +620,8 @@ async fn its_task_ends_with_the_last_handle() {
 #[tokio::test]
 async fn an_address_that_is_none_is_refused() {
     let events: Events = Arc::new(|_: &str, _| {});
-    let book = Arc::new(Book::default());
-    assert!(spawn("mbc", "nowhere", KEY, book, events).is_err());
+    let both = (Arc::default(), Taps::none());
+    assert!(spawn("mbc", "nowhere", KEY, both, events).is_err());
 }
 
 #[test]

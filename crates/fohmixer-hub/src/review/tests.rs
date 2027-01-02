@@ -25,6 +25,7 @@ fn way(instance: &str, track: &str) -> ReviewWayCfg {
     ReviewWayCfg {
         instance: instance.into(),
         track: track.into(),
+        strip: None,
     }
 }
 

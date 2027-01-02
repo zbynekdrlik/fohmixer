@@ -64,6 +64,11 @@ impl Mute {
         }
     }
 
+    /// Whether it is that of a mixer's strip (#385), and not a Live's.
+    fn is_strip(&self) -> bool {
+        self.track.starts_with("live_set strips[")
+    }
+
     fn read(&self) -> Value {
         let (target, prop) = self.target();
         get(target, prop)
@@ -173,6 +178,13 @@ impl Kept {
             those(|seen| seen.as_ref().is_ok_and(|seen| seen.muted)),
             those(Result::is_err),
         )
+    }
+
+    /// Whether they are mutes of what stands there now, whose mutes are
+    /// `mutes`: a Live knows nothing of a mixer's strips (#385).
+    pub fn is_here(&self, mutes: &[Mute]) -> bool {
+        let strips = mutes.iter().any(Mute::is_strip);
+        self.open.iter().all(|mute| mute.is_strip() == strips)
     }
 
     pub fn is_old(&self, now_ms: i64) -> bool {

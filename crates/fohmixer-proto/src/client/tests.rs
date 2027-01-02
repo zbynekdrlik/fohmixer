@@ -244,6 +244,7 @@ fn server_messages_round_trip() {
             linked: false,
             script_missing: false,
             smixer: false,
+            not_playing: None,
             layout: None,
         },
         json!({"type": "instance", "name": "band", "online": true, "busy": false, "set_name": "Test Site"}),
@@ -257,6 +258,7 @@ fn server_messages_round_trip() {
             linked: true,
             script_missing: false,
             smixer: false,
+            not_playing: None,
             layout: None,
         },
         json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
@@ -272,6 +274,7 @@ fn server_messages_round_trip() {
             linked: false,
             script_missing: true,
             smixer: false,
+            not_playing: None,
             layout: None,
         },
         json!({"type": "instance", "name": "mbc", "online": false, "busy": false, "set_name": "",
@@ -287,10 +290,27 @@ fn server_messages_round_trip() {
             linked: false,
             script_missing: false,
             smixer: true,
+            not_playing: None,
             layout: None,
         },
         json!({"type": "instance", "name": "mbc", "online": true, "busy": false, "set_name": "MBC",
                "smixer": true}),
+    );
+    // #385: a mixer that is there and does not play says why.
+    round_trip_server(
+        ServerMsg::Instance {
+            name: "master".into(),
+            online: false,
+            busy: false,
+            set_name: String::new(),
+            linked: true,
+            script_missing: false,
+            smixer: true,
+            not_playing: Some("no sound card".into()),
+            layout: None,
+        },
+        json!({"type": "instance", "name": "master", "online": false, "busy": false, "set_name": "",
+               "linked": true, "smixer": true, "not_playing": "no sound card"}),
     );
     round_trip_server(
         ServerMsg::Hub {
@@ -485,6 +505,7 @@ fn an_instance_names_the_layout_its_places_are_in_and_a_page_what_it_shows() {
         linked: false,
         script_missing: false,
         smixer: false,
+        not_playing: None,
         layout,
     };
     let wire = serde_json::to_value(state(Some(7))).unwrap();

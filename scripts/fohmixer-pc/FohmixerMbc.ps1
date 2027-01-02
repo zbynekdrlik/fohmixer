@@ -13,7 +13,9 @@
 #   own folder) and a replaced copy kept, dated, in the data folder (every
 #   folder in Live's would be listed as a control surface).
 # - The FOH hub's linked instance (Get-FohLinkedToml, Resolve-FohMbcLink):
-#   written with -MbcLink, kept by an update without it.
+#   written with -MbcLink, kept by an update without it; a mixer in the
+#   master Live's place (Resolve-FohMasterMixer, #385) the same way with
+#   -MasterMixer.
 # - The MBC operator's app window (#280): the hub's [tray] app (the tray's
 #   Open brings that window to the front, else starts it; never a browser
 #   tab) and the MBC user's Startup shortcut "MBC mixer" with the same
@@ -165,16 +167,45 @@ function Get-FohInstalledLinkedToml {
     # (#184): each [[instances]] table with a `link` or `mixer` key, from the line end
     # before it to the next table, exactly as Get-FohLinkedToml wrote it;
     # looked for only before [tls] (from there on the text is the remote
-    # tables, kept or rewritten as a whole); '' without one.
+    # tables, kept or rewritten as a whole); '' without one. A mixer in the
+    # master Live's place is not one of them (Get-FohInstalledMasterMixer).
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
     $head = $Text
     $tls = [regex]::Match($Text, '\r?\n\[tls\]\r?\n')
     if ($tls.Success) { $head = $Text.Substring(0, $tls.Index) }
     $out = ''
     foreach ($m in [regex]::Matches($head, '(?s)\r?\n\[\[instances\]\]\r?\n.*?(?=\r?\n\[|\z)')) {
+        if ($m.Value -cmatch '(?m)^name[ \t]*=[ \t]*"master"') { continue }
         if ($m.Value -cmatch '(?m)^(link|mixer)[ \t]*=') { $out += $m.Value }
     }
     return $out
+}
+
+function Get-FohInstalledMasterMixer {
+    # The address of the mixer in the master Live's place (#385) in an
+    # installed fohmixer-hub.toml's text, as New-FohHubToml wrote it; ''
+    # when the master is a Live.
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $m = [regex]::Match($Text, '(?m)^name = "master"\r?\nmixer = "([^"\r\n]+)"')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return ''
+}
+
+function Resolve-FohMasterMixer {
+    # The FOH install's mixer in the master Live's place (#385), checked
+    # before any change: -MasterMixer's address, '' for its word live (the
+    # Live again), else what the installed toml has (a routine update keeps
+    # it). The hub checks the address (config check: config::is_mixer_url);
+    # here only what could break the TOML line is refused.
+    param([Parameter(Mandatory)][string]$DataDir, [AllowEmptyString()][string]$MasterMixer = '')
+    if ($MasterMixer -ceq 'live') { return '' }
+    if ($MasterMixer) {
+        if ($MasterMixer -cnotmatch '\Ahttp://[^\s"\\]+\z') { throw "master mixer refused: [$MasterMixer] (http://<address>:<port>, or live)" }
+        return $MasterMixer
+    }
+    $toml = Join-Path (Resolve-FohPath $DataDir) 'fohmixer-hub.toml'
+    if (-not (Test-Path -LiteralPath $toml -PathType Leaf)) { return '' }
+    return (Get-FohInstalledMasterMixer -Text ([IO.File]::ReadAllText($toml)))
 }
 
 function Resolve-FohMbcLink {

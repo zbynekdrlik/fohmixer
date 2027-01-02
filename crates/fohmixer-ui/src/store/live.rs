@@ -783,6 +783,7 @@ impl LiveStore {
                 linked,
                 script_missing,
                 smixer,
+                not_playing,
                 layout,
             } => self.on_instance(
                 name,
@@ -794,6 +795,7 @@ impl LiveStore {
                     linked,
                     script_missing,
                     smixer,
+                    not_playing,
                 },
             ),
             ServerMsg::Hub { key, value } => {

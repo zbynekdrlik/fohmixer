@@ -1,14 +1,18 @@
 //! The recording of the voices (#360), end to end: a page's tap, the hub, the
 //! master Live with its two ways to the hall, a Listen device on the
 //! preacher's helper track there and one on a singer's in the band Live, and
-//! their files.
+//! their files; and the same with a mixer in the master's place (#385).
 #![cfg(unix)]
 
 use std::path::Path;
 use std::time::Duration;
 
 use crate::support::{Client, Host, Locks, TestHub, free_port, http, repo, runtime, serial};
-use fohmixer_hub::config::{Config, HappeningCfg, HappeningStripCfg, MicCfg, SilenceCfg, VoiceCfg};
+use fohmixer_desk::{Mixer, sings, strip};
+use fohmixer_hub::automation::{AutomationToken, mixer_key, store};
+use fohmixer_hub::config::{
+    Config, HappeningCfg, HappeningStripCfg, InstanceCfg, MicCfg, SilenceCfg, VoiceCfg,
+};
 use fohmixer_proto::client::ServerMsg;
 use fohmixer_proto::layout::Anchor;
 use fohmixer_proto::lock::LOCK;
@@ -23,14 +27,20 @@ const CEILING: &str = "live_set tracks 1 devices 0 parameters 1";
 /// The microphones: their Lives and helper tracks.
 const MICS: [(&str, &str); 2] = [("master", "Voice In"), ("band", "Vox 1 REC take")];
 
-async fn hub_over(dir: &Path, lives: [&mut Host; 2], locks: &Locks, port: u16) -> TestHub {
+/// A hub over these, with its voices' microphones and the hall's mutes.
+fn config(
+    dir: &Path,
+    instances: Vec<InstanceCfg>,
+    locks: &Locks,
+    (mics, silence): (Vec<MicCfg>, Vec<SilenceCfg>),
+) -> Config {
     let mut config = Config::defaults(dir);
-    config.instances = lives.iter().map(|live| live.cfg()).collect();
+    config.instances = instances;
     config.layout_poll_ms = 100;
     config.lufs.port = free_port();
     config.claps.port = 0;
     config.claps.device_port = 0;
-    config.listen.port = port;
+    config.listen.port = free_port();
     config.listen.sweep = None;
     let mut lock = locks.cfg(true);
     lock.sets.retain(|set| set.instance == "master");
@@ -47,29 +57,37 @@ async fn hub_over(dir: &Path, lives: [&mut Host; 2], locks: &Locks, port: u16) -
     });
     config.voice = Some(VoiceCfg {
         instance: "master".into(),
-        mics: MICS
-            .map(|(instance, track)| MicCfg {
-                instance: instance.into(),
-                track: track.into(),
-            })
-            .into(),
+        mics,
         folder: dir.join("voice"),
         min_free_gb: 0,
         events: lock.url.replace("/api/locks", "/api/events"),
-        silence: vec![
-            SilenceCfg {
-                anchor: Anchor::Return { name: "PA".into() },
-                path: None,
-            },
-            SilenceCfg {
-                anchor: Anchor::Track {
-                    name: "Ceiling".into(),
-                },
-                path: Some("devices[name=Utility] parameters[name=Mute]".into()),
-            },
-        ],
+        silence,
     });
     config.lock = Some(lock);
+    config
+}
+
+async fn hub_over(dir: &Path, lives: [&mut Host; 2], locks: &Locks, port: u16) -> TestHub {
+    let mics = MICS.map(|(instance, track)| MicCfg {
+        instance: instance.into(),
+        track: track.into(),
+        strip: None,
+    });
+    let silence = vec![
+        SilenceCfg {
+            anchor: Anchor::Return { name: "PA".into() },
+            path: None,
+        },
+        SilenceCfg {
+            anchor: Anchor::Track {
+                name: "Ceiling".into(),
+            },
+            path: Some("devices[name=Utility] parameters[name=Mute]".into()),
+        },
+    ];
+    let instances = lives.iter().map(|live| live.cfg()).collect();
+    let mut config = config(dir, instances, locks, (mics.into(), silence));
+    config.listen.port = port;
     let hub = TestHub::start_config(config).await;
     for live in lives {
         assert!(live.listendev("listenload") >= 0);
@@ -209,6 +227,86 @@ fn a_tap_records_the_microphones_of_both_lives_in_a_silent_hall() {
         hub.stop().await;
         master.stop();
         band.stop();
+    });
+}
+
+#[test]
+fn a_tap_at_a_mixer_shuts_its_strips_and_gives_them_back() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = Locks::start();
+        let key = "the-key-of-the-mixer-of-this-test";
+        let hall = ["strip:pa", "strip:ceiling"];
+        let strips = vec![
+            sings(strip("strip:hand", "Hand")),
+            strip(hall[0], "PA"),
+            strip(hall[1], "Ceiling"),
+        ];
+        let levels = [("strip:hand", 0.0), (hall[0], 0.0), (hall[1], 0.0)];
+        let mixer = Mixer::start("127.0.0.1:0", key, strips, &levels);
+        mixer.sing();
+        let is_muted = || {
+            let state = mixer.desk.state();
+            hall.map(|id| *state.at[id].mute.as_ref().unwrap().get().unwrap())
+        };
+        store(
+            &mixer_key("master"),
+            dir.path(),
+            &AutomationToken::of(key).unwrap(),
+        )
+        .unwrap();
+        let master = InstanceCfg {
+            name: "master".into(),
+            port: 0,
+            link: None,
+            mixer: Some(format!("http://{}", mixer.address)),
+        };
+        let mic = MicCfg {
+            instance: "master".into(),
+            track: "Voice In".into(),
+            strip: Some("strip:hand".into()),
+        };
+        let silence = hall.map(|id| SilenceCfg {
+            anchor: Anchor::Strip { id: id.into() },
+            path: None,
+        });
+        let config = config(
+            dir.path(),
+            vec![master],
+            &locks,
+            (vec![mic], silence.into()),
+        );
+        let hub = TestHub::start_config(config).await;
+        hub.status_until(SECS_10, |s| s.instances.iter().all(|i| i.online))
+            .await;
+        let mut page = hub.client().await;
+        assert_eq!(told(&mut page, |_| true).await, VoiceState::default());
+
+        // It gives no peaks: nobody knows that the hall is silent.
+        let answer = tap(&hub, json!({"start": {"sure": false}})).await;
+        assert_eq!(answer.refused, Some(VoiceWhy::Sure));
+        assert_eq!(is_muted(), [false, false]);
+        let answer = tap(&hub, json!({"start": {"sure": true}})).await;
+        assert_eq!(answer.refused, None);
+        assert_eq!(answer.state.phase, VoicePhase::Recording);
+        assert_eq!(is_muted(), [true, true]);
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        tap(&hub, json!("stop")).await;
+        let over = told(&mut page, |s| s.phase == VoicePhase::Off).await;
+        assert_eq!(over.why, None);
+        assert_eq!(is_muted(), [false, false]);
+        assert!(!dir.path().join("voice.json").exists());
+
+        let mut files = std::fs::read_dir(dir.path().join("voice")).unwrap();
+        let (rate, samples) = samples_of(&files.next().unwrap().unwrap().path());
+        assert_eq!(rate, 48_000.0);
+        assert!(samples.len() > 48_000, "{}", samples.len());
+        assert!(power(&samples, rate, 1000.0) > 100.0 * power(&samples, rate, 2000.0));
+        assert!(files.next().is_none());
+        drop(page);
+        hub.stop().await;
+        mixer.stop();
     });
 }
 

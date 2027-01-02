@@ -18,7 +18,7 @@ import {
 // shared crate serves as it serves smixer, and the FOH hub follows it. The
 // page knows no difference: the same strips by the same labels, a fader that
 // moves on either side, the loudness and STREAM LUFS, and with the mixer
-// gone its strips alone say so.
+// gone or without sound (#385) its strips alone say so.
 
 const IPAD = { width: 1194, height: 834 };
 const UP = 15_000;
@@ -137,6 +137,38 @@ test.describe("A mixer that is no Live (#379)", () => {
     await expect(second.getByTestId("pan")).toBeHidden({ timeout: UP });
     await expect(second.locator('[data-binding="unresolved"]')).toHaveCount(0);
     await second.getByTestId("detail-exit").click();
+  });
+
+  test("a strip is heard in the page, and one that gives no sound says so", async ({ page }) => {
+    type Stats = { played: number; level: number } | null;
+    const stats = () => page.evaluate(() => (window as unknown as { __listen: () => Stats }).__listen());
+    const first = await openDetail(page, "strip:hand-1", "mbc");
+    await first.getByTestId("listen-key").click();
+    await expect(first.getByTestId("listen-key")).toHaveAttribute("data-state", "listening", { timeout: UP });
+    // Its tone at −12 dBFS, as the page's player measures it.
+    await expect.poll(async () => (await stats())?.played ?? 0, { timeout: UP }).toBeGreaterThan(20);
+    await expect.poll(async () => (await stats())?.level ?? -99, { timeout: UP }).toBeGreaterThan(-20);
+    await first.getByTestId("detail-exit").click();
+    const second = await openDetail(page, "strip:hand-2", "mbc");
+    await expect(second.getByTestId("listen-key")).toHaveAttribute("data-state", "no_source", { timeout: UP });
+    await second.getByTestId("listen-key").click();
+    await expect(second.getByTestId("listen-key")).toHaveAttribute("data-state", "off");
+    await second.getByTestId("detail-exit").click();
+  });
+
+  test("there and without sound, its strips say why in its own words", async ({ page }) => {
+    await harness("/mixer/plays", { because: "no sound card" });
+    for (const label of ["Hand 1", "Hand 2"]) {
+      await expect(strip(page, label).getByTestId("strip-why")).toHaveText("NOT PLAYING", { timeout: UP });
+      await expect(strip(page, label).getByTestId("strip-hint")).toHaveText("no sound card");
+    }
+    // Another reason, while it stays without sound.
+    await harness("/mixer/plays", { because: "the set is still opening" });
+    await expect(strip(page, "Hand 1").getByTestId("strip-hint")).toHaveText("the set is still opening", { timeout: UP });
+    await harness("/mixer/plays", { because: null });
+    await expect(mbcStrips(page).and(page.locator("[data-live]"))).toHaveCount(0, { timeout: UP });
+    await expect(page.getByTestId("strip-hint")).toHaveCount(0);
+    await expect.poll(() => faderValue(page, "Hand 1"), { timeout: UP }).toBeCloseTo(0.6, 3);
   });
 
   test("gone, its strips alone say so, and they come back by themselves", async ({ page }) => {

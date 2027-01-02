@@ -17,8 +17,11 @@
 //! - **Its peaks count for a second** ([`QUIET`]): with none after them, or
 //!   with their connection gone, its meters fall, and never stand still as
 //!   if that were the sound now.
+//! - **The sound of a strip** (#385) is asked for as long as somebody listens
+//!   to it ([`sound`]).
 
 pub mod book;
+pub mod sound;
 pub mod table;
 pub mod words;
 
@@ -33,12 +36,14 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant};
 use tracing::{info, warn};
 use wstack_mixer::follow::{BadAddress, Live, Seen, Surface};
-use wstack_mixer::{Frame, Level, Loudness, Now, Rule, State, Wishes, Write};
+use wstack_mixer::{Frame, Level, Loudness, Now, Rule, State, Wish, Wishes, Write};
 
+use crate::listen::taps::{Tapped, Taps};
 use crate::live::ConnectInfo;
 use crate::live::client::{Events, LiveEvent, LiveHandle, Request, Shared};
 use crate::rules::lufs::post_fader;
 use book::Book;
+use sound::Sounds;
 use table::Table;
 use words::Word;
 
@@ -62,6 +67,9 @@ pub struct Heard {
     pub after: Option<i16>,
 }
 
+/// What a mixer that gives no reason is said to say.
+const NO_REASON: &str = "it does not say why";
+
 /// Why a mixer whose state is `seen` is not online; none when it is.
 pub fn why_away(seen: &Seen) -> Option<String> {
     if let Some(why) = &seen.away {
@@ -69,16 +77,18 @@ pub fn why_away(seen: &Seen) -> Option<String> {
     }
     match &seen.state {
         None => Some("its state did not come yet".to_string()),
-        Some(state) if !state.mixer.ready => {
-            let because = state
-                .mixer
-                .because
-                .as_deref()
-                .unwrap_or("it does not say why");
-            Some(format!("it is not ready: {because}"))
-        }
-        Some(_) => None,
+        Some(_) => why_not_playing(seen).map(|why| format!("it is not ready: {why}")),
     }
+}
+
+/// Why the mixer that is there does not play, in its own words; none when
+/// it does, and while nothing is heard of it.
+pub fn why_not_playing(seen: &Seen) -> Option<String> {
+    let mixer = match (&seen.away, &seen.state) {
+        (None, Some(state)) if !state.mixer.ready => &state.mixer,
+        _ => return None,
+    };
+    Some(mixer.because.as_deref().unwrap_or(NO_REASON).to_string())
 }
 
 /// Tenths of a LUFS; none for what the mixer does not know.
@@ -135,6 +145,9 @@ pub struct Answers {
     /// The writes, and the slot each one's answer stands in.
     pub writes: Vec<Write>,
     at: Vec<usize>,
+    /// What is read behind a write, and its slot: a Live does one after the
+    /// other, so it is what the write has made of it.
+    behind: Vec<(usize, Word)>,
 }
 
 fn done(data: Value) -> Value {
@@ -145,6 +158,13 @@ fn refused(why: &str) -> Value {
     json!({"ok": false, "error": why})
 }
 
+fn read(table: &Table, word: &Word) -> Value {
+    match table.read(word) {
+        Ok(told) => done(told.value),
+        Err(why) => refused(&why),
+    }
+}
+
 impl Answers {
     /// What `table` says to a request's commands.
     pub fn of(table: &mut Table, commands: &[Value]) -> Self {
@@ -152,10 +172,16 @@ impl Answers {
             slots: Vec::new(),
             writes: Vec::new(),
             at: Vec::new(),
+            behind: Vec::new(),
         };
         for command in commands {
             let slot = match answer(table, command) {
                 Ok(Said::Data(data)) => done(data),
+                Ok(Said::Read(word)) if out.writes.is_empty() => read(table, &word),
+                Ok(Said::Read(word)) => {
+                    out.behind.push((out.slots.len(), word));
+                    Value::Null
+                }
                 Ok(Said::Write(write)) => {
                     out.at.push(out.slots.len());
                     out.writes.push(write);
@@ -168,25 +194,31 @@ impl Answers {
         out
     }
 
-    /// The writes `refused` were left out, by their place among the writes.
-    pub fn left_out(mut self, refused_writes: &[(usize, String)]) -> Vec<Value> {
-        for (write, why) in refused_writes {
-            if let Some(slot) = self.at.get(*write).and_then(|at| self.slots.get_mut(*at)) {
-                *slot = refused(why);
+    /// All of them, once the mixer said what came of the writes: those it
+    /// left out by their place among the writes, or why none was done.
+    /// `table` has what it says from then on; none: it is away.
+    fn ended(
+        mut self,
+        came: Result<Vec<(usize, String)>, String>,
+        table: Option<&Table>,
+    ) -> Vec<Value> {
+        let none = |why: String| (0..self.at.len()).map(|w| (w, why.clone())).collect();
+        for (write, why) in came.unwrap_or_else(none) {
+            if let Some(slot) = self.at.get(write).and_then(|at| self.slots.get_mut(*at)) {
+                *slot = refused(&why);
             }
         }
+        let away = || refused("the mixer is not connected any more");
+        for (slot, word) in &self.behind {
+            self.slots[*slot] = table.map_or_else(away, |table| read(table, word));
+        }
         self.slots
-    }
-
-    /// None of the writes was done, for this reason.
-    pub fn none_done(self, why: &str) -> Vec<Value> {
-        let all: Vec<_> = (0..self.at.len()).map(|w| (w, why.to_string())).collect();
-        self.left_out(&all)
     }
 }
 
 enum Said {
     Data(Value),
+    Read(Word),
     Write(Write),
 }
 
@@ -204,7 +236,7 @@ fn answer(table: &mut Table, command: &Value) -> Result<Said, String> {
     let word = Word::parse(target, prop).ok_or_else(not_here)?;
     match name {
         "add_listener" => table.listen(word).map(Said::Data),
-        "get_prop" => table.value(&word).map(|told| Said::Data(told.value)),
+        "get_prop" => Ok(Said::Read(word)),
         "set_prop" => table
             .write(&word, &command["args"]["value"])
             .map(Said::Write),
@@ -220,6 +252,14 @@ struct Going {
     list: u64,
 }
 
+/// What the mixer said to a request's writes.
+struct Written {
+    request: Request,
+    answers: Answers,
+    /// What it left out, or why it did none.
+    came: Result<Vec<(usize, String)>, String>,
+}
+
 /// Starts to follow the mixer at `address`, as the instance `name`. The task
 /// ends when every handle is dropped.
 ///
@@ -230,29 +270,38 @@ pub fn spawn(
     name: &str,
     address: &str,
     key: &str,
-    book: Arc<Book>,
+    (book, taps): (Arc<Book>, Arc<Taps>),
     events: Events,
 ) -> Result<(LiveHandle, JoinHandle<()>), BadAddress> {
     let (surface, live) = Surface::open(address, key, WHO)?;
-    surface.wish(Wishes {
-        peaks: true,
-        loudness: true,
-        sound: Vec::new(),
-    });
     let (handle, requests, shared) = LiveHandle::without_script(name);
     let (going, writes) = mpsc::unbounded_channel();
-    tokio::spawn(write(surface.clone(), writes));
+    let (to, written) = mpsc::unbounded_channel();
+    tokio::spawn(write(surface.clone(), writes, to));
+    let seen = surface.seen();
+    let wish = Box::new(move |sound| {
+        surface.wish(Wishes {
+            peaks: true,
+            loudness: true,
+            sound,
+        });
+    });
     let follower = Follower {
+        wish,
+        taps,
+        tapped: Vec::new(),
+        sounds: Sounds::default(),
         name: name.to_string(),
         events,
         shared,
         book,
         table: Table::default(),
         found: None,
+        not_playing: None,
         peaks_until: None,
         going,
     };
-    let task = tokio::spawn(follower.run(surface.seen(), live, requests));
+    let task = tokio::spawn(follower.run(seen, live, requests, written));
     Ok((handle, task))
 }
 
@@ -263,12 +312,18 @@ pub fn start(
     name: &str,
     address: &str,
     key: Option<&str>,
-    book: &Arc<Book>,
+    (book, taps): (&Arc<Book>, &Arc<Taps>),
     events: Events,
 ) -> (LiveHandle, Option<JoinHandle<()>>) {
     let why = match key {
-        None => "this hub has no key for it: `fohmixer-hub mixer set-key`".to_string(),
-        Some(key) => match spawn(name, address, key, Arc::clone(book), events) {
+        None => format!("this hub has no key for it: `fohmixer-hub mixer set-key {name}`"),
+        Some(key) => match spawn(
+            name,
+            address,
+            key,
+            (Arc::clone(book), Arc::clone(taps)),
+            events,
+        ) {
             Ok((handle, task)) => return (handle, Some(task)),
             Err(why) => why.to_string(),
         },
@@ -279,8 +334,13 @@ pub fn start(
     (handle, None)
 }
 
-/// Gives the writes to the mixer, one request after the other.
-async fn write(surface: Surface, mut writes: mpsc::UnboundedReceiver<Going>) {
+/// Gives the writes to the mixer, one request after the other, and back what
+/// came of them.
+async fn write(
+    surface: Surface,
+    mut writes: mpsc::UnboundedReceiver<Going>,
+    to: mpsc::UnboundedSender<Written>,
+) {
     while let Some(going) = writes.recv().await {
         let Going {
             request,
@@ -291,19 +351,26 @@ async fn write(surface: Surface, mut writes: mpsc::UnboundedReceiver<Going>) {
             continue;
         }
         let all = answers.writes.clone();
-        let slots = match surface.set(list, WHO, Rule::Each, all).await {
-            Ok(left) => {
-                let left: Vec<_> = left.into_iter().map(|r| (r.write, r.message)).collect();
-                answers.left_out(&left)
-            }
-            Err(why) => answers.none_done(&why.to_string()),
+        let came = match surface.set(list, WHO, Rule::Each, all).await {
+            Ok(left) => Ok(left.into_iter().map(|r| (r.write, r.message)).collect()),
+            Err(why) => Err(why.to_string()),
         };
-        request.answer(slots);
+        let _ = to.send(Written {
+            request,
+            answers,
+            came,
+        });
     }
 }
 
 /// The task of one mixer.
 struct Follower {
+    /// Asks the mixer for its levels and these sounds from now on.
+    wish: Box<dyn Fn(Vec<Wish>) + Send>,
+    taps: Arc<Taps>,
+    /// Who listens to its strips now.
+    tapped: Vec<Tapped>,
+    sounds: Sounds,
     name: String,
     events: Events,
     shared: Shared,
@@ -311,6 +378,8 @@ struct Follower {
     table: Table,
     /// The strips' markers as told last; none while it is not online.
     found: Option<Vec<Found>>,
+    /// Why it does not play, as told last.
+    not_playing: Option<String>,
     /// Until when the peaks heard last count; none: none do.
     peaks_until: Option<Instant>,
     going: mpsc::UnboundedSender<Going>,
@@ -330,10 +399,18 @@ impl Follower {
         mut seen: watch::Receiver<Seen>,
         mut live: mpsc::Receiver<Live>,
         mut requests: mpsc::UnboundedReceiver<Request>,
+        mut written: mpsc::UnboundedReceiver<Written>,
     ) {
         seen.mark_changed();
+        let mut wanted = self.taps.wanted();
+        wanted.mark_changed();
         loop {
             tokio::select! {
+                // The sender is this task's own too.
+                Ok(()) = wanted.changed() => {
+                    let all = wanted.borrow_and_update().clone();
+                    self.listened(all);
+                }
                 changed = seen.changed() => {
                     if changed.is_err() {
                         return;
@@ -343,11 +420,27 @@ impl Follower {
                 }
                 frame = live.recv() => match frame {
                     Some(Live::Frame(frame)) => self.hear(frame),
-                    Some(Live::Given(_)) => {}
-                    Some(Live::Lost) => self.quiet(),
+                    Some(Live::Given(given)) => {
+                        for (strip, why) in self.sounds.given(given) {
+                            warn!(instance = %self.name, %strip, %why, "the mixer gives no sound of a strip");
+                        }
+                    }
+                    Some(Live::Lost) => {
+                        self.sounds.lost();
+                        self.quiet();
+                    }
                     None => return,
                 },
                 () = until(self.peaks_until) => self.quiet(),
+                // The crate shows the state a write made before it answers
+                // the write: whoever hears the answer finds it here.
+                Some(written) = written.recv() => {
+                    if seen.has_changed().unwrap_or(false) {
+                        let now = seen.borrow_and_update().clone();
+                        self.see(now);
+                    }
+                    self.written(written);
+                }
                 request = requests.recv() => match request {
                     Some(request) => self.ask(request),
                     None => return,
@@ -363,6 +456,11 @@ impl Follower {
     /// The mixer's state changed, or the way to it.
     fn see(&mut self, seen: Seen) {
         let away = why_away(&seen);
+        let silent = why_not_playing(&seen);
+        if self.not_playing != silent {
+            self.not_playing.clone_from(&silent);
+            self.tell(LiveEvent::NotPlaying(silent));
+        }
         if let (None, Some(state)) = (&away, seen.state) {
             self.online(state);
         } else {
@@ -380,6 +478,7 @@ impl Follower {
             live_version: mixer.name.clone(),
         };
         self.table.see(state);
+        self.want();
         if self.found.is_none() {
             info!(instance = %self.name, mixer = %info.live_version,
                   version = %info.script_version, "the mixer is connected");
@@ -411,6 +510,18 @@ impl Follower {
         }
     }
 
+    /// Who listens to what, at all mixers.
+    fn listened(&mut self, all: Vec<Tapped>) {
+        let own = |tapped: &Tapped| tapped.instance == self.name;
+        self.tapped = all.into_iter().filter(own).collect();
+        self.want();
+    }
+
+    /// Asks for all that is wanted now; the same again changes nothing.
+    fn want(&mut self) {
+        (self.wish)(self.sounds.want(self.table.state(), self.tapped.clone()));
+    }
+
     /// Nothing is known of its peaks now.
     fn quiet(&mut self) {
         self.peaks_until = None;
@@ -435,7 +546,12 @@ impl Follower {
                     self.tell(LiveEvent::Loudness(heard));
                 }
             }
-            Frame::Sound(_) => {}
+            Frame::Sound(sound) => {
+                let now = std::time::Instant::now();
+                for came in self.sounds.came(&sound, now) {
+                    self.taps.give(came);
+                }
+            }
         }
     }
 
@@ -456,6 +572,17 @@ impl Follower {
                 list,
             });
         }
+    }
+
+    /// Answers a request whose writes came to an end.
+    fn written(&self, written: Written) {
+        let Written {
+            request,
+            answers,
+            came,
+        } = written;
+        let table = self.found.is_some().then_some(&self.table);
+        self.reply(request, answers.ended(came, table));
     }
 
     fn reply(&self, request: Request, slots: Vec<Value>) {

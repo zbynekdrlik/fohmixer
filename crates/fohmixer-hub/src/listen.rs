@@ -52,6 +52,7 @@ pub mod rack;
 pub mod session;
 pub mod slots;
 pub mod stream;
+pub mod taps;
 pub mod udp;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,7 +64,7 @@ use bytes::Bytes;
 use fohmixer_proto::listen::wire::{Announce, FORGET_MS};
 use fohmixer_proto::listen::{ListenDeviceStatus, ListenStatus};
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 pub use slots::{Packet, Packets, Raw, Slot, Start, Target, start_of};
 
@@ -320,6 +321,8 @@ pub struct Listen {
     racks: Option<rack::Racks>,
     /// The hub's one table of the devices' poll ports (#264).
     ports: Arc<PortTable>,
+    /// What is listened to at a mixer that is no Live (#385).
+    taps: Arc<taps::Taps>,
 }
 
 /// One socket's (or the recording's) hold on its slot's target of its turn:
@@ -360,7 +363,7 @@ impl Listen {
 
     /// Listen whose leases switch the tracks' racks through `racks`.
     pub fn with_racks(events: EventLog, sets: SetNames, racks: Option<rack::Racks>) -> Arc<Self> {
-        Self::with_table(events, sets, racks, Arc::default())
+        Self::with_table(events, sets, racks, Arc::default(), taps::Taps::none())
     }
 
     /// Listen on the hub's one port table (#264: shared with the LUFS
@@ -370,6 +373,7 @@ impl Listen {
         sets: SetNames,
         racks: Option<rack::Racks>,
         ports: Arc<PortTable>,
+        taps: Arc<taps::Taps>,
     ) -> Arc<Self> {
         let (packets, _) = broadcast::channel(PACKETS);
         Arc::new(Self {
@@ -381,18 +385,23 @@ impl Listen {
             sets,
             racks,
             ports,
+            taps,
         })
     }
 
     /// Queues `switches` in their order (under the state's lock, so the
     /// queue holds them in the leases' order); with `wait`, the first one's
-    /// outcome comes to the receiver.
+    /// outcome comes to the receiver. A mixer has no racks: whoever goes on
+    /// to a strip of one waits for none.
     fn switch(
         &self,
-        switches: Vec<rack::Switch>,
+        mut switches: Vec<rack::Switch>,
         wait: bool,
     ) -> Option<oneshot::Receiver<rack::Outcome>> {
         let racks = self.racks.as_ref()?;
+        let has_rack = |switch: &rack::Switch| !self.taps.has(&switch.instance);
+        let wait = wait && switches.first().is_some_and(has_rack);
+        switches.retain(has_rack);
         let mut first = None;
         for (i, switch) in switches.into_iter().enumerate() {
             let done = (wait && i == 0).then(|| {
@@ -528,10 +537,12 @@ impl Listen {
                 }
             }
         }
+        let turn = held.turn;
+        self.taps.want(state.tapped(&self.taps));
         Lease {
             listen: Arc::clone(self),
             slot,
-            turn: held.turn,
+            turn,
             rack,
         }
     }
@@ -566,6 +577,22 @@ impl Listen {
             Slot::Review => state.review_to = None,
             Slot::Voice(mic) => state.voice_to[mic] = None,
         }
+        self.taps.want(state.tapped(&self.taps));
+    }
+
+    /// The turn in which its slot listens to this strip; none when it does
+    /// not any more.
+    fn turn_of(&self, tapped: &taps::Tapped) -> Option<i32> {
+        let state = self.state();
+        let held = state.held(tapped.slot);
+        let target = held.target.as_ref()?;
+        let is_it = target.instance == tapped.instance && target.track == tapped.strip;
+        is_it.then_some(held.turn)
+    }
+
+    /// Where the sound of this microphone goes (#360).
+    fn voice_to(&self, mic: usize) -> Option<Raw> {
+        self.state().voice_to[mic].clone()
     }
 
     /// An announce heard at `now`; devices unheard for [`FORGET_MS`] go,
@@ -659,14 +686,22 @@ impl Listen {
     /// chose it: to every listening socket with the turn they are sent in,
     /// and to the recording together.
     pub fn send_packets(&self, device: i32, packets: Vec<Packet>, now: Instant) {
+        self.hand_out(packets, now, |state, slot| {
+            state.device_of(slot, now) == Some(device)
+        });
+    }
+
+    /// The packets of sound that came at `now`, to the pages and the
+    /// recording where the slot is `to`. That and the turn are of one moment:
+    /// what was taken meanwhile gets nothing of the track before.
+    fn hand_out(&self, packets: Vec<Packet>, now: Instant, to: impl Fn(&State, Slot) -> bool) {
         let count = u64::try_from(packets.len()).unwrap_or(u64::MAX);
         self.counters.packets.fetch_add(count, Ordering::Relaxed);
         let (turn, review) = {
             let state = self.state();
-            let chose = |slot| state.device_of(slot, now) == Some(device);
             (
-                chose(Slot::Pages).then_some(state.pages.turn),
-                state.review_to.clone().filter(|_| chose(Slot::Review)),
+                to(&state, Slot::Pages).then_some(state.pages.turn),
+                state.review_to.clone().filter(|_| to(&state, Slot::Review)),
             )
         };
         if let Some(turn) = turn {
@@ -711,8 +746,8 @@ impl Listen {
             addr,
             error,
             devices,
-            target: state.target_status(Slot::Pages, now),
-            review: state.target_status(Slot::Review, now),
+            target: state.target_status(Slot::Pages, &self.taps, now),
+            review: state.target_status(Slot::Review, &self.taps, now),
             connections: self.counters.connections.load(Ordering::Relaxed),
             frames: self.counters.frames.load(Ordering::Relaxed),
             packets: self.counters.packets.load(Ordering::Relaxed),
@@ -785,17 +820,19 @@ pub fn spawn(
     sets: SetNames,
     lom: rack::Lom,
 ) -> (Arc<Listen>, Vec<tokio::task::JoinHandle<()>>) {
-    spawn_with(cfg, events, sets, lom, Arc::default())
+    spawn_with(cfg, events, sets, lom, Arc::default(), taps::Taps::new([]))
 }
 
 /// [`spawn`] on the hub's one port table (#264: shared with the LUFS
-/// devices' listener).
+/// devices' listener), with what is listened to at the mixers that are no
+/// Live (#385): that needs no port, so it goes also where none could be bound.
 pub fn spawn_with(
     cfg: &crate::config::ListenCfg,
     events: EventLog,
     sets: SetNames,
     lom: rack::Lom,
     ports: Arc<PortTable>,
+    (taps, came): (Arc<taps::Taps>, mpsc::Receiver<taps::Came>),
 ) -> (Arc<Listen>, Vec<tokio::task::JoinHandle<()>>) {
     let port = cfg.port;
     let wanted = udp::bind_addr(port).to_string();
@@ -803,12 +840,13 @@ pub fn spawn_with(
     let bound = bind(port).and_then(|(tcp, socket)| Ok((tcp, socket, poll::socket()?)));
     let started = bound.and_then(|(tcp, socket, poller)| {
         let addr = tcp.local_addr()?.to_string();
-        let (racks, jobs) = tokio::sync::mpsc::unbounded_channel();
+        let (racks, jobs) = mpsc::unbounded_channel();
         let listen = Listen::with_table(
             events.clone(),
             Arc::clone(&sets),
             Some(racks),
             Arc::clone(&ports),
+            Arc::clone(&taps),
         );
         let tasks = vec![
             stream::spawn(tcp, Arc::clone(&listen))?,
@@ -818,7 +856,7 @@ pub fn spawn_with(
         ];
         Ok((listen, addr, tasks))
     });
-    match started {
+    let (listen, mut tasks) = match started {
         Ok((listen, addr, tasks)) => {
             tracing::info!(addr = %addr, "listen: listening for the Listen devices");
             events.record("listen", udp::listen_fields(&addr, None));
@@ -829,11 +867,15 @@ pub fn spawn_with(
             let error = e.to_string();
             tracing::error!(addr = %wanted, error = %error, "listen: cannot listen for the Listen devices; the hub runs on without Listen");
             events.record("listen", udp::listen_fields(&wanted, Some(&error)));
-            let listen = Listen::with_table(events, sets, None, ports);
+            let listen = Listen::with_table(events, sets, None, ports, taps);
             listen.counters.set_bound(None, Some(error));
             (listen, Vec::new())
         }
+    };
+    if !listen.taps.is_empty() {
+        tasks.push(tokio::spawn(taps::run(Arc::clone(&listen), came)));
     }
+    (listen, tasks)
 }
 
 #[cfg(test)]

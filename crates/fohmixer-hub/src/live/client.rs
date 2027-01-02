@@ -173,6 +173,9 @@ pub enum LiveEvent {
         on: bool,
         port: u16,
     },
+    /// A mixer that is no Live is there and does not play, and why, in its
+    /// own words (#385); none: it plays, or it is away.
+    NotPlaying(Option<String>),
     /// A LUFS device's datagram the instance link passed on (#184): for the
     /// hub's LUFS parser, as if its own listener had read it.
     Lufs {

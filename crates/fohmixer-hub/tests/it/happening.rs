@@ -24,7 +24,7 @@ const PATH: &str = "/api/happening";
 
 fn with_token(dir: &Path) {
     let token = AutomationToken::of(TOKEN).unwrap();
-    automation::store(automation::HAPPENING, dir, &token).unwrap();
+    automation::store(&automation::HAPPENING, dir, &token).unwrap();
 }
 
 fn happening() -> HappeningCfg {
@@ -259,7 +259,7 @@ fn only_its_own_token_on_the_lan_opens_it() {
         let dir = tempfile::tempdir().unwrap();
         with_token(dir.path());
         let scenes = AutomationToken::of(SCENES_TOKEN).unwrap();
-        automation::store(automation::AUTOMATION, dir.path(), &scenes).unwrap();
+        automation::store(&automation::AUTOMATION, dir.path(), &scenes).unwrap();
         let hub = TestHub::start(Vec::new(), dir.path()).await;
         let scenes = format!("Bearer {SCENES_TOKEN}");
         let login = format!("Bearer {}", hub.login.trim_start_matches("fohmixer="));

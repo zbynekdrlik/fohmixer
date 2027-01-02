@@ -24,6 +24,9 @@ pub enum LiveWord {
     /// a minute (#184 PR D, spec §6.5: `script missing`, a Live update
     /// replaced the script's folder). Drawn as `NotRunning` (`off`).
     ScriptMissing,
+    /// A mixer in the Live's place is there and does not play (#385): it
+    /// says why itself. Drawn as `NotRunning` (`off`).
+    NotPlaying,
     /// Live answers, but no binding of it the page holds resolves.
     NoSet,
     /// Live answers and its set is there.
@@ -34,7 +37,7 @@ impl LiveWord {
     /// The strip's and the foot line's `data-live`.
     pub fn name(self) -> &'static str {
         match self {
-            Self::NotRunning | Self::ScriptMissing => "off",
+            Self::NotRunning | Self::ScriptMissing | Self::NotPlaying => "off",
             Self::NoSet => "noset",
             Self::On => "on",
         }
@@ -45,6 +48,7 @@ impl LiveWord {
         match self {
             Self::NotRunning => "not running",
             Self::ScriptMissing => "no script",
+            Self::NotPlaying => "not playing",
             Self::NoSet => "no set",
             Self::On => "on",
         }
@@ -55,13 +59,19 @@ impl LiveWord {
     /// hint lives on the strips; none while on). A Live that is not
     /// running is started on the PC it runs on: the MBC Live (instance
     /// `mbc`, the name its installer gives it) on the MBC PC, every other
-    /// Live on the FOH PC (#184). With smixer in the Live's place
-    /// (`smixer`, #314) nothing says to start Live.
-    pub fn hint(self, instance: &str, smixer: bool) -> Option<&'static str> {
+    /// Live on the FOH PC (#184). With a mixer in the Live's place
+    /// (`smixer` of its `view`) nothing says to start Live: smixer in the
+    /// MBC Live's (#314), master-mixer in the master Live's (#385); one that
+    /// does not play says why itself.
+    pub fn hint<'a>(self, instance: &str, view: &'a InstanceView) -> Option<&'a str> {
+        let mbc = instance == MBC_INSTANCE;
         match self {
-            Self::NotRunning if smixer => Some(SMIXER_NOT_RUNNING_HINT),
-            Self::NoSet if smixer => Some(SMIXER_NO_TRACKS_HINT),
-            Self::NotRunning if instance == MBC_INSTANCE => Some(MBC_NOT_RUNNING_HINT),
+            Self::NotPlaying => view.not_playing.as_deref(),
+            Self::NotRunning if view.smixer && mbc => Some(SMIXER_NOT_RUNNING_HINT),
+            Self::NotRunning if view.smixer => Some(MASTER_MIXER_NOT_RUNNING_HINT),
+            Self::NoSet if view.smixer && mbc => Some(SMIXER_NO_TRACKS_HINT),
+            Self::NoSet if view.smixer => Some(MASTER_MIXER_NO_TRACKS_HINT),
+            Self::NotRunning if mbc => Some(MBC_NOT_RUNNING_HINT),
             Self::NotRunning => Some(NOT_RUNNING_HINT),
             Self::ScriptMissing => Some(SCRIPT_MISSING_HINT),
             Self::NoSet => Some(NO_SET_HINT),
@@ -83,6 +93,7 @@ impl LiveWord {
         match self {
             Self::NotRunning => Some("NOT RUNNING"),
             Self::ScriptMissing => Some("NO SCRIPT"),
+            Self::NotPlaying => Some("NOT PLAYING"),
             Self::NoSet => Some("NO SET"),
             Self::On => None,
         }
@@ -141,23 +152,21 @@ pub fn rejudges(word: Option<LiveWord>, before: Option<SlotClass>, after: SlotCl
 /// One instance's word: none while the page has no hub connection (the
 /// close marks every instance offline, which is no news of Live; the
 /// dropout counter says the link is down) or before the hub reported the
-/// instance (`online` none). An offline instance whose script the hub
-/// says is missing (`script_missing`, #184 PR D) is `ScriptMissing`.
-pub fn live_word(
-    connected: bool,
-    online: Option<bool>,
-    script_missing: bool,
-    seen: Seen,
-) -> Option<LiveWord> {
+/// instance (`view` none). An offline instance whose script the hub says is
+/// missing (#184 PR D) is `ScriptMissing`, a mixer that is there and says
+/// why it does not play (#385) is `NotPlaying`.
+pub fn live_word(connected: bool, view: Option<&InstanceView>, seen: Seen) -> Option<LiveWord> {
     if !connected {
         return None;
     }
-    match online? {
-        false if script_missing => Some(LiveWord::ScriptMissing),
-        false => Some(LiveWord::NotRunning),
-        true if seen.no_set() => Some(LiveWord::NoSet),
-        true => Some(LiveWord::On),
-    }
+    let view = view?;
+    Some(match view.online {
+        false if view.not_playing.is_some() => LiveWord::NotPlaying,
+        false if view.script_missing => LiveWord::ScriptMissing,
+        false => LiveWord::NotRunning,
+        true if seen.no_set() => LiveWord::NoSet,
+        true => LiveWord::On,
+    })
 }
 
 /// The hint while a Live of the FOH PC is not running (the mockup's words).
@@ -177,6 +186,14 @@ pub const SMIXER_NOT_RUNNING_HINT: &str =
 /// The hint while smixer answers without the page's tracks (#314).
 pub const SMIXER_NO_TRACKS_HINT: &str = "smixer has none of these tracks.";
 
+/// The hint while master-mixer, in the master Live's place, does not answer
+/// (#385).
+pub const MASTER_MIXER_NOT_RUNNING_HINT: &str =
+    "Start master-mixer on the FOH PC. The faders come back by themselves.";
+
+/// The hint while master-mixer answers without the page's strips (#385).
+pub const MASTER_MIXER_NO_TRACKS_HINT: &str = "master-mixer has none of these strips.";
+
 /// The hint while Live runs without its FohMixer script (#184 PR D).
 pub const SCRIPT_MISSING_HINT: &str =
     "Live runs without the FohMixer script. Run the install again.";
@@ -185,13 +202,16 @@ pub const SCRIPT_MISSING_HINT: &str =
 pub const NO_SET_HINT: &str = "Open the set in Live.";
 
 /// The Lives the column's foot names (#184, spec C8, mockup v3): every
-/// Live this hub holds; another hub's (`linked`, the FOH hub's `mbc`) only
-/// when the hub holds none itself (an MBC login on the FOH hub). A linked
-/// Live that is down says so on its own strips.
+/// Live this hub holds, and a mixer in the place of one of them (#385);
+/// another hub's (`linked`, the FOH hub's `mbc`), and smixer in its place,
+/// only when the hub holds none itself (an MBC login on the FOH hub). A
+/// linked Live that is down says so on its own strips.
 pub fn foot_lives(instances: &BTreeMap<String, InstanceView>) -> Vec<String> {
+    let here =
+        |name: &str, view: &InstanceView| !view.linked || (view.smixer && name != MBC_INSTANCE);
     let own: Vec<String> = instances
         .iter()
-        .filter(|(_, view)| !view.linked)
+        .filter(|(name, view)| here(name, view))
         .map(|(name, _)| name.clone())
         .collect();
     if own.is_empty() {
@@ -213,6 +233,44 @@ mod tests {
             linked,
             script_missing: false,
             smixer: false,
+            not_playing: None,
+        }
+    }
+
+    /// As the hub reports an instance, its script missing or not.
+    fn reported(online: bool, script_missing: bool) -> InstanceView {
+        InstanceView {
+            online,
+            script_missing,
+            ..InstanceView::default()
+        }
+    }
+
+    fn on(script_missing: bool) -> InstanceView {
+        reported(true, script_missing)
+    }
+
+    fn off(script_missing: bool) -> InstanceView {
+        reported(false, script_missing)
+    }
+
+    fn live() -> InstanceView {
+        InstanceView::default()
+    }
+
+    /// A mixer that is no Live in its place.
+    fn mixer() -> InstanceView {
+        InstanceView {
+            smixer: true,
+            ..InstanceView::default()
+        }
+    }
+
+    /// One that is there and does not play.
+    fn silent() -> InstanceView {
+        InstanceView {
+            not_playing: Some("no sound card".to_string()),
+            ..mixer()
         }
     }
 
@@ -230,6 +288,19 @@ mod tests {
         let local: BTreeMap<String, InstanceView> = [("mbc".to_string(), view(false))].into();
         assert_eq!(foot_lives(&local), ["mbc"]);
         assert!(foot_lives(&BTreeMap::new()).is_empty());
+        // #385: a mixer in the master Live's place is this hall's own, smixer
+        // in the MBC Live's is not.
+        let linked = |view: InstanceView| InstanceView {
+            linked: true,
+            ..view
+        };
+        let mixers: BTreeMap<String, InstanceView> = [
+            ("band".to_string(), live()),
+            ("master".to_string(), linked(mixer())),
+            ("mbc".to_string(), linked(mixer())),
+        ]
+        .into();
+        assert_eq!(foot_lives(&mixers), ["band", "master"]);
     }
 
     const NONE: Seen = Seen {
@@ -262,9 +333,16 @@ mod tests {
     fn no_hub_connection_or_no_report_says_nothing() {
         for seen in [NONE, ERRORS, VALUES, BOTH] {
             for online in [None, Some(false), Some(true)] {
-                assert_eq!(live_word(false, online, false, seen), None);
+                assert_eq!(
+                    live_word(
+                        false,
+                        online.map(|online| reported(online, false)).as_ref(),
+                        seen
+                    ),
+                    None
+                );
             }
-            assert_eq!(live_word(true, None, false, seen), None);
+            assert_eq!(live_word(true, None, seen), None);
         }
     }
 
@@ -272,7 +350,7 @@ mod tests {
     fn an_offline_live_is_not_running_whatever_its_slots() {
         for seen in [NONE, ERRORS, VALUES, BOTH] {
             assert_eq!(
-                live_word(true, Some(false), false, seen),
+                live_word(true, Some(&off(false)), seen),
                 Some(LiveWord::NotRunning)
             );
         }
@@ -282,20 +360,17 @@ mod tests {
     fn an_offline_live_whose_script_is_missing_says_so_and_only_offline() {
         for seen in [NONE, ERRORS, VALUES, BOTH] {
             assert_eq!(
-                live_word(true, Some(false), true, seen),
+                live_word(true, Some(&off(true)), seen),
                 Some(LiveWord::ScriptMissing)
             );
             // Online: the hub's word is stale, Live answers.
-            assert_eq!(
-                live_word(true, Some(true), true, VALUES),
-                Some(LiveWord::On)
-            );
+            assert_eq!(live_word(true, Some(&on(true)), VALUES), Some(LiveWord::On));
             // No hub connection or no report: nothing.
-            assert_eq!(live_word(false, Some(false), true, seen), None);
-            assert_eq!(live_word(true, None, true, seen), None);
+            assert_eq!(live_word(false, Some(&off(true)), seen), None);
+            assert_eq!(live_word(true, None, seen), None);
         }
         assert_eq!(
-            live_word(true, Some(true), true, ERRORS),
+            live_word(true, Some(&on(true)), ERRORS),
             Some(LiveWord::NoSet)
         );
     }
@@ -303,21 +378,21 @@ mod tests {
     #[test]
     fn an_online_live_has_no_set_only_while_nothing_resolves_and_something_does_not() {
         assert_eq!(
-            live_word(true, Some(true), false, ERRORS),
+            live_word(true, Some(&on(false)), ERRORS),
             Some(LiveWord::NoSet)
         );
         // One binding resolved: the set is there; an error is a single bad
         // binding (I5, red).
-        assert_eq!(live_word(true, Some(true), false, BOTH), Some(LiveWord::On));
+        assert_eq!(live_word(true, Some(&on(false)), BOTH), Some(LiveWord::On));
         assert_eq!(
-            live_word(true, Some(true), false, VALUES),
+            live_word(true, Some(&on(false)), VALUES),
             Some(LiveWord::On)
         );
         // Everything still waits for Live: no news yet.
-        assert_eq!(live_word(true, Some(true), false, NONE), Some(LiveWord::On));
+        assert_eq!(live_word(true, Some(&on(false)), NONE), Some(LiveWord::On));
         // A first error while others still wait: no verdict yet.
         assert_eq!(
-            live_word(true, Some(true), false, ERRORS_WAITING),
+            live_word(true, Some(&on(false)), ERRORS_WAITING),
             Some(LiveWord::On)
         );
     }
@@ -386,19 +461,19 @@ mod tests {
     #[test]
     fn a_down_strip_says_what_to_do() {
         assert_eq!(
-            LiveWord::NotRunning.hint("band", false),
+            LiveWord::NotRunning.hint("band", &live()),
             Some(NOT_RUNNING_HINT)
         );
         assert_eq!(
-            LiveWord::ScriptMissing.hint("band", false),
+            LiveWord::ScriptMissing.hint("band", &live()),
             Some(SCRIPT_MISSING_HINT)
         );
         assert_eq!(
             SCRIPT_MISSING_HINT,
             "Live runs without the FohMixer script. Run the install again."
         );
-        assert_eq!(LiveWord::NoSet.hint("band", false), Some(NO_SET_HINT));
-        assert_eq!(LiveWord::On.hint("band", false), None);
+        assert_eq!(LiveWord::NoSet.hint("band", &live()), Some(NO_SET_HINT));
+        assert_eq!(LiveWord::On.hint("band", &live()), None);
         assert_eq!(
             NOT_RUNNING_HINT,
             "Start Live on the FOH PC. The faders come back by themselves."
@@ -415,39 +490,73 @@ mod tests {
             "Start Live on the MBC PC. The faders come back by themselves."
         );
         assert_eq!(
-            LiveWord::NotRunning.hint("mbc", false),
+            LiveWord::NotRunning.hint("mbc", &live()),
             Some(MBC_NOT_RUNNING_HINT)
         );
         assert_eq!(
-            LiveWord::NotRunning.hint("band", false),
+            LiveWord::NotRunning.hint("band", &live()),
             Some(NOT_RUNNING_HINT)
         );
         assert_eq!(
-            LiveWord::NotRunning.hint("master", false),
+            LiveWord::NotRunning.hint("master", &live()),
             Some(NOT_RUNNING_HINT)
         );
         // Only the not-running hint names a PC: the others are the same
         // for the MBC Live.
         assert_eq!(
-            LiveWord::ScriptMissing.hint("mbc", false),
+            LiveWord::ScriptMissing.hint("mbc", &live()),
             Some(SCRIPT_MISSING_HINT)
         );
-        assert_eq!(LiveWord::NoSet.hint("mbc", false), Some(NO_SET_HINT));
-        assert_eq!(LiveWord::On.hint("mbc", false), None);
+        assert_eq!(LiveWord::NoSet.hint("mbc", &live()), Some(NO_SET_HINT));
+        assert_eq!(LiveWord::On.hint("mbc", &live()), None);
     }
 
     #[test]
     fn with_smixer_in_its_place_nothing_says_to_start_live() {
         // #314.
         assert_eq!(
-            LiveWord::NotRunning.hint("mbc", true),
+            LiveWord::NotRunning.hint("mbc", &mixer()),
             Some("Start smixer on the MBC PC. The faders come back by themselves.")
         );
         assert_eq!(
-            LiveWord::NoSet.hint("mbc", true),
+            LiveWord::NoSet.hint("mbc", &mixer()),
             Some("smixer has none of these tracks.")
         );
-        assert_eq!(LiveWord::On.hint("mbc", true), None);
+        assert_eq!(LiveWord::On.hint("mbc", &mixer()), None);
+    }
+
+    #[test]
+    fn a_mixer_that_is_there_and_does_not_play_says_why_itself() {
+        // #385.
+        for seen in [NONE, ERRORS, VALUES, BOTH] {
+            let word = live_word(true, Some(&silent()), seen);
+            assert_eq!(word, Some(LiveWord::NotPlaying));
+        }
+        assert_eq!(live_word(false, Some(&silent()), NONE), None);
+        let plays = InstanceView {
+            online: true,
+            ..silent()
+        };
+        assert_eq!(live_word(true, Some(&plays), VALUES), Some(LiveWord::On));
+        let word = LiveWord::NotPlaying;
+        assert_eq!(word.hint("master", &silent()), Some("no sound card"));
+        assert_eq!((word.name(), word.word()), ("off", "not playing"));
+        assert_eq!(word.strip_word(), Some("NOT PLAYING"));
+        assert!(word.quiets());
+    }
+
+    #[test]
+    fn a_mixer_in_the_masters_place_is_started_on_the_foh_pc() {
+        // #385.
+        assert_eq!(
+            LiveWord::NotRunning.hint("master", &mixer()),
+            Some("Start master-mixer on the FOH PC. The faders come back by themselves.")
+        );
+        assert_eq!(
+            LiveWord::NoSet.hint("master", &mixer()),
+            Some("master-mixer has none of these strips.")
+        );
+        assert_eq!(LiveWord::On.hint("master", &mixer()), None);
     }
 
     #[test]

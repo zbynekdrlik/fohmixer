@@ -10,13 +10,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use fohmixer_desk::{Mixer, output, strip};
-use fohmixer_hub::automation::{AutomationToken, MIXER, store};
+use fohmixer_hub::automation::{AutomationToken, mixer_key, store};
 use fohmixer_hub::config::InstanceCfg;
 use fohmixer_proto::client::{LufsItem, ServerMsg};
 use fohmixer_proto::volume::{value2db, volume_at};
 use serde_json::{Value, json};
-use wstack_mixer::Level;
+use wstack_mixer::{Level, Value as Known};
 
+use crate::scenes::{scene, with_token};
 use crate::support::{Client, TestHub, runtime, serial};
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -63,7 +64,7 @@ fn files(dir: &Path, key: Option<&str>) {
     std::fs::write(dir.join("mixer-strips.json"), book.to_string()).unwrap();
     if let Some(key) = key {
         let key = AutomationToken::of(key).unwrap();
-        store(MIXER, dir, &key).unwrap();
+        store(&mixer_key("mbc"), dir, &key).unwrap();
     }
 }
 
@@ -170,6 +171,54 @@ fn a_page_has_a_mixers_strips_moves_them_and_hears_them() {
         mixer.loud_until(&each, loudness(&mut page, &told)).await;
         // And nothing once the mixer measures no more.
         loudness(&mut page, &[(VOX, None), (stream, None)]).await;
+        hub.stop().await;
+        mixer.stop();
+    });
+}
+
+#[test]
+fn a_scene_moves_a_mixers_strip_by_its_label() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        files(dir.path(), Some(KEY));
+        let strips = dir.path().join("mixer-strips.json");
+        let book = json!({"mbc": {"strip:vox": "\"Hand1\" +G:MBC:1", "strip:drums": "+G:MBC:2"}});
+        std::fs::write(strips, book.to_string()).unwrap();
+        with_token(dir.path());
+        let rules = json!({"known": ["talk"], "rules": {"mbc": {
+            "Hand1": {"talk": {"db": -20.0, "mute": "unmute", "time_ms": 300}},
+            "Drums": {"talk": {"mute": "mute", "time_ms": 0}}}}});
+        std::fs::write(dir.path().join("scenes.json"), rules.to_string()).unwrap();
+        let mixer = a_mixer("127.0.0.1:0", false);
+        mixer
+            .desk
+            .now("strip:vox", |now| now.mute = Some(Known::is(true)));
+        let hub = hub(dir.path(), mixer.address).await;
+        hub.status_until(LIMIT, |s| s.instances[0].online && s.scenes.on)
+            .await;
+        on_the_surface(&hub).await;
+        let end = tokio::time::Instant::now() + LIMIT;
+        // Until the rule has heard both strips' values.
+        while scene(hub.addr, "talk").await.1["moved"] != 2 {
+            assert!(
+                tokio::time::Instant::now() < end,
+                "the scene moves no strip"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let there = || {
+            let state = mixer.desk.state();
+            let muted = |id: &str| *state.at[id].mute.as_ref().unwrap().get().unwrap();
+            let Level::Db(db) = fader(&mixer, "strip:vox") else {
+                return false;
+            };
+            (db + 20.0).abs() < 0.05 && !muted("strip:vox") && muted("strip:drums")
+        };
+        while !there() {
+            assert!(tokio::time::Instant::now() < end, "the scene is not done");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         hub.stop().await;
         mixer.stop();
     });

@@ -395,7 +395,16 @@ async fn run(mut me: Keeper, mut input: Input) {
             "found",
             json!({"open": kept.open.len(), "at_ms": kept.at_ms}),
         );
-        me.give_back(kept, None, &mut input).await;
+        if kept.is_here(&me.mutes) {
+            me.give_back(kept, None, &mut input).await;
+        } else {
+            tracing::warn!(
+                "voice: the kept mutes are of a mixer or a Live that is not there any more; they stay as they are"
+            );
+            me.record_step("not here", json!({"open": kept.open.len()}));
+            Kept::forget(&me.kept);
+            me.tell(VoicePhase::Off, None);
+        }
     }
     while let Some(tap) = input.next().await {
         let VoicePress::Start { sure } = tap.press else {
@@ -671,7 +680,7 @@ impl Keeper {
             })?;
             let set = (self.rig.sets)(&cfg.instance).unwrap_or_default();
             let listen = &self.rig.listen;
-            let lease = listen.start_voice(at, &cfg.instance, &set, &cfg.track, raw);
+            let lease = listen.start_voice(at, &cfg.instance, &set, cfg.heard(), raw);
             mics.push(Mic {
                 number,
                 lease,

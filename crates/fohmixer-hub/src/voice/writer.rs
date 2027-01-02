@@ -39,6 +39,9 @@ pub type Begin = Arc<OnceLock<Instant>>;
 struct Sound {
     at: Instant,
     rate: u32,
+    /// How many of the samples, its first ones, are silence in the place of
+    /// sound that did not come.
+    hole: usize,
     samples: Vec<f32>,
 }
 
@@ -53,6 +56,7 @@ pub struct Done {
     /// The matrices a full queue dropped.
     pub lost: u64,
     /// How much less sound came than time passed since the files' beginning.
+    /// A hole that whoever gave the sound knew of is silence in the file.
     pub missing_ms: i64,
 }
 
@@ -101,12 +105,21 @@ pub fn spawn(dir: PathBuf, name: String, begin: Begin) -> io::Result<(Raw, Writi
     let (came, dropped) = (Arc::clone(&heard), Arc::clone(&lost));
     let spoke = Arc::clone(&voiced);
     let begun = Arc::clone(&begin);
-    let raw: Raw = Arc::new(move |at, rate, samples| {
+    let raw: Raw = Arc::new(move |at, rate, hole, samples| {
         came.fetch_add(1, Ordering::Relaxed);
         if samples.iter().any(|sample| sample.abs() >= VOICE) {
             spoke.fetch_add(1, Ordering::Relaxed);
         }
-        if begun.get().is_some() && to.try_send(Sound { at, rate, samples }).is_err() {
+        if begun.get().is_none() {
+            return;
+        }
+        let sound = Sound {
+            at,
+            rate,
+            hole,
+            samples: [vec![0.0; hole], samples].concat(),
+        };
+        if to.try_send(sound).is_err() {
             dropped.fetch_add(1, Ordering::Relaxed);
         }
     });
@@ -204,6 +217,7 @@ fn write(
         .map_or(0, |begin| settle(from, *begin, &mut first));
     let mut late: Option<Late> = None;
     let mut peak = 0.0_f32;
+    let mut holes = 0;
     let mut trouble = None;
     for sound in first.into_iter().chain(from.iter()) {
         // The interface's rate was changed: the file cannot say so.
@@ -217,6 +231,7 @@ fn write(
             trouble = Some(error);
             break;
         }
+        holes += sound.hole;
         peak = sound.samples.iter().fold(peak, |peak, s| peak.max(s.abs()));
         late.get_or_insert_with(|| Late::new(sound.at))
             .hear(sound.at, wav.ms());
@@ -224,7 +239,8 @@ fn write(
     let ms = wav.ms();
     let missing_ms = late
         .map_or(0, |late| late.missing(Instant::now(), ms))
-        .saturating_add(head_ms);
+        .saturating_add(head_ms)
+        .saturating_add(ms_of(holes, rate));
     let whole = wav.finish();
     if let Some(error) = trouble {
         return Err(error);
@@ -238,6 +254,11 @@ fn write(
         lost: lost.load(Ordering::Relaxed),
         missing_ms,
     }))
+}
+
+fn ms_of(samples: usize, rate: u32) -> i64 {
+    let ms = samples as u128 * 1000 / u128::from(rate.max(1));
+    i64::try_from(ms).unwrap_or(i64::MAX)
 }
 
 /// How late the file is behind the clock. A single matrix may be late
@@ -313,8 +334,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let from = Instant::now();
         let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
-        raw(at(from, 10), 96_000, vec![0.25; 960]);
-        raw(at(from, 20), 96_000, vec![-0.75; 960]);
+        raw(at(from, 10), 96_000, 0, vec![0.25; 960]);
+        raw(at(from, 20), 96_000, 0, vec![-0.75; 960]);
         assert_eq!(writing.heard(), 2);
         drop(raw);
         let done = writing.file().await.unwrap().unwrap();
@@ -338,7 +359,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (to, from) = sync_channel(1);
         let (at, rate, samples) = (Instant::now(), 96_000, vec![0.0; 960]);
-        to.send(Sound { at, rate, samples }).unwrap();
+        to.send(Sound {
+            at,
+            rate,
+            hole: 0,
+            samples,
+        })
+        .unwrap();
         drop(to);
         let (begin, lost) = (Begin::default(), AtomicU64::new(3));
         let done = write(dir.path(), "voice-1".into(), &from, &begin, &lost);
@@ -352,7 +379,7 @@ mod tests {
         let way = spawn(dir.path().into(), "voice-1".into(), Arc::clone(&begin));
         let (raw, writing) = way.unwrap();
         // Heard before the files begin.
-        raw(Instant::now(), 96_000, vec![0.25; 960]);
+        raw(Instant::now(), 96_000, 0, vec![0.25; 960]);
         assert_eq!(writing.heard(), 1);
         drop(raw);
         assert_eq!(writing.file().await.unwrap(), None);
@@ -365,7 +392,7 @@ mod tests {
         let from = Instant::now();
         let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
         // Its last sample sounded as the files began.
-        raw(from, 96_000, vec![0.25; 960]);
+        raw(from, 96_000, 0, vec![0.25; 960]);
         drop(raw);
         assert_eq!(writing.file().await.unwrap(), None);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -377,6 +404,7 @@ mod tests {
         let sound = |ms: u64| Sound {
             at: at(begin, ms),
             rate: 96_000,
+            hole: 0,
             samples: vec![0.25; 960],
         };
         let (to, from) = sync_channel(3);
@@ -395,6 +423,7 @@ mod tests {
         let sound = |ms: u64, samples: usize| Sound {
             at: at(begin, ms),
             rate: 96_000,
+            hole: 0,
             samples: vec![0.25; samples],
         };
         // Live stood from 100 ms before the beginning to 1.2 s after it: its
@@ -423,15 +452,39 @@ mod tests {
         // was on its way as the files began, one came a moment too early.
         for (name, first) in [("voice-1", 3), ("voice-2", 7)] {
             let (raw, writing) = spawn(dir.path().into(), name.into(), begun(from)).unwrap();
-            raw(from, 96_000, vec![0.9; 960]);
-            raw(at(from, first), 96_000, vec![0.25; 960]);
+            raw(from, 96_000, 0, vec![0.9; 960]);
+            raw(at(from, first), 96_000, 0, vec![0.25; 960]);
             // Late, and together with the next one.
-            raw(at(from, first + 20), 96_000, vec![0.5; 960]);
-            raw(at(from, first + 20), 96_000, vec![0.5; 960]);
+            raw(at(from, first + 20), 96_000, 0, vec![0.5; 960]);
+            raw(at(from, first + 20), 96_000, 0, vec![0.5; 960]);
             drop(raw);
             let done = writing.file().await.unwrap().unwrap();
             assert_eq!((done.ms, done.peak), (first + 20, 0.5), "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_hole_is_silence_in_the_file_and_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = Instant::now();
+        let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
+        let piece = |n: u64, hole| raw(at(from, n * 10), 96_000, hole, vec![0.25; 960]);
+        for n in 1..=100 {
+            piece(n, 0);
+        }
+        // 300 ms did not come.
+        piece(131, 300 * 96);
+        for n in 132..=250 {
+            piece(n, 0);
+        }
+        drop(raw);
+        let done = writing.file().await.unwrap().unwrap();
+        assert_eq!((done.ms, done.peak, done.missing_ms), (2_500, 0.25, 300));
+        let file = std::fs::read(dir.path().join("voice-1.wav")).unwrap();
+        let sample = |ms: usize| &file[44 + ms * 96 * 3..][..3];
+        assert_eq!((sample(1_000), sample(1_299)), (&[0; 3][..], &[0; 3][..]));
+        assert_ne!(sample(999), [0; 3]);
+        assert_ne!(sample(1_300), [0; 3]);
     }
 
     #[tokio::test]
@@ -441,12 +494,12 @@ mod tests {
         let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
         // Live's main thread stood from 100 ms before the beginning to 50 ms
         // after it: its sound comes at once, in two matrices.
-        raw(at(from, 50), 96_000, vec![0.9; 60 * 96]);
+        raw(at(from, 50), 96_000, 0, vec![0.9; 60 * 96]);
         let second = [vec![0.9; 40 * 96], vec![0.5; 50 * 96]].concat();
-        raw(at(from, 50), 96_000, second);
+        raw(at(from, 50), 96_000, 0, second);
         // Until after the first second, as the rest of a recording.
         for n in 6..=120 {
-            raw(at(from, n * 10), 96_000, vec![0.25; 960]);
+            raw(at(from, n * 10), 96_000, 0, vec![0.25; 960]);
         }
         drop(raw);
         let done = writing.file().await.unwrap().unwrap();
@@ -458,8 +511,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let from = Instant::now();
         let (raw, writing) = spawn(dir.path().into(), "voice-1".into(), begun(from)).unwrap();
-        raw(at(from, 810), 96_000, vec![0.25; 960]);
-        raw(at(from, 820), 96_000, vec![0.25; 960]);
+        raw(at(from, 810), 96_000, 0, vec![0.25; 960]);
+        raw(at(from, 820), 96_000, 0, vec![0.25; 960]);
         drop(raw);
         let done = writing.file().await.unwrap().unwrap();
         assert_eq!((done.ms, done.missing_ms), (20, 800));
@@ -483,7 +536,7 @@ mod tests {
             (vec![0.0, 0.0056], 1),
             (vec![-0.3, 0.0], 2),
         ] {
-            raw(Instant::now(), 96_000, samples);
+            raw(Instant::now(), 96_000, 0, samples);
             assert_eq!(writing.voiced(), voiced);
         }
         assert_eq!(writing.heard(), 3);
@@ -496,7 +549,7 @@ mod tests {
         let later = at(from, 1_000);
         let way = spawn(dir.path().join("none"), "voice-1".into(), begun(from));
         let (raw, mut writing) = way.unwrap();
-        raw(later, 96_000, vec![0.0]);
+        raw(later, 96_000, 0, vec![0.0]);
         // Told while sound may still come, and once more afterwards.
         writing.ends().await;
         writing.ends().await;
@@ -504,8 +557,8 @@ mod tests {
         drop(raw);
 
         let (raw, writing) = spawn(dir.path().into(), "voice-2".into(), begun(from)).unwrap();
-        raw(later, 96_000, vec![0.0]);
-        raw(later, 48_000, vec![0.0]);
+        raw(later, 96_000, 0, vec![0.0]);
+        raw(later, 48_000, 0, vec![0.0]);
         drop(raw);
         assert!(writing.file().await.is_err());
         let file = std::fs::read(dir.path().join("voice-2.wav")).unwrap();

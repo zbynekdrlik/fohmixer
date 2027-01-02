@@ -11,6 +11,7 @@ fn online(set_name: &str) -> InstanceView {
         linked: false,
         script_missing: false,
         smixer: false,
+        not_playing: None,
     }
 }
 

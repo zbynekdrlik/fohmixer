@@ -72,7 +72,8 @@ pub(super) struct ReviewIo {
     strips: Vec<ReviewStrip>,
     /// The strips as last told.
     told: Vec<ReviewTrack>,
-    /// The tracks of the way, by the config's order; none: no such track.
+    /// The tracks of the way, by the config's order; none: no such track. A
+    /// mixer's strip (#385) is known by its id from the start.
     ways: Vec<Option<Anchor>>,
     /// A track's write key by its name → the same by its place.
     placed: BTreeMap<String, String>,
@@ -214,7 +215,9 @@ fn place_of(subs: &Subs, songs: &str) -> marks::Place {
 impl ReviewIo {
     fn new(cfg: ReviewCfg, to: mpsc::UnboundedSender<Heard>) -> Self {
         Self {
-            ways: vec![None; cfg.path.len()],
+            ways: (cfg.path.iter())
+                .map(|way| way.strip.clone().map(|id| Anchor::Strip { id }))
+                .collect(),
             cfg,
             to,
             strips: Vec::new(),
@@ -280,6 +283,9 @@ impl ReviewIo {
         let list = |instance: &str, prop| lists.get(&hub_key(instance, SONG, prop, false));
         let mut other = false;
         for (at, (way, old)) in self.cfg.path.iter().zip(&mut self.ways).enumerate() {
+            if way.strip.is_some() {
+                continue;
+            }
             let main = mains.get(&way.instance).map(String::as_str);
             let (Some(tracks), Some(returns)) =
                 (list(&way.instance, TRACKS), list(&way.instance, RETURNS))

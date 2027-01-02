@@ -63,7 +63,7 @@ impl Refused {
     /// Its answer.
     pub fn response(&self) -> Response {
         match self {
-            Refused::Gate(gate) => gate.response(AUTOMATION),
+            Refused::Gate(gate) => gate.response(&AUTOMATION),
             Refused::Body(why) => error_response(StatusCode::BAD_REQUEST, "BAD_SCENE", why),
         }
     }

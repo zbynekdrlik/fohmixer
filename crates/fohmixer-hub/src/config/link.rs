@@ -20,6 +20,7 @@ use anyhow::bail;
 use serde::Deserialize;
 
 use super::InstanceCfg;
+use crate::automation::names_a_key;
 
 /// `[link]`: where the MBC hub serves its instance link, and which local
 /// instance it relays.
@@ -77,6 +78,9 @@ pub(super) fn validate_instance(instance: &InstanceCfg) -> anyhow::Result<()> {
     }
     if let Some(url) = instance.mixer.as_deref().filter(|url| !is_mixer_url(url)) {
         bail!("instance {name:?}: mixer {url:?} is http://<host>:<port> with nothing after it");
+    }
+    if instance.mixer.is_some() && !names_a_key(name) {
+        bail!("instance {name:?}: a mixer's name has letters, digits, - and _ only");
     }
     Ok(())
 }
@@ -251,6 +255,11 @@ mod tests {
                     "[link]\nlisten = \"10.0.0.5:39201\"\ninstance = \"mbc\"\n",
                 ),
                 "not a local instance",
+            ),
+            (
+                "[[instances]]\nname = \"the hall\"\nmixer = \"http://10.0.0.5:8490\"\n"
+                    .to_string(),
+                "letters, digits, - and _ only",
             ),
         ] {
             let said = refused(&text);

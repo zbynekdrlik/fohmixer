@@ -869,6 +869,8 @@ pub struct Router {
     /// The local instances whose script is missing (#184 PR D, the script
     /// watch's verdict; a connect or a disconnect leaves it to the watch).
     script_missing: BTreeSet<String>,
+    /// The mixers that are there and do not play, and why (#385).
+    not_playing: BTreeMap<String, String>,
     setters: BTreeMap<String, Setter>,
     /// The persisted hub values (`hub-state.json`), kept whole and saved
     /// whole (#130).
@@ -1033,6 +1035,7 @@ impl Router {
                 .map(|k| (k.clone(), InstanceState::default()))
                 .collect(),
             script_missing: BTreeSet::new(),
+            not_playing: BTreeMap::new(),
             setters: live
                 .keys()
                 .map(|k| (k.clone(), Setter::default()))
@@ -1729,6 +1732,7 @@ impl Router {
                     .record("smixer", script::smixer_fields(instance, on, port));
                 self.broadcast_instance(instance);
             }
+            LiveEvent::NotPlaying(why) => self.mixer_plays(instance, why),
             LiveEvent::Closed { why } => {
                 // The script's reason (PR #146 review M5), before its
                 // disconnect: a silent hub's close tells from a crash.
@@ -1829,6 +1833,7 @@ impl Router {
         let smixer = self.live.get(name).is_some_and(LiveHandle::smixer);
         let script_missing =
             script::shown(known.online, self.script_missing.contains(name), smixer);
+        let not_playing = self.not_playing.get(name).cloned();
         let state = if self.places.held(name) {
             InstanceState::default()
         } else {
@@ -1845,6 +1850,7 @@ impl Router {
                 linked: self.live.get(name).is_some_and(LiveHandle::linked),
                 script_missing,
                 smixer,
+                not_playing,
                 layout: (state.online && self.layout_rev > 0).then_some(self.layout_rev),
             },
         );
@@ -3379,6 +3385,7 @@ mod tests {
             linked: false,
             script_missing: false,
             smixer: false,
+            not_playing: None,
             layout: None,
         };
         for outbox in [&a, &b] {

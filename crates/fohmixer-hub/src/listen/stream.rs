@@ -27,7 +27,7 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use wstack_listen::encode::Encoder;
 
-use super::{Listen, Packet};
+use super::{Counters, Listen, Packet};
 
 /// The most audio connections at once. One device streams at a time, but
 /// `jit.net.send` may connect at load and stay connected while idle (probe
@@ -77,9 +77,64 @@ pub fn reframe(framer: &Framer, rate: i32) -> Option<Framer> {
     Framer::for_rate(rate)
 }
 
-/// The first channel of a matrix's cells.
-fn first_channel(m: &Matrix) -> Vec<f32> {
-    m.samples.iter().step_by(m.planes.max(1)).copied().collect()
+/// The first channel of sound whose channels of a moment are beside each other.
+pub(super) fn first_channel(channels: usize, samples: &[f32]) -> Vec<f32> {
+    samples.iter().step_by(channels.max(1)).copied().collect()
+}
+
+/// Cuts a stream into 20 ms frames and encodes them.
+#[derive(Default)]
+pub(super) struct Packer {
+    framer: Framer,
+    /// Made at the first frame; a failure is kept, so it is logged once
+    /// per stream, never per piece.
+    encoder: Option<Result<Encoder, ()>>,
+}
+
+impl Packer {
+    /// What comes next belongs to another stream.
+    pub fn afresh(&mut self) {
+        self.framer = Framer::default();
+    }
+
+    /// The packets of the frames that are whole with these `samples`, which
+    /// came at a `rate` a framer takes.
+    pub fn pack(
+        &mut self,
+        rate: i32,
+        channels: usize,
+        samples: &[f32],
+        counters: &Counters,
+    ) -> Vec<Packet> {
+        if let Some(fresh) = reframe(&self.framer, rate) {
+            self.framer = fresh;
+        }
+        let before = self.framer.non_finite;
+        let frames = self.framer.push(channels, samples);
+        // Sound holding a value that is no number (made silence) is
+        // counted, so `/api/status` shows a source sending garbage.
+        if non_finite_news(before, self.framer.non_finite) {
+            counters.refuse("non_finite");
+        }
+        let mut packets = Vec::with_capacity(frames.len());
+        for frame in frames {
+            counters.frames.fetch_add(1, Ordering::Relaxed);
+            let made = self.encoder.get_or_insert_with(|| {
+                Encoder::new().map_err(|e| {
+                    tracing::error!(error = %e, "listen: the Opus encoder failed to start");
+                })
+            });
+            let Ok(encoder) = made.as_mut() else {
+                counters.refuse("encoder");
+                break;
+            };
+            match encoder.encode(&frame) {
+                Ok(packet) => packets.push(Packet::of(packet, &frame)),
+                Err(_) => counters.refuse("encode"),
+            }
+        }
+        packets
+    }
 }
 
 /// Whether a matrix made a value silence (the framer's count went up).
@@ -170,10 +225,7 @@ async fn accept(listener: TcpListener, listen: Arc<Listen>) {
 struct Conn {
     reader: Reader,
     hello: Option<Hello>,
-    framer: Framer,
-    /// Made at the first frame; a failure is kept, so it is logged once
-    /// per connection, never per matrix.
-    encoder: Option<Result<Encoder, ()>>,
+    packer: Packer,
     opened: Instant,
     /// When the unfinished chunk (the reader's buffered bytes) began: its
     /// first bytes' read, or the read that finished the chunk before it.
@@ -192,8 +244,7 @@ async fn connection(mut socket: TcpStream, listen: &Listen) -> &'static str {
     let mut conn = Conn {
         reader: Reader::default(),
         hello: None,
-        framer: Framer::default(),
-        encoder: None,
+        packer: Packer::default(),
         opened: Instant::now(),
         began: Instant::now(),
         taking: false,
@@ -289,53 +340,23 @@ fn on_matrix(conn: &mut Conn, m: &Matrix, listen: &Listen, at: Instant) {
     }
     if let Take::Refused(reason) = decision {
         // A device no longer selected starts its next stream afresh.
-        conn.framer = Framer::default();
+        conn.packer.afresh();
         listen.counters.refuse(reason);
         return;
     }
-    let hello = conn.hello.as_ref();
-    let (raw, packets) = hello.map_or((None, false), |h| listen.wants(h.device, at));
-    if let (Some(to), Some(rate)) = (raw, hello.and_then(|h| u32::try_from(h.sample_rate).ok())) {
-        to(at, rate, first_channel(m));
+    let Some(hello) = &conn.hello else { return };
+    let (raw, packets) = listen.wants(hello.device, at);
+    if let (Some(to), Ok(rate)) = (raw, u32::try_from(hello.sample_rate)) {
+        to(at, rate, 0, first_channel(m.planes, &m.samples));
     }
     if !packets {
         // As for a device no longer selected.
-        conn.framer = Framer::default();
+        conn.packer.afresh();
         return;
     }
-    // The framer of the device's rate (taken: one of the rates it frames).
-    if let Some(rate) = conn.hello.as_ref().map(|h| h.sample_rate)
-        && let Some(fresh) = reframe(&conn.framer, rate)
-    {
-        conn.framer = fresh;
-    }
-    let before = conn.framer.non_finite;
-    let frames = conn.framer.push(m.planes, &m.samples);
-    // A matrix holding a value that is no number (made silence) is
-    // counted, so `/api/status` shows a device sending garbage.
-    if non_finite_news(before, conn.framer.non_finite) {
-        listen.counters.refuse("non_finite");
-    }
-    let mut packets = Vec::with_capacity(frames.len());
-    for frame in frames {
-        listen.counters.frames.fetch_add(1, Ordering::Relaxed);
-        let made = conn.encoder.get_or_insert_with(|| {
-            Encoder::new().map_err(|e| {
-                tracing::error!(error = %e, "listen: the Opus encoder failed to start");
-            })
-        });
-        let Ok(encoder) = made.as_mut() else {
-            listen.counters.refuse("encoder");
-            return;
-        };
-        match encoder.encode(&frame) {
-            Ok(packet) => packets.push(Packet::of(packet, &frame)),
-            Err(_) => listen.counters.refuse("encode"),
-        }
-    }
-    if let Some(hello) = &conn.hello {
-        listen.send_packets(hello.device, packets, at);
-    }
+    let (rate, counters) = (hello.sample_rate, &listen.counters);
+    let packets = conn.packer.pack(rate, m.planes, &m.samples, counters);
+    listen.send_packets(hello.device, packets, at);
 }
 
 #[cfg(test)]
@@ -360,15 +381,8 @@ mod tests {
 
     #[test]
     fn the_voice_is_a_matrixs_first_channel() {
-        let matrix = |planes, samples: &[f32]| Matrix {
-            order: fohmixer_proto::listen::jitnet::Order::Big,
-            planes,
-            cells: samples.len() / planes,
-            samples: samples.to_vec(),
-            time: 0.0,
-        };
-        assert_eq!(first_channel(&matrix(1, &[0.1, 0.2])), [0.1, 0.2]);
-        assert_eq!(first_channel(&matrix(2, &[0.1, 0.9, 0.2, 0.8])), [0.1, 0.2]);
+        assert_eq!(first_channel(1, &[0.1, 0.2]), [0.1, 0.2]);
+        assert_eq!(first_channel(2, &[0.1, 0.9, 0.2, 0.8]), [0.1, 0.2]);
     }
 
     #[test]

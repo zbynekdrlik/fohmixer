@@ -313,7 +313,7 @@ impl Recorder {
         self.lease = Some(self.listen.start_review(
             &self.cfg.instance,
             &set,
-            &self.cfg.track,
+            self.cfg.heard(),
             Arc::new(move |at, packets| queue.sound(at, packets)),
         ));
         self.sound = (self.queue.heard(), now_ms, now_ms);

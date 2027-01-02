@@ -69,11 +69,12 @@ pub enum TrackName {
 pub fn track_name(binding: &Binding) -> TrackName {
     match &binding.anchor {
         Anchor::Track { name } | Anchor::Return { name } => TrackName::Known(name.clone()),
+        // A mixer gives a strip's sound itself (#385).
+        Anchor::Strip { id } => TrackName::Known(id.clone()),
         Anchor::TrackAt { index } => TrackName::Read(format!("live_set tracks {index}")),
         Anchor::ReturnAt { index } => TrackName::Read(format!("live_set return_tracks {index}")),
         Anchor::Master => TrackName::Read("live_set master_track".to_string()),
-        // A mixer's strip (#379) has no Listen device in its chain.
-        Anchor::Strip { .. } | Anchor::Song | Anchor::Ctrl { .. } => TrackName::None,
+        Anchor::Song | Anchor::Ctrl { .. } => TrackName::None,
     }
 }
 

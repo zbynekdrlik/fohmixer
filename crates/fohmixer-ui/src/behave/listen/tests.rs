@@ -98,7 +98,8 @@ fn a_track_by_name_is_known_and_one_by_place_is_read() {
     let mixers = Anchor::Strip {
         id: "strip:12".into(),
     };
-    assert_eq!(track_name(&binding(mixers)), TrackName::None);
+    let id = TrackName::Known("strip:12".into());
+    assert_eq!(track_name(&binding(mixers)), id);
     assert_eq!(track_name(&binding(Anchor::Song)), TrackName::None);
     assert_eq!(
         track_name(&binding(Anchor::Ctrl { id: CtrlId::Stage })),

@@ -16,10 +16,11 @@ use std::time::Instant;
 use bytes::Bytes;
 use fohmixer_proto::listen::ListenTargetStatus;
 
+use super::taps::{Tapped, Taps};
 use super::{Choice, Heard, choose};
 
 /// Who holds a target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Slot {
     /// The pages' 🎧.
     Pages,
@@ -93,9 +94,9 @@ impl Packet {
 /// their matrix came.
 pub type Packets = Arc<dyn Fn(Instant, Vec<Packet>) + Send + Sync>;
 
-/// Where a microphone's sound goes: when a matrix came, its device's rate and
-/// its first channel.
-pub type Raw = Arc<dyn Fn(Instant, u32, Vec<f32>) + Send + Sync>;
+/// Where a microphone's sound goes: when a matrix came, its device's rate,
+/// how many samples are known to be missing before it, and its first channel.
+pub type Raw = Arc<dyn Fn(Instant, u32, usize, Vec<f32>) + Send + Sync>;
 
 /// A slot's target and its turn.
 #[derive(Debug, Default)]
@@ -140,6 +141,20 @@ impl State {
         others.filter_map(|other| self.held(other).target.as_ref())
     }
 
+    /// The slots that listen to a strip of one of these mixers (#385).
+    pub fn tapped(&self, taps: &Taps) -> Vec<Tapped> {
+        let of = |slot| {
+            let target = self.held(slot).target.as_ref();
+            let target = target.filter(|target| taps.has(&target.instance))?;
+            Some(Tapped {
+                slot,
+                instance: target.instance.clone(),
+                strip: target.track.clone(),
+            })
+        };
+        Slot::all().filter_map(of).collect()
+    }
+
     /// Every slot's target.
     pub fn targets_mut(&mut self) -> impl Iterator<Item = &mut Target> {
         [&mut self.pages, &mut self.review]
@@ -166,15 +181,22 @@ impl State {
     }
 
     /// A slot's target as `/api/status` shows it.
-    pub fn target_status(&self, slot: Slot, now: Instant) -> Option<ListenTargetStatus> {
+    /// A strip of a mixer needs no device.
+    pub fn target_status(
+        &self,
+        slot: Slot,
+        taps: &Taps,
+        now: Instant,
+    ) -> Option<ListenTargetStatus> {
         self.held(slot).target.as_ref().map(|t| ListenTargetStatus {
             instance: t.instance.clone(),
             set: t.set.clone(),
             track: t.track.clone(),
             listeners: t.listeners,
             device: self.device_of(slot, now),
-            problem: choose(&self.devices, &t.set, &t.track, now)
-                .problem()
+            problem: (!taps.has(&t.instance))
+                .then(|| choose(&self.devices, &t.set, &t.track, now).problem())
+                .flatten()
                 .map(str::to_string),
         })
     }

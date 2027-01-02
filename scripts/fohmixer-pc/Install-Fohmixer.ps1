@@ -87,8 +87,12 @@ A run without -PresenterUrl keeps an installed [presenter] table as it is.
 The MBC Live through its link (#184), only with -MbcLink: the toml gets the
 linked instance mbc after band and master (ws://<MBC LAN address>:39201). A
 mixer there that is no Live (#379) takes http://<MBC LAN address>:<port>; its
-key: fohmixer-hub mixer set-key, as the band user. A
+key: fohmixer-hub mixer set-key mbc, as the band user. A
 run without -MbcLink keeps an installed linked instance as it is.
+A mixer that is no Live in the master Live's place (#385), only with
+-MasterMixer http://<address>:<port>; its key: fohmixer-hub mixer set-key
+master. -MasterMixer live puts the Live back; a run without it keeps what
+is installed.
 -Site Mbc (#184) installs the MBC PC instead: the hub runs as -MbcUser; the
 toml has one instance mbc on -MbcPort (39103) and [link] on -LinkListen
 (checked by the new hub: never every address), the text from [tls] on kept;
@@ -137,6 +141,10 @@ param(
     # or (#379) a mixer there that is no Live, http://<MBC LAN address>:<port>;
     # without it an installed linked instance is kept.
     [string]$MbcLink = '',
+    # FOH (#385): a mixer that is no Live in the master Live's place,
+    # http://<address>:<port>; live: the Live again; without it what is
+    # installed is kept.
+    [string]$MasterMixer = '',
     # MBC (#184): the Windows account that runs the MBC Live (and the hub there).
     [string]$MbcUser = '',
     # MBC: the instance link's LAN address and port, <MBC LAN address>:39201
@@ -209,7 +217,7 @@ try {
     $given = @($PSBoundParameters.Keys)
     $mbcOnly = @('MbcUser', 'LinkListen', 'MbcPort', 'ScriptFolder', 'AppProfile', 'AppBrowser', 'StartupFolder')
     $fohOnly = @('BandUser', 'MasterUser', 'BandPort', 'MasterPort', 'BandUserLibrary', 'MasterUserLibrary', 'BandAbletonPrefs',
-        'MasterAbletonPrefs', 'MbcLink', 'PublicName', 'HttpsPort', 'AccessTeam', 'AccessAud',
+        'MasterAbletonPrefs', 'MbcLink', 'MasterMixer', 'PublicName', 'HttpsPort', 'AccessTeam', 'AccessAud',
         'SetTunnelToken', 'CloudflaredExe', 'TunnelMetricsPort', 'TunnelDir', 'HostsFile', 'BandDesktop', 'AbleSetName',
         'AbleSetAccessAud', 'AbleSetTitle', 'IemUrl', 'IemTitle', 'CompanionHost', 'PresenterUrl')
     if ($Site -eq 'Mbc') {
@@ -256,12 +264,14 @@ try {
     $voice = Resolve-FohVoice -DataDir $DataDir
     # The MBC Live through its link (#184): checked before any change, kept when not given.
     $linked = Resolve-FohMbcLink -DataDir $DataDir -MbcLink $MbcLink
+    # A mixer in the master Live's place (#385): the same.
+    $masterMixer = Resolve-FohMasterMixer -DataDir $DataDir -MasterMixer $MasterMixer
     $result = Invoke-FohInstall -BundleZip $BundleZip -BandUser $BandUser -MasterUser $MasterUser -DataDir $DataDir `
         -HttpPort $HttpPort -BandPort $BandPort -MasterPort $MasterPort -Layout $Layout `
         -BandUserLibrary $BandUserLibrary -MasterUserLibrary $MasterUserLibrary `
         -BandAbletonPrefs $BandAbletonPrefs -MasterAbletonPrefs $MasterAbletonPrefs -NoTask:$NoTask -Companion $companion `
         -Eq $eq -Presenter $presenter -Claps $claps -Takes $takes -Review $review -Happening $happening -Lock $lock -Voice $voice `
-        -Remote $remote -Linked $linked
+        -Remote $remote -Linked $linked -MasterMixer $masterMixer
     ConvertTo-Json -InputObject $result -Depth 5
 } catch {
     # One unwrapped line (a 5.1 error record wraps at the console width), then where it failed.
