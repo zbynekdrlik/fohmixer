@@ -55,6 +55,7 @@ mod serve_until;
 mod setter;
 mod songmap;
 mod stage_aut;
+mod standing;
 mod stopping;
 mod takes;
 mod token_cli;

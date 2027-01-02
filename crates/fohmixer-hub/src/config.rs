@@ -10,6 +10,9 @@
 //! [[instances]]
 //! name = "master"
 //! port = 39102
+//! # a mixer that is no Live, instead of the port (#379) or beside it, in
+//! # turn with the Live (#390, `config/standing.rs`):
+//! # mixer = "http://127.0.0.1:8500"
 //!
 //! # Remote access (#17), every table optional:
 //! [tls]                  # the HTTPS listener for the one public name, with a
@@ -175,6 +178,9 @@ pub use crate::plugwin::capture::Capture;
 pub use crate::review::times::ServiceTime;
 
 mod mixer;
+pub mod standing;
+
+use standing::{Settings, Standing};
 
 /// The configuration file inside the data folder.
 pub const CONFIG_FILE: &str = "fohmixer-hub.toml";
@@ -211,7 +217,8 @@ pub const DEFAULT_IEM_TITLE: &str = "IEM MIXER";
 /// One Live instance: its name (the `instance` of every command and
 /// binding) and its one way (`config/mixer.rs`): the localhost port of its
 /// FohMixer script, or the address of a mixer that is no Live (`mixer`,
-/// #379).
+/// #379). The file may have both (#390, `config/standing.rs`); in the hub's
+/// own [`Config`] there is always one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceCfg {
@@ -1395,22 +1402,6 @@ impl Config {
         }
     }
 
-    /// `<data_dir>/fohmixer-hub.toml`, or the defaults when it does not
-    /// exist.
-    pub fn load(data_dir: &Path) -> anyhow::Result<Self> {
-        let path = data_dir.join(CONFIG_FILE);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                Self::parse(&text, data_dir).with_context(|| format!("config {}", path.display()))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                tracing::info!(path = %path.display(), "no config file: the defaults");
-                Ok(Self::defaults(data_dir))
-            }
-            Err(e) => Err(e).with_context(|| format!("reading config {}", path.display())),
-        }
-    }
-
     /// `fohmixer-hub config check <file>` (the installer runs it before it
     /// stops the running hub): `file` read and validated as the config, its
     /// folder as the data folder. The error names the file and the problem.
@@ -1422,21 +1413,24 @@ impl Config {
         Ok(())
     }
 
-    /// Parses and validates a config text for `data_dir`.
+    /// The config of a text for `data_dir`, validated ([`Settings::parse`]),
+    /// with the Live in the place of an instance that has a mixer too.
     pub fn parse(text: &str, data_dir: &Path) -> anyhow::Result<Self> {
-        mixer::refuse_a_link(&toml::from_str(text)?)?;
-        let mut config: Self = toml::from_str(text)?;
-        config.data_dir = data_dir.to_path_buf();
-        config.validate()?;
-        // From here on the recordings' tables say what stands in their
-        // instances' places (#385), a Live or a mixer.
-        if let Some(review) = &config.review {
-            config.review = Some(review.at(&config.instances)?);
+        Settings::parse(text, data_dir)?.settled(&Standing::default())
+    }
+
+    /// Validates it and makes it the hub's: the recordings' tables say from
+    /// here on what stands in their instances' places (#385), a Live or a
+    /// mixer.
+    fn checked(mut self) -> anyhow::Result<Self> {
+        self.validate()?;
+        if let Some(review) = &self.review {
+            self.review = Some(review.at(&self.instances)?);
         }
-        if let Some(voice) = &config.voice {
-            config.voice = Some(voice.at(&config.instances)?);
+        if let Some(voice) = &self.voice {
+            self.voice = Some(voice.at(&self.instances)?);
         }
-        Ok(config)
+        Ok(self)
     }
 
     fn validate(&self) -> anyhow::Result<()> {
@@ -2298,19 +2292,21 @@ mod tests {
         }
     }
 
+    /// The hub's config as it starts with the file of `dir`.
+    fn load(dir: &Path) -> anyhow::Result<Config> {
+        Settings::load(dir)?.settled(&Standing::default())
+    }
+
     #[test]
     fn load_reads_the_file_or_takes_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            Config::load(dir.path()).unwrap(),
-            Config::defaults(dir.path())
-        );
+        assert_eq!(load(dir.path()).unwrap(), Config::defaults(dir.path()));
         std::fs::write(dir.path().join(CONFIG_FILE), "http_port = 8500\n").unwrap();
-        let config = Config::load(dir.path()).unwrap();
+        let config = load(dir.path()).unwrap();
         assert_eq!(config.http_port, 8500);
         assert_eq!(config.data_dir, dir.path());
         std::fs::write(dir.path().join(CONFIG_FILE), "http_port = 70000\n").unwrap();
-        let error = format!("{:#}", Config::load(dir.path()).unwrap_err());
+        let error = format!("{:#}", load(dir.path()).unwrap_err());
         assert!(error.starts_with("config "), "{error}");
         assert!(error.contains(CONFIG_FILE), "{error}");
     }
@@ -2361,7 +2357,7 @@ mod tests {
     fn an_unreadable_config_is_an_error_not_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(CONFIG_FILE)).unwrap();
-        let error = format!("{:#}", Config::load(dir.path()).unwrap_err());
+        let error = format!("{:#}", load(dir.path()).unwrap_err());
         assert!(error.starts_with("reading config "), "{error}");
     }
 

@@ -66,7 +66,8 @@ fn is_place(rest: &str) -> bool {
     host_ok && port.parse::<u16>().is_ok_and(|p| p != 0)
 }
 
-/// One instance's one way: a port of a local script or a mixer.
+/// One instance's one way: a port of a local script or a mixer. A file may
+/// say both (#390): the one that stands there is settled before.
 pub(super) fn validate_instance(instance: &InstanceCfg) -> anyhow::Result<()> {
     let name = instance.name.as_str();
     let Some(url) = instance.mixer.as_deref() else {
@@ -75,9 +76,6 @@ pub(super) fn validate_instance(instance: &InstanceCfg) -> anyhow::Result<()> {
         }
         return Ok(());
     };
-    if instance.port != 0 {
-        bail!("instance {name:?}: a port or a mixer, not both");
-    }
     if !is_mixer_url(url) {
         bail!("instance {name:?}: mixer {url:?} is http://<host>:<port> with nothing after it");
     }
@@ -154,15 +152,11 @@ mod tests {
     }
 
     #[test]
-    fn a_mixer_beside_a_port_or_at_a_wrong_address_is_refused() {
+    fn an_instance_without_a_way_or_with_a_wrong_mixer_is_refused() {
         for (text, why) in [
             (
                 "[[instances]]\nname = \"mbc\"\n".to_string(),
                 "instance \"mbc\": a port or a mixer",
-            ),
-            (
-                mixer("http://10.0.0.5:8490", "port = 39103\n"),
-                "instance \"mbc\": a port or a mixer, not both",
             ),
             (mixer("https://10.0.0.5:8490", ""), "http://<host>:<port>"),
             (mixer("http://10.0.0.5", ""), "http://<host>:<port>"),

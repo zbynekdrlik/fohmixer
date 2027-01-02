@@ -90,6 +90,15 @@ pub fn json_of<T: DeserializeOwned>(text: &[u8]) -> Result<T, String> {
     serde_json::from_slice(text).map_err(|e| e.to_string())
 }
 
+/// The JSON of a file ([`json_of`]), and the empty document without one.
+pub fn json_or_empty<T: DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
+    match std::fs::read(path) {
+        Ok(text) => json_of(&text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// A document's text: its JSON ([`json_of`]), then its checks
 /// ([`Document::problems`]) joined with `; `, then [`Document::served`].
 pub fn parse<D: Document>(text: &[u8]) -> Result<D, String> {
