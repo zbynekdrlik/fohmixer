@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ const KEY: &str = "the-key-of-the-mixer-of-this-test";
 /// The hall's two ways: the Live's return, and the mixer's strips.
 const PA: &str = "live_set return_tracks 1";
 const STRIPS: [&str; 2] = ["strip:pa", "strip:ceiling"];
+const STOPPED: &str = "fohmixer-hub stopped";
 /// What the log has when the other one stands there.
 const CHANGED: &str = "the other one stands there from now on";
 
@@ -146,12 +148,23 @@ silence = [
         &self.server.dir
     }
 
-    async fn status(&self) -> InstanceStatus {
+    async fn instances(&self) -> Vec<InstanceStatus> {
         let (addr, login) = (addr_of(&self.server), Some(&self.login[..]));
         let (code, body) = http(addr, "GET", "/api/status", login, None).await;
         assert_eq!(code, 200, "{body}");
         let status: HubStatus = serde_json::from_value(body).unwrap();
-        status.instances.into_iter().next().unwrap()
+        status.instances
+    }
+
+    /// How the master is, the settings' first.
+    async fn status(&self) -> InstanceStatus {
+        self.instances().await.into_iter().next().unwrap()
+    }
+
+    /// Writes `more` after the settings, as a person does in an editor.
+    fn settings_with(&self, more: &str) {
+        let text = format!("{}{more}", self.toml);
+        std::fs::write(self.dir().path().join("fohmixer-hub.toml"), text).unwrap();
     }
 
     /// Waits until the program serves for the `count`th time, with the mixer
@@ -176,11 +189,10 @@ silence = [
     async fn says(&self, what: &str, count: usize) {
         let end = Instant::now() + LIMIT;
         loop {
-            let log = self.server.day_files();
-            let lines = log.split_inclusive('\n').filter(|l| l.ends_with('\n'));
-            if lines.filter(|l| l.contains(what)).count() >= count {
+            if said(&self.server, what) >= count {
                 return;
             }
+            let log = self.server.day_files();
             assert!(Instant::now() < end, "not {count} times {what:?}: {log}");
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
@@ -196,6 +208,12 @@ silence = [
         assert_eq!(answer.state.phase, VoicePhase::Recording, "{answer:?}");
     }
 
+    /// What was recorded, and what is being recorded.
+    fn files(&self) -> Vec<PathBuf> {
+        let folder = std::fs::read_dir(self.dir().path().join("voice")).unwrap();
+        folder.map(|file| file.unwrap().path()).collect()
+    }
+
     /// Who stood there from when on, as the event log has it.
     fn changes(&self) -> Vec<(Value, bool)> {
         let events = events_in(self.dir().path()).into_iter();
@@ -209,16 +227,17 @@ silence = [
 
     /// Asks the program to end, which it does as ever.
     fn ends(&mut self) {
+        let before = said(&self.server, STOPPED);
         let sent = request_stop(&self.server, "TERM");
         let status = exit_within(&mut self.server, sent, Duration::from_secs(12));
-        let log = self.server.log();
-        assert_eq!(status.code(), Some(0), "{log}");
-        assert!(log.contains("fohmixer-hub stopped"), "{log}");
+        assert_eq!(status.code(), Some(0), "{}", self.server.log());
+        assert_eq!(said(&self.server, STOPPED), before + 1);
     }
 
-    /// Whether mutes are kept that are still to be given back.
-    fn holds(&self) -> bool {
-        self.dir().path().join("voice.json").exists()
+    /// Whether mutes are kept that are still to be given back, the Live's
+    /// and the mixer's.
+    fn holds(&self) -> [bool; 2] {
+        ["voice.json", "voice-mixer.json"].map(|file| self.dir().path().join(file).exists())
     }
 
     /// Who stands there, for the next start.
@@ -226,6 +245,13 @@ silence = [
         let text = std::fs::read(self.dir().path().join("standing.json")).unwrap();
         serde_json::from_slice(&text).unwrap()
     }
+}
+
+/// How many whole lines of the log have `what`.
+fn said(server: &Server, what: &str) -> usize {
+    let log = server.day_files();
+    let lines = log.split_inclusive('\n').filter(|l| l.ends_with('\n'));
+    lines.filter(|l| l.contains(what)).count()
 }
 
 fn addr_of(server: &Server) -> SocketAddr {
@@ -244,28 +270,39 @@ fn the_hub_goes_to_the_mixer_and_back_and_each_has_its_hall_again() {
         assert_eq!(page.get("master", PA, "mute").await, json!(true));
 
         // There: the mixer's strips, for the same login at the same port.
+        // Settings that somebody is writing in just now are none.
+        rig.settings_with("[lufs");
         mixer.turn(true);
         rig.round(2, true).await;
         assert_eq!(rig.kept(), json!({"master": "mixer"}));
-        assert!(!rig.holds(), "the Live has its hall again before");
+        rig.says("the settings stay as they were", 1).await;
+        assert_eq!(rig.holds(), [false; 2], "the Live has its hall again");
         assert_eq!(is_shut(&mixer), [false, false]);
         rig.record().await;
         assert_eq!(is_shut(&mixer), [true, true]);
 
-        // And back: what was shut is open in both.
+        // And back: what was shut is open in both. The settings written
+        // meanwhile count.
+        rig.settings_with("\n[[instances]]\nname = \"mbc\"\nmixer = \"http://127.0.0.1:1\"\n");
         mixer.turn(false);
         let mut page = rig.round(3, false).await;
         assert_eq!(rig.kept(), json!({"master": "live"}));
         assert_eq!(is_shut(&mixer), [false, false]);
         assert_eq!(page.get("master", PA, "mute").await, json!(false));
-        assert!(!rig.holds());
+        assert_eq!(rig.holds(), [false; 2]);
+        assert_eq!(rig.instances().await.len(), 2);
 
         // The Live's sound comes again: its port is the hub's as before.
         rig.record().await;
         assert_eq!(page.get("master", PA, "mute").await, json!(true));
+        // One that ends before its first sound has no file.
+        let end = Instant::now() + LIMIT;
+        while rig.files().len() < 3 {
+            assert!(Instant::now() < end, "{:?}", rig.files());
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
         rig.ends();
-        let folder = std::fs::read_dir(rig.dir().path().join("voice")).unwrap();
-        let files: Vec<_> = folder.map(|file| file.unwrap().path()).collect();
+        let files = rig.files();
         assert_eq!(files.len(), 3, "{files:?}");
         assert!(files.iter().all(|file| file.extension().unwrap() == "wav"));
         let (mixers, lives) = ((json!("mixer"), true), (json!("live"), false));
@@ -290,7 +327,10 @@ fn a_mixer_that_goes_with_its_hall_shut_has_it_again_when_it_is_back() {
         mixer.turn(false);
         rig.round(3, false).await;
         assert_eq!(is_shut(&mixer), [true, true]);
-        assert!(rig.holds());
+        assert_eq!(rig.holds(), [false, true]);
+        // Nor does a recording with the Live meanwhile lose them.
+        rig.record().await;
+        assert_eq!(rig.holds(), [true, true]);
         mixer.desk.ready(Ok(()));
         mixer.turn(true);
         rig.round(4, true).await;
@@ -338,4 +378,27 @@ fn a_silent_mixer_moves_nothing_and_a_stop_comes_through_a_change() {
         rig.live.stop();
         mixer.stop();
     });
+}
+
+#[test]
+fn what_a_mixer_needs_is_told_while_the_live_is_there() {
+    // Nobody is at either address, and the key is not there.
+    let _serial = serial();
+    let ports = [(); 3].map(|()| free_port());
+    let toml = format!(
+        "[[instances]]\nname = \"master\"\nport = {}\nmixer = \"http://127.0.0.1:{}\"\n[lufs]\nport = 0\n[claps]\nport = 0\n",
+        ports[0], ports[1]
+    );
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let mut server = program(dir, &toml, ports[2]);
+    let end = Instant::now() + LIMIT;
+    for what in ["mixer set-key master", "does not say whether it is on"] {
+        while said(&server, what) == 0 {
+            assert!(Instant::now() < end, "{what:?}: {}", server.day_files());
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    let sent = request_stop(&server, "TERM");
+    let status = exit_within(&mut server, sent, Duration::from_secs(12));
+    assert_eq!(status.code(), Some(0), "{}", server.log());
 }

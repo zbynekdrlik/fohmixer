@@ -21,9 +21,11 @@ use tokio::task::JoinSet;
 use tokio::time::MissedTickBehavior;
 use tracing::{error, info};
 
+use crate::automation::{load, mixer_key, usable};
 use crate::config::standing::{Followed, Standing, Stands};
 use crate::events::EventLog;
 use crate::http_client::{HttpClient, Reply};
+use crate::secrets::SECRETS_DIR;
 
 /// How often a mixer is asked, and how long it may take to answer.
 pub const EVERY: Duration = Duration::from_secs(1);
@@ -55,6 +57,15 @@ impl Change {
     }
 }
 
+/// What is missing for the mixer of `instance`, said while the Live still
+/// stands there: without its key the change would leave nobody to drive.
+pub fn missing(data: &Path, instance: &str) -> Option<String> {
+    let kind = mixer_key(instance);
+    let (key, unread) = usable(&kind, load(&kind, &data.join(SECRETS_DIR)));
+    let none = || format!("there is no key for it: `fohmixer-hub mixer set-key {instance}`");
+    unread.or_else(|| key.is_none().then(none))
+}
+
 /// Whether a mixer that answers this is on; none when it does not say.
 fn on_of(reply: &Reply) -> Option<bool> {
     let status: Value = reply.json().ok().filter(|_| reply.status == 200)?;
@@ -65,8 +76,9 @@ fn on_of(reply: &Reply) -> Option<bool> {
 #[derive(Debug)]
 struct Ear {
     stands: Stands,
-    /// Its last word; none when the last answer had none.
-    last: Option<bool>,
+    /// The word of its last answer, which may have had none; none before the
+    /// first.
+    last: Option<Option<bool>>,
 }
 
 impl Ear {
@@ -77,22 +89,25 @@ impl Ear {
     /// Takes an answer's word: who stands there from now on, when that is
     /// another one and the answer before said so too.
     fn hears(&mut self, on: Option<bool>) -> Option<Stands> {
-        let twice = self.last == on;
-        self.last = on;
+        let twice = self.last == Some(on);
+        self.last = Some(on);
         let to = Stands::by(on?);
         (twice && to != self.stands).then_some(to)
     }
 }
 
 /// What the log says of an answer after one that had `before`; none when it
-/// is the same.
-fn news(before: Option<bool>, on: Option<bool>) -> Option<&'static str> {
-    match (before, on) {
-        (before, on) if before == on => None,
-        (_, Some(true)) => Some("the mixer says it is on"),
-        (_, Some(false)) => Some("the mixer says it is off"),
-        (_, None) => Some("the mixer does not say whether it is on: what was driven last stays"),
+/// is the same. The first is always told: an address with a mistake in it
+/// never gives a word.
+fn news(before: Option<Option<bool>>, on: Option<bool>) -> Option<&'static str> {
+    if before == Some(on) {
+        return None;
     }
+    Some(match on {
+        Some(true) => "the mixer says it is on",
+        Some(false) => "the mixer says it is off",
+        None => "the mixer does not say whether it is on: what was driven last stays",
+    })
 }
 
 /// Asks the mixer of `of` every `every` until the other one stands there.
@@ -140,6 +155,7 @@ pub async fn changed(client: &HttpClient, followed: Vec<Followed>, every: Durati
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::automation::{AutomationToken, store};
 
     use std::sync::{Arc, Mutex};
 
@@ -209,19 +225,20 @@ mod tests {
     #[test]
     fn the_log_has_each_word_once() {
         let (on, off) = (Some(true), Some(false));
-        for (before, now, says) in [
-            (None, on, Some("the mixer says it is on")),
-            (off, on, Some("the mixer says it is on")),
-            (on, off, Some("the mixer says it is off")),
-            (None, off, Some("the mixer says it is off")),
-            (on, on, None),
-            (off, off, None),
-            (None, None, None),
-        ] {
-            assert_eq!(news(before, now), says, "{before:?} {now:?}");
-        }
-        for before in [on, off] {
-            assert!(news(before, None).unwrap().ends_with("driven last stays"));
+        let words = [
+            (on, "the mixer says it is on"),
+            (off, "the mixer says it is off"),
+            (
+                None,
+                "the mixer does not say whether it is on: what was driven last stays",
+            ),
+        ];
+        for (now, says) in words {
+            assert_eq!(news(None, now), Some(says), "the first");
+            for (before, _) in words {
+                let told = (before != now).then_some(says);
+                assert_eq!(news(Some(before), now), told, "{before:?} {now:?}");
+            }
         }
     }
 
@@ -283,6 +300,21 @@ mod tests {
         let client = HttpClient::new().unwrap();
         let waits = changed(&client, Vec::new(), SOON);
         assert!(tokio::time::timeout(SOON * 5, waits).await.is_err());
+    }
+
+    #[test]
+    fn a_mixer_without_its_key_is_missing_something() {
+        let dir = tempfile::tempdir().unwrap();
+        let why = missing(dir.path(), "master").unwrap();
+        assert!(
+            why.ends_with("`fohmixer-hub mixer set-key master`"),
+            "{why}"
+        );
+        // Built at run time (never a secret-shaped literal).
+        let key = AutomationToken::of(&"k".repeat(40)).unwrap();
+        store(&mixer_key("master"), dir.path(), &key).unwrap();
+        assert_eq!(missing(dir.path(), "master"), None);
+        assert!(missing(dir.path(), "mbc").is_some());
     }
 
     #[test]

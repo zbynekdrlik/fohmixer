@@ -14,6 +14,8 @@ use crate::listen::rack;
 const HALL: &str = "live_set return_tracks[name=PA]";
 const CEILING: &str = "live_set tracks[name=Ceiling]";
 const LIMIT: Duration = Duration::from_secs(10);
+/// The file of a Live's mutes ([`mutes::file_of`]).
+const KEPT: &str = "voice.json";
 /// The microphones: each one's Live, its set, its track and its device.
 const MICS: [(&str, &str, &str, i32); 2] = [
     ("master", "Master", "Voice In", 5),
@@ -686,16 +688,16 @@ async fn a_folder_that_is_not_there_stops_only_the_recording() {
     assert_eq!(rig.refused(true).await, Some(VoiceWhy::Disk));
 }
 
-/// A hub over a Live whose mutes are open, and a mute of a mixer's strip
-/// kept `before_ms` ago, once it has looked at it.
-async fn with_a_mixers_mute(before_ms: i64) -> Rig {
+#[tokio::test]
+async fn the_mutes_of_a_mixer_that_is_not_there_any_more_are_left() {
+    // #385: the Live is back in its place, and has no such strips.
     let dir = tempfile::tempdir().unwrap();
     let pa = SilenceCfg {
         anchor: Anchor::Strip { id: "pa".into() },
         path: None,
     };
     let kept = Kept {
-        at_ms: now_ms() - before_ms,
+        at_ms: now_ms(),
         open: mutes::mutes_of(&[pa]).unwrap(),
     };
     kept.write(&dir.path().join(KEPT)).unwrap();
@@ -707,21 +709,6 @@ async fn with_a_mixers_mute(before_ms: i64) -> Rig {
     let mut rig = Rig::over(dir, live, |_| {});
     let told = tokio::time::timeout(LIMIT, rig.told_until(VoicePhase::Off)).await;
     assert_eq!(told.unwrap().last(), Some(&(VoicePhase::Off, None)));
-    rig
-}
-
-#[tokio::test]
-async fn the_mutes_of_a_mixer_that_is_not_there_wait_for_it() {
-    // #385: the Live is back in its place, and has no such strips. #390: the
-    // mixer may be back too, and its strips are as they were.
-    let rig = with_a_mixers_mute(1_000).await;
-    assert!(rig.dir.path().join(KEPT).exists());
-    rig.start().await;
-}
-
-#[tokio::test]
-async fn old_mutes_of_a_mixer_that_is_not_there_wait_no_more() {
-    let rig = with_a_mixers_mute(mutes::LEFT_MS + 1_000).await;
     assert!(!rig.dir.path().join(KEPT).exists());
     rig.start().await;
 }

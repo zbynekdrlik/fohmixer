@@ -355,8 +355,7 @@ fn serve(data: &Path) -> anyhow::Result<()> {
     while let Some(next) = round(data, &settings, standing, addr, within, stop.clone())? {
         (addr, standing) = next;
         within = BIND_WITHIN;
-        // A change never ends the program, nor does a file that somebody
-        // has just opened in an editor.
+        // Nor does a file that somebody is writing in just now end it.
         match Settings::load(data) {
             Ok(read) => settings = read,
             Err(why) => tracing::error!("the settings stay as they were: {why:#}"),
@@ -371,7 +370,9 @@ fn serve(data: &Path) -> anyhow::Result<()> {
 /// stands there then; none: the program was asked to stop.
 ///
 /// It has a runtime of its own: with it every task of this round ends, and
-/// with them their sockets, before the next one opens its own.
+/// with them their sockets, before the next one opens its own. What keeps
+/// any hub from starting (no thread, no event log) ends the program here
+/// too, and the PC's launcher starts it again.
 fn round(
     data: &Path,
     settings: &Settings,
@@ -385,6 +386,9 @@ fn round(
     for of in &followed {
         tracing::info!(instance = %of.instance, stands = ?of.stands, mixer = %of.mixer,
             "a Live and a mixer stand there in turn");
+        if let Some(why) = follow::missing(data, &of.instance) {
+            tracing::warn!(instance = %of.instance, "the mixer cannot be driven when it comes: {why}");
+        }
     }
     let data = data.to_path_buf();
     let runtime = tokio::runtime::Runtime::new().context("creating the tokio runtime")?;

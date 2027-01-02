@@ -211,6 +211,11 @@ mod tests {
         standing
     }
 
+    #[test]
+    fn the_port_is_the_files() {
+        assert_eq!(settings("http_port = 8500\n").unwrap().http_port(), 8500);
+    }
+
     /// The ways of the two instances, as the hub goes by them.
     fn ways(settings: &Settings, standing: &Standing) -> Vec<(u16, Option<String>)> {
         let config = settings.settled(standing).unwrap();

@@ -82,8 +82,6 @@ pub const AGAIN: Duration = Duration::from_secs(2);
 const CLOSED: Duration = Duration::from_secs(2);
 /// How long the hub's stop waits for the hall.
 pub const STOP_WAIT: Duration = Duration::from_secs(4);
-/// The file in the data folder that keeps the mutes ([`Kept`]).
-const KEPT: &str = "voice.json";
 
 /// How it stands, for a page that comes later too.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -183,7 +181,7 @@ pub fn spawn(cfg: VoiceCfg, data: &std::path::Path, rig: Rig) -> anyhow::Result<
     let (taps, tapped) = mpsc::unbounded_channel();
     let (stop, stopped) = oneshot::channel();
     let keeper = Keeper {
-        kept: data.join(KEPT),
+        kept: data.join(mutes::file_of(&mutes)),
         cfg,
         mutes,
         rig: Arc::new(rig),
@@ -402,10 +400,7 @@ async fn run(mut me: Keeper, mut input: Input) {
                 "voice: the kept mutes are of a mixer or a Live that is not there any more; they stay as they are"
             );
             me.record_step("not here", json!({"open": kept.open.len()}));
-            // It may be there again soon (#390): its hub finds them then.
-            if kept.is_old(now_ms()) {
-                Kept::forget(&me.kept);
-            }
+            Kept::forget(&me.kept);
             me.tell(VoicePhase::Off, None);
         }
     }
