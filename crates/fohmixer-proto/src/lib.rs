@@ -39,7 +39,6 @@ pub mod sectors;
 pub mod songmap;
 pub mod strip_marks;
 pub mod takes;
-pub mod tray;
 pub mod trim;
 pub mod usage;
 pub mod voice;

@@ -37,7 +37,7 @@ exclude_globs = [
   # The tray's Windows-only glue on the shared icon (#39, #323): not compiled
   # on the Linux runners; the `windows` CI job builds and lints it, and
   # Test-Fohmixer.ps1 runs the exe (start, `--exit`, the log). Its decisions
-  # are the tested args, front, links and view modules.
+  # are the tested args, links and view modules.
   "crates/fohmixer-tray/src/tray.rs",
   # The tray's entry point: on Windows it calls tray::run, elsewhere it only
   # says the tray is Windows-only.
