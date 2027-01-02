@@ -192,7 +192,8 @@ impl Windows {
         let heard = match self.say("keep", &which).await {
             Ok(()) => Instant::now(),
             Err(NotDone { is_gone, why }) => {
-                let is_gone = is_gone || heard.elapsed() > self.times.2;
+                let is_late = heard.elapsed().checked_sub(self.times.2).is_some();
+                let is_gone = is_gone || is_late;
                 warn!(?which, is_gone, %why, "a plug-in's window at the mixer is not kept");
                 if is_gone {
                     return;

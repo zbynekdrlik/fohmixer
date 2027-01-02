@@ -291,6 +291,26 @@ async fn a_strip_that_is_not_quiet_yet_is_waited_for() {
 }
 
 #[tokio::test]
+async fn a_strip_that_refuses_for_another_reason_is_not_waited_for() {
+    let rig = Rig::at(96_000).await;
+    let player = Player {
+        surface: rig.surface.clone(),
+        strip: REVIEW.into(),
+        file: None,
+        on: None,
+    };
+    // The list changed between the look at it and the play.
+    let mut play = player.play().unwrap();
+    play.set_up -= 1;
+    let began = Instant::now();
+    let Err(NotDone::Refused(why)) = player.begun(play, 0).await else {
+        panic!("another list was taken");
+    };
+    assert_eq!(why.code, Reason::OldSetUp);
+    assert!(began.elapsed() < PATIENCE / 2);
+}
+
+#[tokio::test]
 async fn a_hub_that_ends_leaves_nothing_playing() {
     let mut rig = Rig::at(96_000).await;
     rig.loaded(60_000).await;

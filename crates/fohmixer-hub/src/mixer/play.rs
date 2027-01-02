@@ -24,7 +24,6 @@ use fohmixer_proto::listen::{CHANNELS, SAMPLE_RATE};
 use fohmixer_proto::review::hall::HallWhy;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
-use tokio::time::Instant;
 use tracing::{info, warn};
 use wstack_mixer::follow::{NotDone, Playhead, Playing, Surface};
 use wstack_mixer::{Play, PlayEnd, Reason};
@@ -39,6 +38,9 @@ const PATIENCE: Duration = Duration::from_secs(1);
 
 /// How often a strip is asked again whose last sound has not ended there yet.
 const AGAIN: Duration = Duration::from_millis(20);
+
+/// And how many times: for a second.
+const TRIES: u32 = 50;
 
 /// What comes of an act, later.
 pub type Coming<T> = Pin<Box<dyn Future<Output = Came<T>> + Send>>;
@@ -251,17 +253,15 @@ impl Player {
     /// one that was stopped in its last half second ends with its connection,
     /// which the mixer may see after this.
     async fn begun(&self, play: Play, from: u64) -> Result<Playing, NotDone> {
-        let until = Instant::now() + PATIENCE;
-        loop {
+        for _ in 0..TRIES {
             match self.surface.play(play.clone(), from).await {
-                Err(NotDone::Refused(why))
-                    if why.code == Reason::Busy && Instant::now() < until =>
-                {
+                Err(NotDone::Refused(why)) if why.code == Reason::Busy => {
                     tokio::time::sleep(AGAIN).await;
                 }
                 came => return came,
             }
         }
+        self.surface.play(play, from).await
     }
 
     /// Quiet now.
@@ -315,10 +315,9 @@ async fn run(
         },
         Err(end) => end,
     };
-    if end == PlayEnd::Finished {
-        info!("the recording was played to its end");
-    } else {
-        warn!(?end, "the mixer plays the recording no more");
+    match end {
+        PlayEnd::Finished => info!("the recording was played to its end"),
+        end => warn!(?end, "the mixer plays the recording no more"),
     }
 }
 
