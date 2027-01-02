@@ -7,10 +7,9 @@ is dead on the site (Presenter's computer got another address on 22 December
 
 It logs in (once, and out again), reads `/api/status` and names each
 configured link that is not up: every Live, Presenter, Companion, AbleSet,
-every name served over HTTPS, the tunnel, and the hub's own faults in
-following the stream's scene, in the instance link and in its login. A link
-without its table on this hub is not in the status, so it cannot be missed
-there: `--expect` names the ones that have to be (a table an install lost, a
+every name served over HTTPS, the tunnel, and the hub's own fault in its
+login. A link without its table on this hub is not in the status, so it
+cannot be missed there: `--expect` names the ones that have to be (a table an install lost, a
 tunnel not checked yet). The links get `--wait` seconds after the hub's start.
 
     ENG=<pin> python3 scripts/check_links.py --hub http://<address>:8480 \\
@@ -50,15 +49,13 @@ def links(status: Mapping[str, Any]) -> dict[str, str | None]:
         if (link := status.get(key)) is not None:
             found[key] = why(link.get("online") is True, link.get("last_error"))
     # What a hub does for others: its own fault is its `error`.
-    for key in ("follow", "link", "login"):
-        if (part := status.get(key)) is not None:
-            found[key] = why(not part.get("error"), part.get("error"))
-    # The names served over HTTPS: the hub's own, AbleSet's, each site's.
+    if (login := status.get("login")) is not None:
+        found["login"] = why(not login.get("error"), login.get("error"))
+    # The names served over HTTPS: the hub's own and AbleSet's.
     remote = status.get("remote") or {}
     served = [("https", remote.get("https"))]
     if (ableset := status.get("ableset")) is not None:
         served.append(("ableset's name", ableset.get("cert")))
-    served += [(f"site {site['name']}", site.get("cert")) for site in status.get("sites") or []]
     for name, cert in served:
         if cert is not None:
             found[name] = why(cert.get("serving") is True, cert.get("bind_error"), cert.get("error"))

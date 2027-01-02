@@ -190,7 +190,6 @@ pub fn status_for(role: Role, status: HubStatus) -> HubStatus {
             client_reports: Vec::new(),
             companion: None,
             ableset: None,
-            sites: Vec::new(),
             presenter: None,
             reverb: Default::default(),
             fader_links: Vec::new(),

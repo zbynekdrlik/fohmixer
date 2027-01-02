@@ -96,7 +96,7 @@ pub mod proxy;
 
 use proxy::{Failure, Proxy};
 
-/// The app's name in the shared proxy's and tunnel's texts.
+/// The app's name in the proxy's and the tunnel's texts.
 const APP: &str = "AbleSet";
 
 /// Hop-by-hop headers (RFC 9110 §7.6.1): never forwarded either way, with
@@ -353,7 +353,7 @@ impl AbleSet {
         gate: Option<Arc<AccessGate>>,
         events: EventLog,
     ) -> Self {
-        let proxy = Proxy::new(APP, &cfg.upstream, proxy::HEAD_TIMEOUT, proxy::MAX_BODY);
+        let proxy = Proxy::new(&cfg.upstream, proxy::HEAD_TIMEOUT, proxy::MAX_BODY);
         Self::with_proxy(&cfg.name, tls, gate, events, proxy)
     }
 
@@ -1702,4 +1702,4 @@ pub fn down_answer(dest: Option<&str>, timed_out: bool) -> Response {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

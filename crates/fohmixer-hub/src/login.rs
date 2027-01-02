@@ -11,10 +11,10 @@
 //!   ([`HubLogin::require`], [`HubLogin::over`]).
 //! - Every login, refusal and logout is a `login` record of the event log,
 //!   the refusals rationed ([`REFUSALS`]).
-//! - A page of another program behind the hub (`ableset.rs`, `presenter.rs`,
-//!   `sites.rs`) is on the hub's name or beside it, so the browser may send
-//!   the cookie along with its requests too: such a program neither gets it
-//!   ([`is_cookie`]) nor sets one of its name ([`keep_out`]).
+//! - A page of another program behind the hub (`ableset.rs`,
+//!   `presenter.rs`) is on the hub's name or beside it, so the browser may
+//!   send the cookie along with its requests too: such a program neither gets
+//!   it ([`is_cookie`]) nor sets one of its name ([`keep_out`]).
 
 use std::io;
 use std::path::{Path, PathBuf};

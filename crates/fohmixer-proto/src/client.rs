@@ -1565,8 +1565,8 @@ pub struct HttpsStatus {
     pub cert: CertStatus,
 }
 
-/// One name's certificate in `GET /api/status` (#90): the `[tls]` name's,
-/// AbleSet's and each `[sites]` name's.
+/// One name's certificate in `GET /api/status` (#90): the `[tls]` name's
+/// or AbleSet's.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CertStatus {
     /// Whether the HTTPS listener has one that is still good.
@@ -1604,17 +1604,6 @@ pub struct AbleSetStatus {
     /// two ends, and an upgrade's non-101 answer still streaming; absent in
     /// an older hub's answer.
     #[serde(default)]
-    pub sockets: usize,
-}
-
-/// A `[sites]` name (#317) in `GET /api/status`: a web app on the hub's PC
-/// served under a name of its own, its certificate and its open WebSockets.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SiteStatus {
-    pub name: String,
-    /// The app's address on this PC.
-    pub upstream: String,
-    pub cert: CertStatus,
     pub sockets: usize,
 }
 
@@ -1750,9 +1739,6 @@ pub struct HubStatus {
     /// hub's answer).
     #[serde(default)]
     pub ableset: Option<AbleSetStatus>,
-    /// The `[sites]` names (#317); empty in an older hub's answer.
-    #[serde(default)]
-    pub sites: Vec<SiteStatus>,
     /// Presenter's stage display (#90); none without `[presenter]` (and in
     /// an older hub's answer).
     #[serde(default)]

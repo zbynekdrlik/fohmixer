@@ -103,7 +103,6 @@ pub mod script_watch;
 pub mod secrets;
 pub mod sectors;
 pub mod setter;
-pub mod sites;
 #[cfg(test)]
 pub(crate) mod test_certs;
 #[cfg(test)]
@@ -196,8 +195,6 @@ pub struct HubInner {
     pub deny_lines: access::DenyLines,
     /// AbleSet's name behind the hub (#90, `[ableset]`).
     pub ableset: Option<Arc<ableset::AbleSet>>,
-    /// The further names' web apps (#317, `[sites]`).
-    pub sites: sites::Sites,
     /// Presenter's stage page behind the hub (#90, `[presenter]`).
     pub presenter: Option<Arc<presenter::Presenter>>,
     /// Where the router hands a page's stage switch (#90): taken by the
@@ -290,7 +287,6 @@ impl HubInner {
         if let Some(site) = &self.ableset {
             site.stop();
         }
-        self.sites.stop();
         // Presenter's stage sockets (#90) likewise.
         if let Some(site) = &self.presenter {
             site.stop();
@@ -407,14 +403,6 @@ impl HubInner {
         }
     }
 
-    /// Waits up to [`ableset::CLOSED_WAIT`] for the `[sites]` names'
-    /// WebSocket tunnels to end after a stop (#317), as AbleSet's.
-    pub async fn sites_closed(&self) {
-        if let Some(warning) = sites_warning(self.sites.closed(ableset::CLOSED_WAIT).await) {
-            tracing::warn!("{warning}");
-        }
-    }
-
     /// Waits up to [`presenter::CLOSED_WAIT`] for Presenter's stage sockets
     /// to end after a stop (#90), as AbleSet's tunnels.
     pub async fn presenter_closed(&self) {
@@ -484,8 +472,6 @@ impl HubInner {
         if let (Some(status), Some(site)) = (ableset.as_mut(), self.ableset.as_ref()) {
             site.fill(status);
         }
-        let mut sites = self.remote.sites(&self.config, now);
-        self.sites.fill(&mut sites);
         let instances = self
             .config
             .instances
@@ -544,7 +530,6 @@ impl HubInner {
             remote: self.remote.snapshot(&self.config, https, now),
             companion: self.companion.as_ref().map(CompanionHandle::status),
             ableset,
-            sites,
             presenter: self.presenter.as_ref().map(|site| site.status()),
             sectors: router.sectors,
             colors: router.colors,
@@ -609,7 +594,6 @@ impl Hub {
                     events.clone(),
                 ))
             });
-        let sites = sites::Sites::new(&config, &events);
         // Presenter's stage page (#90): its proxy and the link's state.
         let presenter = config
             .presenter
@@ -720,7 +704,6 @@ impl Hub {
             stage_aut = hub_state.stage_aut,
             public_name = config.tls.as_ref().map(|t| t.name.as_str()).unwrap_or("-"),
             ableset = config.ableset.as_ref().map(|a| a.name.as_str()).unwrap_or("-"),
-            sites = config.sites.len(),
             iem = config.iem.as_ref().map(|i| i.url.as_str()).unwrap_or("-"),
             presenter = config.presenter.as_ref().map(|p| p.base()).unwrap_or("-"),
             access = config.access.is_some(),
@@ -946,7 +929,6 @@ impl Hub {
             policy_rev: revision,
             deny_lines: access::DenyLines::default(),
             ableset,
-            sites,
             presenter,
             presenter_switches: Mutex::new(presenter_switches),
             remote,
@@ -1211,8 +1193,7 @@ pub fn page_csp(framed: Option<(&str, u16)>, iem: Option<&str>, presenter: bool)
 /// from this server, so its requests are same-origin; a foreign page gets
 /// no `Access-Control-Allow-Origin` and cannot read API responses. With
 /// `[ableset]` (#90) a request for AbleSet's name goes to its own router
-/// before any of that (`ableset::dispatch`), and one for a `[sites]` name
-/// (#317) to its app before that (`sites::dispatch`).
+/// before any of that (`ableset::dispatch`).
 fn router(hub: Hub, redirect: bool) -> Router {
     let x_frame_options = SetResponseHeaderLayer::overriding(
         HeaderName::from_static("x-frame-options"),
@@ -1269,7 +1250,7 @@ fn router(hub: Hub, redirect: bool) -> Router {
         }
         None => app,
     };
-    let app = match hub.ableset.clone() {
+    match hub.ableset.clone() {
         Some(site) => {
             let redirect = if redirect { Some(hub.clone()) } else { None };
             let to = ableset::Dispatch {
@@ -1279,12 +1260,7 @@ fn router(hub: Hub, redirect: bool) -> Router {
             app.layer(axum::middleware::from_fn_with_state(to, ableset::dispatch))
         }
         None => app,
-    };
-    if hub.sites.is_empty() {
-        return app;
     }
-    let to = hub.sites.routers(redirect.then_some(&hub));
-    app.layer(axum::middleware::from_fn_with_state(to, sites::dispatch))
 }
 
 /// The plain-HTTP listener's application: [`router`] with the redirect of
@@ -1437,7 +1413,6 @@ where
     hub.review_stopped().await;
     hub.plugwin_stopped().await;
     hub.ableset_closed().await;
-    hub.sites_closed().await;
     hub.presenter_closed().await;
     if let Some(https) = hub.https.get() {
         // It took the stop with the HTTP server and ends its connections
@@ -1460,12 +1435,6 @@ fn plugwin_stop_warning(ended: bool) -> Option<&'static str> {
 /// wait (`ended`: whether they had).
 fn tunnels_warning(ended: bool) -> Option<&'static str> {
     (!ended).then_some("AbleSet's WebSocket tunnels did not all end within the stop's wait")
-}
-
-/// The warning when the `[sites]` names' tunnels had not all ended within
-/// the stop's wait (`ended`: whether they had).
-fn sites_warning(ended: bool) -> Option<&'static str> {
-    (!ended).then_some("the sites' WebSocket tunnels did not all end within the stop's wait")
 }
 
 /// The warning when Presenter's stage sockets had not all ended within the
@@ -1664,8 +1633,7 @@ mod tests {
     async fn the_listener_keeps_a_certificate_for_each_name_and_the_status_says_how_it_stands() {
         let dir = tempfile::tempdir().unwrap();
         let text = "http_port = 1\n[tls]\nname = \"foh.example.org\"\nport = 2\n\
-                    [ableset]\nname = \"ableset.example.org\"\n[sites]\n\
-                    \"mixer.example.org\" = \"http://127.0.0.1:8490\"\n";
+                    [ableset]\nname = \"ableset.example.org\"\n";
         let mut config = Config::parse(text, dir.path()).unwrap();
         config.instances.clear();
         // Without a token nobody is asked for anything, and each name says so.
@@ -1676,12 +1644,12 @@ mod tests {
             let status = hub.status().await;
             let (tls, ableset) = (status.remote.https.unwrap(), status.ableset.unwrap());
             assert!(tls.bound);
-            [tls.cert, ableset.cert, status.sites[0].cert.clone()]
+            [tls.cert, ableset.cert]
         };
         let expected =
             |cert: &fohmixer_proto::client::CertStatus| (cert.serving, cert.error.clone());
         let no_token = (false, Some(https::NO_TOKEN.to_string()));
-        let wanted = [no_token.clone(), (true, None), no_token];
+        let wanted = [no_token, (true, None)];
         for _ in 0..200 {
             if status().await.each_ref().map(expected) == wanted {
                 break;
@@ -1694,12 +1662,8 @@ mod tests {
         // Only the name whose certificate is there is worth sending anybody to.
         let port = hub.https.get().map(|https| https.addr().port());
         assert!(port.is_some());
-        let names = [
-            "foh.example.org",
-            "ableset.example.org",
-            "mixer.example.org",
-        ];
-        assert_eq!(names.map(|name| hub.https_port(name)), [None, port, None]);
+        let names = ["foh.example.org", "ableset.example.org"];
+        assert_eq!(names.map(|name| hub.https_port(name)), [None, port]);
         hub.stop();
     }
 
@@ -1817,8 +1781,6 @@ mod tests {
     fn only_ablesets_tunnels_still_open_are_warned_about() {
         assert_eq!(tunnels_warning(true), None);
         assert!(tunnels_warning(false).unwrap().contains("did not all end"));
-        assert_eq!(sites_warning(true), None);
-        assert!(sites_warning(false).unwrap().contains("did not all end"));
         assert_eq!(presenter_warning(true), None);
         assert!(
             presenter_warning(false)
