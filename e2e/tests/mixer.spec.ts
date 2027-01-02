@@ -2,9 +2,11 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
 import {
   HARNESS,
+  HUB_SOCKET,
   LiveClient,
   clipped,
   dispatchPointer,
+  frames,
   harness,
   hubStatus,
   login,
@@ -27,6 +29,7 @@ import { openRules } from "./support/column";
 
 const IPAD = { width: 1194, height: 834 };
 const UP = 15_000;
+const WHITE = "rgb(226, 226, 236)";
 const HINT = "Start smixer on the MBC PC. The faders come back by themselves.";
 
 const DOC: SectorsDoc = {
@@ -136,6 +139,31 @@ test.describe("A mixer that is no Live (#379)", () => {
     await expect(page.getByTestId("stream-lufs")).toHaveAttribute("data-l", "in");
   });
 
+  // The tests' mixer sends its stream at −14.3 all the time; another reading
+  // is put on the hub's word for it.
+  for (const [reading, number, state, colour, line] of [
+    [{ tenths: -160 }, "−16.0", "off", WHITE, "target −14"],
+    [{ tenths: null, problem: "no_lufs_meter" }, "", "none", null, "no LUFS meter"],
+  ] as const) {
+    test(`STREAM LUFS ${number || "without a reading"}: ${line}`, async ({ page }) => {
+      await page.routeWebSocket(HUB_SOCKET, (ws) => {
+        const server = ws.connectToServer();
+        server.onMessage((message) => {
+          const said = JSON.parse(String(message));
+          if (said.type !== "lufs") return ws.send(message);
+          const items = said.items.map((item: any) => (item.tenths === -143 ? { ...item, ...reading } : item));
+          ws.send(JSON.stringify({ ...said, items }));
+        });
+      });
+      await openSurface(page);
+      const n = page.getByTestId("stream-lufs");
+      await expect(page.getByTestId("stream-lufs-goal")).toHaveText(line, { timeout: UP });
+      await expect(n).toHaveText(number, { timeout: UP });
+      await expect(n).toHaveAttribute("data-l", state);
+      if (colour) await expect(n).toHaveCSS("color", colour);
+    });
+  }
+
   test("a strip's own page shows what the mixer has: a pan where there is one, and a Pro-Q 4 where there is one", async ({ page }) => {
     const first = await openDetail(page, "strip:hand-1", "mbc");
     await expect(first.getByTestId("pan")).toHaveAttribute("data-binding", "ready", { timeout: UP });
@@ -235,6 +263,54 @@ test.describe("A mixer that is no Live (#379)", () => {
     await expect(page.getByTestId("strip-hint")).toHaveCount(0);
     await expect.poll(() => faderValue(page, "Hand 1"), { timeout: UP }).toBeCloseTo(0.6, 3);
   });
+
+  // #314: the hub's settings can put a Live in the mixer's place, or a mixer
+  // in a Live's, while a page is open. The page knows it by the instance's
+  // next state, so that word is taken out of it here.
+  for (const aLive of [false, true]) {
+    test(`a write it never confirmed is ${aLive ? "not sent to a Live in its place" : "sent again when it is back"}`, async ({ page }) => {
+      // The page hears no ack, so its write stays open while the mixer is
+      // away, and the finger stays on the fader, so its age keeps nothing back.
+      const writes: string[] = [];
+      let away = false;
+      await page.routeWebSocket(HUB_SOCKET, (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((message) => {
+          if (/"type":"sets?"/.test(String(message))) writes.push(String(message));
+          server.send(message);
+        });
+        server.onMessage((message) => {
+          const said = JSON.parse(String(message));
+          if (said.type === "ack") return;
+          if (said.type !== "instance" || said.name !== "mbc") return ws.send(message);
+          away ||= !said.online;
+          const { smixer, ...live } = said;
+          expect(smixer, "the hub says what it is").toBe(true);
+          ws.send(JSON.stringify(aLive && away && said.online ? live : said));
+        });
+      });
+      await openSurface(page);
+      await expect.poll(() => faderValue(page, "Hand 1"), { timeout: UP }).toBeCloseTo(0.6, 3);
+      const cap = (await strip(page, "Hand 1").getByTestId("fader-cap").boundingBox())!;
+      const [x, y] = [cap.x + cap.width / 2, cap.y + cap.height / 2];
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      try {
+        for (let i = 1; i <= 4; i++) await page.mouse.move(x, y + 8 * i);
+        await expect.poll(() => writes.length).toBeGreaterThan(0);
+        await harness("/mixer/stop");
+        await expect(strip(page, "Hand 1").getByTestId("strip-hint")).toHaveText(HINT, { timeout: UP });
+        const before = writes.length;
+        await harness("/mixer/start");
+        await expect(page.getByTestId("strip-hint")).toHaveCount(0, { timeout: UP });
+        await frames(page);
+        if (aLive) expect(writes.slice(before), "nothing sent again").toEqual([]);
+        else await expect.poll(() => writes.slice(before).join(), "the open write again").toContain("mbc");
+      } finally {
+        await page.mouse.up();
+      }
+    });
+  }
 
   test("its faders are in ARRANGE's pool, never a tab or a VIEWS button, and the hub takes them into a layout", async ({ page }) => {
     const view = (await servedLayout()).pages.find((p: any) => p.id === "view-MBC");

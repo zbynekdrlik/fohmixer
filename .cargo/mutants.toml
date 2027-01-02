@@ -212,7 +212,8 @@ exclude_re = [
   # fader-link.spec.ts drags a linked leader and Podklady All on tags and
   # reads every batch of the drag at the hub carrying all of their keys.
   # #314 added keep_back (the tested Intents::other_mixer with the page clock,
-  # on the tested conn::other_mixer).
+  # on the tested conn::other_mixer); mixer.spec.ts has a Live come back in the
+  # mixer's place and reads every write the page sends.
   # #329 added forget_writes (keep_back, then the tested Intents::forget);
   # another-set.spec.ts holds a finger on a fader while the tracks move.
   "fohmixer-ui/src/store/live/writes\\.rs.*(replace|in) LiveStore::(on_ack|resend|keep_back|forget_writes|set|set_each|set_together|sent_set|release|touch|intent_state|intent_view|live_value|note_intents)( |$)",

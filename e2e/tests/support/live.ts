@@ -513,7 +513,11 @@ export async function hubStatus(cookie?: string): Promise<any> {
   return response.json();
 }
 
-/** What the hub finds wrong with the Lives' own markers. */
+/**
+ * What the hub finds wrong with the Lives' own markers. A mixer's strip that
+ * only gives its loudness (`+CTRL:stream`) is a standing `no_group` there,
+ * because the hub puts the strip's name before its tags (`mixer/book.rs`).
+ */
 export async function markerProblems(): Promise<any[]> {
   const { problems } = (await hubStatus()).layout.markers;
   return problems.filter((p: any) => FOH_LIVES.includes(p.instance));
