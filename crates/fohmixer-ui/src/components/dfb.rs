@@ -71,12 +71,6 @@ impl Module {
         untrack(move || self.on())
     }
 
-    /// What a hold would switch it to now.
-    fn wanted(self) -> Option<bool> {
-        let look = self.look.try_get().unwrap_or(DfbLook::Unknown);
-        wanted(self.on(), look)
-    }
-
     /// Switches it; `flash` hears a refusal.
     pub fn switch(self, on: bool, flash: Flash) {
         let _ = self.spec.try_with_value(|s| {
@@ -95,16 +89,17 @@ impl Module {
 /// The key above SEL: `DFB` and under it what the module does.
 #[component]
 pub fn DfbKey(module: Module) -> impl IntoView {
-    let can = Signal::derive(move || module.wanted().is_some());
-    let wanted = move || untrack(move || module.wanted());
+    let shown = move || module.look.try_get().unwrap_or(DfbLook::Unknown);
+    // What a hold would switch it to now.
+    let to = move || wanted(module.on(), shown());
+    let can = Signal::derive(move || to().is_some());
     let already = move |on: &bool| module.on_now() == Some(*on);
     let act = move |on: bool, flash: Flash| module.switch(on, flash);
-    let shown = move || module.look.try_get().unwrap_or(DfbLook::Unknown);
     let state = Signal::derive(move || shown().name());
     view! {
         <HoldKey
             keys=module.keys()
-            wanted=wanted
+            wanted=move || untrack(to)
             already=already
             can=can
             act=act

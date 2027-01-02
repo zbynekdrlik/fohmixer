@@ -119,8 +119,9 @@ impl Decimator {
     }
 }
 
-/// The frames at 48 kHz the doubling filter reaches back.
-const REACH: usize = (TAPS - 1) / 2;
+/// The frames at 48 kHz the doubling filter reaches back: every second of
+/// its samples is a silent one.
+const REACH: usize = TAPS / 2;
 
 /// One stream's 1:2 doubler of interleaved stereo samples: a silent sample
 /// behind each, then the low-pass, twice as loud for the silent half.

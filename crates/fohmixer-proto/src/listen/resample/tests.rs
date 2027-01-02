@@ -219,8 +219,8 @@ fn a_doubled_sound_in_pieces_is_the_same_as_in_one() {
     assert!(pieces == whole, "another sound");
     assert_eq!(
         doubler.history.len(),
-        REACH * CHANNELS,
-        "no growing history"
+        47 * CHANNELS,
+        "what the filter reaches back, and no more"
     );
     assert!(doubler.push(&[0.5]).is_empty(), "a lone sample is no frame");
 }
