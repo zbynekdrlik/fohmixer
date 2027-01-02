@@ -92,6 +92,26 @@ test.describe("The key REC VOICE", () => {
       await other.close();
     });
 
+    test("the answer to a tap that comes late does not undo what was told after it", async ({ page }) => {
+      await openSurface(page);
+      await record(page);
+      // A mixer gives the hall back in milliseconds (#385): the page is told
+      // that it is over before the answer to the tap has come.
+      let came = false;
+      await page.route("**/api/voice", async (route) => {
+        const answer = await route.fetch();
+        await expect(key(page)).toHaveAttribute("data-state", "off", TOLD);
+        await route.fulfill({ response: answer });
+        came = true;
+      });
+      await columnTakesTouches(page);
+      await tap(page);
+      await expect.poll(() => came, TOLD).toBe(true);
+      await page.waitForTimeout(500);
+      await expect(key(page)).toHaveAttribute("data-state", "off");
+      expect(await mutes()).toEqual([false, false]);
+    });
+
     test("it says how many microphones it hears when one does not come", async ({ page }) => {
       await hostLine("band", `listendev ${MICS[1]} remove`);
       await openSurface(page);

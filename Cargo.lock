@@ -1022,7 +1022,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "fohmixer-desk"
-version = "2.22.1"
+version = "2.22.2"
 dependencies = [
  "axum",
  "serde",
@@ -1033,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-hub"
-version = "2.22.1"
+version = "2.22.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-proto"
-version = "2.22.1"
+version = "2.22.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1094,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-tray"
-version = "2.22.1"
+version = "2.22.2"
 dependencies = [
  "dirs 6.0.0",
  "fohmixer-proto",
@@ -1109,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "fohmixer-ui"
-version = "2.22.1"
+version = "2.22.2"
 dependencies = [
  "console_error_panic_hook",
  "fohmixer-proto",
