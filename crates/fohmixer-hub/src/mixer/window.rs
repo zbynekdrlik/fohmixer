@@ -15,10 +15,13 @@
 //!   answered as done; the window worker looks for the window after that.
 //! - **The mixer closes a window that nobody keeps** within 10 s, so the task
 //!   says [`KEEP`] by [`KEEP`] that it is still wanted. One that opened when
-//!   whoever asked had given up is closed again, and so is the open one when
-//!   the connection to the mixer ends: nobody could close it then.
+//!   whoever asked had given up is closed again.
+//! - **Nothing else closes one here**, also not a connection that dropped:
+//!   the router guards a window before it closes it (`router/eq.rs`), and
+//!   somebody may have a hand in it. So a close goes through while the mixer
+//!   is away too.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fohmixer_proto::layout::strip_path;
 use fohmixer_proto::path::LomPath;
@@ -41,6 +44,8 @@ use crate::live::client::Request;
 pub const PATIENCE: Duration = Duration::from_millis(2500);
 /// How often a window that is open is said to be wanted.
 pub const KEEP: Duration = Duration::from_secs(3);
+/// How long the mixer leaves one open that it heard nothing of.
+pub const LASTS: Duration = Duration::from_secs(10);
 
 /// A device, as the mixer's own words name one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,10 +109,19 @@ pub fn read(state: &State, target: &str, prop: &str) -> Option<Value> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wanted {
     which: Which,
-    opens: bool,
+    pub opens: bool,
 }
 
 impl Wanted {
+    /// What a command of the hub wants, as [`Self::of`].
+    pub fn of_command(command: &Value) -> Option<Self> {
+        let args = command.get("args")?;
+        let reference = command.get("target")?.get("$ref")?.as_str()?;
+        let is_set = command.get("name")? == "set_prop";
+        let wanted = Self::of(reference, args.get("prop")?.as_str()?, args.get("value")?);
+        wanted.filter(|_| is_set)
+    }
+
     /// What a `set_prop` of `prop` on a device's `$ref` wants; none when it is
     /// another.
     pub fn of(reference: &str, prop: &str, value: &Value) -> Option<Self> {
@@ -115,13 +129,6 @@ impl Wanted {
         let opens = value.as_bool()?;
         Some(Self { which, opens })
     }
-}
-
-/// What the task hears.
-pub(super) enum Hears {
-    Ask(Box<Ask>),
-    /// The mixer is not there any more, or not ready.
-    Away,
 }
 
 /// A request that wants one.
@@ -142,10 +149,11 @@ struct NotDone {
 pub struct Windows {
     http: HttpClient,
     address: String,
-    /// [`PATIENCE`] and [`KEEP`].
-    times: (Duration, Duration),
-    /// The one that is open and kept: the mixer has one at a time.
-    open: Option<Which>,
+    /// [`PATIENCE`], [`KEEP`] and [`LASTS`].
+    times: (Duration, Duration, Duration),
+    /// The one that is open and kept, and when the mixer last heard of it:
+    /// it has one at a time.
+    open: Option<(Which, Instant)>,
 }
 
 impl Windows {
@@ -154,7 +162,7 @@ impl Windows {
         Self {
             http,
             address: address.trim_end_matches('/').to_string(),
-            times: (PATIENCE, KEEP),
+            times: (PATIENCE, KEEP, LASTS),
             open: None,
         }
     }
@@ -176,15 +184,23 @@ impl Windows {
     }
 
     /// Says that the one that is open is still wanted, until the mixer says
-    /// that it is not open.
+    /// that it is not open, or did not hear it for so long that it is not.
     async fn keep(&mut self) {
-        let Some(which) = &self.open else { return };
-        if let Err(NotDone { is_gone, why }) = self.say("keep", which).await {
-            warn!(?which, is_gone, %why, "a plug-in's window at the mixer is not kept");
-            if is_gone {
-                self.open = None;
+        let Some((which, heard)) = self.open.take() else {
+            return;
+        };
+        let heard = match self.say("keep", &which).await {
+            Ok(()) => Instant::now(),
+            Err(NotDone { is_gone, why }) => {
+                let is_gone = is_gone || heard.elapsed() > self.times.2;
+                warn!(?which, is_gone, %why, "a plug-in's window at the mixer is not kept");
+                if is_gone {
+                    return;
+                }
+                heard
             }
-        }
+        };
+        self.open = Some((which, heard));
     }
 
     /// Closes one that nobody can see. One that does not close is not kept,
@@ -223,11 +239,11 @@ impl Windows {
         }
         if opens && came.is_ok() {
             // The mixer has one window: the one before is closed.
-            self.open = waited.then(|| which.clone());
+            self.open = waited.then(|| (which.clone(), Instant::now()));
             if !waited {
                 self.shut(&which).await;
             }
-        } else if !opens && self.open.as_ref() == Some(&which) {
+        } else if !opens && self.open.as_ref().is_some_and(|(open, _)| *open == which) {
             // Also one that did not close: the mixer does it when nobody
             // keeps it.
             self.open = None;
@@ -238,7 +254,7 @@ impl Windows {
     /// what is open. Ends with the hub's task of this mixer.
     pub(super) async fn attend(
         mut self,
-        mut asks: mpsc::UnboundedReceiver<Hears>,
+        mut asks: mpsc::UnboundedReceiver<Ask>,
         to: mpsc::UnboundedSender<Written>,
     ) {
         let mut every = tokio::time::interval(self.times.1);
@@ -251,19 +267,13 @@ impl Windows {
                     continue;
                 }
             };
-            let Ask {
+            let Some(Ask {
                 request,
                 answers,
                 wanted,
-            } = match ask {
-                Some(Hears::Ask(ask)) => *ask,
-                Some(Hears::Away) => {
-                    if let Some(which) = self.open.take() {
-                        self.shut(&which).await;
-                    }
-                    continue;
-                }
-                None => return,
+            }) = ask
+            else {
+                return;
             };
             // Whoever wanted one and does not wait any more sees none.
             if wanted.opens && request.given_up() {

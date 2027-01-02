@@ -211,7 +211,7 @@ impl Router {
         if set.client != SCENES_CLIENT {
             self.scenes_hand(&key);
         }
-        self.dfb_asked(&set.instance, &set.target, &set.value);
+        self.dfb_asked(&key, &set);
         let now = self.now_ms();
         let want = Want {
             client: set.client,
@@ -322,6 +322,9 @@ impl Router {
             .map(|(_, a)| a.clone())
             .collect();
         for (client, ack) in applied.acks {
+            if ack.error.is_some() {
+                self.dfb_not_taken(&ack.key);
+            }
             self.send_ack(instance, client, ack, round);
         }
         for ack in &mine {

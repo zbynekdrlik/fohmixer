@@ -238,7 +238,11 @@ async fn hub() -> Hub {
     let address = format!("http://{address}/");
     let _ = rustls::crypto::ring::default_provider().install_default();
     let windows = Windows {
-        times: (Duration::from_millis(300), Duration::from_millis(50)),
+        times: (
+            Duration::from_millis(300),
+            Duration::from_millis(50),
+            Duration::from_millis(600),
+        ),
         ..Windows::new(HttpClient::new().unwrap(), &address)
     };
     let (told, mut tells) = mpsc::unbounded_channel();
@@ -309,10 +313,15 @@ async fn one_that_the_mixer_closed_is_not_kept_any_more() {
 }
 
 #[tokio::test]
-async fn one_keep_that_fails_is_not_the_last() {
+async fn one_keep_that_fails_is_not_the_last_until_the_mixer_has_closed_it() {
     let hub = hub().await;
+    let began = Instant::now();
     assert_eq!(hub.set(BUSY, true).await, None);
     hub.until("keep", BUSY, 3).await;
+    while hub.keeps(BUSY).await {
+        assert!(began.elapsed().as_secs() < 10);
+    }
+    assert!(began.elapsed().as_millis() > 600);
 }
 
 #[tokio::test]
@@ -327,11 +336,25 @@ async fn a_window_that_opens_when_nobody_waits_any_more_is_closed() {
 }
 
 #[tokio::test]
-async fn a_window_does_not_outlive_the_connection() {
+async fn a_window_stays_while_the_mixer_is_away_and_can_be_closed() {
     let hub = hub().await;
     assert_eq!(hub.set("eq", true).await, None);
-    hub.until("keep", "eq", 1).await;
     hub.desk.ready(Err("the card is gone".into()));
-    hub.until("close", "eq", 1).await;
+    let began = Instant::now();
+    while hub.live.snapshot().online {
+        assert!(began.elapsed().as_secs() < 10);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(hub.keeps("eq").await);
+    assert_eq!(hub.count("close", "eq"), 0, "somebody may work in it");
+    assert_eq!(hub.set("eq", false).await, None);
+    assert_eq!(hub.count("close", "eq"), 1);
     assert!(!hub.keeps("eq").await);
+    // None opens then.
+    let which = json!({"$ref": "[\"strip:vox\",\"eq\"]"});
+    let open = json!({"target": which, "name": "set_prop",
+        "args": {"prop": EDITOR_OPEN, "value": true}});
+    let came = hub.live.call(vec![open]).await;
+    assert_eq!(came, Err(crate::live::client::LiveError::Offline));
+    assert_eq!(hub.count("open", "eq"), 1);
 }

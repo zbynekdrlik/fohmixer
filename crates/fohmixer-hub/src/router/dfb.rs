@@ -47,6 +47,7 @@ use serde_json::{Value, json};
 use super::lufs::mute_of;
 use super::retries::{RETRY_MS, transient};
 use super::tries::Tries;
+use super::writes::SetMsg;
 use super::{Router, RouterMsg};
 use crate::live::subs::{Cached, ClientId};
 use crate::outbox::Outbox;
@@ -158,9 +159,9 @@ struct Module {
     track: DfbTrack,
     /// Whether it is switched on; none until Live says.
     on: Option<bool>,
-    /// When a write that switches it on was taken; none once Live said
-    /// anything of it.
-    asked: Option<f64>,
+    /// The write that switches it on: its key, and when it was taken. None
+    /// once Live said anything of it.
+    asked: Option<(String, f64)>,
     /// The track's mute, and the module's `Muted`.
     muted: Option<bool>,
     sleeps: Option<bool>,
@@ -513,17 +514,27 @@ impl Router {
         value.as_f64().filter(|amount| is_on(*amount))?;
         let module = &self.dfb.modules[self.dfb.of_amount(instance, target)?];
         let now = self.now_ms();
-        let on = |m: &Module| m.on == Some(true) || is_coming(m.asked, now);
+        let on = |m: &Module| {
+            let asked = m.asked.as_ref().map(|(_, at)| *at);
+            m.on == Some(true) || is_coming(asked, now)
+        };
         let why = || format!("{AT_ONCE} modules are on already: switch another one off first");
         self.dfb.is_full(module, on).then(why)
     }
 
-    /// A write that goes to Live, whoever made it.
-    pub(super) fn dfb_asked(&mut self, instance: &str, target: &str, value: &Value) {
-        if let Some(at) = self.dfb.of_amount(instance, target) {
+    /// A write that goes to Live by `key`, whoever made it.
+    pub(super) fn dfb_asked(&mut self, key: &str, set: &SetMsg) {
+        if let Some(at) = self.dfb.of_amount(&set.instance, &set.target) {
             let now = self.now_ms();
-            let on = value.as_f64().is_some_and(is_on);
-            self.dfb.modules[at].asked = on.then_some(now);
+            let on = set.value.as_f64().is_some_and(is_on);
+            self.dfb.modules[at].asked = on.then(|| (key.to_string(), now));
+        }
+    }
+
+    /// Live did not take the write by `key`.
+    pub(super) fn dfb_not_taken(&mut self, key: &str) {
+        for module in &mut self.dfb.modules {
+            module.asked.take_if(|(asked, _)| asked == key);
         }
     }
 

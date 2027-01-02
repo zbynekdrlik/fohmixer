@@ -673,7 +673,18 @@ async fn page_sets(
     rig: &mut Rig,
     page: &Outbox,
     seq: u64,
+    wanted: (&str, f64),
+) -> Result<(), String> {
+    page_asks(rig, page, seq, wanted, ok(Value::Null)).await
+}
+
+/// The same, and what Live says to it.
+async fn page_asks(
+    rig: &mut Rig,
+    page: &Outbox,
+    seq: u64,
     (target, value): (&str, f64),
+    says: Value,
 ) -> Result<(), String> {
     let mut msg = set_msg(1, "master", seq, value);
     if let RouterMsg::Set { target: t, .. } = &mut msg {
@@ -693,7 +704,7 @@ async fn page_sets(
     }
     let asked = rig.asked().await;
     assert_eq!(writes(&asked), vec![(json!(param(target, AMOUNT)), value)]);
-    asked.answer(vec![ok(Value::Null)]);
+    asked.answer(vec![says]);
     loop {
         let next = tokio::time::timeout(Duration::from_secs(20), rig.own.recv());
         let msg = next.await.expect("an answer in time").expect("one");
@@ -784,6 +795,12 @@ async fn two_modules_at_once_do_not_make_four() {
     // What Live says counts from then on.
     rig.amount(&all[3], 0.0);
     assert_eq!(page_sets(&mut rig, &page, 6, (&all[2], 1.0)).await, Ok(()));
+    // One that Live refuses does not count.
+    rig.amount(&all[2], 0.0);
+    let no = refusal("no such device");
+    let fourth = (all[3].as_str(), 1.0);
+    assert_eq!(page_asks(&mut rig, &page, 7, fourth, no).await, Ok(()));
+    assert_eq!(page_sets(&mut rig, &page, 8, (&all[2], 1.0)).await, Ok(()));
 }
 
 #[test]

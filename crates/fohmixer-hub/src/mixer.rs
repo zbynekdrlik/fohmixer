@@ -52,7 +52,7 @@ use book::Book;
 use play::Plays;
 use sound::Sounds;
 use table::Table;
-use window::{Ask, Hears, Wanted, Windows};
+use window::{Ask, Wanted, Windows};
 use words::Word;
 
 /// What the mixer's log calls the hub.
@@ -250,9 +250,8 @@ fn answer(table: &mut Table, command: &Value) -> Result<Said, String> {
         table.unlisten(&format!("{object}.{prop}"));
         return Ok(Said::Data(Value::Null));
     }
-    if name == "set_prop"
-        && table.has_windows()
-        && let Some(wanted) = Wanted::of(object, prop, &command["args"]["value"])
+    if table.has_windows()
+        && let Some(wanted) = Wanted::of_command(command)
     {
         return Ok(Said::Window(wanted));
     }
@@ -433,7 +432,7 @@ struct Follower {
     /// Until when the peaks heard last count; none: none do.
     peaks_until: Option<Instant>,
     going: mpsc::UnboundedSender<Going>,
-    windows: Option<mpsc::UnboundedSender<Hears>>,
+    windows: Option<mpsc::UnboundedSender<Ask>>,
 }
 
 /// Waits until `at`, without one for ever.
@@ -549,9 +548,6 @@ impl Follower {
         }
         if self.found.take().is_some() {
             self.table.forget();
-            if let Some(windows) = &self.windows {
-                let _ = windows.send(Hears::Away);
-            }
             self.tell(LiveEvent::Closed { why });
             self.tell(LiveEvent::Disconnected);
         }
@@ -610,18 +606,20 @@ impl Follower {
     }
 
     /// A request of the hub. One that comes while the mixer is away is
-    /// dropped: its caller reads that as offline.
+    /// dropped: its caller reads that as offline. But a window is closed by a
+    /// way of its own, which may be there still.
     fn ask(&mut self, request: Request) {
-        if self.found.is_none() {
+        let closes = |command| Wanted::of_command(command).is_some_and(|wanted| !wanted.opens);
+        if self.found.is_none() && !request.commands.iter().any(closes) {
             return;
         }
         let mut answers = Answers::of(&mut self.table, &request.commands);
         if let (Some(wanted), Some(windows)) = (answers.window.take(), &self.windows) {
-            let _ = windows.send(Hears::Ask(Box::new(Ask {
+            let _ = windows.send(Ask {
                 request,
                 answers,
                 wanted,
-            })));
+            });
         } else if answers.writes.is_empty() {
             self.reply(request, answers.slots);
         } else {
