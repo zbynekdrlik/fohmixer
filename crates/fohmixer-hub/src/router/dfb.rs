@@ -428,7 +428,10 @@ impl Router {
             self.subs.unsubscribe(DFB_CLIENT, &key);
         }
         for (key, (track, part)) in wanted {
-            if !self.dfb.subs.contains_key(&key) {
+            // The same key is of another module once its tag has another
+            // number: what is known comes again for that one.
+            let of = self.dfb.subs.get(&key).map(|(track, _)| track);
+            if of != Some(&track) {
                 self.dfb_subscribe(track, part);
             }
         }
