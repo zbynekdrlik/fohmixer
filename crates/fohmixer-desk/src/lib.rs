@@ -4,15 +4,22 @@
 //! bundle.
 
 mod page;
+mod played;
 
+use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
 use axum::serve::ListenerExt;
 use tokio::runtime::Runtime;
-use wstack_mixer::{Can, Kind, Level, Loudness, Muting, Place, Range, Strip, Value};
+use wstack_mixer::{
+    Can, Device, DeviceNow, DeviceState, Kind, Level, Loudness, Muting, Place, Range, Strip, Takes,
+    Value,
+};
 
+pub use played::Played;
 pub use wstack_mixer::serve;
 use wstack_mixer::serve::{Block, Desk, Job, Keys};
 
@@ -39,6 +46,7 @@ pub fn strip(id: &str, name: &str) -> Strip {
             mute: Some(Muting {}),
             trim: None,
             pan: Some(Range::new(-1.0, 1.0)),
+            ..Can::default()
         },
         loudness: vec!["before".into()],
         ..Strip::default()
@@ -54,6 +62,38 @@ pub fn sings(strip: Strip) -> Strip {
     };
     Strip {
         sound: PLACES.map(place).into(),
+        ..strip
+    }
+}
+
+/// The same, which a surface plays into at this rate: [`Mixer::played`] has
+/// what came.
+#[must_use]
+pub fn plays(strip: Strip, rate: u32) -> Strip {
+    let takes = Takes {
+        rates: vec![rate],
+        channels: 2,
+    };
+    Strip {
+        can: Can {
+            play: Some(takes),
+            ..strip.can
+        },
+        ..strip
+    }
+}
+
+/// The same with these devices, one behind the other, all on. Their ids are
+/// their places: `d1`, `d2`.
+#[must_use]
+pub fn carries(strip: Strip, names: &[&str]) -> Strip {
+    let device = |(at, name): (usize, &&str)| Device {
+        id: format!("d{}", at + 1),
+        name: (*name).into(),
+        ..Device::default()
+    };
+    Strip {
+        devices: names.iter().enumerate().map(device).collect(),
         ..strip
     }
 }
@@ -94,6 +134,16 @@ pub struct Mixer {
     pub desk: Desk,
     pub address: SocketAddr,
     runs: Runtime,
+    /// The sounds somebody wants, and the number for their blocks.
+    wanted: Arc<Mutex<Sounds>>,
+    played: Arc<Mutex<Vec<Played>>>,
+}
+
+/// A strip and a place in it, and the number of the wish.
+type Sounds = BTreeMap<(String, String), u64>;
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Mixer {
@@ -106,7 +156,22 @@ impl Mixer {
     #[must_use]
     pub fn start(at: &str, key: &str, strips: Vec<Strip>, levels: &[(&str, f64)]) -> Self {
         let (desk, mut jobs) = Desk::new("Test mixer", "1.2.3");
+        let on = |device: &Device| {
+            let now = DeviceNow {
+                on: Value::is(true),
+                state: DeviceState::Runs,
+                ..DeviceNow::default()
+            };
+            (device.id.clone(), now)
+        };
+        let devices: Vec<(String, BTreeMap<String, DeviceNow>)> = strips
+            .iter()
+            .map(|strip| (strip.id.clone(), strip.devices.iter().map(on).collect()))
+            .collect();
         desk.list("evening", strips).expect("a good list");
+        for (id, devices) in devices {
+            desk.now(&id, |now| now.devices = devices);
+        }
         for (id, db) in levels {
             desk.now(id, |now| {
                 now.fader = Some(Value::is(Level::Db(*db)));
@@ -118,10 +183,15 @@ impl Mixer {
         let listener = TcpListener::bind(at).expect("a free port");
         let address = listener.local_addr().expect("its address");
         let runs = Runtime::new().expect("a runtime");
+        let (wanted, played) = (Arc::default(), Arc::default());
+        let (wants, to) = (Arc::clone(&wanted), Arc::clone(&played));
         runs.spawn(async move {
             while let Some(job) = jobs.recv().await {
-                if let Job::Step(step) = job {
-                    step.done();
+                match job {
+                    Job::Step(step) => step.done(),
+                    Job::Play(step) => drop(tokio::spawn(played::hear(step, Arc::clone(&to)))),
+                    Job::Wanted(taps) => *lock(&wants) = taps.sound,
+                    Job::List(_) | Job::Ramp(_) => {}
                 }
             }
         });
@@ -132,17 +202,32 @@ impl Mixer {
             desk,
             address,
             runs,
+            wanted,
+            played,
         }
     }
 
-    /// Ends it, and with it every connection.
+    /// What surfaces have played so far, the newest last.
+    #[must_use]
+    pub fn played(&self) -> Vec<Played> {
+        lock(&self.played).clone()
+    }
+
+    /// Ends it, and with it every connection. Its port is free then: a mixer
+    /// that comes back is started there at once.
+    ///
+    /// # Panics
+    ///
+    /// Where a task of it did.
     pub fn stop(self) {
-        self.runs.shutdown_background();
+        // Of a thread of its own: a test that waits here is a task itself.
+        let ends = move || self.runs.shutdown_timeout(Duration::from_secs(5));
+        std::thread::spawn(ends).join().expect("its end");
     }
 
     /// Gives a tone at each strip that [`sings`], from now on, to whoever asks.
     pub fn sing(&self) {
-        let desk = self.desk.clone();
+        let (desk, wanted) = (self.desk.clone(), Arc::clone(&self.wanted));
         self.runs.spawn(async move {
             let began = SystemTime::now();
             let mut every = tokio::time::interval(Duration::from_millis(10));
@@ -154,17 +239,17 @@ impl Mixer {
                 };
                 let piece = first..first + u64::from(PIECE);
                 let samples: Vec<f32> = piece.flat_map(|n| [tone(n); 2]).collect();
-                let block = Block {
-                    first,
-                    at: began + Duration::from_millis(first / u64::from(RATE / 1000)),
-                    rate: RATE,
-                    channels: 2,
-                    samples: &samples,
-                };
-                for strip in desk.state().strips.iter() {
-                    for place in &strip.sound {
-                        desk.sound(&strip.id, &place.id, &block);
-                    }
+                let wanted = lock(&wanted).clone();
+                for ((strip, place), wish) in wanted {
+                    let block = Block {
+                        wish,
+                        first,
+                        at: began + Duration::from_millis(first / u64::from(RATE / 1000)),
+                        rate: RATE,
+                        channels: 2,
+                        samples: &samples,
+                    };
+                    desk.sound(&strip, &place, &block);
                 }
             }
         });

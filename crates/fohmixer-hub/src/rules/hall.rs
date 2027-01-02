@@ -94,6 +94,10 @@ pub struct Look {
     pub at_ms: u64,
 }
 
+/// What came of an act, or why it was not done: as the rule takes it, and
+/// in words.
+pub type Came<T> = Result<T, (HallWhy, String)>;
+
 /// What the glue is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {

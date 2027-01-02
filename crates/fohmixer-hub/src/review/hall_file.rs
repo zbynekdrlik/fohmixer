@@ -58,6 +58,27 @@ pub struct Ready {
     pub len_ms: u64,
 }
 
+/// A file of ours read for a mixer's strip that plays it (#385).
+pub struct Sound(File);
+
+impl Sound {
+    /// From `at_ms` on.
+    pub fn open(path: &Path, at_ms: u64) -> io::Result<Self> {
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(HEAD + at_ms * MOMENTS_A_MS * MOMENT))?;
+        Ok(Self(file))
+    }
+
+    /// Its next 100 ms; nothing behind its end.
+    pub fn piece(&mut self) -> io::Result<Vec<f32>> {
+        let mut bytes = Vec::new();
+        let most = 100 * MOMENTS_A_MS * MOMENT;
+        (&mut self.0).take(most).read_to_end(&mut bytes)?;
+        let (samples, _) = bytes.as_chunks();
+        Ok(samples.iter().copied().map(f32::from_le_bytes).collect())
+    }
+}
+
 /// Makes the hall's files, one at a time.
 #[derive(Debug)]
 pub struct Maker {

@@ -19,6 +19,16 @@ fn a_strips_values_have_the_paths_of_a_tracks() {
         ("", "devices", Part::Devices),
         (" mixer_device volume", "value", Part::Fader),
         (" mixer_device panning", "value", Part::Pan),
+        (
+            " devices[name=dfb] parameters[name=Amount]",
+            "value",
+            Part::Dfb,
+        ),
+        (
+            " devices[name=Gate] parameters[name=Device On]",
+            "value",
+            Part::Gates,
+        ),
     ] {
         assert_eq!(Word::parse(&format!("{VOX}{path}"), prop), of(part));
     }
@@ -50,6 +60,27 @@ fn what_only_a_live_has_is_no_word() {
         ),
         ("live_set strips[name=a] devices 1", "name"),
         ("live_set strips[name=a] devices 1", "mute"),
+        ("live_set strips[name=a] devices[name=dfb]", "value"),
+        (
+            "live_set strips[name=a] devices[name=dfb] parameters[name=Muted]",
+            "value",
+        ),
+        (
+            "live_set strips[name=a] devices[name=dfb] parameters[name=Device On]",
+            "value",
+        ),
+        (
+            "live_set strips[name=a] devices[name=Gate] parameters[name=Amount]",
+            "value",
+        ),
+        (
+            "live_set strips[name=a] devices[name=dfb] parameters[name=Amount]",
+            "name",
+        ),
+        (
+            "live_set strips[name=a] devices 0 parameters[name=Amount]",
+            "value",
+        ),
         ("live_set strips[name=", "mute"),
     ] {
         assert_eq!(Word::parse(target, prop), None, "{target} {prop}");
@@ -68,6 +99,8 @@ fn a_key_is_an_object_and_a_property() {
         (Part::Right, "strip strip:vox.output_meter_right"),
         (Part::Loudest, "strip strip:vox.output_meter_level"),
         (Part::Devices, "strip strip:vox.devices"),
+        (Part::Dfb, "dfb strip:vox.value"),
+        (Part::Gates, "gates strip:vox.value"),
     ] {
         let word = of(part).unwrap();
         assert_eq!(word.key(), key);
@@ -77,7 +110,7 @@ fn a_key_is_an_object_and_a_property() {
     keys.insert(Word::Strips.key());
     keys.insert(Word::At(0).key());
     keys.insert(Word::At(1).key());
-    assert_eq!(keys.len(), 12);
+    assert_eq!(keys.len(), 14);
     assert_eq!(Word::Strips.key(), "set.strips");
     assert_eq!(Word::At(1).key(), "place 1.name");
 }

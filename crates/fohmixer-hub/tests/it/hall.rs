@@ -1,7 +1,8 @@
 //! A recording played in the hall end to end (#344) on two SimLive hosts:
 //! the band's, whose transport says whether it plays, and the master's, with
 //! the track that plays it (`Hall Play`) and the PA it goes to, whose fader
-//! and mute stay as they are whatever happens.
+//! and mute stay as they are whatever happens. And the same with a mixer
+//! that is no Live in the master's place (#385), with a strip that plays it.
 #![cfg(unix)]
 
 use std::net::UdpSocket;
@@ -9,7 +10,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use fohmixer_hub::config::{Config, HappeningCfg, HappeningStripCfg, ReviewCfg, ReviewWayCfg};
+use fohmixer_desk::{Mixer, Played, plays, strip};
+use fohmixer_hub::automation::{AutomationToken, mixer_key, store};
+use fohmixer_hub::config::{
+    Config, HappeningCfg, HappeningStripCfg, InstanceCfg, ReviewCfg, ReviewWayCfg,
+};
 use fohmixer_hub::review::keep;
 use fohmixer_hub::review::opus_file::{OpusFile, SILENCE};
 use fohmixer_proto::client::{ClientMsg, ServerMsg};
@@ -17,6 +22,7 @@ use fohmixer_proto::review::hall::{HUSH, HallAsk, HallPhase, HallState, HallWhy}
 use fohmixer_proto::review::{REVIEW_INDEX, Recording, ReviewEnd, ReviewSong};
 use fohmixer_proto::roles::Role;
 use serde_json::{Value, json};
+use wstack_mixer::PlayEnd;
 
 use crate::support::{Client, Host, TestHub, http, repo, runtime, serial};
 
@@ -90,8 +96,13 @@ struct Rig {
 }
 
 async fn hub_over(dir: &Path, band: &Host, master: &Host, lufs: u16) -> TestHub {
+    let config = config_over(dir, vec![band.cfg(), master.cfg()], lufs);
+    start(config).await
+}
+
+fn config_over(dir: &Path, instances: Vec<InstanceCfg>, lufs: u16) -> Config {
     let mut config = Config::defaults(dir);
-    config.instances = vec![band.cfg(), master.cfg()];
+    config.instances = instances;
     config.layout_poll_ms = 100;
     config.companion = None;
     config.lufs.port = lufs;
@@ -116,6 +127,7 @@ async fn hub_over(dir: &Path, band: &Host, master: &Host, lufs: u16) -> TestHub 
         services: Vec::new(),
         backing: None,
         hall: Some("Hall Play".into()),
+        hall_strip: None,
         unheard: Vec::new(),
     });
     config.happening = Some(HappeningCfg {
@@ -126,6 +138,11 @@ async fn hub_over(dir: &Path, band: &Host, master: &Host, lufs: u16) -> TestHub 
         music: Vec::new(),
         songs: "band".into(),
     });
+    config
+}
+
+/// The hub, with its layout served and both sets there.
+async fn start(config: Config) -> TestHub {
     let hub = TestHub::start_config(config).await;
     hub.status_until(SECS_5, |s| {
         s.layout.rev > 0 && s.instances.iter().all(|i| i.online)
@@ -492,4 +509,124 @@ fn wav() -> Vec<u8> {
     wav.extend(sound.to_le_bytes());
     wav.resize(44 + sound as usize, 128);
     wav
+}
+
+const KEY: &str = "the-key-of-the-mixer-of-this-test";
+
+/// What was played into the mixer's strip last, as soon as it is as `so`.
+async fn played(mixer: &Mixer, so: impl Fn(&Played) -> bool) -> Played {
+    let deadline = std::time::Instant::now() + SECS_5;
+    loop {
+        let last = mixer.played().pop();
+        if let Some(last) = last.filter(&so) {
+            return last;
+        }
+        assert!(std::time::Instant::now() < deadline, "never so");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[test]
+fn a_mixer_in_the_masters_place_plays_a_song_by_the_same_rule() {
+    let _serial = serial();
+    runtime().block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        recordings(&dir.path().join("review"));
+        let at = |label: &str, id: &str, lufs: Value| {
+            json!({"kind": "strip", "strip_kind": "standard", "label": label, "lufs": lufs,
+                "binding": {"instance": "master", "anchor": {"kind": "strip", "id": id}}})
+        };
+        let layout = json!({"schema": 2, "default_page": "p", "pages": [{"id": "p", "title": "P",
+            "rows": [{"sections": [{"kind": "group", "id": "g", "title": "G", "controls": [
+                at("HAND", "strip:hand", json!({})),
+                at("SPEAKERS", "strip:pa", Value::Null)]}]}]}]});
+        std::fs::write(dir.path().join("layout.json"), layout.to_string()).unwrap();
+        let key = AutomationToken::of(KEY).unwrap();
+        store(&mixer_key("master"), dir.path(), &key).unwrap();
+
+        let mut band = Host::start("band");
+        let strips = vec![
+            strip("strip:hand", "Hand"),
+            strip("strip:pa", "PA"),
+            plays(strip("strip:review", "Review"), 96_000),
+        ];
+        let levels = [
+            ("strip:hand", -10.0),
+            ("strip:pa", -12.0),
+            ("strip:review", 0.0),
+        ];
+        let mixer = Mixer::start("127.0.0.1:0", KEY, strips, &levels);
+        let master = InstanceCfg {
+            name: "master".into(),
+            port: 0,
+            link: None,
+            mixer: Some(format!("http://{}", mixer.address)),
+        };
+        let mut config = config_over(dir.path(), vec![band.cfg(), master], 0);
+        let review = config.review.as_mut().unwrap();
+        review.hall = None;
+        review.hall_strip = Some("strip:review".into());
+        for (way, id) in review.path.iter_mut().zip(["strip:band", "strip:pa"]) {
+            way.strip = Some(id.into());
+        }
+        let hub = start(config).await;
+        let mut page = hub.client().await;
+        let first = told(&mut page, |s| s.strip.is_some()).await;
+        assert_eq!(first.strip.unwrap().label, "SPEAKERS");
+        // The review's page shows its PA key.
+        let login = hub.login_as(Role::Engineer).await;
+        let (code, days) = http(hub.addr, "GET", "/api/review/days", Some(&login), None).await;
+        assert_eq!((code, &days["hall"]), (200, &json!(true)));
+        refused(&mut page, HallWhy::Unheard).await;
+        let quiet = tokio::time::sleep(Duration::from_millis(8_300));
+        mixer.loud_until(&[-70.0; 3], quiet).await;
+
+        // From a place, to another one, and a pause.
+        ask(&mut page, open(SONG, 30_000)).await;
+        let state = sounds(&mut page).await;
+        assert!((30_000..30_500).contains(&state.at_ms), "{state:?}");
+        let song = played(&mixer, |song| !song.heard.is_empty()).await;
+        assert_eq!(
+            (&*song.strip, song.first),
+            ("strip:review", Some(30_000 * 96))
+        );
+        ask(&mut page, HallAsk::Place { at_ms: 50_000 }).await;
+        let state = sounds(&mut page).await;
+        assert!((50_000..50_500).contains(&state.at_ms), "{state:?}");
+        played(&mixer, |song| song.first == Some(50_000 * 96)).await;
+        ask(&mut page, HallAsk::Pause { n: n() }).await;
+        told(&mut page, |s| s.phase == HallPhase::Paused).await;
+        played(&mixer, |song| song.end == Some(PlayEnd::Stopped)).await;
+
+        // To its end.
+        ask(&mut page, open(SHORT, 200)).await;
+        sounds(&mut page).await;
+        let state = told(&mut page, |s| s.phase == HallPhase::Off).await;
+        assert_eq!(state.why, None);
+        let song = played(&mixer, |song| song.end == Some(PlayEnd::Finished)).await;
+        let ms = song.heard.len() / 2 / 96;
+        assert!((750..=800).contains(&ms), "{ms} ms of 800");
+
+        // The band ends it, and so does the mixer that goes.
+        ask(&mut page, open(SONG, 0)).await;
+        sounds(&mut page).await;
+        assert!(band.transport(true));
+        let state = told(&mut page, |s| s.phase == HallPhase::Off).await;
+        assert_eq!(state.why, Some(HallWhy::Band));
+        played(&mixer, |song| song.end == Some(PlayEnd::Stopped)).await;
+        assert!(!band.transport(false));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        ask(&mut page, open(SONG, 0)).await;
+        sounds(&mut page).await;
+        let pa = mixer.desk.state().at["strip:pa"].clone();
+        assert_eq!(
+            pa.fader.unwrap().get(),
+            Some(&wstack_mixer::Level::Db(-12.0))
+        );
+        mixer.stop();
+        let state = told(&mut page, |s| s.phase == HallPhase::Off).await;
+        assert_eq!(state.why, Some(HallWhy::Master));
+        hub.stop().await;
+        band.stop();
+    });
 }

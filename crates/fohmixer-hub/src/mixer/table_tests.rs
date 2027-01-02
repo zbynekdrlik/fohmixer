@@ -2,7 +2,7 @@
 //! and what a write becomes.
 
 use super::*;
-use wstack_mixer::{Can, MixerNow, Muting, Now, SetUp};
+use wstack_mixer::{Can, Device, DeviceNow, MixerNow, Muting, Now, SetUp};
 
 const VOX: &str = "strip:vox";
 
@@ -12,6 +12,7 @@ fn strips() -> Vec<Strip> {
         mute: Some(Muting {}),
         trim: None,
         pan: Some(Range::new(-1.0, 1.0)),
+        play: None,
     };
     let strip = |id: &str, channels, can: &Can| Strip {
         id: id.into(),
@@ -311,7 +312,12 @@ fn a_volume_asks_for_a_level_the_fader_has() {
 #[test]
 fn a_write_is_one_of_a_strips_own() {
     let t = table(now(0.0, false, 0.0));
-    let write = |word: Word, value: Json| t.write(&word, &value).map(|w| (w.strip, w.what));
+    let write = |word: Word, value: Json| {
+        t.write(&word, &value).map(|writes| {
+            let [write] = <[Write; 1]>::try_from(writes).expect("one write");
+            (write.strip, write.what)
+        })
+    };
     let does = |what| Ok((VOX.to_string(), what));
     assert_eq!(
         write(vox(Part::Fader), json!(0.7)),
@@ -352,4 +358,92 @@ fn a_write_is_one_of_a_strips_own() {
     ] {
         assert_eq!(write(word, value), Err(why.to_string()));
     }
+}
+
+/// The strip with dfb's module, two Gates and something else, each on or off.
+fn with_devices(each: [Value<bool>; 4]) -> Table {
+    let mut state = state(now(0.0, false, 0.0));
+    let devices = [
+        ("d1", "dfb"),
+        ("d2", "Gate"),
+        ("d3", "Level"),
+        ("d4", "Gate"),
+    ];
+    state.strips[1].devices = devices
+        .map(|(id, name)| Device {
+            id: id.into(),
+            name: name.into(),
+            ..Device::default()
+        })
+        .into();
+    let on = devices.iter().zip(each).map(|((id, _), on)| {
+        let now = DeviceNow {
+            on,
+            ..DeviceNow::default()
+        };
+        (id.to_string(), now)
+    });
+    state.at.get_mut(VOX).unwrap().devices = on.collect();
+    let mut table = Table::default();
+    table.see(Arc::new(state));
+    table
+}
+
+#[test]
+fn dfbs_module_and_the_gates_are_on_or_off() {
+    let [on, off] = [true, false].map(Value::is);
+    let t = with_devices([on.clone(), on.clone(), off.clone(), off.clone()]);
+    assert_eq!(t.value(&vox(Part::Dfb)), told(1.0, None));
+    assert_eq!(t.value(&vox(Part::Gates)), told(0.0, None), "not all");
+    let names = json!([{"name": "dfb"}, {"name": "Gate"}, {"name": "Level"}, {"name": "Gate"}]);
+    assert_eq!(t.value(&vox(Part::Devices)), told(names, None));
+    let t = with_devices([off.clone(), on.clone(), off.clone(), on.clone()]);
+    assert_eq!(t.value(&vox(Part::Dfb)), told(0.0, None));
+    assert_eq!(t.value(&vox(Part::Gates)), told(1.0, None));
+    let t = with_devices([
+        Value::Unknown,
+        on.clone(),
+        off,
+        Value::Failed("gone".into()),
+    ]);
+    let why = |word| t.value(&word).unwrap_err();
+    assert_eq!(why(vox(Part::Dfb)), "its dfb is not known yet");
+    assert_eq!(why(vox(Part::Gates)), "its Gate is not known: gone");
+    assert_eq!(
+        why(of("one", Part::Dfb)),
+        r#"the strip "one" has no device "dfb""#
+    );
+    assert_eq!(
+        why(of("one", Part::Gates)),
+        r#"the strip "one" has no device "Gate""#
+    );
+}
+
+#[test]
+fn a_switch_is_a_write_to_each_device_of_its_name() {
+    let t = with_devices([true, true, true, true].map(Value::is));
+    let device = |device: &str, on| Write {
+        strip: VOX.into(),
+        what: What::Device {
+            device: device.into(),
+            on,
+        },
+    };
+    let write = |word: Word, value: Json| t.write(&word, &value);
+    assert_eq!(
+        write(vox(Part::Dfb), json!(1.0)),
+        Ok(vec![device("d1", true)])
+    );
+    assert_eq!(
+        write(vox(Part::Dfb), json!(0)),
+        Ok(vec![device("d1", false)])
+    );
+    let gates = Ok(vec![device("d2", false), device("d4", false)]);
+    assert_eq!(write(vox(Part::Gates), json!(0.0)), gates);
+    assert!(write(vox(Part::Gates), json!("x")).is_err());
+    // Without a Gate there is nothing to switch; without the module nothing
+    // has been switched.
+    assert_eq!(write(of("one", Part::Gates), json!(0.0)), Ok(Vec::new()));
+    let why = r#"the strip "one" has no device "dfb""#;
+    assert_eq!(write(of("one", Part::Dfb), json!(1.0)), Err(why.into()));
 }

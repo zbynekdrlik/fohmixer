@@ -12,7 +12,7 @@ import { LiveClient, MBC_MARKERS, crowded, dispatchPointer, harness, holdCheck, 
 
 const LAYOUT = join(__dirname, "..", "..", "tools", "import-tosc", "fixtures", "expected-layout.json");
 const HOLD_MS = 500;
-const TRACKS = [1, 2, 3];
+const TRACKS = [1, 2, 3, 4];
 
 /** The fixture with a group of marker strips (`+G:LUFS`) in the FOH page's second row. */
 function withMics(): any {
@@ -58,7 +58,7 @@ test.describe("dfb's module on a microphone", () => {
     live?.close();
     live = undefined;
     for (const n of TRACKS) await hostLine("band", `tuner track ${n} remove`);
-    for (const n of TRACKS.slice(0, 2)) await hostLine("band", `dfbdev ${n} remove`);
+    for (const n of TRACKS) await hostLine("band", `dfbdev ${n} remove`);
     await harness("/dfb", { files: {} });
     await harness("/hub/layout/reset");
     await until(async () => (await hubStatus()).layout.markers.found, (n: number) => n === MBC_MARKERS, "the Tuner markers gone", 10_000);
@@ -182,6 +182,45 @@ test.describe("dfb's module on a microphone", () => {
     await live!.set("band", amount(1), "value", 1);
     await expect(one).toHaveAttribute("data-state", "knows");
     await until(() => live!.get("band", gate(1), "value"), (v) => v === 0, "the Gate beside the new module off");
+  });
+
+  test("a fourth module stays off while three are on, and its key says so", async ({ page }) => {
+    expect(await hostLine("band", "dfbdev 3 add 1 7")).toBe("DFBDEV 1");
+    expect(await hostLine("band", "dfbdev 4 add 1 8")).toBe("DFBDEV 1");
+    expect(await hostLine("band", `tuner track 3 set '"Keys" +G:LUFS +DFB +PIN'`)).toBe("TUNER 1");
+    expect(await hostLine("band", `tuner track 4 set '"Vox 4" +G:LUFS +DFB +PIN'`)).toBe("TUNER 1");
+    const waits = { state: "waits" };
+    await harness("/dfb", { files: { "now-5.json": waits, "now-6.json": { state: "off" }, "now-7.json": waits, "now-8.json": waits } });
+    await openSurface(page);
+    const two = key(page, "Vox 2");
+    const word = two.getByTestId("dfb-word");
+    for (const label of ["Vox 1", "Keys", "Vox 4"]) await expect(key(page, label).getByTestId("dfb-word")).toHaveText("WAIT");
+    await expect(word).toHaveText("MAX 3");
+    expect(await crowded(two.locator(".strip-dfb-key"), "b, i")).toEqual([]);
+    const hold = (at: Locator) => dispatchPointer(at, [{ type: "pointerdown" }, { wait: HOLD_MS + 300 }, { type: "pointerup" }]);
+    await hold(two);
+    await page.waitForTimeout(500);
+    expect(await live!.get("band", amount(2), "value")).toBe(0);
+
+    // The channel's page says why, and its key is refused by the hub.
+    await dispatchPointer(strip(page, "Vox 2").getByTestId("detail-key"), [{ type: "pointerdown" }, { wait: 600 }, { type: "pointerup" }]);
+    await expect(page.getByTestId("detail")).toHaveAttribute("data-guard", "false");
+    const part = page.getByTestId("detail-dfb");
+    await expect(part.getByTestId("dfb-now")).toHaveText("OFF");
+    await expect(part.getByTestId("dfb-note")).toHaveText("No more may be on at a time. Switch another one off first.");
+    await expect.poll(() => crowded(part, "h2, .col-now, .dfb-note, .col-key")).toEqual([]);
+    const on = part.locator('[data-on="true"]');
+    await dispatchPointer(on, [{ type: "pointerdown" }, { wait: 30 }, { type: "pointerup" }]);
+    await expect(on).toHaveAttribute("data-refused", "true");
+    expect(await live!.get("band", amount(2), "value")).toBe(0);
+    await dispatchPointer(page.getByTestId("detail-exit"), [{ type: "pointerdown" }, { wait: 30 }, { type: "pointerup" }]);
+
+    // One goes off, and the other may come on.
+    await hold(key(page, "Vox 4"));
+    await expect(word).toHaveText("OFF");
+    await hold(two);
+    await expect.poll(() => live!.get("band", amount(2), "value")).toBe(1);
+    await expect(key(page, "Vox 4").getByTestId("dfb-word")).toHaveText("MAX 3");
   });
 
   test("the channel's page says it in words, with the same switch", async ({ page }) => {

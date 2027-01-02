@@ -207,6 +207,7 @@ async fn hub_over(dir: &Path, band: &Host, master: &mut Host, port: u16) -> Test
         services: Vec::new(),
         backing: None,
         hall: None,
+        hall_strip: None,
         unheard: Vec::new(),
     });
     let hub = TestHub::start_config(config).await;

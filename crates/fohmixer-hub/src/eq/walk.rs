@@ -18,6 +18,7 @@
 //! `rules/autotune/find.rs`). The same walk finds a track's Gates for dfb's
 //! module (#364, [`GATES`]).
 
+use fohmixer_proto::dfb::GATE;
 use fohmixer_proto::eq::{PRODUCT, place};
 use serde_json::{Value, json};
 
@@ -154,7 +155,7 @@ pub const PRO_QS: Sought = Sought {
 pub const GATES: Sought = Sought {
     class: "Device",
     prop: "class_name",
-    says: "Gate",
+    says: GATE,
 };
 
 /// A walk of one track's devices.

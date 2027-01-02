@@ -697,14 +697,27 @@ impl Hub {
         // What is listened to at the mixers (#385).
         let mixers = config.instances.iter().filter(|i| i.mixer.is_some());
         let (taps, came) = listen::taps::Taps::new(mixers.map(|i| i.name.clone()));
+        // The strip of one that plays a recording in the hall (#385).
+        let hall = config.review.as_ref();
+        let hall = hall.and_then(|review| Some((&review.instance, review.hall_strip.as_ref()?)));
+        let mut deck = None;
         let mut live = BTreeMap::new();
         for instance in &config.instances {
             if let Some(address) = &instance.mixer {
                 let events = live_events(router_tx.clone(), None);
                 let key = read_token(&automation::mixer_key(&instance.name));
                 let key = key.as_ref().map(automation::AutomationToken::text);
-                let (handle, task) =
-                    mixer::start(&instance.name, address, key, (&book, &taps), events);
+                let windows = config::is_here(address).then(remote_http).transpose()?;
+                let strip = hall.filter(|(of, _)| **of == instance.name);
+                let (own, plays) = strip.map(|(_, id)| mixer::play::deck(id)).unzip();
+                deck = deck.or(own);
+                let has = mixer::Has {
+                    book: Arc::clone(&book),
+                    taps: Arc::clone(&taps),
+                    windows: windows.map(|http| mixer::window::Windows::new(http, address)),
+                    plays,
+                };
+                let (handle, task) = mixer::start(&instance.name, address, key, has, events);
                 live.insert(instance.name.clone(), handle);
                 tasks.extend(task);
                 continue;
@@ -846,7 +859,7 @@ impl Hub {
         let mut review_heard = None;
         if let Some(cfg) = &config.review {
             let (tx, rx) = mpsc::unbounded_channel();
-            router = router.with_review(cfg.clone(), tx).with_hall(cfg);
+            router = router.with_review(cfg.clone(), tx).with_hall(cfg, deck);
             review_heard = Some((cfg.clone(), rx));
         }
         // What goes on in the hall (#334), for whoever reads it.
@@ -2092,6 +2105,7 @@ mod tests {
                 services: Vec::new(),
                 backing: None,
                 hall,
+                hall_strip: None,
                 unheard: Vec::new(),
             });
             let hub = Hub::start(config).unwrap();

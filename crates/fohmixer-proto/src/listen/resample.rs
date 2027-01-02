@@ -7,6 +7,9 @@
 //! Dropping every second sample instead would fold everything above 24 kHz
 //! back into the audio band.
 //!
+//! [`Doubler`] is the same filter the other way round (#385): 48 kHz to
+//! 96 kHz, for a mixer that plays a recording at its own rate.
+//!
 //! Pure: no I/O.
 
 use super::{CHANNELS, SAMPLE_RATE};
@@ -113,6 +116,58 @@ impl Decimator {
     /// never more (a long stream keeps no growing history).
     pub fn held(&self) -> usize {
         self.history.len() / CHANNELS
+    }
+}
+
+/// The frames at 48 kHz the doubling filter reaches back: every second of
+/// its samples is a silent one.
+const REACH: usize = TAPS / 2;
+
+/// One stream's 1:2 doubler of interleaved stereo samples: a silent sample
+/// behind each, then the low-pass, twice as loud for the silent half.
+#[derive(Debug, Clone)]
+pub struct Doubler {
+    taps: Vec<f32>,
+    /// The last [`REACH`] input frames (interleaved stereo), the oldest
+    /// first: zeros at the start.
+    history: Vec<f32>,
+}
+
+impl Default for Doubler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Doubler {
+    pub fn new() -> Self {
+        Self {
+            taps: taps().iter().map(|h| h * 2.0).collect(),
+            history: vec![0.0; REACH * CHANNELS],
+        }
+    }
+
+    /// Takes interleaved stereo samples at 48 kHz (a whole number of
+    /// frames; a lone last sample is dropped) and gives two frames at
+    /// 96 kHz for each.
+    pub fn push(&mut self, input: &[f32]) -> Vec<f32> {
+        let whole = input.len() / CHANNELS * CHANNELS;
+        self.history.extend_from_slice(&input[..whole]);
+        let mut out = Vec::with_capacity(whole * 2);
+        for end in REACH..REACH + whole / CHANNELS {
+            // The silent samples give nothing: every second tap is left.
+            for first in 0..2 {
+                for channel in 0..CHANNELS {
+                    let taps = self.taps[first..].iter().step_by(2).enumerate();
+                    let acc: f32 = taps
+                        .map(|(k, h)| h * self.history[(end - k) * CHANNELS + channel])
+                        .sum();
+                    out.push(acc);
+                }
+            }
+        }
+        self.history.drain(..whole);
+        out
     }
 }
 

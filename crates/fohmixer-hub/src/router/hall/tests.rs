@@ -46,6 +46,7 @@ fn cfg(folder: &Path, hall: Option<&str>) -> ReviewCfg {
         services: Vec::new(),
         backing: None,
         hall: hall.map(str::to_string),
+        hall_strip: None,
         unheard: Vec::new(),
     }
 }
@@ -91,7 +92,7 @@ fn rig_with(hall: Option<&str>) -> Rig {
         RouterIo { tx, events },
     )
     .with_review(cfg.clone(), to)
-    .with_hall(&cfg)
+    .with_hall(&cfg, None)
     .with_happening(quiet, happening);
     router.happening_tick(0, 0);
     router.started -= Duration::from_secs(10);
@@ -305,7 +306,7 @@ async fn a_hub_that_starts_ends_what_the_one_before_left_playing() {
     std::fs::write(left.join("hall-1.wav"), "x").unwrap();
     let router = super::super::tests::offline_router(dir.path()).0;
     let cfg = cfg(dir.path(), Some("Hall Play"));
-    router.with_hall(&cfg);
+    router.with_hall(&cfg, None);
     assert_eq!(std::fs::read_dir(&left).unwrap().count(), 0, "its file");
 
     let mut rig = rig();

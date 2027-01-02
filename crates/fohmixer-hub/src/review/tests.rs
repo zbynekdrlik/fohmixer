@@ -48,6 +48,7 @@ fn rig() -> Rig {
         services: Vec::new(),
         backing: None,
         hall: None,
+        hall_strip: None,
         unheard: Vec::new(),
     };
     let recorder = Recorder::new(

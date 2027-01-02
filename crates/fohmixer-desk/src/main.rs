@@ -4,11 +4,11 @@
 
 use std::io::BufRead;
 
-use fohmixer_desk::{Mixer, output, sings, strip};
+use fohmixer_desk::{Mixer, carries, output, sings, strip};
 
 /// Its strips: the first two stand on the pages of the tests. The first can
-/// be heard; the second has no sound to give and no pan, as a group of strips
-/// has none.
+/// be heard and has a Pro-Q 4; the second has no sound to give and no pan, as a group of strips
+/// has none, and dfb's module with a Gate behind it.
 const LEVELS: [(&str, f64); 2] = [("strip:hand-1", -10.0), ("strip:hand-2", -20.0)];
 /// The loudness before the fader of each, and that of the sound as sent.
 const LOUDNESS: [f32; 3] = [-20.0, -30.0, -14.3];
@@ -25,8 +25,8 @@ fn main() {
     let mut group = strip("strip:hand-2", "Hand 2");
     group.can.pan = None;
     let strips = vec![
-        sings(strip("strip:hand-1", "Hand 1")),
-        group,
+        carries(sings(strip("strip:hand-1", "Hand 1")), &["Gain", "Pro-Q 4"]),
+        carries(group, &["dfb", "Gate", "Compressor"]),
         output("stream", "Stream"),
     ];
     let mixer = Mixer::start(&format!("127.0.0.1:{port}"), key.trim(), strips, &LEVELS);

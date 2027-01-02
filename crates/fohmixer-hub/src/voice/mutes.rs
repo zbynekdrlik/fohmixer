@@ -5,7 +5,7 @@
 use std::io;
 use std::path::Path;
 
-use fohmixer_proto::layout::Binding;
+use fohmixer_proto::layout::{Binding, is_strip_path};
 use fohmixer_proto::meter::live_value;
 use fohmixer_proto::path::PathError;
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,7 @@ impl Mute {
 
     /// Whether it is that of a mixer's strip (#385), and not a Live's.
     fn is_strip(&self) -> bool {
-        self.track.starts_with("live_set strips[")
+        is_strip_path(&self.track)
     }
 
     fn read(&self) -> Value {

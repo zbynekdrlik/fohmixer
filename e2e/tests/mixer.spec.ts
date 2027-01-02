@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixtures";
 import {
   HARNESS,
+  dispatchPointer,
   harness,
   hubStatus,
   login,
@@ -49,7 +50,7 @@ async function faderValue(page: Page, label: string): Promise<number> {
 }
 
 /** How the mixer's strips stand there. */
-async function atTheMixer(): Promise<Record<string, { fader?: number; mute?: boolean }>> {
+async function atTheMixer(): Promise<Record<string, { fader?: number; mute?: boolean; devices?: Record<string, boolean> }>> {
   const answer = await fetch(`${HARNESS}/mixer`);
   expect(answer.ok).toBe(true);
   return answer.json();
@@ -86,6 +87,7 @@ test.describe("A mixer that is no Live (#379)", () => {
       await mbcIs(true);
     } finally {
       await resetSectors();
+      await harness("/dfb", { files: {} });
     }
   });
 
@@ -123,11 +125,11 @@ test.describe("A mixer that is no Live (#379)", () => {
     await expect(page.getByTestId("stream-lufs")).toHaveAttribute("data-l", "in");
   });
 
-  test("a strip's own page shows what the mixer has: a pan where there is one, and no plug-in", async ({ page }) => {
+  test("a strip's own page shows what the mixer has: a pan where there is one, and a Pro-Q 4 where there is one", async ({ page }) => {
     const first = await openDetail(page, "strip:hand-1", "mbc");
     await expect(first.getByTestId("pan")).toHaveAttribute("data-binding", "ready", { timeout: UP });
     await expect(first.getByTestId("pan-display")).toHaveText("C");
-    await expect(first.getByTestId("eq-note")).toHaveText("No Pro-Q 4 on this track.", { timeout: UP });
+    await expect(first.getByTestId("eq-card")).toHaveCount(1, { timeout: UP });
     await expect(first.locator('[data-binding="unresolved"]')).toHaveCount(0);
     await first.getByTestId("detail-exit").click();
 
@@ -135,8 +137,25 @@ test.describe("A mixer that is no Live (#379)", () => {
     const second = await openDetail(page, "strip:hand-2", "mbc");
     await expect(second.getByTestId("fader")).toHaveAttribute("data-binding", "ready", { timeout: UP });
     await expect(second.getByTestId("pan")).toBeHidden({ timeout: UP });
+    await expect(second.getByTestId("eq-note")).toHaveText("No Pro-Q 4 on this track.", { timeout: UP });
     await expect(second.locator('[data-binding="unresolved"]')).toHaveCount(0);
     await second.getByTestId("detail-exit").click();
+  });
+
+  test("a Pro-Q 4 of the mixer opens on the page, and its window is closed there with the page's exit", async ({ page }) => {
+    const window = async () => (await fetch(`${HARNESS}/mixer/window`)).json();
+    expect(await window()).toBeNull();
+    const detail = await openDetail(page, "strip:hand-1", "mbc");
+    await detail.getByTestId("eq-card").getByTestId("eq-open").click();
+    const screen = page.getByTestId("eq-screen");
+    await expect(screen).toHaveAttribute("data-state", "open", { timeout: UP });
+    expect(await window()).toEqual({ strip: "strip:hand-1", device: "d2" });
+    // Its picture comes.
+    const canvas = screen.getByTestId("eq-canvas");
+    await expect.poll(async () => Number(await canvas.getAttribute("data-frames")), { timeout: UP }).toBeGreaterThan(2);
+    await screen.getByTestId("eq-exit").click();
+    await expect.poll(window, { timeout: UP }).toBeNull();
+    await detail.getByTestId("detail-exit").click();
   });
 
   test("a strip is heard in the page, and one that gives no sound says so", async ({ page }) => {
@@ -154,6 +173,28 @@ test.describe("A mixer that is no Live (#379)", () => {
     await second.getByTestId("listen-key").click();
     await expect(second.getByTestId("listen-key")).toHaveAttribute("data-state", "off");
     await second.getByTestId("detail-exit").click();
+  });
+
+  test("dfb's module on a strip is switched at the mixer, and the Gate the other way", async ({ page }) => {
+    // The module works on while the mixer lets the sound past it: its file,
+    // whose number stands in the strip's tag, never says off.
+    await harness("/dfb", { files: { "now-7.json": { state: "knows", takes_db: 3.2 } } });
+    const key = strip(page, "Hand 2").getByTestId("dfb-key");
+    const word = key.getByTestId("dfb-word");
+    const devices = async () => (await atTheMixer())["strip:hand-2"].devices;
+    const hold = () => dispatchPointer(key, [{ type: "pointerdown" }, { wait: 800 }, { type: "pointerup" }]);
+    await expect(word).toHaveText("−3.2", { timeout: UP });
+    await expect(strip(page, "Hand 1").getByTestId("dfb-key")).toHaveCount(0);
+    await hold();
+    await expect(word).toHaveText("OFF", { timeout: UP });
+    await expect.poll(devices, { timeout: UP }).toEqual({ dfb: false, Gate: true, Compressor: true });
+    await hold();
+    await expect(word).toHaveText("−3.2", { timeout: UP });
+    await expect.poll(devices, { timeout: UP }).toEqual({ dfb: true, Gate: false, Compressor: true });
+    // Switched at the mixer's own page.
+    await harness("/mixer/strip", { id: "strip:hand-2", to: { devices: { dfb: false } } });
+    await expect(word).toHaveText("OFF", { timeout: UP });
+    await expect.poll(devices, { timeout: UP }).toEqual({ dfb: false, Gate: true, Compressor: true });
   });
 
   test("there and without sound, its strips say why in its own words", async ({ page }) => {

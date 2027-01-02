@@ -8,7 +8,7 @@
 //!   What failed is asked again after [`RETRY_MS`] (`tries.rs`) and stays
 //!   followed after the last try: a module put in later heals the follow by
 //!   itself (`live::subs`). An older module has no `Microphone`, and its
-//!   file is `now.json`.
+//!   file is `now.json`; a number in its tag (`+DFB:4`) wins over both.
 //! - A CHANGE of `Amount`, whoever made it, switches every Gate of the
 //!   track the other way: dfb must hear the microphone without one. The
 //!   first value of a set is no change: how somebody left the Gates stays.
@@ -22,6 +22,13 @@
 //!   every change. A module nobody read yet is not told.
 //! - `off` in the file of a module whose `Amount` is on is its own Bypass,
 //!   once it lasts ([`OFF_READS`]): nothing holds the ringing then.
+//! - At a mixer that is no Live (#385) a module works on while the mixer lets
+//!   the sound past it: it is off whatever its file says, it is never told
+//!   its mute, and [`AT_ONCE`] says nothing of the load there.
+//! - [`AT_ONCE`] modules may be on in one Live: a page's write that would
+//!   switch on one more is refused, and the pages are told which module that
+//!   is. What is switched on in Live itself stays on. A write that Live has
+//!   not shown yet counts as well, for [`COMES_MS`].
 //! - Every switch and every change of what a module does (not of how much
 //!   it takes away) is one `dfb` record.
 
@@ -31,13 +38,16 @@ use std::time::Duration;
 
 use fohmixer_proto::client::{ServerMsg, ValueItem, hub_key};
 use fohmixer_proto::dfb::{
-    AMOUNT, DfbDoes, DfbItem, DfbTrack, MICROPHONE, MUTED, file_name, param_path, read,
+    AMOUNT, AT_ONCE, DfbDoes, DfbItem, DfbTrack, MICROPHONE, MUTED, file_name, param_path, read,
 };
+use fohmixer_proto::layout::is_strip_path;
+use fohmixer_proto::path::canonical_target;
 use serde_json::{Value, json};
 
 use super::lufs::mute_of;
 use super::retries::{RETRY_MS, transient};
 use super::tries::Tries;
+use super::writes::SetMsg;
 use super::{Router, RouterMsg};
 use crate::live::subs::{Cached, ClientId};
 use crate::outbox::Outbox;
@@ -53,6 +63,9 @@ use owed::{Next, Owed};
 pub const DFB_CLIENT: ClientId = ClientId::MAX - 12;
 /// How often their files are read.
 pub const READ_MS: u64 = 1000;
+/// How long a write may take until Live says the new `Amount`: as long as a
+/// request has.
+const COMES_MS: f64 = 3000.0;
 /// How many reads in a row may say `off` of a module that is on: one just
 /// switched on is up to a second behind.
 const OFF_READS: u32 = 3;
@@ -107,6 +120,15 @@ enum Part {
 impl Part {
     const ALL: [Part; 4] = [Part::Amount, Part::Microphone, Part::Sleeps, Part::Mute];
 
+    /// Whether it is followed for the module on `track`.
+    fn is_of(self, track: &DfbTrack) -> bool {
+        match self {
+            Part::Amount => true,
+            Part::Microphone => track.number.is_none(),
+            Part::Sleeps | Part::Mute => !is_strip_path(&track.target),
+        }
+    }
+
     /// Where it is for the module on the track at `track`.
     fn place(self, track: &str) -> (String, &'static str) {
         let param = |name| (format!("{track} {}", param_path(name)), "value");
@@ -137,6 +159,9 @@ struct Module {
     track: DfbTrack,
     /// Whether it is switched on; none until Live says.
     on: Option<bool>,
+    /// The write that switches it on: its key, and when it was taken. None
+    /// once Live said anything of it.
+    asked: Option<(String, f64)>,
     /// The track's mute, and the module's `Muted`.
     muted: Option<bool>,
     sleeps: Option<bool>,
@@ -152,11 +177,12 @@ struct Module {
 impl Module {
     fn of(track: DfbTrack) -> Self {
         Self {
-            track,
             on: None,
+            asked: None,
             muted: None,
             sleeps: None,
-            number: None,
+            number: track.number,
+            track,
             gates: Owed::default(),
             sleep: Owed::default(),
             does: None,
@@ -177,6 +203,7 @@ impl Module {
         match part {
             Part::Amount => {
                 let on = is_on(value.as_f64()?);
+                self.asked = None;
                 let before = self.on.replace(on)?;
                 (before != on && self.gates.want(!on)).then_some(Kind::Gates)
             }
@@ -216,13 +243,14 @@ impl Module {
         self.muted = None;
         self.sleeps = None;
         self.sleep.forget();
+        self.asked = None;
     }
 
     /// Its Live set went.
     fn forget(&mut self) {
         self.lost();
         self.on = None;
-        self.number = None;
+        self.number = self.track.number;
         self.gates.forget();
         self.does = None;
         self.off_reads = 0;
@@ -230,6 +258,11 @@ impl Module {
 
     /// What a read of its file means, with what Live says of it.
     fn says(&mut self, does: DfbDoes) -> DfbDoes {
+        let does = match does {
+            DfbDoes::Fails => DfbDoes::Fails,
+            _ if self.on == Some(false) => DfbDoes::Off,
+            does => does,
+        };
         let odd = self.on == Some(true) && does == DfbDoes::Off;
         self.off_reads = if odd {
             self.off_reads.saturating_add(1)
@@ -274,12 +307,31 @@ impl DfbIo {
         modules.filter(move |m| m.track.instance == instance)
     }
 
+    /// Whether `module` is off and has to stay so, with those that are `on`.
+    fn is_full(&self, module: &Module, on: impl Fn(&Module) -> bool) -> bool {
+        let other = |m: &&Module| {
+            m.track.instance == module.track.instance && m.track != module.track && on(m)
+        };
+        module.on != Some(true)
+            && !is_strip_path(&module.track.target)
+            && self.modules.iter().filter(other).count() >= AT_ONCE
+    }
+
+    /// The module whose `Amount` is at `target`.
+    fn of_amount(&self, instance: &str, target: &str) -> Option<usize> {
+        let track = target.strip_suffix(&param_path(AMOUNT))?.trim_end();
+        let track = canonical_target(track);
+        let of = |m: &Module| m.track.instance == instance && m.track.target == track;
+        self.modules.iter().position(of)
+    }
+
     fn items(&self) -> Vec<DfbItem> {
         let item = |m: &Module| {
             Some(DfbItem {
                 instance: m.track.instance.clone(),
                 target: m.track.target.clone(),
                 does: m.does?,
+                full: self.is_full(m, |m| m.on == Some(true)),
             })
         };
         self.modules.iter().filter_map(item).collect()
@@ -289,6 +341,11 @@ impl DfbIo {
 /// Whether the files are due at `now`.
 fn is_due(now: u64, last: Option<u64>) -> bool {
     last.is_none_or(|last| now.saturating_sub(last) >= READ_MS)
+}
+
+/// Whether what was `asked` may still come.
+fn is_coming(asked: Option<f64>, now: f64) -> bool {
+    asked.is_some_and(|asked| now - asked < COMES_MS)
 }
 
 /// Whether a module began to do something else than `told`: how much it
@@ -358,7 +415,7 @@ impl Router {
             if !self.dfb_online(&track.instance) {
                 continue;
             }
-            for part in Part::ALL {
+            for part in Part::ALL.into_iter().filter(|part| part.is_of(track)) {
                 let (target, prop) = part.place(&track.target);
                 let key = hub_key(&track.instance, &target, prop, part.with_text());
                 wanted.insert(key, (track.clone(), part));
@@ -427,6 +484,7 @@ impl Router {
                 if let Some(kind) = begins {
                     self.dfb_write(track, kind);
                 }
+                self.dfb_tell();
             }
             Err(error) => {
                 if let Some(module) = self.dfb.module(&track) {
@@ -442,6 +500,41 @@ impl Router {
                     self.dfb_later(DfbMsg::Again(key.to_string()));
                 }
             }
+        }
+    }
+
+    /// Why a page's write goes no further: it would switch on one module
+    /// more than may be on in its Live.
+    pub(super) fn dfb_refuses(
+        &self,
+        instance: &str,
+        target: &str,
+        value: &Value,
+    ) -> Option<String> {
+        value.as_f64().filter(|amount| is_on(*amount))?;
+        let module = &self.dfb.modules[self.dfb.of_amount(instance, target)?];
+        let now = self.now_ms();
+        let on = |m: &Module| {
+            let asked = m.asked.as_ref().map(|(_, at)| *at);
+            m.on == Some(true) || is_coming(asked, now)
+        };
+        let why = || format!("{AT_ONCE} modules are on already: switch another one off first");
+        self.dfb.is_full(module, on).then(why)
+    }
+
+    /// A write that goes to Live by `key`, whoever made it.
+    pub(super) fn dfb_asked(&mut self, key: &str, set: &SetMsg) {
+        if let Some(at) = self.dfb.of_amount(&set.instance, &set.target) {
+            let now = self.now_ms();
+            let on = set.value.as_f64().is_some_and(is_on);
+            self.dfb.modules[at].asked = on.then(|| (key.to_string(), now));
+        }
+    }
+
+    /// Live did not take the write by `key`.
+    pub(super) fn dfb_not_taken(&mut self, key: &str) {
+        for module in &mut self.dfb.modules {
+            module.asked.take_if(|(asked, _)| asked == key);
         }
     }
 
@@ -541,6 +634,7 @@ impl Router {
                     instance: track.instance,
                     target: track.target,
                     does,
+                    full: false,
                 });
                 fields["what"] = json!("does");
                 tracing::info!(record = %fields, "dfb: what a module does");

@@ -22,9 +22,9 @@ toml = { version = "1", default-features = false, features = ["std", "serde", "p
 # The icon beside the clock (#323), as in our other programs with one: its
 # menu, one in a session, the clipboard, the browser, the question to the hub.
 # Not on Linux, where it needs GTK.
-wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.39.0" }
 # Its log: a file for each day, 30 of them, and a panic in it (#380).
-wstack-log = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.32.0" }
+wstack-log = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.39.0" }
 tracing = "0.1"
 # %LOCALAPPDATA% for the log folder.
 dirs = "6.0"

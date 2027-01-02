@@ -18,8 +18,16 @@ pub const DEVICE: &str = "dfb";
 pub const AMOUNT: &str = "Amount";
 /// Which file it writes.
 pub const MICROPHONE: &str = "Microphone";
+/// The device the hub switches the other way, and Live's own switch of one.
+pub const GATE: &str = "Gate";
+pub const DEVICE_ON: &str = "Device On";
 /// Nothing of its channel is heard: it may sleep.
 pub const MUTED: &str = "Muted";
+/// How many modules may be on in one Live: each costs about 7 % of it while a
+/// voice goes through it. Two had peaks of up to 85 % of Live, three of 92 %,
+/// and four of over 100 %, a gap in the sound (the hall's computer, 1. and
+/// 2.1.2027, #372).
+pub const AT_ONCE: usize = 3;
 /// A file older than this is of a module that does not run.
 pub const STALE_MS: i64 = 3000;
 /// The most it is told to take away, in tenths of a dB.
@@ -52,6 +60,9 @@ pub struct DfbItem {
     pub target: String,
     #[serde(flatten)]
     pub does: DfbDoes,
+    /// It is off and has to stay so: [`AT_ONCE`] others are on in its Live.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
 }
 
 /// A track with a module.
@@ -59,6 +70,8 @@ pub struct DfbItem {
 pub struct DfbTrack {
     pub instance: String,
     pub target: String,
+    /// The number of its file, when its tag says it: nobody asks the module.
+    pub number: Option<u32>,
 }
 
 /// The module's file, as it writes it.
@@ -139,6 +152,7 @@ impl Layout {
             let track = DfbTrack {
                 instance: strip.binding.instance.clone(),
                 target: canonical_target(&target),
+                number: strip.dfb_number,
             };
             if !tracks.contains(&track) {
                 tracks.push(track);

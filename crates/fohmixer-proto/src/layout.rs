@@ -316,6 +316,9 @@ pub struct Strip {
     /// or a frame strip's `"dfb"`. The strip has its key (`crate::dfb`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dfb: bool,
+    /// The number of the module's file (#385), by its tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dfb_number: Option<u32>,
 }
 
 /// A fader link's leader: its Live set and its `+ID` (#130, D18).
@@ -630,6 +633,11 @@ pub fn strip_label(name: &str) -> String {
 /// The path of a strip of a mixer that is no Live (#379), by its id.
 pub fn strip_path(id: &str) -> String {
     format!("live_set strips[name={}]", escape_name(id))
+}
+
+/// Whether a track's path is that of a mixer's strip.
+pub fn is_strip_path(path: &str) -> bool {
+    path.starts_with("live_set strips[")
 }
 
 impl Binding {

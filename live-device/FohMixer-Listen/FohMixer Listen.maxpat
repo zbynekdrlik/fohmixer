@@ -654,7 +654,7 @@
 				"box": {
 					"id": "obj-hello",
 					"maxclass": "newobj",
-					"text": "pack fohmixer_listen 2 0 v2.21.0 0",
+					"text": "pack fohmixer_listen 2 0 v2.22.0 0",
 					"numinlets": 5,
 					"numoutlets": 1,
 					"outlettype": [
@@ -690,7 +690,7 @@
 				"box": {
 					"id": "obj-announce",
 					"maxclass": "newobj",
-					"text": "pack /fohmixer/listen 2 0 v2.21.0 - - - - 0 0 0",
+					"text": "pack /fohmixer/listen 2 0 v2.22.0 - - - - 0 0 0",
 					"numinlets": 11,
 					"numoutlets": 1,
 					"outlettype": [
@@ -782,7 +782,7 @@
 						60.0,
 						18.0
 					],
-					"text": "v2.21.0",
+					"text": "v2.22.0",
 					"varname": "version"
 				}
 			},

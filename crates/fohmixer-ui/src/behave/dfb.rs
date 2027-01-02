@@ -6,7 +6,7 @@
 //! once and a switch made in Live shows too; what it does meanwhile is the
 //! hub's word, at most a second old.
 
-use fohmixer_proto::dfb::DfbDoes;
+use fohmixer_proto::dfb::{AT_ONCE, DfbDoes, DfbItem};
 
 use crate::store::Slot;
 
@@ -20,6 +20,8 @@ pub enum DfbLook {
     /// What it takes away now, in tenths of a dB.
     Knows(u16),
     Off,
+    /// Off, and as many others are on in its Live as may be.
+    Full,
     /// On, and bypassed by its own switch in Live.
     Bypassed,
     Fails,
@@ -43,13 +45,20 @@ pub fn amount(on: bool) -> f64 {
     if on { 1.0 } else { 0.0 }
 }
 
+/// What a hold of the key switches the module to; none when it cannot: not
+/// known yet, or one more may not be on.
+pub fn wanted(on: Option<bool>, look: DfbLook) -> Option<bool> {
+    on.filter(|_| look != DfbLook::Full).map(|on| !on)
+}
+
 /// What the key shows by the module's `Amount` and the hub's word. A module
 /// just switched on still says `off` for up to a second: it waits.
-pub fn look(slot: &Slot, does: Option<DfbDoes>) -> DfbLook {
+pub fn look(slot: &Slot, item: Option<&DfbItem>) -> DfbLook {
     if matches!(slot, Slot::Error(_)) {
         return DfbLook::Fails;
     }
-    match (is_on(slot.number()), does) {
+    match (is_on(slot.number()), item.map(|item| item.does)) {
+        (Some(false), _) if item.is_some_and(|item| item.full) => DfbLook::Full,
         (Some(false), _) => DfbLook::Off,
         (None, _) | (_, None) => DfbLook::Unknown,
         (_, Some(DfbDoes::Waits | DfbDoes::Off)) => DfbLook::Waits,
@@ -75,7 +84,7 @@ impl DfbLook {
             Self::Waits => "waits",
             Self::Looks => "looks",
             Self::Knows(_) => "knows",
-            Self::Off => "off",
+            Self::Off | Self::Full => "off",
             Self::Bypassed | Self::Fails => "fails",
         }
     }
@@ -88,6 +97,7 @@ impl DfbLook {
             Self::Looks => "LEARN".into(),
             Self::Knows(tenths) => taken(tenths),
             Self::Off => "OFF".into(),
+            Self::Full => format!("MAX {AT_ONCE}"),
             Self::Bypassed | Self::Fails => "FAIL".into(),
         }
     }
@@ -99,7 +109,7 @@ impl DfbLook {
             Self::Waits => "WAITS".into(),
             Self::Looks => "LEARNING".into(),
             Self::Knows(tenths) => format!("WORKS · {} dB", taken(tenths)),
-            Self::Off => "OFF".into(),
+            Self::Off | Self::Full => "OFF".into(),
             Self::Bypassed => "BYPASSED".into(),
             Self::Fails => "NOT RUNNING".into(),
         }
@@ -113,6 +123,7 @@ impl DfbLook {
             Self::Looks => "The PA plays, the hall is not known yet.",
             Self::Knows(_) => "Holds the ringing of this microphone.",
             Self::Off => "Switched off.",
+            Self::Full => "No more may be on at a time. Switch another one off first.",
             Self::Bypassed => "ON, but Bypass is on in its window in Live.",
             Self::Fails => "ON, but the module does not answer.",
         }
@@ -131,6 +142,34 @@ mod tests {
             display: None,
             at: 0.0,
         }
+    }
+
+    fn says(does: DfbDoes) -> DfbItem {
+        DfbItem {
+            instance: "master".into(),
+            target: "live_set tracks 0".into(),
+            does,
+            full: false,
+        }
+    }
+
+    fn shown(slot: &Slot, does: Option<DfbDoes>) -> DfbLook {
+        look(slot, does.map(says).as_ref())
+    }
+
+    #[test]
+    fn a_module_that_may_not_come_on_says_so_and_cannot_be_held_on() {
+        let full = DfbItem {
+            full: true,
+            ..says(DfbDoes::Off)
+        };
+        assert_eq!(look(&at(0.0), Some(&full)), DfbLook::Full);
+        // One that is on stays so, whatever the hub said a moment ago.
+        assert_eq!(look(&at(1.0), Some(&full)), DfbLook::Waits);
+        assert_eq!(wanted(Some(false), DfbLook::Full), None);
+        assert_eq!(wanted(Some(false), DfbLook::Off), Some(true));
+        assert_eq!(wanted(Some(true), DfbLook::Waits), Some(false));
+        assert_eq!(wanted(None, DfbLook::Unknown), None);
     }
 
     #[test]
@@ -152,32 +191,32 @@ mod tests {
             Some(DfbDoes::Fails),
         ];
         for does in words {
-            assert_eq!(look(&at(0.0), does), DfbLook::Off, "{does:?}");
+            assert_eq!(shown(&at(0.0), does), DfbLook::Off, "{does:?}");
         }
     }
 
     #[test]
     fn a_module_that_is_on_says_what_it_does() {
         let on = at(1.0);
-        assert_eq!(look(&on, Some(DfbDoes::Waits)), DfbLook::Waits);
-        assert_eq!(look(&on, Some(DfbDoes::Looks)), DfbLook::Looks);
+        assert_eq!(shown(&on, Some(DfbDoes::Waits)), DfbLook::Waits);
+        assert_eq!(shown(&on, Some(DfbDoes::Looks)), DfbLook::Looks);
         let knows = DfbDoes::Knows { tenths: 32 };
-        assert_eq!(look(&on, Some(knows)), DfbLook::Knows(32));
-        assert_eq!(look(&on, Some(DfbDoes::Fails)), DfbLook::Fails);
-        assert_eq!(look(&on, Some(DfbDoes::Bypassed)), DfbLook::Bypassed);
+        assert_eq!(shown(&on, Some(knows)), DfbLook::Knows(32));
+        assert_eq!(shown(&on, Some(DfbDoes::Fails)), DfbLook::Fails);
+        assert_eq!(shown(&on, Some(DfbDoes::Bypassed)), DfbLook::Bypassed);
         // Just switched on, its file is a second behind.
-        assert_eq!(look(&on, Some(DfbDoes::Off)), DfbLook::Waits);
-        assert_eq!(look(&on, None), DfbLook::Unknown);
+        assert_eq!(shown(&on, Some(DfbDoes::Off)), DfbLook::Waits);
+        assert_eq!(shown(&on, None), DfbLook::Unknown);
     }
 
     #[test]
     fn nothing_told_is_unknown_and_no_module_fails() {
         let waits = Some(DfbDoes::Waits);
-        assert_eq!(look(&Slot::Pending, waits), DfbLook::Unknown);
-        assert_eq!(look(&Slot::Pending, None), DfbLook::Unknown);
+        assert_eq!(shown(&Slot::Pending, waits), DfbLook::Unknown);
+        assert_eq!(shown(&Slot::Pending, None), DfbLook::Unknown);
         let missing = Slot::Error("no device".into());
-        assert_eq!(look(&missing, waits), DfbLook::Fails);
-        assert_eq!(look(&missing, None), DfbLook::Fails);
+        assert_eq!(shown(&missing, waits), DfbLook::Fails);
+        assert_eq!(shown(&missing, None), DfbLook::Fails);
     }
 
     #[test]
@@ -188,6 +227,7 @@ mod tests {
             (DfbLook::Looks, "looks", "LEARN", "LEARNING"),
             (DfbLook::Knows(32), "knows", "−3.2", "WORKS · −3.2 dB"),
             (DfbLook::Off, "off", "OFF", "OFF"),
+            (DfbLook::Full, "off", "MAX 3", "OFF"),
             (DfbLook::Bypassed, "fails", "FAIL", "BYPASSED"),
             (DfbLook::Fails, "fails", "FAIL", "NOT RUNNING"),
         ];

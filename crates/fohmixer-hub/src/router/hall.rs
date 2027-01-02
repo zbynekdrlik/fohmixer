@@ -1,6 +1,9 @@
 //! The router's half of a recording played in the hall (#344): the glue of
 //! `rules/hall.rs`. Without `[review]` `hall` there is no [`HallIo`]:
-//! nothing is asked of the master Live and no page is told of a hall.
+//! nothing is asked of the master Live and no page is told of a hall. At a
+//! mixer in the master Live's place (#385) a strip of its own plays it
+//! (`hall_strip`); all below but the track is the same then
+//! (`hall/player.rs`).
 //!
 //! - The hall's track (`[review]` `hall`, in the Live of `[review]`
 //!   `instance`) is addressed by its name, which Live's own script finds at
@@ -8,8 +11,8 @@
 //!   that track, its first slot or that slot's clip, or stops the
 //!   transport (`hall/wire.rs`): nothing here can reach a fader or a mute.
 //! - What the rule asks for goes to Live as one call each, queued at once,
-//!   so a stop never passes the fire before it; an answer comes back as a
-//!   [`HallMsg`].
+//!   so a stop never passes the fire before it; what came of it comes back
+//!   as a [`HallMsg`].
 //! - The file is made on the blocking pool (`review/hall_file.rs`).
 //! - The band's transport is the rules' own ([`Router::transport_now`]),
 //!   what goes on in the hall #334's ([`Router::happening_quiet`]), the
@@ -26,20 +29,23 @@ use serde_json::{Value, json};
 
 use super::{Router, RouterMsg};
 use crate::config::ReviewCfg;
-use crate::eq::walk::refused;
-use crate::live::client::LiveError;
+use crate::live::client::LiveHandle;
 use crate::live::subs::ClientId;
+use crate::mixer::play::{Coming, Deck};
 use crate::outbox::Outbox;
 use crate::review::hall_file::{Maker, Ready};
-use crate::rules::hall::{Act, Facts, Found, Hall, Look};
+use crate::rules::hall::{Act, Came, Facts, Found, Hall, Look};
 
+#[path = "hall/player.rs"]
+mod player;
 #[path = "hall/wire.rs"]
 mod wire;
 
-use wire::{Track, fire_answer, load_answer, look_answer, pause_answer, sweep_answer};
+use player::Player;
+use wire::Track;
 
-/// The hall's own messages: what a page asks, and the answers of Live and of
-/// the disk.
+/// The hall's own messages: what a page asks, and what came of the acts at
+/// the one who plays and on the disk.
 #[derive(Debug)]
 pub enum HallMsg {
     /// `client` 0: a page without a socket.
@@ -60,52 +66,35 @@ pub enum HallMsg {
         run: u64,
         file: Result<Ready, String>,
     },
-    Swept(Answer),
+    /// With why nothing can play there, when it is so.
+    Swept(Came<(Found, Option<String>)>),
+    /// Where it ends (seconds), when that was said.
     Loaded {
         run: u64,
-        answer: Answer,
+        came: Came<Option<f64>>,
     },
+    /// Whether the transport ran before.
     Fired {
         turn: u64,
-        answer: Answer,
+        came: Came<bool>,
     },
     Paused {
         turn: u64,
-        answer: Answer,
+        came: Came<()>,
     },
     Looked {
         turn: u64,
-        answer: Answer,
+        came: Came<Look>,
     },
     /// The transport was stopped.
-    Halted(Answer),
-}
-
-/// A call's answers, or why it did not go through.
-type Answer = Result<Vec<Value>, LiveError>;
-
-/// Why a call that did not go through ends the sound.
-fn why_of(error: &LiveError) -> HallWhy {
-    match error {
-        LiveError::Offline | LiveError::Timeout => HallWhy::Master,
-        LiveError::Refused(_) => HallWhy::Refused,
-    }
-}
-
-/// A failure as the rule takes it and in words.
-type Failed = (HallWhy, String);
-
-/// What `read` makes of an answer that came.
-fn read<T>(answer: Answer, read: impl FnOnce(&[Value]) -> Result<T, String>) -> Result<T, Failed> {
-    let slots = answer.map_err(|error| (why_of(&error), error.to_string()))?;
-    read(&slots).map_err(|why| (HallWhy::Refused, why))
+    Halted(Came<()>),
 }
 
 /// The router's hall.
 pub(super) struct HallIo {
-    /// The Live of the hall's track, that track, and the band's Live.
+    /// The instance that plays, its track or strip, and the band's Live.
     instance: String,
-    track: Track,
+    player: Player,
     songs: String,
     maker: Arc<Maker>,
     rule: Hall,
@@ -114,10 +103,10 @@ pub(super) struct HallIo {
 }
 
 impl HallIo {
-    fn new(cfg: &ReviewCfg, track: &str, maker: Maker) -> Self {
+    fn new(cfg: &ReviewCfg, player: Player, maker: Maker) -> Self {
         Self {
             instance: cfg.instance.clone(),
-            track: Track::named(track),
+            player,
             songs: cfg.songs.clone(),
             maker: Arc::new(maker),
             rule: Hall::default(),
@@ -133,13 +122,20 @@ impl HallIo {
 }
 
 impl Router {
-    /// The hall of `[review]` `hall`; nothing at all without it. What a hub
-    /// before left in the hall's folder goes now.
-    pub fn with_hall(mut self, cfg: &ReviewCfg) -> Self {
-        if let Some(track) = &cfg.hall {
+    /// The hall of `[review]` `hall`, or of the mixer's strip behind `deck`;
+    /// nothing at all without them. What a hub before left in the hall's
+    /// folder goes now.
+    pub fn with_hall(mut self, cfg: &ReviewCfg, deck: Option<Deck>) -> Self {
+        let track = cfg.hall.as_deref().map(|name| {
+            let live = self.live.get(&cfg.instance).cloned();
+            // The settings name an instance of ours.
+            let live = live.unwrap_or_else(|| LiveHandle::without_script(&cfg.instance).0);
+            Player::Track(live, Track::named(name))
+        });
+        if let Some(player) = deck.map(Player::Strip).or(track) {
             let maker = Maker::new(cfg.folder.clone());
             maker.clear();
-            self.hall = Some(HallIo::new(cfg, track, maker));
+            self.hall = Some(HallIo::new(cfg, player, maker));
         }
         self
     }
@@ -264,36 +260,32 @@ impl Router {
                 let file = file.map_err(|_| HallWhy::File);
                 self.hall_with(|rule, facts| rule.made(run, file, facts.now));
             }
-            HallMsg::Swept(answer) => {
-                // No such track is said here too, before a page asks.
-                let none = answer.as_ref().ok().and_then(|slots| refused(slots.get(1)));
-                let found = self.hall_read("swept", read(answer, sweep_answer), |found: &Found| {
+            HallMsg::Swept(came) => {
+                let found = self.hall_read("swept", came, |(found, none)| {
                     let mut fields = json!({"clip": found.clip, "ran": found.ran});
                     if let Some(error) = none {
                         fields["error"] = json!(error);
                     }
                     fields
                 });
-                self.hall_with(|rule, facts| rule.swept(found.ok(), facts.now));
+                let found = found.ok().map(|(found, _)| found);
+                self.hall_with(|rule, facts| rule.swept(found, facts.now));
             }
-            HallMsg::Loaded { run, answer } => {
-                let done = read(answer, load_answer);
-                let done = self.hall_read("loaded", done, |end| json!({"run": run, "end_s": end}));
+            HallMsg::Loaded { run, came } => {
+                let done = self.hall_read("loaded", came, |end| json!({"run": run, "end_s": end}));
                 self.hall_with(|rule, facts| rule.loaded(run, done.map(|_| ()), facts));
             }
-            HallMsg::Fired { turn, answer } => {
-                let ran = read(answer, fire_answer);
-                let ran = self.hall_read("fired", ran, |ran| json!({"turn": turn, "ran": ran}));
+            HallMsg::Fired { turn, came } => {
+                let ran = self.hall_read("fired", came, |ran| json!({"turn": turn, "ran": ran}));
                 self.hall_with(|rule, facts| rule.fired(turn, ran, facts.now));
             }
-            HallMsg::Paused { turn, answer } => {
-                let done = read(answer, pause_answer);
-                let done = self.hall_read("paused", done, |()| json!({"turn": turn}));
+            HallMsg::Paused { turn, came } => {
+                let done = self.hall_read("paused", came, |()| json!({"turn": turn}));
                 self.hall_with(|rule, facts| rule.paused(turn, done, facts.now));
             }
-            HallMsg::Looked { turn, answer } => {
+            HallMsg::Looked { turn, came } => {
                 // Every second: only what did not go through is told.
-                let seen: Option<Look> = match read(answer, look_answer) {
+                let seen: Option<Look> = match came {
                     Ok(seen) => Some(seen),
                     Err((_, error)) => {
                         self.hall_record("looked", json!({"turn": turn, "error": error}));
@@ -302,41 +294,35 @@ impl Router {
                 };
                 self.hall_with(|rule, facts| rule.looked(turn, seen, facts.now));
             }
-            HallMsg::Halted(answer) => {
-                let _ = self.hall_read("halted", read(answer, pause_answer), |()| json!({}));
+            HallMsg::Halted(came) => {
+                let _ = self.hall_read("halted", came, |()| json!({}));
             }
         }
     }
 
-    /// Records an answer; what the rule takes of it.
+    /// Records what came of an act; what the rule takes of it.
     fn hall_read<T>(
         &self,
         step: &str,
-        read: Result<T, Failed>,
+        came: Came<T>,
         fields: impl FnOnce(&T) -> Value,
     ) -> Result<T, HallWhy> {
-        match &read {
+        match &came {
             Ok(done) => self.hall_record(step, fields(done)),
             Err((_, error)) => self.hall_record(step, json!({"error": error})),
         }
-        read.map_err(|(why, _)| why)
+        came.map_err(|(why, _)| why)
     }
 
-    /// Queues `commands` now; `msg` makes the answer's message.
-    fn hall_call(
+    /// `msg` makes the message of what comes of an act.
+    fn hall_comes<T: 'static>(
         &self,
-        commands: Vec<Value>,
-        msg: impl FnOnce(Answer) -> HallMsg + Send + 'static,
+        coming: Coming<T>,
+        msg: impl FnOnce(Came<T>) -> HallMsg + Send + 'static,
     ) {
-        let live = self
-            .hall
-            .as_ref()
-            .and_then(|io| self.live.get(&io.instance));
-        let Some(live) = live else { return };
-        let answer = live.call(commands);
         let tx = self.io.tx.clone();
         tokio::spawn(async move {
-            let _ = tx.send(RouterMsg::Hall(msg(answer.await)));
+            let _ = tx.send(RouterMsg::Hall(msg(coming.await)));
         });
     }
 
@@ -354,32 +340,24 @@ impl Router {
                 });
             }
             Act::Forget => io.maker.want(0),
-            Act::Sweep => self.hall_call(io.track.sweep(), HallMsg::Swept),
-            Act::Halt => self.hall_call(vec![wire::halt()], HallMsg::Halted),
+            Act::Sweep => self.hall_comes(io.player.sweep(), HallMsg::Swept),
+            Act::Halt => self.hall_comes(io.player.halt(), HallMsg::Halted),
             Act::Load { run, path } => {
-                self.hall_call(io.track.load(&path), move |answer| HallMsg::Loaded {
-                    run,
-                    answer,
-                });
+                let loaded = move |came| HallMsg::Loaded { run, came };
+                self.hall_comes(io.player.load(&path), loaded);
             }
             Act::Fire { turn, at_ms } => {
                 self.hall_record("fire", json!({"turn": turn, "at_ms": at_ms}));
-                self.hall_call(io.track.fire(at_ms), move |answer| HallMsg::Fired {
-                    turn,
-                    answer,
-                });
+                let fired = move |came| HallMsg::Fired { turn, came };
+                self.hall_comes(io.player.fire(at_ms), fired);
             }
             Act::Pause { turn } => {
-                self.hall_call(io.track.pause(), move |answer| HallMsg::Paused {
-                    turn,
-                    answer,
-                });
+                let paused = move |came| HallMsg::Paused { turn, came };
+                self.hall_comes(io.player.pause(), paused);
             }
             Act::Look { turn } => {
-                self.hall_call(io.track.look(), move |answer| HallMsg::Looked {
-                    turn,
-                    answer,
-                });
+                let looked = move |came| HallMsg::Looked { turn, came };
+                self.hall_comes(io.player.look(), looked);
             }
             Act::Tell(why) => {
                 let now = self.hall_now();

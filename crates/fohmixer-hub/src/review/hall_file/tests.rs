@@ -70,6 +70,13 @@ pub(crate) fn record(recordings: &Path, sound: &[u8], history: &str) {
     fs::write(recordings.join(REVIEW_INDEX), format!("{line}\n")).unwrap();
 }
 
+/// Writes such a file with this sound.
+pub(crate) fn write_wav(path: &Path, samples: &[f32]) {
+    let bytes = u32::try_from(samples.len() * 4).unwrap();
+    let sound = samples.iter().flat_map(|sample| sample.to_le_bytes());
+    fs::write(path, [wav_head(bytes), sound.collect()].concat()).unwrap();
+}
+
 /// A folder with one recording, and a maker of the hall's files over it.
 struct Rig {
     _dir: tempfile::TempDir,
@@ -331,4 +338,32 @@ fn the_pre_skip_is_the_heads_own() {
     assert_eq!(pre_skip(b"OpusHead\x01\x02\x38\x01"), Some(312));
     assert_eq!(pre_skip(b"OpusHead\x01\x02\x38"), None);
     assert_eq!(pre_skip(b"OpusTags\x01\x02\x38\x01"), None);
+}
+
+#[test]
+fn a_file_is_read_back_from_a_place_in_pieces_of_a_tenth_of_a_second() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hall-1.wav");
+    let samples: Vec<f32> = (0..150 * 48 * CHANNELS).map(|n| n as f32).collect();
+    write_wav(&path, &samples);
+    let pieces = |at_ms: u64| {
+        let mut sound = Sound::open(&path, at_ms).unwrap();
+        let mut pieces = Vec::new();
+        loop {
+            let piece = sound.piece().unwrap();
+            if piece.is_empty() {
+                return pieces;
+            }
+            pieces.push(piece);
+        }
+    };
+    let whole = pieces(0);
+    assert_eq!(
+        whole.iter().map(Vec::len).collect::<Vec<_>>(),
+        [9_600, 4_800]
+    );
+    assert!(whole.concat() == samples);
+    assert!(pieces(20).concat() == samples[20 * 48 * CHANNELS..]);
+    assert!(pieces(1_000).is_empty(), "behind its end");
+    assert!(Sound::open(&dir.path().join("none.wav"), 0).is_err());
 }
